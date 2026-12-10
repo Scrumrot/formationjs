@@ -85,9 +85,10 @@ in every brief.
   CI carries the rest, on pull requests only
 - A pull request runs the jobs its paths reach (`scripts/ci-jobs.mjs`, and
   the run's summary says which were left out and why): `check` alone for
-  docs, everything for a path no rule knows. All of them are 255 job-minutes,
-  about two dollars. So put work that reaches the same jobs in one pull
-  request, push once, and do not add a path to a rule to save a run.
+  docs, everything for a path no rule knows. All of them are about 300
+  job-minutes, which a public repository is not charged for, and three
+  quarters of an hour to wait for. So put work that reaches the same jobs in
+  one pull request, and do not add a path to a rule to save a run.
   `gh workflow run CI --ref <branch>` runs every job for a branch
 - Rust in an example or a created project needs Rust 1.94 or newer (sqlx).
   Where the default toolchain is older, set `RUSTUP_TOOLCHAIN`
