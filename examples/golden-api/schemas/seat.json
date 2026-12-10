@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Seat",
+  "description": "A seat in the hall, known by the number painted on it.",
+  "type": "object",
+  "required": ["number"],
+  "properties": {
+    "number": { "type": "integer" },
+    "label": { "type": "string" }
+  }
+}

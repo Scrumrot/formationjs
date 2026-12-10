@@ -1,0 +1,72 @@
+# The migrations, as a step that runs to its end. The server sets up a
+# database that has nothing in it and never changes one that has: a migration
+# may drop a column, and that should happen because a deploy ran this, not
+# because a pod restarted.
+#
+# A Job cannot be changed once it exists, so a deploy deletes the last one
+# before it applies the next (see ../local/kustomization.yaml for the lines).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: "golden-app-axum-client-certificate-migrate"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-client-certificate"
+    app.kubernetes.io/component: migrate
+spec:
+  # Tried again when it fails, a little later each time: on a first deploy
+  # the database may still be starting.
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "golden-app-axum-client-certificate"
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      # It talks to the database and to nothing else: no token for the cluster.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: "golden-app-axum-client-certificate"
+          command: ["golden-app-axum-client-certificate", "migrate"]
+          env:
+            # Where the database is and who to sign in as, with no password
+            # in it, and the password as a file: as for the server, and for
+            # the reasons given in ./api.yaml.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: "golden-app-axum-client-certificate-database"
+                  key: url
+            - name: DATABASE_PASSWORD_FILE
+              value: /etc/database-password/password
+          volumeMounts:
+            - name: database-password
+              mountPath: /etc/database-password
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # As for the server, and for the reasons given in ./api.yaml: a
+          # place to start from, a ceiling on memory, and none on the
+          # processor. A migration that rewrites a large table wants more
+          # than this, for as long as it runs.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: database-password
+          secret:
+            secretName: "golden-app-axum-client-certificate-database"
+            items:
+              - key: password
+                path: password

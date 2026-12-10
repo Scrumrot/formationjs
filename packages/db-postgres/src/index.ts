@@ -1,0 +1,74 @@
+import type { DatabaseAdapter } from "@formationjs/server-kit";
+
+import {
+  POSTGRES_REPOSITORY_MODULE,
+  emitPostgresRepository,
+  postgresRepositoryExports,
+  postgresRepositoryNames,
+} from "./emit-repository.js";
+import { TABLE_FILE, emitTable, tableDefinition } from "./emit-table.js";
+
+export {
+  POSTGRES_REPOSITORY_MODULE,
+  emitPostgresRepository,
+  holdsJsonNull,
+  isKey,
+  listOrder,
+  sortOrders,
+  listWhere,
+  narrowingParameters,
+  postgresRepositoryExports,
+  recordExpression,
+  stampExpression,
+} from "./emit-repository.js";
+export type { Snapshot } from "./emit-migration.js";
+export { planMigration } from "./emit-migration.js";
+export type {
+  Check,
+  Column,
+  ColumnDefinition,
+  ColumnStorage,
+  EmittedTable,
+  MappedColumn,
+  TableDefinition,
+} from "./emit-table.js";
+export {
+  TABLE_FILE,
+  columnLines,
+  columnSql,
+  columnsOf,
+  createTableSql,
+  emitTable,
+  ident,
+  mappedColumns,
+  tableDefinition,
+  tableName,
+} from "./emit-table.js";
+
+export const postgresAdapter: DatabaseAdapter = ({ resource, server }) => {
+  const table = emitTable(resource);
+
+  return {
+    files: [
+      { path: TABLE_FILE, content: table.content },
+      // The repository is written in terms of the model's types, so it exists
+      // only where an API was generated to give it some.
+      ...(server === undefined
+        ? []
+        : [
+            {
+              path: `${POSTGRES_REPOSITORY_MODULE}.ts`,
+              content: emitPostgresRepository(resource, server),
+            },
+          ]),
+    ],
+    diagnostics: table.diagnostics,
+    table: tableDefinition(resource),
+    ...(server === undefined
+      ? {}
+      : {
+          exports: postgresRepositoryExports(resource),
+          repository: postgresRepositoryNames(resource),
+        }),
+  };
+};

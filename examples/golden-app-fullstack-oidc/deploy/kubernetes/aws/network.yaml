@@ -1,0 +1,121 @@
+# What ../base/network.yaml leaves to this place: that its policies are
+# enforced at all, where the database is, and who answers the cluster's DNS.
+#
+# EKS takes a NetworkPolicy and does nothing with it until its network is told
+# to enforce them. This is that telling, for the cluster ../../terraform/aws
+# makes, which runs in Auto Mode. Without it every policy of the project's is
+# accepted, listed by `kubectl get networkpolicy`, and ignored. It is in
+# `kube-system` because that is where the cluster reads it, and it is the one
+# thing this overlay puts outside the project's own namespace. It is the
+# cluster's and not the project's: `kubectl delete --kustomize` on this
+# overlay takes it away with the rest, and enforcement with it, for whatever
+# else the cluster runs. On a cluster this project shares, move it to where
+# the cluster's own settings are kept.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amazon-vpc-cni
+  namespace: kube-system
+data:
+  enable-network-policy-controller: "true"
+---
+# The database is not in the cluster. It is RDS, at an address inside the
+# network Terraform made, and a policy names addresses. So the server and the
+# migrations are let out to that network on the port Postgres answers, and to
+# nothing else: not to a Postgres anywhere on the internet, whatever the
+# Secret's URL is changed to say.
+#
+# `cidr` is filled in when the overlay is built, from terraform.env, which
+# the apply wrote. What is written here is an address set aside for examples
+# that nothing answers at, so that if the two ever come apart the project
+# reaches no database and says so, and does not reach every one.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "formationjs-example-golden-app-fullstack-oi-database"
+  namespace: "formationjs-example-golden-app-fullstack-oi"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app-fullstack-oi"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "formationjs-example-golden-app-fullstack-oi"
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          - api
+          - migrate
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.0/32
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+# Names, on this cluster. ../base/network.yaml lets the project's pods out to
+# the cluster's DNS where that is pods in `kube-system` with a label. A
+# cluster in Auto Mode has no such pods, and no `kube-dns` Service either:
+# CoreDNS runs on each machine, where a policy has no label to name it by.
+# What a policy can name is the one address it answers at, and AWS says
+# which that is:
+#
+#   https://docs.aws.amazon.com/eks/latest/userguide/auto-net-pol.html
+#
+# By that page the address is worked out from the range the cluster gives
+# its Services, as the `.10` address of it (`10.100.0.0/16` becomes
+# `10.100.0.10/32`), and stays the same for as long as the cluster lives.
+# The rule the page gives for reaching it is an `ipBlock` for that one
+# address, on UDP and TCP 53. It says why one address and not the whole of
+# the Services' range: that keeps port 53 to the DNS, and not to whatever
+# else has an address there.
+#
+# That is the rule here. Terraform chose the range (cluster.tf), works the
+# address out from it, and writes it in terraform.env as `dns=`. The
+# project's pods are let out to that one address, on the two ports names
+# are asked on, and the rule in ../base stays beside this one, letting out
+# nothing here. Before, the rule was the port alone, to anywhere, which is
+# every DNS server on the internet and anything else that listens on 53.
+#
+# This is AWS's documented arrangement, and it has not been seen by this
+# project: these files have not been applied to a cluster in Auto Mode
+# since the rule was written. If the two come apart, or the cluster answers
+# names somewhere this does not say, no name resolves and the server says
+# it cannot find its database. Then ask a pod where it is told to ask, one
+# outside this namespace, since the project's own are the ones that did not
+# start:
+#
+#   kubectl run asks --namespace default --rm --attach --restart=Never \
+#     --image=postgres:18 --command -- cat /etc/resolv.conf
+#
+# The `nameserver` it prints, with `/32` after it, is what belongs here: in
+# `dns=` in terraform.env for now, and in `cluster_dns` in cluster.tf so
+# that the next apply writes the same.
+#
+# `cidr` is filled in when the overlay is built, as for the database above,
+# and what is written here is an address nothing answers at.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "formationjs-example-golden-app-fullstack-oi-dns-address"
+  namespace: "formationjs-example-golden-app-fullstack-oi"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app-fullstack-oi"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "formationjs-example-golden-app-fullstack-oi"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.0/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

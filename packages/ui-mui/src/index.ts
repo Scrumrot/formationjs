@@ -1,0 +1,1186 @@
+import type {
+  ComponentIR,
+  ControlKind,
+  DetailsPart,
+  DetailsSite,
+  ElementNode,
+  Expr,
+  FieldNode,
+  ImportMap,
+  ListPageSite,
+  ListRangeControl,
+  ListRangeEndSite,
+  ListRangeSite,
+  PropBinding,
+  StateBinding,
+  TableColumn,
+  TableSite,
+  UiAdapter,
+} from "@formationjs/core";
+import {
+  arrow,
+  binary,
+  call,
+  cond,
+  element,
+  eventProp,
+  exprNode,
+  exprProp,
+  isDefined,
+  lit,
+  member,
+  mustBeFilled,
+  object,
+  ref,
+  slotProp,
+  staticProp,
+  text,
+  undefinedExpr,
+  when,
+} from "@formationjs/core";
+import { bind, controlNames, controlProps, controlSite, field, unbound } from "@formationjs/ui-kit";
+
+/**
+ * The Material UI adapter: which MUI component draws each kind of field, and
+ * the chrome around sections, lists and the form itself.
+ *
+ * It knows nothing about zustand. Controls bind to the handle shapes in
+ * `@formationjs/core`'s adapter contract, so the same output works over any
+ * state adapter that honors it. What a control is called and which props it
+ * takes is not MUI's to decide either: that comes from `@formationjs/ui-kit`,
+ * and is the same under every UI kit.
+ */
+
+/**
+ * The majors this adapter is verified against (examples/golden typechecks
+ * generated output against each one's real declarations). MUI published no
+ * major 8 — 7.x is followed directly by 9.
+ */
+export type MuiMajor = 7 | 9;
+
+export const muiMajors: readonly MuiMajor[] = [7, 9];
+
+const MUI = "@mui/material";
+
+const TAGS: readonly string[] = [
+  "Alert",
+  "Box",
+  "Button",
+  "Dialog",
+  "DialogActions",
+  "DialogContent",
+  "DialogContentText",
+  "DialogTitle",
+  "FormControl",
+  "FormControlLabel",
+  "FormHelperText",
+  "Link",
+  "MenuItem",
+  "Stack",
+  "Switch",
+  "Table",
+  "TableBody",
+  "TableCell",
+  "TableContainer",
+  "TableHead",
+  "TableRow",
+  "TableSortLabel",
+  "TextField",
+  "Typography",
+];
+
+const imports: ImportMap = Object.fromEntries(
+  TAGS.map((tag) => [tag, { from: MUI, typeOnly: false }]),
+);
+
+/** Error first, then the description: one helper slot, and the problem outranks the hint. */
+const helper = binary("??", member(field, "error"), ref("description"));
+
+/**
+ * The props every `TextField`-based control shares. Enumerated one by one
+ * rather than spread from a helper: it keeps the generated file free of an
+ * adapter layer to maintain, and it means a printer that cannot spread
+ * (Angular) needs nothing special from this adapter.
+ */
+const textFieldProps = (): readonly PropBinding[] => [
+  staticProp("fullWidth"),
+  exprProp("name", member(field, "name")),
+  exprProp("label", ref("label")),
+  exprProp("required", ref("required")),
+  exprProp("value", member(field, "value")),
+  exprProp("error", isDefined(member(field, "error"))),
+  exprProp("helperText", helper),
+  eventProp(
+    "change",
+    arrow(
+      ["event"],
+      call(member(field, "setValue"), [member(member(ref("event"), "target"), "value")]),
+    ),
+  ),
+  eventProp("blur", member(field, "onBlur")),
+];
+
+const textControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.text,
+  props: controlProps.text(state),
+  setup: bind(state.hooks.text.name),
+  root: element("TextField", [
+    ...textFieldProps(),
+    exprProp("type", ref("type")),
+    exprProp("multiline", ref("multiline")),
+    staticProp("minRows", 3),
+  ]),
+});
+
+const numberControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.number,
+  props: controlProps.number(state),
+  setup: bind(state.hooks.number.name),
+  // A text input, not type="number": the browser reports "" for a half-typed
+  // number, which would erase "1." and "-" as they are typed. `inputMode`
+  // still brings up the numeric keypad on touch devices.
+  root: element("TextField", [
+    ...textFieldProps(),
+    exprProp("slotProps", object({ htmlInput: object({ inputMode: ref("inputMode") }) })),
+  ]),
+});
+
+const dateControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.date,
+  props: controlProps.date(state),
+  setup: bind(state.hooks.date.name),
+  root: element("TextField", [
+    ...textFieldProps(),
+    exprProp("type", ref("type")),
+    // A native date input always shows its "mm/dd/yyyy" mask, so a resting
+    // label would be printed on top of it.
+    exprProp("slotProps", object({ inputLabel: object({ shrink: lit(true) }) })),
+  ]),
+});
+
+const choiceControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.choice,
+  props: controlProps.choice(state),
+  setup: bind(state.hooks.choice.name, [ref("options")]),
+  root: element(
+    "TextField",
+    [staticProp("select"), ...textFieldProps()],
+    [
+      when(
+        ref("clearable"),
+        element("MenuItem", [staticProp("value", "")], [element("em", [], [text("None")])]),
+      ),
+      {
+        kind: "each",
+        items: ref("options"),
+        item: "option",
+        key: member(ref("option"), "value"),
+        // MenuItem values are text; the hook maps the text back to the
+        // option's own value, so a numeric enum is not submitted as a string.
+        body: element(
+          "MenuItem",
+          [exprProp("value", call(ref("String"), [member(ref("option"), "value")]))],
+          [exprNode(member(ref("option"), "label"))],
+        ),
+      },
+    ],
+  ),
+});
+
+const booleanControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.boolean,
+  props: controlProps.boolean(state),
+  setup: bind(state.hooks.boolean.name),
+  // A Switch has no helper slot of its own, so FormControl + FormHelperText
+  // supplies the same error/description line the text fields get.
+  root: element(
+    "FormControl",
+    [exprProp("error", isDefined(member(field, "error")))],
+    [
+      element("FormControlLabel", [
+        exprProp("label", ref("label")),
+        slotProp(
+          "control",
+          element("Switch", [
+            exprProp("name", member(field, "name")),
+            exprProp("checked", member(field, "value")),
+            eventProp(
+              "change",
+              arrow(
+                ["event"],
+                call(member(field, "setValue"), [
+                  member(member(ref("event"), "target"), "checked"),
+                ]),
+              ),
+            ),
+            eventProp("blur", member(field, "onBlur")),
+          ]),
+        ),
+      ]),
+      when(isDefined(helper), element("FormHelperText", [], [exprNode(helper)])),
+    ],
+  ),
+});
+
+const CONTROLS: Readonly<Record<ControlKind, (state: StateBinding) => ComponentIR>> = {
+  text: textControl,
+  number: numberControl,
+  boolean: booleanControl,
+  choice: choiceControl,
+  date: dateControl,
+};
+
+// ---- Chrome ----------------------------------------------------------------
+
+const heading = (node: FieldNode): readonly ElementNode[] => [
+  element(
+    "Typography",
+    [staticProp("variant", "subtitle1"), staticProp("component", "h3")],
+    [text(node.label)],
+  ),
+  ...(node.description === undefined
+    ? []
+    : [
+        element(
+          "Typography",
+          [staticProp("variant", "body2"), staticProp("color", "text.secondary")],
+          [text(node.description)],
+        ),
+      ]),
+];
+
+const stack = (children: readonly ElementNode[], props: readonly PropBinding[] = []): ElementNode =>
+  element("Stack", [staticProp("spacing", 2), ...props], children);
+
+const section: UiAdapter["section"] = ({ field: node, children }) =>
+  stack([...heading(node), ...children]);
+
+const list: UiAdapter["list"] = ({ field: node, rowLabel, handle, index, row }) =>
+  stack([
+    ...heading(node),
+    {
+      kind: "each",
+      items: member(handle, "ids"),
+      item: "id",
+      index,
+      key: ref("id"),
+      body: element(
+        "Stack",
+        [
+          staticProp("direction", "row"),
+          staticProp("spacing", 2),
+          exprProp("sx", object({ alignItems: lit("flex-start") })),
+        ],
+        [
+          stack(row, [exprProp("sx", object({ flexGrow: lit(1) }))]),
+          element(
+            "Button",
+            [
+              staticProp("type", "button"),
+              staticProp("color", "error"),
+              eventProp("click", arrow([], call(member(handle, "remove"), [ref(index)]))),
+            ],
+            [text("Remove")],
+          ),
+        ],
+      ),
+    },
+    when(
+      isDefined(member(handle, "error")),
+      element("FormHelperText", [staticProp("error")], [exprNode(member(handle, "error"))]),
+    ),
+    element(
+      "Box",
+      [],
+      [
+        element(
+          "Button",
+          [
+            staticProp("type", "button"),
+            staticProp("variant", "outlined"),
+            eventProp("click", member(handle, "append")),
+          ],
+          [text(`Add ${rowLabel.toLowerCase()}`)],
+        ),
+      ],
+    ),
+  ]);
+
+const variants: UiAdapter["variants"] = ({ field: node, handle, branches }) => {
+  const error = member(handle, "error");
+  const required = mustBeFilled(node);
+
+  return stack([
+    // The same select a choice field gets, bound straight to the variant
+    // handle. Its options are fixed by the schema, so they are written out
+    // rather than mapped from a prop.
+    element(
+      "TextField",
+      [
+        staticProp("select"),
+        staticProp("fullWidth"),
+        exprProp("name", member(handle, "name")),
+        staticProp("label", node.label),
+        ...(required ? [staticProp("required")] : []),
+        exprProp("value", member(handle, "value")),
+        exprProp("error", isDefined(error)),
+        exprProp(
+          "helperText",
+          node.description === undefined ? error : binary("??", error, lit(node.description)),
+        ),
+        eventProp(
+          "change",
+          arrow(
+            ["event"],
+            call(member(handle, "setValue"), [member(member(ref("event"), "target"), "value")]),
+          ),
+        ),
+        eventProp("blur", member(handle, "onBlur")),
+      ],
+      [
+        // A union the schema lets stay unset needs a way back to unset.
+        ...(required
+          ? []
+          : [element("MenuItem", [staticProp("value", "")], [element("em", [], [text("None")])])]),
+        ...branches.map((branch) =>
+          element("MenuItem", [staticProp("value", String(branch.tag))], [text(branch.label)]),
+        ),
+      ],
+    ),
+    // A branch that is only its tag has nothing more to show.
+    ...branches
+      .filter((branch) => branch.children.length > 0)
+      .map((branch) =>
+        when(
+          binary("===", member(handle, "value"), lit(String(branch.tag))),
+          stack(branch.children),
+        ),
+      ),
+  ]);
+};
+
+const form: UiAdapter["form"] = ({ handle, onSubmit, submitLabel, onCancel, children }) =>
+  element(
+    "Box",
+    [
+      staticProp("component", "form"),
+      // The schema validates; the browser's own bubbles would only race it.
+      staticProp("noValidate"),
+      eventProp("submit", call(member(handle, "handleSubmit"), [onSubmit])),
+    ],
+    [
+      stack([
+        ...children,
+        when(
+          isDefined(member(handle, "error")),
+          element("Alert", [staticProp("severity", "error")], [exprNode(member(handle, "error"))]),
+        ),
+        // A row and not the column the fields are in, so each button keeps its
+        // own width.
+        element(
+          "Stack",
+          [staticProp("direction", "row"), staticProp("spacing", 2)],
+          [
+            element(
+              "Button",
+              [
+                staticProp("type", "submit"),
+                staticProp("variant", "contained"),
+                exprProp("disabled", member(handle, "submitting")),
+              ],
+              [exprNode(submitLabel)],
+            ),
+            // Not disabled while a submit is on its way: walking away from a
+            // slow save is allowed, and the save is not undone by it.
+            when(
+              isDefined(onCancel),
+              element(
+                "Button",
+                [staticProp("type", "button"), eventProp("click", onCancel)],
+                [text("Cancel")],
+              ),
+            ),
+          ],
+        ),
+      ]),
+    ],
+  );
+
+/** The cell a button is drawn in for each action a caller was handed, or nothing. */
+const actionCells = (
+  actions: TableSite["actions"],
+  draw: (present: Expr) => ElementNode,
+): readonly ElementNode[] =>
+  actions.length === 0
+    ? []
+    : [
+        draw(
+          actions
+            .map((action) => isDefined(action.handler))
+            .reduce((any, present) => binary("||", any, present)),
+        ),
+      ];
+
+/**
+ * Kept on one line: a heading, and a row's buttons. A table squeezed for room
+ * breaks whatever it can, and what it broke first was "Due On" over two lines
+ * and a row's two buttons one above the other, which doubles every row's
+ * height. The container scrolls sideways instead. Not the cells of a record:
+ * a long note should wrap.
+ */
+const ON_ONE_LINE = exprProp("sx", object({ whiteSpace: lit("nowrap") }));
+
+/** How a heading sits in its cell: a number's at the end, where its values are, and on one line. */
+const headingProps = (column: TableColumn): readonly PropBinding[] => [
+  ...(column.numeric ? [staticProp("align", "right")] : []),
+  ON_ONE_LINE,
+];
+
+/** A column's heading as its words and nothing else. */
+const plainHeading = (column: TableColumn): ElementNode =>
+  element("TableCell", headingProps(column), [text(column.header)]);
+
+/**
+ * A column's heading. Where the list can be put in order of the column and
+ * the table was handed something to sort with, it is MUI's own sorting
+ * heading: a `TableSortLabel`, which is a button the keyboard reaches and
+ * presses, with an arrow MUI draws and hides from a screen reader itself.
+ *
+ * `sortDirection` is how MUI is told which way a column is sorted, and is
+ * what a theme's overrides read. It says nothing for a column that is not
+ * the sort (`false` writes no attribute at all), so `aria-sort` is given
+ * beside it and says "none" there: a heading that sorts says so even while
+ * it is not the one the rows are in order of. MUI lets a cell's own attribute
+ * stand over the one it writes, in both majors, so this is what reaches the
+ * cell in all three states.
+ *
+ * The label's own `direction` is which way its arrow points, and is asked
+ * of an idle heading too, whose arrow shows under the pointer: up, since
+ * from the smallest is what a press of it would ask for.
+ */
+const columnHeading = (column: TableColumn): ElementNode =>
+  column.sort === undefined
+    ? plainHeading(column)
+    : when(
+        column.sort.offered,
+        element(
+          "TableCell",
+          [
+            ...headingProps(column),
+            // `false` where the column is not the sort, which is MUI's own
+            // word for that and what `&&` leaves.
+            exprProp(
+              "sortDirection",
+              binary(
+                "&&",
+                column.sort.active,
+                cond(column.sort.descending, lit("desc"), lit("asc")),
+              ),
+            ),
+            exprProp("aria-sort", column.sort.direction),
+          ],
+          [
+            element(
+              "TableSortLabel",
+              [
+                exprProp("active", column.sort.active),
+                exprProp(
+                  "direction",
+                  cond(
+                    binary("&&", column.sort.active, column.sort.descending),
+                    lit("desc"),
+                    lit("asc"),
+                  ),
+                ),
+                eventProp("click", column.sort.press),
+              ],
+              [text(column.header)],
+            ),
+          ],
+        ),
+        plainHeading(column),
+      );
+
+const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, empty }) =>
+  element(
+    "TableContainer",
+    [],
+    [
+      element(
+        "Table",
+        [staticProp("size", "small"), staticProp("aria-label", label)],
+        [
+          element(
+            "TableHead",
+            [],
+            [
+              element(
+                "TableRow",
+                [],
+                [
+                  ...columns.map(columnHeading),
+                  ...actionCells(actions, (present) =>
+                    when(
+                      present,
+                      element(
+                        "TableCell",
+                        [staticProp("align", "right"), ON_ONE_LINE],
+                        [text("Actions")],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          element(
+            "TableBody",
+            [],
+            [
+              // In the table and not in place of it: the headings still say
+              // what would be here, and a screen reader still finds a table.
+              when(
+                binary("===", member(rows, "length"), lit(0)),
+                element(
+                  "TableRow",
+                  [],
+                  [
+                    element(
+                      "TableCell",
+                      [staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1))],
+                      [exprNode(empty)],
+                    ),
+                  ],
+                ),
+              ),
+              {
+                kind: "each",
+                items: rows,
+                item: row,
+                key,
+                body: element(
+                  "TableRow",
+                  [],
+                  [
+                    ...columns.map((column) =>
+                      element("TableCell", column.numeric ? [staticProp("align", "right")] : [], [
+                        exprNode(column.cell),
+                      ]),
+                    ),
+                    ...actionCells(actions, (present) =>
+                      when(
+                        present,
+                        element(
+                          "TableCell",
+                          [staticProp("align", "right"), ON_ONE_LINE],
+                          actions.map((action) =>
+                            when(
+                              isDefined(action.handler),
+                              element(
+                                "Button",
+                                [
+                                  staticProp("size", "small"),
+                                  // Which row a button is for is in its name,
+                                  // for whoever cannot see which row it is in.
+                                  exprProp("aria-label", {
+                                    kind: "template",
+                                    parts: [`${action.label} `, key],
+                                  }),
+                                  eventProp("click", arrow([], call(action.handler, [ref(row)]))),
+                                ],
+                                [text(action.label)],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              },
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+
+// ---- One record ---------------------------------------------------------------
+
+/** Said where something is not there: quieter than a value, so it is not taken for one. */
+const quiet = (words: string): ElementNode =>
+  element(
+    "Typography",
+    [staticProp("variant", "body2"), staticProp("color", "text.secondary")],
+    [text(words)],
+  );
+
+/**
+ * A group's name, or a list's. A level under the dialog's title where it is
+ * the record's own, and one further in for a group inside a list. Fixed, and
+ * not a prop: the place this is drawn by what is generated is a dialog, whose
+ * title is the level above.
+ */
+const partHeading = (words: string, depth: number): ElementNode =>
+  element(
+    "Typography",
+    [
+      staticProp("variant", depth === 0 ? "subtitle1" : "subtitle2"),
+      staticProp("component", depth === 0 ? "h3" : "h4"),
+    ],
+    [text(words)],
+  );
+
+const under = (children: readonly ElementNode[]): ElementNode =>
+  element("Stack", [staticProp("spacing", 1)], children);
+
+/**
+ * Names in one column and values in the next, as a description list: that is
+ * what it is, and a screen reader then says which value goes with which name.
+ * The names' column is as wide as the longest of them and the values have the
+ * rest.
+ *
+ * How a name and a value look is said here, once for the list, and not on
+ * each of them: a record of twenty fields is then twenty names and twenty
+ * values to read, and not forty elements each carrying its own styling.
+ *
+ * A value keeps the line breaks it was written with, which is what notes are
+ * made of, and breaks inside a word where it must: one long address with no
+ * space in it would otherwise push the dialog wider than the window.
+ */
+const NAMES_AND_VALUES = exprProp(
+  "sx",
+  object({
+    display: lit("grid"),
+    gridTemplateColumns: lit("max-content minmax(0, 1fr)"),
+    columnGap: lit(2),
+    rowGap: lit(0.5),
+    m: lit(0),
+    typography: lit("body2"),
+    "& dt": object({ color: lit("text.secondary") }),
+    "& dd": object({ m: lit(0), whiteSpace: lit("pre-wrap"), overflowWrap: lit("anywhere") }),
+  }),
+);
+
+const INSIDE_A_LIST = object({ m: lit(0), pl: lit(3) });
+
+const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementNode => {
+  // No `default`: a new kind of part has to be given a look here.
+  switch (part.kind) {
+    case "entries":
+      return element(
+        "Box",
+        [staticProp("component", "dl"), NAMES_AND_VALUES],
+        part.entries.flatMap((entry) => [
+          element("dt", [], [text(entry.term)]),
+          element("dd", [], [exprNode(entry.value)]),
+        ]),
+      );
+    case "group": {
+      const parts = part.parts.map((inner) => drawPart(site, inner, depth + 1));
+
+      return under([
+        partHeading(part.heading, depth),
+        // One thing to choose between where the group may not be there, and
+        // nothing wrapped round its parts where it always is.
+        ...(part.present === undefined
+          ? parts
+          : [when(part.present, under(parts), quiet(site.absent))]),
+      ]);
+    }
+    case "list":
+      return under([
+        partHeading(part.heading, depth),
+        when(
+          binary("===", member(part.items, "length"), lit(0)),
+          quiet(site.none),
+          part.each.kind === "value"
+            ? element(
+                "Box",
+                [staticProp("component", "ul"), exprProp("sx", INSIDE_A_LIST)],
+                [
+                  {
+                    kind: "each",
+                    items: part.items,
+                    item: part.item,
+                    index: part.index,
+                    key: ref(part.index),
+                    body: element(
+                      "Typography",
+                      [staticProp("component", "li"), staticProp("variant", "body2")],
+                      [exprNode(part.each.value)],
+                    ),
+                  },
+                ],
+              )
+            : element(
+                "Box",
+                // Numbered: an item has no name of its own, and "the third
+                // line" is how one is pointed at.
+                [staticProp("component", "ol"), exprProp("sx", INSIDE_A_LIST)],
+                [
+                  {
+                    kind: "each",
+                    items: part.items,
+                    item: part.item,
+                    index: part.index,
+                    key: ref(part.index),
+                    body: element(
+                      "Box",
+                      [staticProp("component", "li"), exprProp("sx", object({ mb: lit(1) }))],
+                      part.each.parts.map((inner) => drawPart(site, inner, depth + 1)),
+                    ),
+                  },
+                ],
+              ),
+        ),
+      ]);
+  }
+};
+
+const details: UiAdapter["details"] = (site) =>
+  stack(site.parts.map((part) => drawPart(site, part, 0)));
+
+// ---- A page of records ----------------------------------------------------------
+
+type ListFilters = NonNullable<ListPageSite["filters"]>;
+
+/**
+ * As tall as a small field. The buttons stand at the top of the row beside
+ * the fields, so that a line of help under one field does not move them, and
+ * at their own height they would then sit a few pixels above the fields'
+ * middle.
+ */
+const BESIDE_A_FIELD = exprProp("sx", object({ height: lit(40) }));
+
+const filterField = (field: ListFilters["fields"][number]): ElementNode =>
+  element(
+    "TextField",
+    [
+      staticProp("size", "small"),
+      staticProp("label", field.label),
+      ...(field.control.kind === "choice" ? [staticProp("select")] : []),
+      // Text, and not type="number": see the form's own number control. The
+      // numeric keypad is still what a touch device brings up.
+      ...(field.control.kind === "number"
+        ? [exprProp("slotProps", object({ htmlInput: object({ inputMode: lit("numeric") }) }))]
+        : []),
+      exprProp("value", field.value),
+      eventProp(
+        "change",
+        arrow(["event"], call(field.change, [member(member(ref("event"), "target"), "value")])),
+      ),
+      ...(field.error === undefined
+        ? []
+        : [exprProp("error", isDefined(field.error)), exprProp("helperText", field.error)]),
+      // A select with nothing picked is as wide as nothing, which cuts its
+      // own label short.
+      exprProp("sx", object({ minWidth: lit("12rem") })),
+    ],
+    field.control.kind === "choice"
+      ? [
+          element("MenuItem", [staticProp("value", "")], [element("em", [], [text("Any")])]),
+          ...field.control.options.map((option) =>
+            element("MenuItem", [staticProp("value", option.value)], [text(option.label)]),
+          ),
+        ]
+      : [],
+  );
+
+/**
+ * What makes a `TextField` the control for one end of each kind of range.
+ *
+ * A number is typed into a box of text, and not one of type="number", for the
+ * reason the form's own number control gives. What differs between the two is
+ * the keypad a touch device brings up: one with a decimal point for a number
+ * that may have a fraction.
+ *
+ * A day is the browser's own date control, and nothing is depended on for it.
+ * It is told the first day there is to ask about and the last, so that it
+ * offers no year the routes do not read: left to itself a browser lets the
+ * year run to six digits. That is advice to the browser, and the state still
+ * checks what the control comes to hold.
+ *
+ * The label is kept shrunk, above the box, on every one of them. A date
+ * control always shows something (its own "dd/mm/yyyy" while it is empty),
+ * and a label resting inside the box would be drawn over that. And an end's
+ * label is long for a box this narrow, the field's name and then which end:
+ * resting inside, it is cut at the box's edge, and the word it loses is the
+ * one that says which end this is. Shrunk, it has the width above the box,
+ * and the two ends of a pair read alike whatever they take.
+ *
+ * No `default` arm: a new kind of control has to say here how MUI draws it.
+ */
+const rangeInput = (control: ListRangeControl): readonly PropBinding[] => {
+  const slots = (htmlInput: Expr): PropBinding =>
+    exprProp("slotProps", object({ inputLabel: object({ shrink: lit(true) }), htmlInput }));
+
+  switch (control.kind) {
+    case "whole":
+      return [slots(object({ inputMode: lit("numeric") }))];
+    case "decimal":
+      return [slots(object({ inputMode: lit("decimal") }))];
+    case "day":
+      return [
+        staticProp("type", "date"),
+        slots(object({ min: lit(control.first), max: lit(control.last) })),
+      ];
+  }
+};
+
+/**
+ * One end of a range. Named by its label, which says the field and which end
+ * of it. What is wrong with what it holds is its helper text, which MUI ties
+ * to the input (`aria-describedby`) and marks it invalid for.
+ */
+const rangeEnd = (control: ListRangeControl, end: ListRangeEndSite): ElementNode =>
+  element("TextField", [
+    staticProp("size", "small"),
+    staticProp("label", end.label),
+    ...rangeInput(control),
+    exprProp("value", end.value),
+    eventProp(
+      "change",
+      arrow(["event"], call(end.change, [member(member(ref("event"), "target"), "value")])),
+    ),
+    exprProp("error", isDefined(end.error)),
+    exprProp("helperText", end.error),
+    // Narrower than a field's own control, and both ends the same: the two
+    // are read as a pair, and a pair as wide as two fields would take a row
+    // of the page to itself.
+    exprProp("sx", object({ width: lit("11rem") })),
+  ]);
+
+/**
+ * The two ends of a range, side by side and closer together than the fields
+ * are, as one group that is named for the field. Each end still carries the
+ * field's name in its own label, for whoever reaches it without the group.
+ *
+ * The pair wraps, as the row it is in does. Side by side the two are wider
+ * than a narrow phone, and a pair that could not put its second end under
+ * its first would push the page sideways there.
+ */
+const rangeGroup = (range: ListRangeSite): ElementNode =>
+  element(
+    "Stack",
+    [
+      staticProp("role", "group"),
+      staticProp("aria-label", range.label),
+      staticProp("direction", "row"),
+      staticProp("spacing", 1),
+      // The gap between the two is then the gap between the rows of a pair
+      // that wrapped as well, which margins on the children would not be.
+      staticProp("useFlexGap"),
+      // From the top, as the row they are in is: a line of help under one end
+      // does not move the other.
+      exprProp("sx", object({ alignItems: lit("flex-start"), flexWrap: lit("wrap") })),
+    ],
+    [rangeEnd(range.control, range.from), rangeEnd(range.control, range.to)],
+  );
+
+/**
+ * The controls over the list, as a form of their own: Enter in any of them
+ * asks, and so does the button. Named as a search, which is the landmark a
+ * screen reader's user goes to for this.
+ */
+const filterBar = (filters: ListFilters): ElementNode =>
+  element(
+    "Stack",
+    [
+      staticProp("component", "form"),
+      staticProp("role", "search"),
+      staticProp("aria-label", "Narrow the list"),
+      staticProp("direction", "row"),
+      staticProp("spacing", 2),
+      // Wrapped onto a second row where they do not fit, with the same gap
+      // between rows as between fields.
+      staticProp("useFlexGap"),
+      exprProp("sx", object({ alignItems: lit("flex-start"), flexWrap: lit("wrap") })),
+      eventProp("submit", filters.apply),
+    ],
+    [
+      ...filters.fields.map(filterField),
+      ...filters.ranges.map(rangeGroup),
+      element(
+        "Button",
+        [staticProp("type", "submit"), staticProp("variant", "outlined"), BESIDE_A_FIELD],
+        [text("Apply")],
+      ),
+      element(
+        "Button",
+        [
+          staticProp("type", "button"),
+          exprProp("disabled", binary("===", filters.clear, undefinedExpr)),
+          eventProp("click", filters.clear),
+          BESIDE_A_FIELD,
+        ],
+        [text("Clear")],
+      ),
+    ],
+  );
+
+/** Children side by side, as a heading and its button are, or the pager's parts. */
+const across = (justifyContent: string, children: readonly ElementNode[]): ElementNode =>
+  element(
+    "Stack",
+    [
+      staticProp("direction", "row"),
+      staticProp("spacing", 2),
+      exprProp("sx", object({ alignItems: lit("center"), justifyContent: lit(justifyContent) })),
+    ],
+    children,
+  );
+
+/** Drawn whether or not there is such a page, and disabled where there is not. */
+const pageButton = (label: string, handler: Expr): ElementNode =>
+  element(
+    "Button",
+    [exprProp("disabled", binary("===", handler, undefinedExpr)), eventProp("click", handler)],
+    [text(label)],
+  );
+
+/** What went wrong, and the one thing to do about it. Nothing where nothing has. */
+const problemBanner = (problem: Expr, reload: Expr): ElementNode =>
+  when(
+    isDefined(problem),
+    element(
+      "Alert",
+      [
+        staticProp("severity", "error"),
+        slotProp(
+          "action",
+          element(
+            "Button",
+            [
+              staticProp("color", "inherit"),
+              staticProp("size", "small"),
+              eventProp("click", reload),
+            ],
+            [text("Load again")],
+          ),
+        ),
+      ],
+      [exprNode(problem)],
+    ),
+  );
+
+const listPage: UiAdapter["listPage"] = ({
+  title,
+  id,
+  problem,
+  reload,
+  create,
+  filters,
+  table: records,
+  pager,
+  details: viewer,
+  editor,
+  removal,
+}) =>
+  stack([
+    across("space-between", [
+      element(
+        "Typography",
+        [staticProp("variant", "h5"), staticProp("component", "h1")],
+        [text(title)],
+      ),
+      ...(create === undefined
+        ? []
+        : [
+            when(
+              isDefined(create.handler),
+              element(
+                "Button",
+                [staticProp("variant", "contained"), eventProp("click", create.handler)],
+                [text(create.label)],
+              ),
+            ),
+          ]),
+    ]),
+    ...(filters === undefined ? [] : [filterBar(filters)]),
+    problemBanner(problem, reload),
+    records,
+    across("flex-end", [
+      // A status, so that a screen reader is told where a new page starts
+      // without the table being read to it again.
+      element(
+        "Typography",
+        [staticProp("variant", "body2"), staticProp("role", "status")],
+        [exprNode(pager.range)],
+      ),
+      pageButton("Previous", pager.previous),
+      pageButton("Next", pager.next),
+    ]),
+    ...(viewer === undefined
+      ? []
+      : [
+          element(
+            "Dialog",
+            [
+              exprProp("open", viewer.open),
+              eventProp("close", viewer.close),
+              staticProp("fullWidth"),
+              staticProp("maxWidth", "sm"),
+              staticProp("aria-labelledby", `${id}-details-title`),
+            ],
+            [
+              element(
+                "DialogTitle",
+                [staticProp("id", `${id}-details-title`)],
+                [text(viewer.title)],
+              ),
+              element("DialogContent", [], [viewer.body]),
+              element(
+                "DialogActions",
+                [],
+                [
+                  ...(viewer.edit === undefined
+                    ? []
+                    : [
+                        when(
+                          isDefined(viewer.edit),
+                          element("Button", [eventProp("click", viewer.edit)], [text("Edit")]),
+                        ),
+                      ]),
+                  element("Button", [eventProp("click", viewer.close)], [text("Close")]),
+                ],
+              ),
+            ],
+          ),
+        ]),
+    ...(editor === undefined
+      ? []
+      : [
+          element(
+            "Dialog",
+            [
+              exprProp("open", editor.open),
+              eventProp("close", editor.close),
+              staticProp("fullWidth"),
+              staticProp("maxWidth", "sm"),
+              // A Dialog is not named by its title unless it is told to be.
+              staticProp("aria-labelledby", `${id}-editor-title`),
+            ],
+            [
+              element(
+                "DialogTitle",
+                [staticProp("id", `${id}-editor-title`)],
+                [exprNode(editor.title)],
+              ),
+              element(
+                "DialogContent",
+                [],
+                [
+                  // Content that follows a title has no padding above it, and
+                  // the first field's label is drawn over its top edge.
+                  element("Box", [exprProp("sx", object({ pt: lit(1) }))], [editor.form]),
+                ],
+              ),
+            ],
+          ),
+        ]),
+    ...(removal === undefined
+      ? []
+      : [
+          element(
+            "Dialog",
+            [
+              exprProp("open", removal.open),
+              eventProp("close", removal.cancel),
+              staticProp("aria-labelledby", `${id}-removal-title`),
+            ],
+            [
+              element(
+                "DialogTitle",
+                [staticProp("id", `${id}-removal-title`)],
+                [text(removal.title)],
+              ),
+              element(
+                "DialogContent",
+                [],
+                [element("DialogContentText", [], [text(removal.warning)])],
+              ),
+              element(
+                "DialogActions",
+                [],
+                [
+                  element("Button", [eventProp("click", removal.cancel)], [text("Cancel")]),
+                  element(
+                    "Button",
+                    [
+                      staticProp("color", "error"),
+                      staticProp("variant", "contained"),
+                      eventProp("click", removal.confirm),
+                    ],
+                    [text("Remove")],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ]),
+  ]);
+
+const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, reload, body }) =>
+  stack([
+    when(
+      back.given,
+      element(
+        "Link",
+        [
+          exprProp("href", back.href),
+          eventProp("click", back.follow),
+          staticProp("underline", "hover"),
+          staticProp("variant", "body2"),
+          // A Stack stretches what is in it, and a link as wide as the page
+          // is followed by a click nowhere near its words.
+          exprProp("sx", object({ alignSelf: lit("flex-start") })),
+        ],
+        [text(back.label)],
+      ),
+    ),
+    element(
+      "Typography",
+      [staticProp("variant", "h5"), staticProp("component", "h1")],
+      [text(title)],
+    ),
+    problemBanner(problem, reload),
+    when(
+      loading.shown,
+      // A status, so that a screen reader is told the page is not empty but waiting.
+      element(
+        "Typography",
+        [
+          staticProp("variant", "body2"),
+          staticProp("role", "status"),
+          exprProp("sx", object({ color: lit("text.secondary") })),
+        ],
+        [text(loading.label)],
+      ),
+    ),
+    body,
+  ]);
+
+/**
+ * `major` is accepted, and the output is verified per major, but today the two
+ * supported majors take identical source: everything emitted here (`slotProps`
+ * on TextField, `Stack`, `sx`) has the same surface in 7 and 9. The parameter
+ * is the seam for the first API that does diverge.
+ */
+export const muiAdapter = (_major: MuiMajor): UiAdapter => ({
+  imports,
+  controlNames,
+  controls: (kinds, state) => kinds.map((kind) => CONTROLS[kind](state)),
+  control: controlSite,
+  section,
+  list,
+  // A TextField labels itself; the picker needs nothing declared for it.
+  variantSetup: [],
+  variants,
+  form,
+  unbound,
+  table,
+  details,
+  listPage,
+  detailsPage,
+});

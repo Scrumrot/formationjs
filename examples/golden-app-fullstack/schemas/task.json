@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task",
+  "description": "Something to do.",
+  "type": "object",
+  "required": ["id", "title", "createdAt", "updatedAt"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "notes": { "type": "string", "maxLength": 2000 },
+    "done": { "type": "boolean", "default": false },
+    "priority": { "type": "string", "enum": ["low", "normal", "high"], "default": "normal" },
+    "dueOn": { "type": "string", "format": "date" },
+    "createdAt": { "type": "string", "format": "date-time", "readOnly": true },
+    "updatedAt": { "type": "string", "format": "date-time", "readOnly": true }
+  }
+}

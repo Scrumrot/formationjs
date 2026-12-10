@@ -1,0 +1,51 @@
+{
+  "name": "@formationjs/db-postgres",
+  "version": "0.0.0",
+  "description": "Database adapter: a Postgres table for a resource, and the repository contract implemented on it.",
+  "keywords": [
+    "code-generation",
+    "formation",
+    "generator",
+    "postgres",
+    "sql"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/db-postgres"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*",
+    "@formationjs/resource": "workspace:*",
+    "@formationjs/server-kit": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.16"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,563 @@
+# Writing a template
+
+`formation create` starts a project from a template. Five ship with the CLI (`service`,
+`rust-service`, `fullstack`, `rust-fullstack` and `rust-fullstack-single`). Any other is a directory, yours or
+somebody else's, and is given as a path:
+
+```bash
+formation create my-api --template ./templates/api
+formation create my-api --template /srv/templates/api --api express
+```
+
+A path starts with a dot or is absolute. A bare word is always the id of one of the CLI's
+own templates, so a mistyped id is an unknown template and never whatever directory of
+that name happens to be nearby.
+
+This file is in the `@formationjs/project` package, beside the templates it describes
+(`node_modules/@formationjs/project/TEMPLATES.md`), so it is wherever the CLI is and is the
+guide for the version installed. Everything in it can be followed with no access to
+formation's repository, and `formation check-template` (below) holds a template to it.
+
+The templates the CLI ships are templates in exactly this sense. Each is a directory with
+a manifest, and copied out of the package it creates the same project, file for file, as
+it does from inside (a test holds that). The quickest way to start one of your own is to
+copy one:
+
+```bash
+cp -r node_modules/@formationjs/project/templates/service ./templates/api
+```
+
+Three of them are not whole on their own, `fullstack`, `rust-fullstack` and
+`rust-fullstack-single`, and what follows is said of the first. `fullstack` holds only what is about that one
+project, and the CLI reads it laid over `service` and over three _parts_ (see
+[Parts](#parts), below): the service's files for the same choices, then each part's, then
+its own on top, `package.json` merged. Standing on something else is what only the CLI's
+own do, so that the service and the web app are each written once. To start from
+`fullstack`, copy `service`, then copy `parts/web-app`, `parts/web-front` and
+`parts/web-door` over it in that order, then `fullstack`, merging its `package.json`
+files into the service's by hand, and keep `fullstack`'s `formation.template.json`:
+
+```bash
+from=node_modules/@formationjs/project
+cp -r $from/templates/service ./templates/app
+cp -r $from/parts/web-app/. $from/parts/web-front/. $from/parts/web-door/. ./templates/app/
+# then templates/fullstack over that, its two package.json files merged by hand
+```
+
+`rust-fullstack` is put together the same way from `rust-service`, with one difference:
+two of the parts go in a folder of the project and not at its root, because the root is
+the crate's. Copy `rust-service`, then `parts/web-app` and `parts/web-front` into a
+`web/` folder of it, then `parts/web-door` at the root, then `rust-fullstack`. One
+file is merged by hand there, for one choice. `rust-fullstack` holds the `package.json`
+of `web/` in its `base`, and in `auth/oidc/web/package.json` only what checking tokens
+adds to it, which the CLI merges because `web/` is where it placed a part. In a template
+of your own a `package.json` is merged at the root alone, and that file would replace
+the base's whole: write its lines into a copy of the base's and keep that there.
+
+`rust-fullstack-single` is the shortest of the three to put together: copy
+`rust-service`, then `parts/web-app` into a `web/` folder of it, then
+`rust-fullstack-single`. It takes neither of the other two parts, since its project has
+no Node program in front of the service. It has a layer for tokens (`auth/oidc`): what
+the program tells the app about signing in, the app's tests of it, and blocks for the
+README. And one for going by a certificate (`auth/client-certificate`): the app's
+tests, blocks for the README, and the two files under `deploy/` that say where a caller
+asks who they are, which behind an app is `/api/whoami`.
+
+## What a template is
+
+A template holds what is decided once for a project: its layout, its toolchain, the entry
+point that listens. It holds no resource, route or table. Those follow from a schema and
+are generated, at create and on every `formation sync` after.
+
+```
+templates/api/
+  formation.template.json     the manifest
+  base/                       what every project gets
+    package.json
+    schemas/task.json         a starter schema, if the manifest lists one
+    src/server.ts
+    _gitignore
+  api/                        one directory per option the template leaves open
+    express/                  one directory per choice: what that choice adds or replaces
+      package.json
+      src/listen.ts
+    fastify/
+      ...
+  auth/
+    oidc/                     laid over the base after the api layer
+      package.json
+      src/auth.ts
+```
+
+A project is `base` with the chosen layers laid over it. A file in a layer replaces the
+base's file at the same path. So every file in a template is a whole, ordinary file that
+can be read, run and tested as it is, and there is no `if` inside any of them.
+
+Three things are not plain replacement:
+
+- **`package.json` is merged**, key by key, because every choice has a stake in it. A
+  layer's `package.json` lists only what that choice adds. That is the one at the root
+  of the project, which has to be a JSON document in every layer that has it. A
+  `package.json` in a folder (`fixtures/package.json`) is a file like any other: a
+  layer's replaces the base's whole, and it is written as it stands.
+- **Variables are substituted**: `{{name}}` (the project's name), `{{cli}}` (the version
+  range of `@formationjs/cli`), `{{api}}` (what answers HTTP, as a person names it: `Hono`)
+  `{{crate}}` (the name as Rust spells it in a path: `my_api`) and `{{slug}}` (the name
+  as a cluster and an image registry take it, `@acme/shop` as `acme-shop`). Into a `.json` file a
+  value is written as the inside of a JSON string, so there a variable has to sit inside
+  one, and no value can break the file.
+- **A Markdown file can be added to**, where a choice has something to say in it and
+  the rest of the file is the base's. [A README a choice adds to](#a-readme-a-choice-adds-to)
+  says how.
+
+A choice that adds nothing to the base needs no directory.
+
+A path segment that begins with an underscore is written with a dot: `_gitignore` becomes
+`.gitignore`, `_github/workflows/ci.yml` becomes `.github/workflows/ci.yml`. npm leaves a
+`.gitignore` out of a published package, and this is how a template keeps one.
+
+## A README a choice adds to
+
+A README is the one file every choice has something to say in. Replaced whole, each
+choice carries a copy of it, and a fix to the base's words is a fix to make once per
+copy. So a Markdown file (any path ending `.md`) may mark places in itself, each with a
+name, and a layer's file at the same path may be lines for those places and nothing else.
+
+The base's file is a whole document. It reads as the default choice, and it marks the
+places a choice may speak:
+
+```markdown
+# {{name}}
+
+<!-- formation:block who-is-calling -->
+
+Nobody is asked who they are.
+
+<!-- formation:end -->
+
+## Deploying
+
+<!-- formation:block signing-in -->
+<!-- formation:end -->
+
+One image.
+```
+
+A layer's file says on its first line that it is blocks, and then holds some of them:
+
+```markdown
+<!-- formation:blocks -->
+
+<!-- formation:block who-is-calling -->
+
+Every request carries a token, which is checked against the provider.
+
+<!-- formation:end -->
+
+<!-- formation:block signing-in -->
+
+### Signing in
+
+The app sends somebody to the provider and comes back with a token.
+
+<!-- formation:end -->
+```
+
+Created with that choice, the project's README is the base's with the layer's lines in
+those two places. Created without it, it is the base's own words. Either way it has no
+mark in it: they are taken out last, after every layer is laid.
+
+- **A mark is a line of its own**, starting in the first column, written exactly as
+  above. A name is lower-case words with hyphens between them, and is used once in a
+  file. Blocks do not nest.
+- **Write a mark with an empty line before it and one after**, which is how a formatter
+  leaves an HTML comment. One of the two goes with the mark when it is taken out, so
+  the project's file has one empty line where yours has one on each side of a mark. A
+  mark written tight against its text takes nothing with it.
+- **A block's lines are every line between its marks.** A layer's replace the base's,
+  empty lines and all. A layer empties a place by giving the block with nothing in it,
+  and leaves a place as the base has it by not naming it.
+- **Where a block goes is the base's to say.** A layer cannot add a place or move one.
+- **A layer's file that does not begin with that first line is a whole file**, and
+  replaces the base's, as it always did. A template written before there were blocks
+  creates the project it created.
+- Variables are written into a block as into any text.
+
+Four ways of getting it wrong are refused when a project is created or the template is
+checked, each by name:
+
+- a block in a layer for a place the file under it does not mark, with the places it
+  does mark (a block renamed in the base and not in the layer is how);
+- a file of blocks with no file under it to go in;
+- a file that says it is blocks and has words outside them;
+- marks that cannot be read: one never closed, one closed that was never opened, one
+  opened inside another, a name used twice. The message gives the line.
+
+## Parts
+
+Beside `templates/` the package has `parts/`. A part is files that more than one of the
+CLI's templates are put together from, kept once:
+
+| Part        | What it holds                                                                                                                                                                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web-app`   | The React app and how it is built and worked on: `index.html`, the Vite and TypeScript settings, `src/web/` with a `session.ts` for each way of signing in, `scripts/dev.mjs`, and with `oidc` an identity provider to develop against (`dev/`).           |
+| `web-front` | The Node program that serves the built app once it is deployed and hands `/api` to the service (`src/web-server.ts`, `src/front.ts`), what it tells the app in the page it serves (`src/front-settings.ts`), and the tests of both.                        |
+| `web-door`  | What puts the way in to a cluster in front of what serves the app and not in front of the service: the load balancer's target (`door.yaml`, `door-target.tf`) and, with `client-certificate`, the two `identity.yaml` about the proxy that checks callers. |
+
+A part is laid out as a template is, `base/` and a directory for each choice, and is read
+by the same code: a project created with `--auth oidc` gets `auth/oidc` of the template
+and of every part under it that has one. What a part is not is a template. It has no
+`formation.template.json`, no config and no starter schema, so `formation create
+--template ./parts/web-app` is refused as any directory without a manifest is, and
+`web-app` is not an id `--template` knows.
+
+Nothing in a part says what language the service is written in. The app only ever speaks
+HTTP to it, so the same files go in front of the TypeScript service and of any other.
+What is about one project stays in that project's template: its `package.json`, its
+README, its `compose.yaml` and the files that name its image. A test is in a part where
+it imports nothing from outside the part: the front server's two (`test/front.test.ts`,
+and `test/front-settings.test.ts`, of which each `auth` layer has its own) are in
+`web-front`, and the tests that import the service are in the template whose service
+that is. And no part holds a
+`package.json`, a `Cargo.toml` or a lock file: what a project installs is named in its
+template.
+
+`web-app` and `web-front` are two parts so that a project whose service serves the
+built app itself can take the app without the Node program. Neither imports the other.
+What joins them is the page: whatever serves it writes a `<meta>` into its `<head>` for
+each thing the app is told where it runs, and the app reads them by name
+(`src/web/served.ts`).
+
+What `web-front` owes the service is the headers it has a use for, each as it arrived,
+and no others. A service decides who is calling from a request's header lines and takes a
+header that arrived twice for one that did not arrive (below, under `Identify`), which
+only works if nothing between the proxy and the service makes one line of two. So the
+Node program hands on a header's lines as they are (`rawHeaders`), in order, a repeat as
+a repeat, each name as written, and refuses with `431` a request for the service that
+arrives with 94 lines or more: it adds up to six of its own, so the service is never sent
+the hundred at which it stops believing any of them, and never a request whose last lines
+Node dropped.
+
+Which headers is a list of names, and a header that is not on it stops at the Node
+program, which is the first thing a request from outside meets and must not be a way
+through for whatever a caller writes. The list is what says what a body is
+(`content-type`, `content-encoding`: `SENT_ON`, in `src/front.ts`),
+what a deployment adds (`API_FORWARD_HEADERS`, with commas between), and what says who is
+calling, which is each `auth` layer's to say in `src/front-settings.ts`: nothing with
+`none`, `authorization` with `oidc`, and with `client-certificate` the headers the
+service's own settings name (`CLIENT_CERT_SUBJECT_HEADER`, `CLIENT_CERT_ISSUER_HEADER`,
+`CLIENT_CERT_VERIFIED_HEADER`), read from those same settings so that the two halves
+cannot be told different ones. Told none of them it hands on nothing that says who is
+calling, and every caller is nobody. A name that could never be handed on (`Host`, the
+three `X-Forwarded-` headers it writes itself, a header about the connection) stops the
+program when it starts. Whatever else hands requests to a service owes it the same.
+
+Which of them a template is laid over, and in what order, is fixed in the CLI for each
+of its templates, and is not something a manifest says. `service` and `rust-service` are
+laid over nothing. `fullstack` is laid over four things, in this order: the `service`
+template, then the parts `web-app`, `web-front` and `web-door`. `rust-fullstack` is laid
+over the `rust-service` template and the same three parts, the first two of them placed
+under `web`. `rust-fullstack-single` is laid over the `rust-service` template and the
+`web-app` part alone, placed under `web`. Each is read whole, its
+base and then its layers for the choices made, before the next, and the template's own
+files come last. A file two of them have is the later one's, and the `package.json` at
+the root of the project is merged between all of them, as between any two layers.
+
+The CLI can also place one of them under a folder of the project, so that the same
+files are the whole project in one template and a folder of it in another: placed under
+`web`, the `web-app` part's `index.html` is the project's `web/index.html`. A folder
+something is placed under is a package of its own, so the `package.json` at its root
+(`web/package.json`) is merged, as the project's own is, between everything that writes
+it. No part holds a `package.json`, so that is the template's own layers, which write it
+at that path. Nothing else about the files changes, and a `package.json` deeper in the
+folder is a file like any other. `rust-fullstack` and `rust-fullstack-single` are the
+templates that do this: the project's root is a crate, and its app is the package in
+`web/`.
+
+Parts, and standing on another template, are for the templates in this package. A
+template of your own is one directory that holds every file of its projects, which is
+what lets it be checked, copied and handed on as one thing. To use a part, copy it in.
+
+## The manifest
+
+`formation.template.json`, at the root of the directory:
+
+```json
+{
+  "formation": 1,
+  "label": "API",
+  "summary": "Our house service: Hono or Express on Postgres",
+  "config": {
+    "server": {
+      "api": "hono",
+      "db": "postgres",
+      "client": "fetch",
+      "out": "src/resources",
+      "app": "src/app.ts",
+      "migrations": "migrations",
+      "openapi": "/openapi.json"
+    },
+    "resources": [{ "schema": "schemas/task.json" }]
+  },
+  "options": { "api": ["hono", "express"] }
+}
+```
+
+| Key         | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `formation` | The format the manifest is written in. `1`. Required, so that a later format can be told from a mistake.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `label`     | What the template is called in the output of a run. Required.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `summary`   | One line about it. Optional.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `config`    | The `formation.config.json` a project created from the template starts with, every option at its default. It is read by the config's own parser: the same keys, the same rules. Required.                                                                                                                                                                                                                                                                                                                                          |
+| `options`   | What the template leaves open. Two options exist today: `api`, the framework that answers HTTP, and `auth`, how the service finds out who is calling (`none`, `oidc`, `client-certificate`). An option's choices are listed default first, and the first has to be what the config names for it. A project created with an `auth` other than `none` has `{ "read": "signed-in", "write": "signed-in" }` written into the config for each starter resource, since a project that identifies its callers has to say who may do what. |
+| `$schema`   | Optional, and means nothing to formation: where an editor finds a schema for the file.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+
+The stack the config names decides what is generated. `"api": "axum"` makes the project a
+Rust crate, with the rules a crate has (resources under `src`, a name Cargo accepts).
+
+## What a template and the generated code take from each other
+
+A project is two authors' files in one directory, and it builds only where each has what
+the other expects. `formation check-template` holds a template to what follows, so this is
+what it checks and why.
+
+**Generated code takes no file of the template's.** Everything formation writes (the
+resources under `out`, the module at `app`, the migrations, and with a `web` section the
+pages) imports its own files and packages, and nothing else. A template has no module to
+provide for it.
+
+**It takes packages, and the template has to list them.** What is generated for a stack
+imports that stack's libraries, and the project's `package.json` or `Cargo.toml` is the
+template's file:
+
+| The manifest's config has                 | What is generated imports                                           |
+| ----------------------------------------- | ------------------------------------------------------------------- |
+| `"api": "hono"`                           | `hono`, `zod`                                                       |
+| `"api": "express"`                        | `express`, `zod`                                                    |
+| `"api": "fastify"`                        | `fastify`, `zod`                                                    |
+| `"api": "axum"`                           | the crates `axum`, `serde`, `serde_json`, `sqlx`, `time`, `regress` |
+| `"api": "axum"`, with `"logs": "tracing"` | the crate `tracing` as well                                         |
+| `web`, with `mui` and `zustand`           | `react`, `@mui/material`, `zustand`, `zod`                          |
+
+`"logs"` is a Rust template's to set, under `"server"`. A route that answers 500 says
+why on standard error unless the config says `"logs": "tracing"`, which makes it an
+event of the `tracing` crate. Set it only in a template whose `Cargo.toml` lists
+`tracing` and whose entry point sets up a subscriber: without the first the project does
+not compile, and without the second its routes answer 500 and say why to nobody. Neither
+is caught for you: the check holds a `Cargo.toml` to what the generated files `use`, and
+the event is a macro called by its path (`tracing::error!`), which is no `use`.
+
+That is what formation's own templates come to today, and it follows the adapters, which
+change. The check does not go by this table: it reads what was generated for your
+manifest and names each package that no `package.json` of yours lists. For the versions,
+go by formation's own templates, which are what the generated code is tested against
+(`templates/service/base/package.json` and the `package.json` of each layer, beside this
+file).
+
+**The template takes the app module, by name.** The entry point is the template's, and
+what it starts is generated: the module the config's `app` names. Formation's own entry
+points are written against these exports of it.
+
+In TypeScript (`src/app.ts`):
+
+- `createApp(repositories, info, identify, audit)`: the app, every resource mounted.
+- The types `Audit` and `AuditEntry`, and `Arrived`: how a request arrived, which every
+  entry ends with.
+- `memoryRepositories()`. With `"db": "postgres"`, also `postgresRepositories(client)` and
+  the type `SqlClient`, which the template's `src/database.ts` is written to.
+- `authentication` (the config's `auth`, or `undefined`) and `callerPath`, and the types
+  `Identify` and `Caller`, which the template's `src/auth.ts` is written to.
+- `resources`, `listable`, `examples`, `grants`, `roles`, `openApi` and `openApiPath`,
+  which the template's tests walk, so that a test written once covers every resource
+  added later.
+
+With a `web` section, the module its `app` names (`src/web/pages.tsx`) exports `pages`,
+`authentication` and `callerPath`, and the types `Api`, `AppPage`, `Navigation`, `Viewer`,
+`PageProps` and `RecordPageProps`.
+
+In Rust (`src/app.rs`): `memory_app()`, `memory_app_with(audit, identify)`,
+`postgres_app(pool)` and `postgres_app_with(pool, audit, identify)`; the traits `Identify`
+and `Audit`, with `Unidentified`, `ToOutput` and `Unrecorded`; `Caller`, `Grant`,
+`AuditEntry`, `AuditOperation`, `Arrived` and `Claimed`; and `AUTHENTICATION`, `CALLER_PATH`, `GRANTS`, `ROLES`,
+`RESOURCES` and `examples()`.
+
+One thing an entry point owes the routes, in Rust. Every entry says where its request
+came from, as `peer`, and the routes read that from the request's extensions and from no
+header: a `ConnectInfo<SocketAddr>`, which whatever accepts connections has to put there.
+Formation's own `src/listen.rs` does, for each connection it accepts. An entry point that
+serves some other way hands `axum::serve` the router as
+`into_make_service_with_connect_info::<SocketAddr>()`. One that does neither compiles
+and answers as it should, and its entries have no `peer`, which the project's own tests
+notice (`tests/app.rs`, written against `listen.rs`). In TypeScript there is nothing to
+do: each binding reads the address off Node's socket.
+
+Two things about `Identify` and `Caller` that an `auth` layer is written to, in either
+language:
+
+- The reader `identify` is handed answers with a header's value only when the request
+  carries that header once. One sent twice is answered as one not sent, whatever its
+  name's case, so a layer never chooses between two values and must not go looking for
+  the request to do so. (In TypeScript that is read from Node's `rawHeaders`. An app on
+  Hono that is asked some other way is handed headers already joined, and there a repeat
+  is not seen.)
+- Nor does it answer with a value that holds anything but printable ASCII, spaces and
+  tabs: such a header is one not sent, in both languages (`sentOnce`, and `to_str` in
+  `sent_once`). A layer lets go of the spaces and tabs at a value's ends and of nothing
+  else (not `trim()`, which takes off different characters in each language), and reads
+  its settings with spaces, tabs and line ends let go. The two languages are held to one
+  answer for one request, and the layers' tests carry the same tables.
+- In TypeScript the reader answers nothing at all in a request of `HEADER_LINES` header
+  lines or more, which is a hundred. Node's server keeps a request's header lines up to a
+  count (`maxHeadersCount`) and drops the rest without saying so, so in a longer request
+  the lines it kept say nothing of a repeat among the ones it dropped. The limit holds
+  for as long as the server's own count is not set below it. In Rust nothing is added:
+  hyper refuses a request with more than a hundred headers before a route sees it.
+- An identified caller has a `subject`, `roles`, and optionally an `issuer`: who vouched
+  for the caller, where the layer holds callers to that. `/whoami` answers with it and
+  the audit entry carries it. In Rust it is a field every construction names
+  (`issuer: None` where there is nothing to say).
+
+What that module exports follows the config. An app generated with no `db` has no
+`postgresRepositories`. So an entry point is written for a stack, and a manifest that
+names another leaves it taking names that are not there: the project is created without
+a word, and does not build. In TypeScript the check finds this by name. The surest way to
+know the module your manifest gets is to look at one:
+
+```bash
+formation create ./try --template ./templates/api
+```
+
+**A layer is the base with one choice made, and has to be whole with every other.** A
+project created with `--api express --auth oidc` is the base, then `api/express`, then
+`auth/oidc`. A file one layer replaces and another imports is a fault of the pair, which
+is why the check tries every combination and not each choice once.
+
+## What is refused, and why
+
+A template can be somebody else's. So creating a project from one runs nothing of it:
+files are read and written, and the manifest is JSON. Everything below is refused before
+any file is written, with code `project/template-invalid` and problem `usage`, and each
+message names the file or the key.
+
+- **A starter schema that is a module.** A template's schemas are JSON Schema or OpenAPI
+  documents (`.json`, `.yaml`, `.yml`). A Zod schema is a module, and reading one runs it.
+  In your own project that is your code. In a template it is a stranger's.
+- **A path that leaves.** `out`, `app`, `migrations` and each `schema` are relative, are
+  written with forward slashes, and have no `..`, no drive and no leading slash.
+- **A link.** A link in a layer is followed by whoever reads it, and what it leads to
+  would be copied into the project. The template's own directory may be reached through a
+  link, which is how a package manager keeps one.
+- **A file that is not text.** Every file is rendered and written as UTF-8 text. An image
+  would not come out as it went in, so it is named and refused rather than written wrong.
+- **A file formation writes.** `formation.config.json`, anything under `.formation/`, and
+  whatever the schemas generate (the resources, the app module, the migrations).
+- **A layer the manifest does not list**, such as `api/expres/`. It is almost always a
+  misspelling, and without the check `--api express` would create the base alone.
+- **A Markdown file whose blocks do not fit**: a block for a place the file under it
+  does not mark, blocks with no file under them, or marks that cannot be read
+  ([A README a choice adds to](#a-readme-a-choice-adds-to)). Each would otherwise be
+  words dropped from a README, or comments left in one, with nothing said.
+- **A manifest in a format this CLI does not read**, an unknown key, or a config whose
+  value for an option is not that option's first choice.
+
+A stack nothing can be generated for (a framework formation does not have, a client for a
+language without one) is reported with what the generator said, as the template's to fix.
+
+One thing this does not cover: the project a template creates is its author's code. Its
+`package.json` has scripts and dependencies, and its Dockerfile and CI workflow do what
+they say. Read a template you did not write before running what it made, as you would
+any code you were handed.
+
+## Checking one
+
+```bash
+formation check-template ./templates/api
+```
+
+```
+warn  The template's "README.md" has "{{nmae}}" in it, which is not a variable formation
+      writes in ... Found with: --auth oidc.
+error The template's "src/server.ts" takes "postgresRepositories" from "./app", which is
+      "src/app.ts", a file formation generates, and that file exports no such name ...
+  fails  --api hono --auth none     1 error, 53 files
+  fails  --api hono --auth oidc     1 error, 1 warning, 54 files
+  ...
+./templates/api would not make a sound project whatever is chosen. Nothing was written.
+```
+
+It puts together every combination of the template's options, exactly as `create` would,
+and generates from the starter schemas. So everything under "What is refused" is found
+here, in every layer, and not in whichever one a project happened to be created with.
+Then it reads each project, the template's files and the generated ones together, for
+what `create` cannot know is wrong:
+
+- **A file imported that the project would not hold.** `import … from "./x"` in TypeScript
+  and JavaScript, `mod x;` in Rust.
+- **A package imported that no `package.json` lists**, or a crate used that `Cargo.toml`
+  does not list. A file is held to the manifest nearest it and to every one above.
+- **A name taken from a generated file that the file does not export** (TypeScript).
+- **A `{{variable}}` formation does not have**, which would be written out as it stands.
+
+A finding names the file, and the choices it was found with where those are not all of
+them. In a file formation generates it is an **error**: what is generated imports only
+what the stack needs, so the template is what is missing something. In a file of the
+template's own the first two and the last are **warnings**, since a build step may write
+the file, an alias may reach the package, and a page may be written in a language that
+uses `{{…}}` itself. A name a generated file does not export is an error wherever it is
+taken, because what that file exports is on the page.
+
+It passes when no combination has an error, and exits 1 otherwise. `--json` prints one
+document: `ok`, the `diagnostics`, and `checked`, with the choices, the number of files,
+and the errors and warnings of each combination. Through the MCP server it is the tool
+`check_template`, which takes a template inside the directory the server runs in.
+
+Nothing of the template is run, installed or written, which is what makes it safe to
+point at a template somebody handed you, and what limits it. It reads imports from the
+text and compiles nothing. It does not know whether the types agree, whether a function
+is called with what it takes, whether a Rust path names something public, or whether the
+Dockerfile, the workflow and the manifests for a cluster do what they say. Reading text
+has two blind spots worth knowing. A line of code quoted inside a string that runs over
+several lines is read as code, so a snippet that begins a line with `import` gets a
+warning it does not deserve. And an alias is known from the `paths` of a tsconfig the
+template holds, not from one that file `extends`. So the check is the first of two steps
+and never the second:
+
+```bash
+formation create ./try --template ./templates/api --api express --auth oidc
+cd try && npm install && npm test
+```
+
+That is what the CLI's own templates are held to, and by more than this: each is created
+outside formation's repository from the packages as they would be published, installed,
+tested, built into its image and run.
+
+### Writing one where formation's authors cannot look
+
+A template may hold what cannot be shown outside the place it is written for: a hardening
+baseline, a registry's address, the way a network is laid out. Nothing here needs it to
+be shown. The contract is this file and the check, both of which are in the packages, and
+neither sends anything anywhere: `check-template` and `create` read files and write
+files. A person or an approved coding assistant on that side can go round the loop
+alone:
+
+1. Copy the built-in template nearest to what is wanted (above).
+2. Change it. Keep generated things out of it: no resource, route or table.
+3. `formation check-template ./the-template`, until it passes with nothing left to read.
+4. Create a project for each combination that matters, and run its own tests and build.
+5. Keep the template under version control, with the version of formation it was checked
+   against. A later formation may generate an app module with other exports, and step 3
+   is how that is found out.
+
+## Sharing one
+
+A template is a directory, so it travels as one: a folder in a repository, a repository
+of its own, or a package unpacked from a registry.
+
+```bash
+git clone https://example.com/acme/api-template.git
+formation create my-api --template ./api-template
+```
+
+Fetching a template by a package name or a repository address in one step is not built
+yet. Through the MCP server a template directory has to be inside the directory the
+server runs in, like every other path it is handed.

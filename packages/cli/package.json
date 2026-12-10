@@ -1,0 +1,75 @@
+{
+  "name": "@formationjs/cli",
+  "version": "0.0.0",
+  "description": "The formation command line: generate a form, a resource's server side, or a whole project, from a schema.",
+  "keywords": [
+    "cli",
+    "code-generation",
+    "formation",
+    "generator",
+    "scaffold"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "bin": {
+    "formation": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean",
+    "dev": "node ./dist/bin.js"
+  },
+  "dependencies": {
+    "@clack/prompts": "^0.11.0",
+    "@formationjs/api-express": "workspace:*",
+    "@formationjs/api-axum": "workspace:*",
+    "@formationjs/api-fastify": "workspace:*",
+    "@formationjs/api-hono": "workspace:*",
+    "@formationjs/client-fetch": "workspace:*",
+    "@formationjs/core": "workspace:*",
+    "@formationjs/db-postgres": "workspace:*",
+    "@formationjs/framework-react": "workspace:*",
+    "@formationjs/ingest-json-schema": "workspace:*",
+    "@formationjs/ingest-zod": "workspace:*",
+    "@formationjs/project": "workspace:*",
+    "@formationjs/registry": "workspace:*",
+    "@formationjs/resource": "workspace:*",
+    "@formationjs/schema-zod": "workspace:*",
+    "@formationjs/server-kit": "workspace:*",
+    "@formationjs/state-formstand": "workspace:*",
+    "@formationjs/state-react-hook-form": "workspace:*",
+    "@formationjs/state-tanstack-form": "workspace:*",
+    "@formationjs/state-zustand": "workspace:*",
+    "@formationjs/ui-mui": "workspace:*",
+    "@formationjs/ui-shadcn": "workspace:*",
+    "commander": "^14.0.0",
+    "picocolors": "^1.1.1",
+    "prettier": "^3.6.2",
+    "yaml": "^2.9.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

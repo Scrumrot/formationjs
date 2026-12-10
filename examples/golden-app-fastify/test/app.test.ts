@@ -1,0 +1,4194 @@
+import { EventEmitter } from "node:events";
+import { createServer as createHttpServer, request } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
+import { connect, createServer } from "node:net";
+import { readFileSync } from "node:fs";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { networkInterfaces, tmpdir } from "node:os";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
+
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+
+import type { Audit, AuditEntry, Identify, ResourceExample, Repositories } from "../src/app";
+import {
+  authentication,
+  callerPath,
+  createApp,
+  examples,
+  grants,
+  listable,
+  memoryRepositories,
+  openApiPath,
+  postgresRepositories,
+  resources,
+  roles,
+} from "../src/app";
+import type { Database, Session } from "../src/database";
+import {
+  AUDIT_ASKED,
+  AUDIT_MADE,
+  AUDIT_NOT_LOADED,
+  AUDIT_REFUSED,
+  CONNECTION_LOST,
+  EMPTY_DATABASE_URL,
+  MAKE_AUDIT,
+  LOCK_MIGRATIONS,
+  LOCK_NOT_LET_GO,
+  PASSWORD_FOR_NO_DATABASE,
+  PASSWORD_FROM_FILE,
+  PASSWORD_GIVEN_TWICE,
+  SESSION_ENDED,
+  STATEMENT_STOPPED,
+  TRY_LOCK_MIGRATIONS,
+  UNLOCK_MIGRATIONS,
+  WAITING_TO_MIGRATE,
+  auditExtension,
+  auditNotice,
+  closedWithin,
+  databasePasswordFrom,
+  databaseUrlIsEmpty,
+  inALine,
+  migrate,
+  migrationStatus,
+  openConfiguredDatabase,
+  openDatabase,
+  setUp,
+  unknownNotice,
+} from "../src/database";
+import { listen } from "../src/listen";
+import type { Listening } from "../src/listen";
+import { LOCAL, listeningAt, settingsFrom, unbound } from "../src/settings";
+import { answeredWithin, limitsOf, stoppedWithin } from "../src/timeout";
+
+// The whole app, asked the way a client asks it: over HTTP, on a port of its
+// own on this machine. These cases are about the project as a whole (every
+// resource is mounted, every migration applies), and they ask `src/app.ts`
+// what the project is (`resources`, `listable`, `openApiPath`, `examples`)
+// instead of assuming it is as it was created. So they keep passing as
+// resources are added, whatever operations each one has, and when the
+// description is turned off in formation.config.json. And they write: each
+// resource's generated example is created, read back, replaced and deleted,
+// in memory and in Postgres, so a resource added tomorrow is written to by
+// these tests without a line changing here. One change they do not survive: a resource
+// with a required field only the server can fill. `memoryRepositories` and
+// `postgresRepositories` then take the `managed` function that fills it, here
+// and in `src/server.ts`, and the compiler says so. Tests of what one resource
+// *means* are yours to write beside these.
+
+type Page = Readonly<{ items: readonly unknown[]; total: number }>;
+
+/** What a list says of a query parameter that is not one of its filters. */
+const NOT_A_FILTER = "Not something this list can be narrowed by";
+
+/** What a list says of a `sort` that names nothing it can be put in order of. */
+const NOT_A_SORT = "Not something this list can be sorted by";
+
+type Ask = (path: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * A caller who holds every role the project's rules name, and so is let
+ * through wherever anybody is. It is who these tests ask as, unless a test is
+ * about being refused. In a project whose routes are open nobody is asked who
+ * they are, and this is never called.
+ */
+const everyRole: Identify = () => Promise.resolve({ kind: "identified", subject: "a test", roles });
+
+/** A caller the app could not identify: a request that says nothing of who sent it. */
+const nobody: Identify = () => Promise.resolve({ kind: "anonymous" });
+
+/** A caller the app knows, who holds no role at all. */
+const noRoles: Identify = () =>
+  Promise.resolve({ kind: "identified", subject: "a test", roles: [] });
+
+/**
+ * Keeps nothing of what the app puts on record. Left to itself the app prints
+ * each entry, which is right for a server and is noise in a test that is about
+ * something else.
+ */
+const unrecorded: Audit = () => {};
+
+/** Starts the app on a free port for the length of one test, and returns a way to ask it. */
+const serving = async (
+  repositories: Repositories,
+  identify: Identify = everyRole,
+  audit: Audit = unrecorded,
+): Promise<Ask> => {
+  // `undefined` for the name: the app has a default, and these tests are not about it.
+  const listening = await listen(createApp(repositories, undefined, identify, audit), LOCAL);
+
+  onTestFinished(() => listening.close());
+  return (path, init) => fetch(`http://127.0.0.1:${listening.port}${path}`, init);
+};
+
+type Answer = Readonly<{ status: number; body: unknown }>;
+
+/**
+ * A body as the value it holds, or as its text when it is not JSON. A server
+ * that fails outright answers in plain words ("Internal Server Error"), and a
+ * comparison that shows a 500 with those words says more than a parser
+ * complaining about their first letter.
+ */
+const read = (text: string): unknown => {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+};
+
+/** Sends a request, its body as JSON when it has one, and reads the whole answer. */
+const send = async (ask: Ask, method: string, path: string, body?: unknown): Promise<Answer> => {
+  const response = await ask(path, {
+    method,
+    ...(body === undefined
+      ? {}
+      : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+
+  return { status: response.status, body: text === "" ? undefined : read(text) };
+};
+
+/** A value as it travels: what JSON makes of it, a `Date` becoming its text. */
+const onTheWire = (value: unknown): unknown => JSON.parse(JSON.stringify(value)) as unknown;
+
+/**
+ * Everything a resource can do, done to one record: it is created from the
+ * resource's example, and then read, listed, replaced and deleted, as far as
+ * the resource has those operations.
+ *
+ * A status is compared together with its body, so that a refusal shows what
+ * was refused: a 422 prints the issues the validator raised. If that is what
+ * you see for an example you did not write, the schema has a rule the
+ * generator could neither see nor ask about (a refinement on the record as a
+ * whole, say). State an example in the schema itself and `npm run sync`: it
+ * is then used as written.
+ */
+const lifeOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
+  const can = (operation: ResourceExample["operations"][number]): boolean =>
+    example.operations.includes(operation);
+  const at = `/${example.resource}`;
+  const created = await send(ask, "POST", at, example.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+  // What a record holds is what its validator handed over: the body, with
+  // defaults filled in, and nothing lost on the way to storage or back.
+  expect(created.body).toMatchObject(
+    onTheWire(await example.accepted(example.bodies.create)) as object,
+  );
+
+  const key = (created.body as Readonly<Record<string, unknown>>)[example.key];
+  const one = `${at}/${encodeURIComponent(String(key))}`;
+
+  if (can("read")) {
+    expect(await send(ask, "GET", one)).toEqual({ status: 200, body: created.body });
+  }
+  if (can("list")) {
+    expect(await send(ask, "GET", at)).toEqual({
+      status: 200,
+      body: { items: [created.body], total: 1 },
+    });
+    // A parameter the list does not have is refused. Passed over, a filter
+    // that was misspelled would be answered with every record.
+    expect(await send(ask, "GET", `${at}?no-such-field=1`)).toEqual({
+      status: 422,
+      body: { error: "invalid", issues: [{ path: "no-such-field", message: NOT_A_FILTER }] },
+    });
+    // Narrowed to a value the record holds, the list still has the record,
+    // and narrowed to another it is empty. Which fields narrow a list is the
+    // generator's to say, so every plain value is tried: each either finds
+    // the record or is refused by name.
+    await Object.entries(created.body as Readonly<Record<string, unknown>>)
+      // The three a list reads for itself, which no field of the same name narrows.
+      .filter(([name]) => name !== "limit" && name !== "offset" && name !== "sort")
+      .filter(
+        ([, value]) =>
+          typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value),
+      )
+      .reduce<Promise<void>>(async (previous, [name, value]) => {
+        await previous;
+
+        const asked = (text: string): Promise<Answer> =>
+          send(ask, "GET", `${at}?${encodeURIComponent(name)}=${encodeURIComponent(text)}`);
+        const narrowed = await asked(String(value));
+        // A value of the same kind that this record does not hold.
+        const another =
+          typeof value === "boolean"
+            ? String(!value)
+            : typeof value === "number"
+              ? String(value === 0 ? 1 : 0)
+              : `${String(value)}x`;
+
+        expect(narrowed, `${at}?${name}`).toEqual(
+          narrowed.status === 422
+            ? {
+                status: 422,
+                body: { error: "invalid", issues: [{ path: name, message: NOT_A_FILTER }] },
+              }
+            : { status: 200, body: { items: [created.body], total: 1 } },
+        );
+        if (narrowed.status === 200) {
+          expect(await asked(another), `${at}?${name}=${another}`).toEqual({
+            status: 200,
+            body: { items: [], total: 0 },
+          });
+        }
+      }, Promise.resolve());
+
+    // Narrowed to a range that starts and ends at a value the record holds,
+    // the list still has the record: both ends are in the range. Which fields
+    // have a range is the generator's to say too, so every number and every
+    // text is tried: each either finds the record or is refused by name, at
+    // both ends. One record tells little of where a range ends, and the
+    // generator's own tests ask that. This asks that the two parameters are
+    // read, here, in this service.
+    await Object.entries(created.body as Readonly<Record<string, unknown>>)
+      .filter(([, value]) => typeof value === "string" || typeof value === "number")
+      .reduce<Promise<void>>(async (previous, [name, value]) => {
+        await previous;
+
+        const [from, to] = [`${name}.from`, `${name}.to`];
+        const between = (least: unknown, most: unknown): Promise<Answer> =>
+          send(
+            ask,
+            "GET",
+            `${at}?${encodeURIComponent(from)}=${encodeURIComponent(String(least))}&${encodeURIComponent(to)}=${encodeURIComponent(String(most))}`,
+          );
+        const ranged = await between(value, value);
+
+        expect(ranged, `${at}?${from}&${to}`).toEqual(
+          ranged.status === 422
+            ? {
+                status: 422,
+                body: {
+                  error: "invalid",
+                  issues: [
+                    { path: from, message: NOT_A_FILTER },
+                    { path: to, message: NOT_A_FILTER },
+                  ],
+                },
+              }
+            : { status: 200, body: { items: [created.body], total: 1 } },
+        );
+        // A whole number has a next one, and from there on the list is empty:
+        // an end that was read and then passed over would still find the record.
+        if (
+          ranged.status === 200 &&
+          typeof value === "number" &&
+          Number.isSafeInteger(value) &&
+          Number.isSafeInteger(value + 1)
+        ) {
+          expect(await between(value + 1, value + 1), `${at}?${from}=${value + 1}`).toEqual({
+            status: 200,
+            body: { items: [], total: 0 },
+          });
+        }
+      }, Promise.resolve());
+    expect(await send(ask, "GET", `${at}?no-such-field.from=1`)).toEqual({
+      status: 422,
+      body: { error: "invalid", issues: [{ path: "no-such-field.from", message: NOT_A_FILTER }] },
+    });
+
+    // In the order of a field, from either end, the list still has the
+    // record. Which fields a list can be sorted by is the generator's to say
+    // as well, so every name is tried both ways: each either answers with the
+    // record or is refused as an order, and never as anything else.
+    const sortedBy = (order: string): Promise<Answer> =>
+      send(ask, "GET", `${at}?sort=${encodeURIComponent(order)}`);
+    const unsortable = {
+      status: 422,
+      body: { error: "invalid", issues: [{ path: "sort", message: NOT_A_SORT }] },
+    };
+
+    const answered = await Object.keys(created.body as Readonly<Record<string, unknown>>)
+      .flatMap((name) => [name, `-${name}`])
+      .reduce<Promise<number>>(async (previous, order) => {
+        const answers = await previous;
+        const sorted = await sortedBy(order);
+
+        expect(sorted, `${at}?sort=${order}`).toEqual(
+          sorted.status === 422
+            ? unsortable
+            : { status: 200, body: { items: [created.body], total: 1 } },
+        );
+
+        return sorted.status === 200 ? answers + 1 : answers;
+      }, Promise.resolve(0));
+
+    // Every list has something to be sorted by, so those were not all refusals.
+    expect(answered, `${at}: nothing it can be sorted by`).toBeGreaterThan(0);
+    expect(await sortedBy("")).toEqual(unsortable);
+    expect(await sortedBy("no-such-field")).toEqual(unsortable);
+  }
+  if (can("update")) {
+    const replaced = await send(ask, "PUT", one, example.bodies.replace);
+
+    expect(replaced).toMatchObject({ status: 200 });
+    expect(replaced.body).toMatchObject(
+      onTheWire(await example.accepted(example.bodies.replace)) as object,
+    );
+    // Still found where it was, and what is found is what the replace wrote.
+    if (can("read")) {
+      expect(await send(ask, "GET", one)).toEqual({ status: 200, body: replaced.body });
+    }
+
+    // Revised with nothing named, it still holds what the replace wrote. Revised
+    // with every field of the first body, it holds that again: a revise puts in
+    // place what it is sent and keeps the rest.
+    const untouched = await send(ask, "PATCH", one, {});
+
+    expect(untouched).toMatchObject({ status: 200 });
+    expect(untouched.body).toMatchObject(
+      onTheWire(await example.accepted(example.bodies.replace)) as object,
+    );
+
+    const revised = await send(ask, "PATCH", one, example.bodies.create);
+
+    expect(revised).toMatchObject({ status: 200 });
+    expect(revised.body).toMatchObject(
+      onTheWire(await example.accepted(example.bodies.create)) as object,
+    );
+    if (can("read")) {
+      expect(await send(ask, "GET", one)).toEqual({ status: 200, body: revised.body });
+    }
+    // And what is no object names no fields: it is refused, as on a replace.
+    expect(await send(ask, "PATCH", one, [])).toMatchObject({ status: 422 });
+  }
+  if (can("delete")) {
+    expect(await send(ask, "DELETE", one)).toEqual({ status: 204, body: undefined });
+
+    if (can("read")) expect(await send(ask, "GET", one)).toMatchObject({ status: 404 });
+    if (can("list")) {
+      expect(await send(ask, "GET", at)).toEqual({ status: 200, body: { items: [], total: 0 } });
+    }
+  }
+};
+
+/**
+ * A page from every resource that has one. A resource generated without the
+ * `list` operation is mounted like the rest and answers 404 at its own path,
+ * so it is `listable` that is walked here, not `resources`.
+ */
+const pagesOf = (ask: Ask): Promise<readonly Page[]> =>
+  Promise.all(listable.map(async (resource) => (await (await ask(`/${resource}`)).json()) as Page));
+
+/**
+ * An embedded Postgres that keeps nothing ("memory://"): the same engine
+ * `npm run dev` uses, without a folder to clean up.
+ *
+ * One, for every test in this file that asks what happens in an empty
+ * database. Starting one takes half a second, two dozen tests ask, and none
+ * of them is about the start: that is asked under "the database" below, of
+ * a database of its own.
+ *
+ * It is up before the first test begins. Starting it is half a second of
+ * this process's own work, and a test that is timing something must not
+ * have that happen in the middle of it. On a cold machine it is a few
+ * seconds, so the wait is given what a test is given (`vitest.config.ts`)
+ * and not the ten seconds vitest gives a hook.
+ */
+const embedded = openDatabase({ url: undefined, dataDir: "memory://" });
+
+beforeAll(async () => {
+  await embedded;
+}, 30_000);
+afterAll(async () => (await embedded).close());
+
+/**
+ * That database, empty: every table, type and sequence a test before left in
+ * it is gone (the schema they were made in is dropped and made again), and
+ * so is every lock its one session held. The tests that use it run one
+ * after another, never at the same time, because it is one database.
+ */
+const inDatabase = async (body: (database: Database) => Promise<void>): Promise<void> => {
+  const database = await embedded;
+
+  await database.run(
+    "select pg_advisory_unlock_all(); drop schema public cascade; create schema public;",
+  );
+  await body(database);
+};
+
+describe("the app", () => {
+  it("answers its health check", async () => {
+    const response = await (await serving(memoryRepositories()))("/health");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+  });
+
+  // What `src/server.ts` has it do for as long as `DRAIN_SECONDS` says, when
+  // a container is told to stop: still answer, and send every client away.
+  it("asks each client to close its connection once it has been told to leave", async () => {
+    const listening = await listen(createApp(memoryRepositories()), LOCAL);
+    const asked = async (): Promise<readonly [number, string | null]> => {
+      const response = await fetch(`http://127.0.0.1:${listening.port}/health`);
+
+      await response.text();
+      return [response.status, response.headers.get("connection")];
+    };
+
+    onTestFinished(() => listening.close());
+
+    const staying = await asked();
+
+    listening.leave();
+
+    expect(staying).not.toEqual([200, "close"]);
+    expect(await asked()).toEqual([200, "close"]);
+  });
+
+  // Skipped, not failed, when the app serves no description: taking "openapi"
+  // out of formation.config.json is a supported way to run this project.
+  it.skipIf(openApiPath === undefined)(
+    "describes itself: every resource it serves is in its OpenAPI document",
+    async () => {
+      const response = await (await serving(memoryRepositories()))(openApiPath ?? "");
+      const document = (await response.json()) as Readonly<{
+        openapi: string;
+        paths: Readonly<Record<string, unknown>>;
+      }>;
+      const described = Object.keys(document.paths);
+
+      expect(document.openapi).toBe("3.1.0");
+      // A resource is described at its own path (list, create), at paths
+      // beneath it (`/tasks/{id}`), or both, depending on its operations.
+      expect(
+        resources.filter(
+          (resource) =>
+            !described.some((path) => path === `/${resource}` || path.startsWith(`/${resource}/`)),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it("serves every resource that can be listed, from memory", async () => {
+    const pages = await pagesOf(await serving(memoryRepositories()));
+
+    expect(pages).toEqual(listable.map(() => ({ items: [], total: 0 })));
+  });
+
+  it("serves every resource that can be listed, from a Postgres its own migrations set up", () =>
+    inDatabase(async (database) => {
+      const applied = await migrate(database, "migrations");
+      const pages = await pagesOf(await serving(postgresRepositories(database.client)));
+
+      expect(applied.length).toBeGreaterThan(0);
+      expect(pages).toEqual(listable.map(() => ({ items: [], total: 0 })));
+    }));
+
+  // A key that is not text at all: an escape that is not one, and one that
+  // escapes a byte no UTF-8 text holds. It names no record, and it is the
+  // handlers that say so, in the words they use for any other key that names
+  // none. A web framework left to itself answers such a path before a route is
+  // asked, in words of its own, and which words depends on the framework.
+  it.each(examples.filter((example) => example.operations.includes("read")))(
+    "answers a key of $resource that cannot be decoded as a key that names no record",
+    async (example) => {
+      const ask = await serving(memoryRepositories());
+
+      expect(await send(ask, "GET", `/${example.resource}/%zz`)).toEqual({
+        status: 404,
+        body: { error: "not_found" },
+      });
+      expect(await send(ask, "GET", `/${example.resource}/a%ff`)).toEqual({
+        status: 404,
+        body: { error: "not_found" },
+      });
+    },
+  );
+
+  // One case per resource that has an example, and none for one that has not:
+  // the run that generated such a resource said why, and what to add to its
+  // schema so that it has one.
+  it.each(examples)("keeps a record of $resource, in memory", async (example) =>
+    lifeOf(await serving(memoryRepositories()), example),
+  );
+
+  it.each(examples)(
+    "keeps a record of $resource, in a Postgres its own migrations set up",
+    (example) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await lifeOf(await serving(postgresRepositories(database.client)), example);
+      }),
+  );
+});
+
+// Who may do what, where the project says. `grants` is what
+// formation.config.json says of each resource, as `src/app.ts` publishes it,
+// so these cases follow the rules as they are edited there: a rule changed
+// from "signed-in" to a list of roles is held to a 403 on the next run. A
+// project whose routes are open publishes no rules, and all that is asked of
+// it here is that it publishes none.
+
+type Operation = ResourceExample["operations"][number];
+
+const OPERATIONS: readonly Operation[] = ["list", "read", "create", "update", "delete"];
+
+/** How each operation is asked for: its method, and whether it is of one record. */
+const ASKED: Readonly<Record<Operation, Readonly<{ method: string; one: boolean }>>> = {
+  list: { method: "GET", one: false },
+  read: { method: "GET", one: true },
+  create: { method: "POST", one: false },
+  update: { method: "PUT", one: true },
+  delete: { method: "DELETE", one: true },
+};
+
+/** Every operation a rule is stated for, with the rule. */
+const ruled = resources.flatMap((resource) =>
+  OPERATIONS.flatMap((operation) => {
+    const grant = grants[resource]?.[operation];
+
+    return grant === undefined ? [] : [{ resource, operation, grant }];
+  }),
+);
+
+/**
+ * formation.config.json as it is written. Read here, and not taken from the
+ * app: the app is what is being held to it, and whatever the app got wrong in
+ * reading the file it would be asked and agreed with.
+ */
+const config = JSON.parse(
+  readFileSync(new URL("../formation.config.json", import.meta.url), "utf8"),
+) as Readonly<{
+  server?: Readonly<{ audit?: unknown }>;
+  resources?: readonly Readonly<{
+    operations?: readonly string[];
+    access?: Readonly<Record<string, unknown>>;
+  }>[];
+}>;
+
+/** Which rule of a resource's "access" says who an operation is open to, nearest first. */
+const COVERED_BY: Readonly<Record<Operation, readonly string[]>> = {
+  list: ["list", "read"],
+  read: ["read"],
+  create: ["create", "write"],
+  update: ["update", "write"],
+  delete: ["delete", "write"],
+};
+
+/**
+ * Every operation the config itself states a rule for, with the rule. It is
+ * `ruled` counted a second way: the cases below are made of `ruled`, and a
+ * group of no cases passes. An app that published no rule where the config
+ * has one would be held to nothing and found to be fine. So the two are
+ * compared, once, and each group is then of the cases the config says.
+ */
+const stated = (config.resources ?? []).flatMap((resource) =>
+  OPERATIONS.filter(
+    // No operations named is every operation.
+    (operation) =>
+      resource.operations === undefined ||
+      resource.operations.length === 0 ||
+      resource.operations.includes(operation),
+  ).flatMap((operation) => {
+    const grant = COVERED_BY[operation]
+      .map((rule) => resource.access?.[rule])
+      .find((found) => found !== undefined);
+
+    return grant === undefined ? [] : [{ operation, grant }];
+  }),
+);
+
+/** Rules as text that can be put in order and compared, whichever resource each is of. */
+const inOrder = (
+  rules: readonly Readonly<{ operation: Operation; grant: unknown }>[],
+): readonly string[] =>
+  [...rules.map(({ operation, grant }) => JSON.stringify([operation, grant]))].sort();
+
+/**
+ * Asks for an operation, as whoever `ask` asks as. The key names no record and
+ * the body is empty, which is beside the point: a caller who may not is told
+ * so before either is looked at, and that is what is being asked.
+ */
+const attempt = (ask: Ask, resource: string, operation: Operation): Promise<Answer> =>
+  send(
+    ask,
+    ASKED[operation].method,
+    ASKED[operation].one ? `/${resource}/00000000-0000-4000-8000-000000000000` : `/${resource}`,
+    operation === "create" || operation === "update" ? {} : undefined,
+  );
+
+describe("who may", () => {
+  it("has rules for every resource where callers are identified, and for none where they are not", () => {
+    expect(
+      resources.filter(
+        (resource) => (grants[resource] === undefined) === (authentication !== undefined),
+      ),
+    ).toEqual([]);
+  });
+
+  // Every group below is made of the rules the app publishes, and passes when
+  // it is given none. So a rule the config states and the app left out would
+  // be a route nobody is refused at, with every test here green.
+  it("is asked about every rule formation.config.json states, and about no other", () => {
+    expect(inOrder(ruled)).toEqual(inOrder(stated));
+  });
+
+  it.each(ruled.filter(({ grant }) => grant !== "anyone"))(
+    "does not let a caller it cannot identify $operation $resource, and says what to come back with",
+    async ({ resource, operation }) => {
+      const ask = await serving(memoryRepositories(), nobody);
+      const response = await ask(
+        ASKED[operation].one ? `/${resource}/00000000-0000-4000-8000-000000000000` : `/${resource}`,
+        { method: ASKED[operation].method },
+      );
+
+      expect(response.status).toBe(401);
+      expect(response.headers.get("www-authenticate")).not.toBeNull();
+      expect(await response.json()).toEqual({ error: "unauthenticated" });
+    },
+  );
+
+  it.each(ruled.filter(({ grant }) => Array.isArray(grant)))(
+    "does not let a caller who holds none of its roles $operation $resource",
+    async ({ resource, operation }) => {
+      const ask = await serving(memoryRepositories(), noRoles);
+
+      expect(await attempt(ask, resource, operation)).toEqual({
+        status: 403,
+        body: { error: "forbidden" },
+      });
+    },
+  );
+
+  it.each(ruled.filter(({ grant }) => grant === "signed-in"))(
+    "lets a caller it can identify $operation $resource, whatever roles they hold",
+    async ({ resource, operation }) => {
+      const answer = await attempt(
+        await serving(memoryRepositories(), noRoles),
+        resource,
+        operation,
+      );
+
+      expect([401, 403]).not.toContain(answer.status);
+    },
+  );
+
+  it.each(ruled.filter(({ grant }) => grant === "anyone"))(
+    "lets anyone $operation $resource",
+    async ({ resource, operation }) => {
+      const answer = await attempt(
+        await serving(memoryRepositories(), nobody),
+        resource,
+        operation,
+      );
+
+      expect([401, 403]).not.toContain(answer.status);
+    },
+  );
+
+  // The entry point hands the app how to find out who is calling. One that
+  // forgot to has an app that knows nobody, and that has to mean every guarded
+  // route is closed, not that every one is open.
+  it("takes every caller for nobody when it is not handed a way to find out", async () => {
+    const listening = await listen(
+      createApp(memoryRepositories(), undefined, undefined, unrecorded),
+      LOCAL,
+    );
+
+    onTestFinished(() => listening.close());
+
+    const answers = await Promise.all(
+      ruled
+        .filter(({ grant }) => grant !== "anyone")
+        .map(({ resource, operation }) =>
+          attempt(
+            (path, init) => fetch(`http://127.0.0.1:${listening.port}${path}`, init),
+            resource,
+            operation,
+          ),
+        ),
+    );
+
+    expect(answers.filter((answer) => answer.status !== 401)).toEqual([]);
+  });
+
+  it("answers who is calling exactly where callers are identified", () => {
+    expect(callerPath !== undefined).toBe(authentication !== undefined);
+  });
+
+  // What an app in a browser asks before it draws anything for somebody. It
+  // is told what the routes go by, and nobody is an answer like any other: a
+  // page open to anyone is drawn for them too.
+  it.skipIf(callerPath === undefined)(
+    "says who it takes a caller to be, and never to keep a copy of the answer",
+    async () => {
+      const known = await (await serving(memoryRepositories(), noRoles))(callerPath ?? "");
+      const unknown = await (await serving(memoryRepositories(), nobody))(callerPath ?? "");
+
+      expect([known.status, unknown.status]).toEqual([200, 200]);
+      expect(await known.json()).toEqual({ kind: "identified", subject: "a test", roles: [] });
+      expect(await unknown.json()).toEqual({ kind: "anonymous" });
+      // Who is asking changes from one request to the next.
+      expect(known.headers.get("cache-control")).toBe("no-store");
+    },
+  );
+});
+
+// ---- A header that says who is calling, sent twice ----------------------------
+//
+// Whatever finds out who is calling (`src/auth.ts`) is handed a way to read a
+// request's headers, and that way is the app's own: each resource's routes
+// and the app's `/whoami` make it, out of the web framework underneath. What
+// it has to get right is a header that arrives twice. Behind a proxy that
+// adds its header where it should have written over the caller's, one of the
+// two is the caller's own, and a framework left to itself hands over the
+// first, or the two joined by a comma. So a header sent twice is read as one
+// that was not sent.
+//
+// It is asked over a socket, with the header lines written out one by one,
+// because that is the only place two lines are still two: `fetch` joins them
+// before they leave, and a request made in process never had lines at all.
+
+/**
+ * The headers a way of finding out who is calling reads: a certificate's
+ * subject, the proxy's verdict on it and its issuer, and a token. The first
+ * three are made up, since which headers those are is a setting. The reading
+ * is the same for any name.
+ */
+const SAYING_WHO: readonly string[] = [
+  "x-test-client-subject",
+  "x-test-client-verified",
+  "x-test-client-issuer",
+  "authorization",
+];
+
+/** One value, with commas in it as a certificate's subject has: not two values. */
+const ONE_VALUE = "CN=TEST.A.0000000001,OU=One, OU=Two,C=US";
+
+/**
+ * Takes a caller for whoever one header names, with every role, and for
+ * nobody when it reads none. What it reads with is the app's, which is what
+ * these cases are about.
+ */
+const namedBy =
+  (name: string): Identify =>
+  (header) => {
+    const said = header(name);
+
+    return Promise.resolve(
+      said === undefined ? { kind: "anonymous" } : { kind: "identified", subject: said, roles },
+    );
+  };
+
+/**
+ * Starts the app for one test and returns a way to ask it with header lines
+ * exactly as given: a name, its value, the next name. Each request is on a
+ * connection of its own, which the server is asked to close.
+ */
+const servingLines = async (
+  identify: Identify,
+): Promise<(path: string, lines: readonly string[]) => Promise<Answer>> => {
+  const listening = await listen(
+    createApp(memoryRepositories(), undefined, identify, unrecorded),
+    LOCAL,
+  );
+
+  onTestFinished(() => listening.close());
+
+  return (path, lines) =>
+    new Promise<Answer>((resolve, reject) => {
+      request(
+        {
+          host: "127.0.0.1",
+          port: listening.port,
+          path,
+          agent: false,
+          // Given as lines, nothing is added to them: the one header a
+          // server will not do without is written here.
+          headers: ["Host", `127.0.0.1:${listening.port}`, ...lines],
+        },
+        (response) => {
+          text(response).then(
+            (body) => resolve({ status: response.statusCode ?? 0, body: read(body) }),
+            reject,
+          );
+        },
+      )
+        .once("error", reject)
+        .end();
+    });
+};
+
+/**
+ * Every route that is not open to anyone and is asked without a body, with
+ * the address it is asked at. The key names no record, which is beside the
+ * point. All of them, in every resource: each resource's routes are a module
+ * of their own, with a reader of headers of their own.
+ */
+const closed = ruled
+  .filter(
+    ({ operation, grant }) => grant !== "anyone" && (operation === "list" || operation === "read"),
+  )
+  .map(({ resource, operation }) => ({
+    resource,
+    at: ASKED[operation].one ? `/${resource}/00000000-0000-4000-8000-000000000000` : `/${resource}`,
+  }));
+
+/** What a route that is not open answers a caller it takes for nobody. */
+const REFUSED: Answer = { status: 401, body: { error: "unauthenticated" } };
+
+/** What the app answers of a caller it takes for nobody, asked who they are. */
+const ANONYMOUS_BODY = { kind: "anonymous" };
+
+// For as long as the app answers who is calling: a project whose routes are
+// open reads no header to find that out, and has nothing here to get wrong.
+describe.skipIf(callerPath === undefined)("a header that says who is calling", () => {
+  it.each(SAYING_WHO)("is read whole when %s is sent once, commas and all", async (name) => {
+    const ask = await servingLines(namedBy(name));
+
+    expect(await ask(callerPath ?? "", [name, ONE_VALUE])).toEqual({
+      status: 200,
+      body: { kind: "identified", subject: ONE_VALUE, roles },
+    });
+  });
+
+  it.each(SAYING_WHO)("names nobody when %s is sent twice", async (name) => {
+    const ask = await servingLines(namedBy(name));
+
+    // The caller's own first, and what a proxy added after it.
+    expect(await ask(callerPath ?? "", [name, "somebody else", name, ONE_VALUE])).toEqual({
+      status: 200,
+      body: { kind: "anonymous" },
+    });
+    // The same thing twice is still two: nothing is believed for being said again.
+    expect(await ask(callerPath ?? "", [name, ONE_VALUE, name, ONE_VALUE])).toEqual({
+      status: 200,
+      body: { kind: "anonymous" },
+    });
+  });
+
+  it.each(SAYING_WHO)(
+    "names nobody when %s is sent twice under names cased differently",
+    async (name) => {
+      const ask = await servingLines(namedBy(name));
+      const shouted = name.toUpperCase();
+
+      expect(await ask(callerPath ?? "", [shouted, ONE_VALUE])).toEqual({
+        status: 200,
+        body: { kind: "identified", subject: ONE_VALUE, roles },
+      });
+      expect(await ask(callerPath ?? "", [shouted, "somebody else", name, ONE_VALUE])).toEqual({
+        status: 200,
+        body: { kind: "anonymous" },
+      });
+    },
+  );
+
+  // The routes of a resource make their own way of reading a header, apart
+  // from the app's and from one another's: every resource with a route that
+  // is not open to anyone is held to the same answer.
+  it.skipIf(closed.length === 0).each(SAYING_WHO)(
+    "is refused by every resource's own routes when %s is sent twice, and let through when once",
+    async (name) => {
+      const ask = await servingLines(namedBy(name));
+      const answers = await Promise.all(
+        closed.map(async ({ resource, at }) => ({
+          resource,
+          once: (await ask(at, [name, ONE_VALUE])).status,
+          twice: await ask(at, [name, "somebody else", name, ONE_VALUE]),
+          mixed: await ask(at, [name.toUpperCase(), ONE_VALUE, name, ONE_VALUE]),
+        })),
+      );
+
+      expect(answers.filter(({ once }) => once === 401 || once === 403)).toEqual([]);
+      expect(answers.map(({ resource, twice, mixed }) => ({ resource, twice, mixed }))).toEqual(
+        closed.map(({ resource }) => ({ resource, twice: REFUSED, mixed: REFUSED })),
+      );
+    },
+  );
+});
+
+// ---- A request too long to be believed, and a header that is not plain text ---
+//
+// Two more ways for the header lines the app reads to say less than the
+// request did, each found by sending one.
+//
+// A Node may keep a bounded number of a request's header lines and drop the
+// rest without a word (22.14 does). A caller behind a proxy that adds its headers after the
+// caller's own sends a subject of their choosing, then filler, and the
+// proxy's lines fall past the bound: what Node hands over holds the name
+// once, and it is the caller's. So the app believes no header of a request
+// that arrives with a hundred lines or more (`HEADER_LINES` in the generated
+// routes and in `src/app.ts`), which is far under where a Node starts dropping
+// lines or refusing the request (22.23 and 26.13 refuse one of more than a
+// thousand), and far over what a browser and a proxy send between them.
+//
+// And a header's bytes arrive as one character each, so a byte above ASCII is
+// a character JavaScript has opinions about: 0xA0 is a no-break space, which
+// trimming takes off. A value that holds one is not read at all.
+//
+// These are written to the socket byte for byte, so that the count is the
+// count: an HTTP client adds lines of its own.
+
+/** The app's limit, which it does not export: `HEADER_LINES` in `src/app.ts`. */
+const HEADER_LINES = 100;
+
+/**
+ * Far past where a Node stops keeping lines (22.14 kept 1,023 of them) or
+ * refuses the request itself (22.23 and 26.13, past a thousand), and still
+ * under the size any of them refuses a request for.
+ */
+const FAR_PAST = 2000;
+
+/**
+ * The status of a server's own refusal of a request with more header lines
+ * than it reads, which the app is never asked about and never answers with
+ * itself. What follows the head is the framework's: nothing from Node's own
+ * server, a body of its own from Fastify.
+ */
+const UNREAD = 431;
+
+/**
+ * An answer to a request far past the limit, with a server's own refusal of
+ * it taken for `otherwise`.
+ *
+ * Such a request comes to that refusal or to the app's own answer, and which
+ * is the Node's to say. One that kept the first lines and dropped the rest
+ * hands the app something that looks whole, and it is the app's count that
+ * makes its sender nobody. That it is one of the two, and never the caller's
+ * choice of somebody else, is what is tested.
+ */
+const orUnread = (answer: Answer, otherwise: Answer): Answer =>
+  answer.status === UNREAD ? otherwise : answer;
+
+/**
+ * Starts the app for one test and returns a way to ask it with a request
+ * written out whole: a `GET`, then exactly the header lines given, each a
+ * name and a value, as bytes (a character up to 0xFF is that byte).
+ *
+ * It is asked in HTTP/1.0, so that the answer's body is whatever follows its
+ * head and the server closes the connection after it, with nothing to decode
+ * and no line added here to ask for that.
+ */
+const servingBytes = async (
+  identify: Identify,
+): Promise<(path: string, lines: readonly (readonly [string, string])[]) => Promise<Answer>> => {
+  const listening = await listen(
+    createApp(memoryRepositories(), undefined, identify, unrecorded),
+    LOCAL,
+  );
+
+  onTestFinished(() => listening.close());
+
+  return (path, lines) =>
+    new Promise<Answer>((resolve, reject) => {
+      const socket = connect(listening.port, "127.0.0.1");
+
+      socket.once("error", reject);
+      text(socket).then((answer) => {
+        const [head = "", ...body] = answer.split("\r\n\r\n");
+
+        resolve({ status: Number(head.split(" ")[1]), body: read(body.join("\r\n\r\n")) });
+      }, reject);
+      socket.write(
+        Buffer.from(
+          `GET ${path} HTTP/1.0\r\n${lines.map(([name, value]) => `${name}: ${value}\r\n`).join("")}\r\n`,
+          "latin1",
+        ),
+      );
+    });
+};
+
+/**
+ * A request's header lines, so many of them in all: the one a server asks
+ * for, then `first`, then filler, then `last`. What a caller writes goes
+ * first and what a proxy adds goes last, which is the order that matters.
+ */
+const linesOf = (
+  total: number,
+  first: readonly (readonly [string, string])[],
+  last: readonly (readonly [string, string])[] = [],
+): readonly (readonly [string, string])[] => [
+  ["Host", "app.test"],
+  ...first,
+  ...Array.from(
+    { length: total - 1 - first.length - last.length },
+    (): readonly [string, string] => ["F", "1"],
+  ),
+  ...last,
+];
+
+describe.skipIf(callerPath === undefined)("a request with too many header lines", () => {
+  it.each(SAYING_WHO)("is read for %s one line short of the limit", async (name) => {
+    const ask = await servingBytes(namedBy(name));
+    const lines = linesOf(HEADER_LINES - 1, [[name, ONE_VALUE]]);
+
+    expect(lines.length).toBe(HEADER_LINES - 1);
+    expect(await ask(callerPath ?? "", lines)).toEqual({
+      status: 200,
+      body: { kind: "identified", subject: ONE_VALUE, roles },
+    });
+  });
+
+  it.each(SAYING_WHO)("names nobody by %s at the limit, sent once", async (name) => {
+    const ask = await servingBytes(namedBy(name));
+    const lines = linesOf(HEADER_LINES, [[name, ONE_VALUE]]);
+
+    expect(lines.length).toBe(HEADER_LINES);
+    expect(await ask(callerPath ?? "", lines)).toEqual({
+      status: 200,
+      body: { kind: "anonymous" },
+    });
+    // Wherever in the request it is: the count is of the whole request.
+    expect(await ask(callerPath ?? "", linesOf(HEADER_LINES, [], [[name, ONE_VALUE]]))).toEqual({
+      status: 200,
+      body: { kind: "anonymous" },
+    });
+  });
+
+  // The request this is for. Without the limit, a Node that drops lines
+  // answers it as "somebody else": it kept the caller's line and dropped the
+  // proxy's. A Node that refuses the request never asks the app.
+  it.each(SAYING_WHO)(
+    "names nobody by %s far past the limit, where what a proxy added after the caller's own is dropped",
+    async (name) => {
+      const ask = await servingBytes(namedBy(name));
+      const nobody: Answer = { status: 200, body: { kind: "anonymous" } };
+
+      expect(
+        orUnread(
+          await ask(
+            callerPath ?? "",
+            linesOf(FAR_PAST, [[name, "somebody else"]], [[name, ONE_VALUE]]),
+          ),
+          nobody,
+        ),
+      ).toEqual(nobody);
+    },
+  );
+
+  it.skipIf(closed.length === 0)(
+    "is refused by every resource's own routes at the limit and far past it, and let through short of it",
+    async () => {
+      const [name = ""] = SAYING_WHO;
+      const ask = await servingBytes(namedBy(name));
+      const answers = await Promise.all(
+        closed.map(async ({ resource, at }) => ({
+          resource,
+          short: (await ask(at, linesOf(HEADER_LINES - 1, [[name, ONE_VALUE]]))).status,
+          at: await ask(at, linesOf(HEADER_LINES, [[name, ONE_VALUE]])),
+          past: orUnread(
+            await ask(at, linesOf(FAR_PAST, [[name, "somebody else"]], [[name, ONE_VALUE]])),
+            REFUSED,
+          ),
+        })),
+      );
+
+      expect(answers.filter(({ short }) => short === 401 || short === 403)).toEqual([]);
+      expect(answers.map(({ resource, at, past }) => ({ resource, at, past }))).toEqual(
+        closed.map(({ resource }) => ({ resource, at: REFUSED, past: REFUSED })),
+      );
+    },
+  );
+});
+
+describe.skipIf(callerPath === undefined)("a header whose value is not plain text", () => {
+  it.each(SAYING_WHO)(
+    "names nobody by %s with a byte above ASCII in it, at either end or inside",
+    async (name) => {
+      const ask = await servingBytes(namedBy(name));
+      const answers = await Promise.all(
+        [`${ONE_VALUE}\u00A0`, `\u00A0${ONE_VALUE}`, "CN=JOSÉ", `${ONE_VALUE}\u0085`].map((value) =>
+          ask(callerPath ?? "", [
+            ["Host", "app.test"],
+            [name, value],
+          ]),
+        ),
+      );
+
+      expect(answers.filter((answer) => answer.status !== 200)).toEqual([]);
+      expect(answers.map((answer) => answer.body)).toEqual(answers.map(() => ANONYMOUS_BODY));
+    },
+  );
+
+  it.skipIf(closed.length === 0)("is refused by every resource's own routes", async () => {
+    const [name = ""] = SAYING_WHO;
+    const ask = await servingBytes(namedBy(name));
+    const answers = await Promise.all(
+      closed.map(async ({ resource, at }) => ({
+        resource,
+        plain: (
+          await ask(at, [
+            ["Host", "app.test"],
+            [name, ONE_VALUE],
+          ])
+        ).status,
+        padded: await ask(at, [
+          ["Host", "app.test"],
+          [name, `${ONE_VALUE}\u00A0`],
+        ]),
+      })),
+    );
+
+    expect(answers.filter(({ plain }) => plain === 401 || plain === 403)).toEqual([]);
+    expect(answers.map(({ resource, padded }) => ({ resource, padded }))).toEqual(
+      closed.map(({ resource }) => ({ resource, padded: REFUSED })),
+    );
+  });
+});
+
+// ---- The record of who changed what -----------------------------------------
+//
+// Every attempt to change a record is put on record before it is answered:
+// what was tried, on which record, by whom where the resource asks who is
+// calling, and what came of it. The attempts that were refused are in it as
+// much as the ones that changed something, since who tried what they may not
+// is half of what such a record is read for. These walk the project's own
+// resources and rules, like the cases above, so a resource added tomorrow is
+// held to it without a line changing here.
+//
+// Whether reading is on record too is the project's to say, in
+// formation.config.json: `"audit": "reads-and-writes"` under `"server"`.
+// These go by what it says, so the same file holds a project to either.
+
+/**
+ * Whether this project puts every read on record beside every change. Read
+ * from the config, and not asked of the app: the app is what is being held to
+ * it, and one generated without regard to the setting would be asked what it
+ * does and agreed with.
+ */
+const keepsReads = config.server?.audit === "reads-and-writes";
+
+/** Whether a resource's routes ask who is calling, and so whether its entries say. */
+const asksWho = (resource: (typeof resources)[number]): boolean =>
+  Object.values(grants[resource] ?? {}).some((grant) => grant !== "anyone");
+
+/**
+ * What an entry calls each operation that is put on record. A PATCH is
+ * `revise`. The two that read are among them only where the project says so.
+ */
+const RECORDED_AS: Readonly<Partial<Record<Operation, string>>> = {
+  ...(keepsReads ? { list: "list", read: "read" } : {}),
+  create: "create",
+  update: "update",
+  delete: "remove",
+};
+
+/** Every example of a resource that can be created: what there is to write with. */
+const creatable = examples.filter((example) => example.operations.includes("create"));
+
+/** Every example of a resource that can be read, one record or a list of them. */
+const readable = examples.filter((example) =>
+  example.operations.some((operation) => operation === "list" || operation === "read"),
+);
+
+/** A key that names no record, in any resource. */
+const NO_SUCH_RECORD = "00000000-0000-4000-8000-000000000000";
+
+/** An id as this service makes one: a random UUID (version 4), in lower case. */
+const MADE_HERE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * A key that names no record either, and is longer than a web framework's
+ * router may match left to itself: Fastify's stops at 100 characters.
+ */
+const LONG_KEY = "k".repeat(300);
+
+/** Every example with something to ask of one record that this project keeps a record of. */
+const askedOfOne = examples.filter((example) =>
+  example.operations.some(
+    (operation) =>
+      operation === "update" || operation === "delete" || (keepsReads && operation === "read"),
+  ),
+);
+
+/** The rules that name roles, of the operations this project keeps a record of. */
+const forRoles = <Rule extends Readonly<{ operation: Operation; grant: unknown }>>(
+  rules: readonly Rule[],
+): readonly Rule[] =>
+  rules.filter(
+    ({ operation, grant }) => RECORDED_AS[operation] !== undefined && Array.isArray(grant),
+  );
+
+/** The two operations that read, which are on record only where the project says so. */
+const isRead = ({ operation }: Readonly<{ operation: Operation }>): boolean =>
+  operation === "list" || operation === "read";
+
+/**
+ * What an entry says beside what was asked and what it was answered: how the
+ * request arrived, and how many records a list handed over.
+ */
+const HOW_IT_ARRIVED: readonly string[] = ["request", "peer", "claimed", "returned"];
+
+/**
+ * An entry with those left out: what was asked for, of which record, by whom,
+ * and what it was answered with. The id an entry names its request by is
+ * different for every request there has ever been, so the cases of what was
+ * asked and answered compare what is left, and how a request arrived has cases
+ * of its own, below.
+ */
+const asked = (entry: AuditEntry): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(Object.entries(entry).filter(([name]) => !HOW_IT_ARRIVED.includes(name)));
+
+describe("the record of who changed what", () => {
+  it.each(creatable)(
+    "says who created, replaced and deleted one of $resource, and what came of each",
+    async (example) => {
+      const audit = vi.fn<Audit>();
+      const ask = await serving(memoryRepositories(), everyRole, audit);
+      const at = `/${example.resource}`;
+      const created = await send(ask, "POST", at, example.bodies.create);
+      const key = String((created.body as Readonly<Record<string, unknown>>)[example.key]);
+      const one = `${at}/${encodeURIComponent(key)}`;
+      const replaces = example.operations.includes("update");
+      const deletes = example.operations.includes("delete");
+
+      if (replaces) await send(ask, "PUT", one, example.bodies.replace);
+      if (deletes) {
+        await send(ask, "DELETE", one);
+        // And once more: the record is gone, and that somebody tried is not.
+        await send(ask, "DELETE", one);
+      }
+
+      const entry = {
+        resource: example.resource,
+        key,
+        ...(asksWho(example.resource)
+          ? { caller: { kind: "identified", subject: "a test", roles } }
+          : {}),
+      };
+
+      expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toEqual([
+        { ...entry, operation: "create", status: 201 },
+        ...(replaces ? [{ ...entry, operation: "update", status: 200 }] : []),
+        ...(deletes
+          ? [
+              { ...entry, operation: "remove", status: 204 },
+              { ...entry, operation: "remove", status: 404 },
+            ]
+          : []),
+      ]);
+    },
+  );
+
+  it.each(
+    ruled.filter(
+      ({ operation, grant }) => RECORDED_AS[operation] !== undefined && grant !== "anyone",
+    ),
+  )(
+    "says that a caller it could not identify tried to $operation $resource, and was refused",
+    async ({ resource, operation }) => {
+      const audit = vi.fn<Audit>();
+
+      await attempt(await serving(memoryRepositories(), nobody, audit), resource, operation);
+
+      expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toEqual([
+        {
+          resource,
+          operation: RECORDED_AS[operation],
+          ...(ASKED[operation].one ? { key: NO_SUCH_RECORD } : {}),
+          caller: { kind: "anonymous" },
+          status: 401,
+        },
+      ]);
+    },
+  );
+
+  // The other refusal: somebody the service knows, who holds none of the
+  // roles asked for. On record as who they are, and as refused.
+  it.each(forRoles(ruled))(
+    "says that a caller with none of the roles asked for tried to $operation $resource, and was refused",
+    async ({ resource, operation }) => {
+      const audit = vi.fn<Audit>();
+
+      await attempt(await serving(memoryRepositories(), noRoles, audit), resource, operation);
+
+      expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toEqual([
+        {
+          resource,
+          operation: RECORDED_AS[operation],
+          ...(ASKED[operation].one ? { key: NO_SUCH_RECORD } : {}),
+          caller: { kind: "identified", subject: "a test", roles: [] },
+          status: 403,
+        },
+      ]);
+    },
+  );
+
+  // The group above is made of the rules the app publishes, and passes when
+  // it is given none. So it is counted against the config: as many refusals
+  // were held to their entry as the config has operations it asks a role for,
+  // and as many of them were of a read, which is none where reads are not
+  // kept and every one the config states where they are.
+  it("held as many refusals for want of a role to their entry as the config asks roles for", () => {
+    const held = forRoles(ruled);
+    // Counted from the file, and by nothing the group above was made with.
+    const asked = stated.filter(({ grant }) => Array.isArray(grant));
+    const reads = asked.filter(isRead);
+
+    expect(held.filter(isRead).length).toBe(keepsReads ? reads.length : 0);
+    expect(held.length).toBe(asked.length - (keepsReads ? 0 : reads.length));
+  });
+
+  // A key is on record as the address named it, however long it is. A web
+  // framework's router may have a length past which it finds no route, and
+  // then no handler runs: nobody is told the record is not there, and nothing
+  // is kept of the attempt to change it. So this is asked through the
+  // framework, by a key that such a limit stops unless the app lifted it.
+  it.each(askedOfOne)(
+    "has what was tried on one of $resource by a key 300 characters long on record, as the 404 it was",
+    async (example) => {
+      const audit = vi.fn<Audit>();
+      const ask = await serving(memoryRepositories(), everyRole, audit);
+      const one = `/${example.resource}/${LONG_KEY}`;
+      const reads = keepsReads && example.operations.includes("read");
+      const replaces = example.operations.includes("update");
+      const deletes = example.operations.includes("delete");
+
+      const read = reads ? [(await send(ask, "GET", one)).status] : [];
+      const replaced = replaces
+        ? [
+            (await send(ask, "PUT", one, example.bodies.replace)).status,
+            (await send(ask, "PATCH", one, {})).status,
+          ]
+        : [];
+      const deleted = deletes ? [(await send(ask, "DELETE", one)).status] : [];
+
+      const entry = {
+        resource: example.resource,
+        key: LONG_KEY,
+        ...(asksWho(example.resource)
+          ? { caller: { kind: "identified", subject: "a test", roles } }
+          : {}),
+        status: 404,
+      };
+
+      // Answered by the handlers, each of them: a router that gave up on the
+      // key answers something else, in its own words.
+      expect([...read, ...replaced, ...deleted].filter((status) => status !== 404)).toEqual([]);
+      expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toStrictEqual([
+        ...(reads ? [{ ...entry, operation: "read" }] : []),
+        ...(replaces
+          ? [
+              { ...entry, operation: "update" },
+              { ...entry, operation: "revise" },
+            ]
+          : []),
+        ...(deletes ? [{ ...entry, operation: "remove" }] : []),
+      ]);
+    },
+  );
+
+  // Reading is not in it unless the project says so: an entry for each would
+  // be most of what is kept, and who may read was decided before any record
+  // was looked at.
+  it.runIf(!keepsReads)("keeps nothing of what was only read", async () => {
+    const audit = vi.fn<Audit>();
+    const ask = await serving(memoryRepositories(), everyRole, audit);
+
+    await ask("/health");
+    await Promise.all(listable.map((resource) => ask(`/${resource}`)));
+
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  // Where the project says so, a list and a record read are on record as a
+  // change is: who asked, for what, and what they were answered. The record
+  // that was not there is in it as much as the one that was, and so is a
+  // list that was asked for wrongly. What a record held is not, and neither
+  // is which records a list handed over.
+  it.runIf(keepsReads).each(readable)(
+    "says who listed and read $resource, and what came of each",
+    async (example) => {
+      const audit = vi.fn<Audit>();
+      const ask = await serving(memoryRepositories(), everyRole, audit);
+      const at = `/${example.resource}`;
+      const lists = example.operations.includes("list");
+      const reads = example.operations.includes("read");
+      // A record to read, where the project can make one.
+      const made = example.operations.includes("create")
+        ? await send(ask, "POST", at, example.bodies.create)
+        : undefined;
+      const key =
+        made === undefined
+          ? undefined
+          : String((made.body as Readonly<Record<string, unknown>>)[example.key]);
+
+      if (lists) {
+        await ask(at);
+        await ask(`${at}?no-such-field=1`);
+      }
+      if (reads && key !== undefined) await ask(`${at}/${encodeURIComponent(key)}`);
+      if (reads) await ask(`${at}/${NO_SUCH_RECORD}`);
+
+      const entry = {
+        resource: example.resource,
+        ...(asksWho(example.resource)
+          ? { caller: { kind: "identified", subject: "a test", roles } }
+          : {}),
+      };
+
+      // Exactly these and in this order, so a list's entry names no record.
+      expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toStrictEqual([
+        ...(key === undefined ? [] : [{ ...entry, operation: "create", key, status: 201 }]),
+        ...(lists
+          ? [
+              { ...entry, operation: "list", status: 200 },
+              { ...entry, operation: "list", status: 422 },
+            ]
+          : []),
+        ...(reads && key !== undefined ? [{ ...entry, operation: "read", key, status: 200 }] : []),
+        ...(reads ? [{ ...entry, operation: "read", key: NO_SUCH_RECORD, status: 404 }] : []),
+      ]);
+    },
+  );
+
+  // And nothing else is: what is asked of the service itself is nobody's
+  // record. An entry for each health check would be a line every few seconds
+  // for as long as the service runs.
+  it.runIf(keepsReads)("keeps nothing of what is asked of no resource", async () => {
+    const audit = vi.fn<Audit>();
+    const ask = await serving(memoryRepositories(), everyRole, audit);
+
+    await ask("/health");
+    await ask("/no-such-resource");
+    if (openApiPath !== undefined) await ask(openApiPath);
+    if (callerPath !== undefined) await ask(callerPath);
+
+    expect(audit).not.toHaveBeenCalled();
+  });
+
+  // The entry point may leave out where entries go, and a server that forgot
+  // must not be one that keeps no record. What it prints is a line of JSON
+  // that says what it is, so whatever collects the output can pick it out.
+  it.each(creatable.slice(0, 1))(
+    "prints each entry when it is not told where to put them, saying what it is and when",
+    async (example) => {
+      const printed = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      onTestFinished(() => printed.mockRestore());
+
+      const listening = await listen(createApp(memoryRepositories(), undefined, everyRole), LOCAL);
+
+      onTestFinished(() => listening.close());
+
+      await send(
+        (path, init) => fetch(`http://127.0.0.1:${listening.port}${path}`, init),
+        "POST",
+        `/${example.resource}`,
+        example.bodies.create,
+      );
+
+      const lines = printed.mock.calls.map(
+        ([line]) => JSON.parse(String(line)) as Readonly<Record<string, unknown>>,
+      );
+
+      expect(lines).toEqual([
+        expect.objectContaining({
+          log: "audit",
+          resource: example.resource,
+          operation: "create",
+          status: 201,
+          // Which request, by an id made here, and where its connection came
+          // from: this machine.
+          request: expect.stringMatching(MADE_HERE) as unknown,
+          peer: "127.0.0.1",
+        }),
+      ]);
+      // In the one order every line has its parts in, whichever language the
+      // service is written in: what reads the lines may go by it.
+      expect(Object.keys(lines[0] ?? {})).toEqual([
+        "log",
+        "at",
+        "resource",
+        "operation",
+        "key",
+        ...(asksWho(example.resource) ? ["caller"] : []),
+        "status",
+        "request",
+        "peer",
+      ]);
+      // When, as a time anything that reads logs can sort by.
+      expect(new Date(String(lines[0]?.["at"])).toISOString()).toBe(lines[0]?.["at"]);
+    },
+  );
+
+  // A change nobody could be told of afterwards is answered as a failure. The
+  // record was written all the same: an entry that must never be lost is
+  // written with the change itself, in the repository. What this holds is
+  // that the caller is not told all went well when the record of it did not.
+  it.each(creatable.slice(0, 1))(
+    "answers a change as failed when it could not be put on record",
+    async (example) => {
+      // A framework says what it could not handle on the way to answering 500.
+      const complained = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      onTestFinished(() => complained.mockRestore());
+
+      const ask = await serving(memoryRepositories(), everyRole, () =>
+        Promise.reject(new Error("There is nowhere to put this.")),
+      );
+
+      expect((await send(ask, "POST", `/${example.resource}`, example.bodies.create)).status).toBe(
+        500,
+      );
+    },
+  );
+
+  // And a read, where reads are kept. One that could not be put on record is
+  // not answered with what it asked for: a record handed over with no entry
+  // that says to whom is the one thing keeping reads is there to prevent. So
+  // the answer is a failure, and nothing a record holds is in it.
+  it.runIf(keepsReads).each(readable.filter((example) => example.operations.includes("create")))(
+    "answers a list and a read of $resource as failed when they could not be put on record, with nothing of a record",
+    async (example) => {
+      const complained = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      onTestFinished(() => complained.mockRestore());
+
+      const repositories = memoryRepositories();
+      // The same records behind two apps: one that keeps its entries, to make
+      // a record with and to see what a read hands over, and one that cannot.
+      const kept = await serving(repositories);
+      const lost = await serving(repositories, everyRole, () =>
+        Promise.reject(new Error("There is nowhere to put this.")),
+      );
+      const at = `/${example.resource}`;
+      const made = (await send(kept, "POST", at, example.bodies.create)).body as Readonly<
+        Record<string, unknown>
+      >;
+      const paths = [
+        ...(example.operations.includes("list") ? [at] : []),
+        ...(example.operations.includes("read")
+          ? [`${at}/${encodeURIComponent(String(made[example.key]))}`]
+          : []),
+      ];
+      // Each thing the record holds, as it is written in an answer.
+      const held = Object.entries(made).map(
+        ([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`,
+      );
+      const answers = await Promise.all(
+        paths.map(async (path) => {
+          const [handed, failed] = await Promise.all([kept(path), lost(path)]);
+
+          return {
+            path,
+            handed: await handed.text(),
+            status: failed.status,
+            said: await failed.text(),
+          };
+        }),
+      );
+
+      // What is looked for is there to be found: the same read, kept, holds it all.
+      expect(
+        answers.flatMap(({ path, handed }) =>
+          held.filter((part) => !handed.includes(part)).map((part) => `${path} lacks ${part}`),
+        ),
+      ).toEqual([]);
+      expect(answers.map(({ path, status }) => ({ path, status }))).toEqual(
+        paths.map((path) => ({ path, status: 500 })),
+      );
+      expect(
+        answers.flatMap(({ path, said }) =>
+          held.filter((part) => said.includes(part)).map((part) => `${path} said ${part}`),
+        ),
+      ).toEqual([]);
+    },
+  );
+});
+
+// ---- How a request arrived ---------------------------------------------------
+//
+// Every entry also says which request it was and where it came from
+// (`Arrived`, in `src/app.ts`). Two kinds of thing are in that, and they are
+// kept apart: what this service knows for itself (an id it made, and the
+// address its own connection came from), and what the request's headers said,
+// which is the word of whoever wrote them. The cases above leave all of it
+// out of what they compare (`asked`), so these are what holds it.
+//
+// They are written to the socket byte for byte, as the cases about a header
+// sent twice are: an HTTP client would put two lines of one name together
+// before they left.
+
+type Attempt = Readonly<{ method: string; path: string; body: string }>;
+
+/**
+ * An attempt to change a record that comes to nothing, which every project
+ * puts on record whatever else it keeps: a record that is not there, deleted,
+ * or failing that a body no resource takes. None in a project with nothing to
+ * change, which has nothing to put on record either.
+ */
+const AN_ATTEMPT: Attempt | undefined = examples.flatMap((example): readonly Attempt[] =>
+  example.operations.includes("delete")
+    ? [{ method: "DELETE", path: `/${example.resource}/${NO_SUCH_RECORD}`, body: "" }]
+    : example.operations.includes("create")
+      ? [{ method: "POST", path: `/${example.resource}`, body: "[]" }]
+      : [],
+)[0];
+
+type Arriving = Readonly<{
+  status: number;
+  /** The id the answer names its request by, where it names one. */
+  named: string | undefined;
+  /** The one entry the request left. */
+  entry: AuditEntry;
+}>;
+
+/**
+ * Makes that attempt on an app of its own, with exactly the header lines
+ * given beside the ones a request cannot do without, and says what it was
+ * answered and what was put on record of it.
+ */
+const arriving = async (
+  attempt: Attempt,
+  lines: readonly (readonly [string, string])[] = [],
+  identify: Identify = everyRole,
+): Promise<Arriving> => {
+  const audit = vi.fn<Audit>();
+  const listening = await listen(
+    createApp(memoryRepositories(), undefined, identify, audit),
+    LOCAL,
+  );
+
+  onTestFinished(() => listening.close());
+
+  const answer = await new Promise<string>((resolve, reject) => {
+    const socket = connect(listening.port, "127.0.0.1");
+
+    socket.once("error", reject);
+    text(socket).then(resolve, reject);
+    socket.write(
+      Buffer.from(
+        [
+          `${attempt.method} ${attempt.path} HTTP/1.0`,
+          "Host: app.test",
+          "Content-Type: application/json",
+          `Content-Length: ${attempt.body.length}`,
+          ...lines.map(([name, value]) => `${name}: ${value}`),
+          "",
+          attempt.body,
+        ].join("\r\n"),
+        "latin1",
+      ),
+    );
+  });
+  const [head = ""] = answer.split("\r\n\r\n");
+  const entries = audit.mock.calls.map(([recorded]) => recorded);
+  const [entry] = entries;
+
+  // One entry for one request.
+  expect(entries.length).toBe(1);
+  if (entry === undefined) throw new Error("nothing was put on record");
+
+  return {
+    status: Number(head.split(" ")[1]),
+    named: /^x-request-id: (.*)$/im.exec(head)?.[1],
+    entry,
+  };
+};
+
+describe.skipIf(AN_ATTEMPT === undefined)("how a request arrived, in the record of it", () => {
+  // Never `undefined` in a group that runs: see `skipIf` above.
+  const attempt = AN_ATTEMPT ?? { method: "", path: "", body: "" };
+
+  // Somebody who may, and somebody the app could not identify: a request that
+  // was refused is the one whose id somebody is most likely to quote.
+  it.each([
+    ["somebody who may", everyRole],
+    ["a caller it could not identify", nobody],
+  ] as const)(
+    "names the request of %s by an id made here, in the entry and in the answer",
+    async (_who, identify) => {
+      const first = await arriving(attempt, [], identify);
+      const second = await arriving(attempt, [], identify);
+
+      expect(first.entry.request).toMatch(MADE_HERE);
+      expect(first.named).toBe(first.entry.request);
+      // And a second request is a second id.
+      expect(second.entry.request).toMatch(MADE_HERE);
+      expect(second.entry.request).not.toBe(first.entry.request);
+    },
+  );
+
+  it("says where the connection came from, as the server has it, whatever a header says", async () => {
+    const plain = await arriving(attempt);
+    const forwarded = await arriving(attempt, [["X-Forwarded-For", "203.0.113.9"]]);
+
+    // This machine, which is where the test connected from. Nothing was said
+    // by a header, so nothing is on record as said by one.
+    expect(plain.entry.peer).toBe("127.0.0.1");
+    expect("claimed" in plain.entry).toBe(false);
+    // A header that names somewhere else is on record as what a header said,
+    // and changes nothing of what the server knows.
+    expect(forwarded.entry.peer).toBe("127.0.0.1");
+    expect(forwarded.entry.claimed).toStrictEqual({ forwardedFor: "203.0.113.9" });
+  });
+
+  // An `X-Forwarded-For` is read from its end, which is where a proxy writes:
+  // each one a request passes adds the address it was reached from after
+  // whatever arrived. So the right-most part is what the proxy nearest this
+  // service saw, anything to its left is only as good as the proxy that
+  // passed it on, and with no proxy in front all of it is the caller's own
+  // word. What is kept is the addresses it ends with, five at most.
+  it.each([
+    ["203.0.113.9", "203.0.113.9"],
+    ["203.0.113.9, 198.51.100.7", "203.0.113.9, 198.51.100.7"],
+    // Written one way, however it was spaced.
+    ["2001:db8::1,::ffff:192.0.2.7 , 10.0.0.1", "2001:db8::1, ::ffff:192.0.2.7, 10.0.0.1"],
+    // What a caller sent ahead of what a proxy added changes nothing of that:
+    // something that is no address, a great deal of it, the rest of a line.
+    ["junk, 203.0.113.9, 10.0.3.17", "203.0.113.9, 10.0.3.17"],
+    [`${"x".repeat(5 * 1024)}, 10.0.3.17`, "10.0.3.17"],
+    ['203.0.113.9","status":200,"x":", 10.0.3.17', "10.0.3.17"],
+    ["(2001:db8::1):443, 10.0.3.17", "10.0.3.17"],
+    // A byte that is not plain text is in a part that is no address, and
+    // costs the record nothing of what a proxy added after it. Every other
+    // header here is read as plain text or not at all. This one is a list
+    // that proxies add to, where the caller's part and a proxy's share a line.
+    ["café, 203.0.113.9", "203.0.113.9"],
+    ["caf\u00e9 \u00a0\u00ff, 203.0.113.9, 10.0.3.17", "203.0.113.9, 10.0.3.17"],
+    // An address with the caller's port, as a proxy told to keep it writes
+    // one, kept as it was written.
+    ["203.0.113.9:54321", "203.0.113.9:54321"],
+    ["[2001:db8::1]:54321", "[2001:db8::1]:54321"],
+    ["junk, [2001:db8::1]:54321 ,203.0.113.9:443", "[2001:db8::1]:54321, 203.0.113.9:443"],
+    // An address to the left of something that is none is not reached.
+    ["192.0.2.1, junk, 203.0.113.9", "203.0.113.9"],
+    // Six addresses: the five nearest the service.
+    [
+      "192.0.2.1, 192.0.2.2, 192.0.2.3, 192.0.2.4, 192.0.2.5, 192.0.2.6",
+      "192.0.2.2, 192.0.2.3, 192.0.2.4, 192.0.2.5, 192.0.2.6",
+    ],
+    // What does not end with an address: nothing of it is kept. A proxy that
+    // added one did not leave a comma, or a word, after it.
+    ["", undefined],
+    ["unknown", undefined],
+    ["unknown, nowhere", undefined],
+    ["203.0.113.9,", undefined],
+    ["203.0.113.9, 10.0.3.17, unknown", undefined],
+    ["203.0.113.9; rm", undefined],
+    ['"203.0.113.9"', undefined],
+    ["203.0.113.9\t198.51.100.7", undefined],
+    ["(2001:db8::1):443", undefined],
+    // A byte that is not plain text in the part nearest the service: that
+    // part is no address, so the header does not end with one.
+    ["203.0.113.9, café", undefined],
+    ["203.0.113.9\u00e9", undefined],
+  ] as const)(
+    "keeps of an X-Forwarded-For of %j the addresses it ends with (%j)",
+    async (said, kept) => {
+      const plain = await arriving(attempt);
+      const answered = await arriving(attempt, [["X-Forwarded-For", said]]);
+
+      expect(answered.entry.claimed).toStrictEqual(
+        kept === undefined ? undefined : { forwardedFor: kept },
+      );
+      // Kept or not, it is never a reason to answer a request otherwise.
+      expect(answered.status).toBe(plain.status);
+    },
+  );
+
+  // A proxy may add its address as a line of its own after whatever arrived,
+  // rather than at the end of the line that did. Every line is read, in the
+  // order the lines arrived, as one list, so a line the caller sent is to the
+  // left of the proxy's, as anything the caller sends on one line is.
+  it.each([
+    [["203.0.113.9", "198.51.100.7"], "203.0.113.9, 198.51.100.7"],
+    [["junk", "10.0.3.17"], "10.0.3.17"],
+    [["caf\u00e9 \u00a0\u00ff", "203.0.113.9, 10.0.3.17"], "203.0.113.9, 10.0.3.17"],
+    [["", "10.0.3.17"], "10.0.3.17"],
+    [
+      ["192.0.2.1, 192.0.2.2", "192.0.2.3", "192.0.2.4, 192.0.2.5", "192.0.2.6"],
+      "192.0.2.2, 192.0.2.3, 192.0.2.4, 192.0.2.5, 192.0.2.6",
+    ],
+    // The last line is the one nearest the service, and it holds no address.
+    [["203.0.113.9", "unknown"], undefined],
+  ] as const)(
+    "keeps of X-Forwarded-For sent on the lines %j the addresses they end with (%j)",
+    async (lines, kept) => {
+      const plain = await arriving(attempt);
+      const answered = await arriving(
+        attempt,
+        // The name spelled two ways, as two proxies might: it is one header.
+        lines.map(
+          (line, at) => [at % 2 === 0 ? "X-Forwarded-For" : "x-forwarded-for", line] as const,
+        ),
+      );
+
+      expect(answered.entry.claimed).toStrictEqual(
+        kept === undefined ? undefined : { forwardedFor: kept },
+      );
+      expect(answered.status).toBe(plain.status);
+    },
+  );
+
+  it("has an id the request was given on record as given, and never as the service's own", async () => {
+    const given = "0b9d6c1e-7a52-4f0e-9d3b-5c1f2a8e4d77";
+    const traced = "Root=1-67891233-abcdef012345678912345678;Parent=53995c3f42cd8ad8;Sampled=1";
+    const answered = await arriving(attempt, [
+      ["X-Request-Id", given],
+      ["X-Amzn-Trace-Id", traced],
+    ]);
+
+    expect(answered.entry.claimed).toStrictEqual({ requestId: given, traceId: traced });
+    // The id on record as this service's, and the one the answer carries, is
+    // still one made here.
+    expect(answered.entry.request).toMatch(MADE_HERE);
+    expect(answered.entry.request).not.toBe(given);
+    expect(answered.named).toBe(answered.entry.request);
+  });
+
+  it.each([
+    ["req-1", true],
+    ["A.b_c-d:e/f+g=h;i@j", true],
+    ["a".repeat(128), true],
+    ["a".repeat(129), false],
+    ["", false],
+    ["an id", false],
+    ['"quoted"', false],
+    ["back\\slash", false],
+    ["a,b", false],
+    ['{"log":"audit"}', false],
+    ["café", false],
+  ] as const)("keeps an id given as %j only if it is plain (%s)", async (said, kept) => {
+    const asRequest = await arriving(attempt, [["X-Request-Id", said]]);
+    const asTrace = await arriving(attempt, [["X-Amzn-Trace-Id", said]]);
+
+    expect(asRequest.entry.claimed).toStrictEqual(kept ? { requestId: said } : undefined);
+    expect(asTrace.entry.claimed).toStrictEqual(kept ? { traceId: said } : undefined);
+    expect(asRequest.named).toBe(asRequest.entry.request);
+    expect(asTrace.named).toBe(asTrace.entry.request);
+  });
+
+  it("keeps neither id of a request that was given two", async () => {
+    const twice = await arriving(attempt, [
+      ["X-Request-Id", "one"],
+      ["X-Request-Id", "two"],
+    ]);
+    const traced = await arriving(attempt, [
+      ["X-Amzn-Trace-Id", "Root=1-67891233-abcdef012345678912345678"],
+      ["x-amzn-trace-id", "Root=1-67891233-abcdef012345678912345679"],
+    ]);
+
+    expect("claimed" in twice.entry).toBe(false);
+    expect("claimed" in traced.entry).toBe(false);
+  });
+
+  // An AWS load balancer puts its own field first in an X-Amzn-Trace-Id, and
+  // keeps whatever fields the request arrived with after it. So the fields it
+  // begins with are kept, as many as fit in 128 characters, and a long or odd
+  // field a caller added costs the record nothing of the balancer's.
+  const SELF = "Self=1-67891233-12456789abcdef012345678";
+  const ROOT = "Root=1-67891233-abcdef012345678912345678";
+
+  it.each([
+    [`${SELF};${ROOT};CalledFrom=app`, `${SELF};${ROOT};CalledFrom=app`],
+    [`${SELF};${ROOT};CalledFrom=${"x".repeat(200)}`, `${SELF};${ROOT}`],
+    [`${SELF};${ROOT};Called From=app;Fine=1`, `${SELF};${ROOT}`],
+    [`${SELF};${ROOT};caf\u00e9`, `${SELF};${ROOT}`],
+    [`${SELF};;${ROOT}`, SELF],
+    [`${"a".repeat(64)};${"b".repeat(63)}`, `${"a".repeat(64)};${"b".repeat(63)}`],
+    [`${"a".repeat(64)};${"b".repeat(64)}`, "a".repeat(64)],
+    [`caf\u00e9;${ROOT}`, undefined],
+    [`;${ROOT}`, undefined],
+  ] as const)(
+    "keeps of an X-Amzn-Trace-Id of %j the fields it begins with (%j)",
+    async (said, kept) => {
+      const plain = await arriving(attempt);
+      const answered = await arriving(attempt, [["X-Amzn-Trace-Id", said]]);
+
+      expect(answered.entry.claimed).toStrictEqual(
+        kept === undefined ? undefined : { traceId: kept },
+      );
+      expect(answered.status).toBe(plain.status);
+    },
+  );
+
+  it("keeps the id a request was given whole or not at all, where a trace id is cut", async () => {
+    const said = `${SELF};${ROOT};CalledFrom=${"x".repeat(200)}`;
+    const answered = await arriving(attempt, [
+      ["X-Request-Id", said],
+      ["X-Amzn-Trace-Id", said],
+    ]);
+
+    expect(answered.entry.claimed).toStrictEqual({ traceId: `${SELF};${ROOT}` });
+  });
+
+  // How many records a list handed over is on record where lists are, and
+  // that is all of what it handed over that is: which records, what they hold
+  // and what the list was narrowed by are not.
+  it.runIf(keepsReads).each(examples.filter(({ operations }) => operations.includes("list")))(
+    "says how many of $resource a list handed over, and nothing of a list that was refused",
+    async (example) => {
+      const audit = vi.fn<Audit>();
+      const ask = await serving(memoryRepositories(), everyRole, audit);
+      const at = `/${example.resource}`;
+
+      if (example.operations.includes("create")) {
+        await send(ask, "POST", at, example.bodies.create);
+        await send(ask, "POST", at, example.bodies.create);
+      }
+
+      const all = (await send(ask, "GET", at)).body as Page;
+      const one = (await send(ask, "GET", `${at}?limit=1`)).body as Page;
+
+      await ask(`${at}?no-such-field=1`);
+
+      // Read by name: the entry's type has `returned` only where reads are
+      // kept, and this file is compiled where they are not as well.
+      const written = audit.mock.calls.map(([recorded]): Readonly<Record<string, unknown>> => ({
+        ...recorded,
+      }));
+
+      expect(
+        written.filter((entry) => entry["operation"] === "list").map((entry) => entry["returned"]),
+      ).toStrictEqual([all.items.length, one.items.length, undefined]);
+      // And nothing that is not a list says how many.
+      expect(
+        written.filter((entry) => entry["operation"] !== "list" && "returned" in entry),
+      ).toEqual([]);
+    },
+  );
+});
+
+describe("the database", () => {
+  it("makes the folder its data goes in: a first start needs nothing made by hand", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "data-"));
+
+    try {
+      // Two levels that do not exist yet, as `.data/postgres` does not in a
+      // project that has never been started.
+      const database = await openDatabase({
+        url: undefined,
+        dataDir: join(directory, "data", "postgres"),
+      });
+      const answered = await database.client.query("select 1 as one");
+
+      await database.close();
+
+      expect(answered.rows).toEqual([{ one: 1 }]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  // On a cluster a new pod's first connection can be refused for a reason
+  // that passes (`reached`, in src/database.ts, says which). These two hold
+  // the wait to what it is for: silence is waited out when a time is given,
+  // and is the answer at once when none is.
+  describe("a Postgres that does not answer yet", () => {
+    /** A port nothing listens on: one that was just given out, and given back. */
+    const unused = async (): Promise<number> => {
+      const holder = createServer();
+
+      await new Promise<void>((resolve) => holder.listen(0, "127.0.0.1", resolve));
+
+      const { port } = holder.address() as AddressInfo;
+
+      await new Promise((resolve) => holder.close(resolve));
+      return port;
+    };
+
+    it("is waited for, when it is told for how long", { timeout: 30_000 }, async () => {
+      const port = await unused();
+      // What a Postgres with no TLS says to the first thing it is asked,
+      // which is all this needs to be: something that answers.
+      const answering = createServer((socket) => {
+        socket.on("error", () => undefined);
+        socket.once("data", () => socket.end("N"));
+      });
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const later = setTimeout(() => answering.listen(port, "127.0.0.1"), 300);
+
+      onTestFinished(async () => {
+        clearTimeout(later);
+        said.mockRestore();
+        await new Promise((resolve) => answering.close(resolve));
+      });
+
+      const database = await openDatabase({
+        url: `postgres://127.0.0.1:${port}/none`,
+        dataDir: "",
+        wait: 20_000,
+      });
+
+      onTestFinished(() => database.close());
+
+      // It got as far as hearing what the server had to say.
+      expect(database.description).toContain("the server offers no TLS");
+      // And said, once, that it was waiting.
+      expect(said).toHaveBeenCalledOnce();
+      expect(said.mock.calls[0]?.[0]).toContain("Nothing answers at DATABASE_URL yet");
+    });
+
+    it("is the answer at once, when it is told no time to wait", { timeout: 30_000 }, async () => {
+      const port = await unused();
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+      onTestFinished(() => said.mockRestore());
+
+      await expect(
+        openDatabase({ url: `postgres://127.0.0.1:${port}/none`, dataDir: "" }),
+      ).rejects.toMatchObject({ code: "ECONNREFUSED" });
+      expect(said).not.toHaveBeenCalled();
+    });
+  });
+
+  it("stays up when Postgres drops a connection that was idle", async () => {
+    // Nothing listens at this address, and nothing has to: a pool connects
+    // when it is first asked something, and it is asked nothing here. The mode
+    // is named because with none the server is asked whether it has TLS, and
+    // that is a connection.
+    const database = await openDatabase({
+      url: "postgres://127.0.0.1:1/none?sslmode=disable",
+      dataDir: "",
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    onTestFinished(async () => {
+      logged.mockRestore();
+      await database.close();
+    });
+
+    const pool: unknown = database.client;
+
+    if (!(pool instanceof EventEmitter)) throw new Error("expected a connection pool");
+
+    // What the pool does when an idle connection ends: the database restarted
+    // or failed over, a proxy closed it. An emitter with nobody listening for
+    // "error" throws it instead, and thrown from a socket's callback that is
+    // the end of the process.
+    expect(() => pool.emit("error", new Error("Connection terminated unexpectedly"))).not.toThrow();
+    expect(logged).toHaveBeenCalledOnce();
+  });
+});
+
+/** A whole number as the four bytes Postgres sends it as. */
+const int32 = (value: number): readonly number[] => [
+  (value >>> 24) & 255,
+  (value >>> 16) & 255,
+  (value >>> 8) & 255,
+  value & 255,
+];
+
+/** One message of Postgres's protocol: what kind it is, how long, and what it says. */
+const message = (
+  kind: string,
+  ...said: readonly (Buffer | readonly number[] | string)[]
+): Buffer => {
+  const body = Buffer.concat(
+    said.map((part) => (typeof part === "string" ? Buffer.from(part) : Buffer.from(part))),
+  );
+
+  return Buffer.concat([Buffer.from([kind.charCodeAt(0), ...int32(body.length + 4)]), body]);
+};
+
+/** Postgres saying that it is ready for the next statement. */
+const READY = message("Z", "I");
+
+/** One row of one column of text, `connection`, as the answer to a statement. */
+const rowOf = (text: string): Buffer =>
+  Buffer.concat([
+    message(
+      "T",
+      [0, 1],
+      "connection\0",
+      int32(0),
+      [0, 0],
+      int32(25),
+      [255, 255],
+      int32(-1),
+      [0, 0],
+    ),
+    message("D", [0, 1], int32(Buffer.byteLength(text)), text),
+    message("C", "SELECT 1\0"),
+    READY,
+  ]);
+
+/** What stands in for a Postgres server: where it is, which of its connections are open, and a way to cut one. */
+type StandIn = Readonly<{
+  url: string;
+  open: () => readonly number[];
+  cut: (connection: number) => void;
+  /** Where it listens, for a URL of a test's own. */
+  port: number;
+  /** What each connection said of itself when it arrived: who, to which database, and the rest. */
+  arrived: () => readonly string[];
+  /** The password each connection signed in with, in the order they did, where it asks for one. */
+  passwords: () => readonly string[];
+}>;
+
+/**
+ * Something that speaks enough of Postgres's protocol to be connected to, for
+ * the length of one test: it lets anybody in, and answers every statement
+ * with one row that says which of its connections the statement came down,
+ * counted from 1. A statement with `hold` in it is never answered. Told to
+ * ask, it asks each connection for its password first, in the clear, keeps
+ * what it is given and lets the connection in whatever that was.
+ *
+ * It is here for what the embedded Postgres cannot show, being one session
+ * in this process: that a run has a connection of its own, and what becomes
+ * of that connection. Nothing in it knows any SQL.
+ */
+const standIn = async (asks: "nothing" | "a password" = "nothing"): Promise<StandIn> => {
+  const sockets: Socket[] = [];
+  const arrived: string[] = [];
+  const passwords: string[] = [];
+  const server = createServer((socket) => {
+    const connection = sockets.push(socket);
+    const letIn = (): void => {
+      socket.write(Buffer.concat([message("R", int32(0)), READY]));
+      // Then statements, one to a message: its kind, its length, its text.
+      socket.on("data", (sent: Buffer) => {
+        if (sent[0] !== "Q".charCodeAt(0) || sent.toString("latin1", 5).includes("hold")) return;
+
+        socket.write(rowOf(String(connection)));
+      });
+    };
+
+    socket.on("error", () => undefined);
+    // The first thing sent is the client saying who it is, and is let in:
+    // at once, or once it has answered with a password.
+    socket.once("data", (said: Buffer) => {
+      arrived.push(said.toString("latin1", 8));
+
+      if (asks === "nothing") {
+        letIn();
+        return;
+      }
+
+      // "Send me your password, as it is": the one way of asking that shows
+      // which password a client holds. Its answer is a message of its own,
+      // the password and the byte that ends it.
+      socket.write(message("R", int32(3)));
+      socket.once("data", (answer: Buffer) => {
+        passwords.push(answer.toString("utf8", 5, answer.length - 1));
+        letIn();
+      });
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(async () => {
+    sockets.forEach((socket) => socket.destroy());
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  return {
+    // With the mode named, as nothing here has TLS to be asked about.
+    url: `postgres://127.0.0.1:${(server.address() as AddressInfo).port}/none?sslmode=disable`,
+    open: () => sockets.flatMap((socket, index) => (socket.destroyed ? [] : [index + 1])),
+    cut: (connection) => sockets[connection - 1]?.destroy(),
+    port: (server.address() as AddressInfo).port,
+    arrived: () => [...arrived],
+    passwords: () => [...passwords],
+  };
+};
+
+/** Which connection a statement was answered on, by the stand-in's account. */
+const cameDown = (answered: Readonly<{ rows: readonly unknown[] }>): number =>
+  Number((answered.rows[0] as Readonly<{ connection: string }>).connection);
+
+// A run takes its lock and lets it go on one connection, and Postgres lets
+// go of whatever is left when that connection ends. Both rest on what
+// `alone` hands a run, in src/database.ts, which is asked here.
+describe("the connection a run has to itself", () => {
+  const opened = async (): Promise<Readonly<{ postgres: StandIn; database: Database }>> => {
+    const postgres = await standIn();
+    const database = await openDatabase({ url: postgres.url, dataDir: "" });
+
+    onTestFinished(() => database.close());
+    return { postgres, database };
+  };
+
+  it("is one connection, whatever is asked on it and however much at once", async () => {
+    const { database } = await opened();
+    const [first, second, third, elsewhere] = await database.alone(async (session) => [
+      // Two at once, which a pool would send down two connections.
+      ...(await Promise.all([session.client.query("select 1"), session.client.query("select 2")])),
+      await session.client.query("select 3"),
+      // And what anybody else asks meanwhile goes down another.
+      await database.client.query("select 4"),
+    ]);
+
+    expect([cameDown(second), cameDown(third)]).toEqual([cameDown(first), cameDown(first)]);
+    expect(cameDown(elsewhere)).not.toBe(cameDown(first));
+  });
+
+  // Closed, and not handed back for the next query to find: a lock the run
+  // did not get to let go of goes with the connection, and only with it.
+  it("is closed when the run is done, and not kept for the next query", async () => {
+    const { postgres, database } = await opened();
+    const own = await database.alone(async (session) =>
+      cameDown(await session.client.query("select 1")),
+    );
+
+    await vi.waitFor(() => expect(postgres.open()).not.toContain(own), { timeout: 2000 });
+  });
+
+  // The driver says it twice: the statement fails, and the connection emits
+  // an "error", which with nobody listening is the end of the process.
+  it("is said in a line when it goes from under a run, and takes nothing else with it", async () => {
+    const { postgres, database } = await opened();
+    const listened = vi.fn<(listeners: number) => void>();
+    const failed = await database
+      .alone(async (session) => {
+        const own = cameDown(await session.client.query("select 1"));
+
+        listened(
+          session.client instanceof EventEmitter ? session.client.listenerCount("error") : 0,
+        );
+        setTimeout(() => postgres.cut(own), 50);
+        return session.client.query("select 'hold'");
+      })
+      .then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+
+    // Somebody is listening, which is asked outright: an "error" nobody
+    // listened for fails the run it happened in, and no test by name.
+    expect(listened.mock.calls).toEqual([[1]]);
+    expect(inALine(failed)).toMatch(/ \((Connection terminated unexpectedly|read ECONNRESET)\)$/);
+    expect(inALine(failed)?.startsWith(`${CONNECTION_LOST} (`)).toBe(true);
+    // Long enough for an "error" nobody listened for to have ended the run.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+});
+
+// What a server that is stopping does with its database (`closedWithin`, in
+// src/database.ts, which src/server.ts asks): waits for whatever is still
+// using it, and not for good.
+describe("a database a server is done with", () => {
+  /** `waited`, unless it takes longer than this test will wait for anything. */
+  const soon = <Value>(waited: Promise<Value>): Promise<Value | "never"> =>
+    Promise.race([
+      waited,
+      new Promise<"never">((resolve) => setTimeout(() => resolve("never"), 3000)),
+    ]);
+
+  it("is let go of at once when nothing is using it", async () => {
+    const database = await openDatabase({ url: (await standIn()).url, dataDir: "" });
+
+    await database.client.query("select 1");
+
+    expect(await soon(closedWithin(database, 2000))).toBe(true);
+  });
+
+  it("is given up on in time when something still is", async () => {
+    const database = await openDatabase({ url: (await standIn()).url, dataDir: "" });
+    const started = Date.now();
+
+    // A statement that is never answered: work behind a lock, as far as the
+    // pool can tell. It fails when the stand-in goes, with this test.
+    void database.client.query("select 'hold'").catch(() => undefined);
+
+    expect(await soon(closedWithin(database, 300))).toBe(false);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+  });
+});
+
+// What stops a run that is no fault of the migration it was running, as the
+// driver reports each: said in a line by the two entry points, which ask
+// `inALine`. Anything else is thrown as it is.
+describe("a run that something else stopped", () => {
+  /** A failure as the driver hands on what Postgres said. */
+  const postgresSaid = (text: string, code: string, severity: string): Error =>
+    Object.assign(new Error(text), { code, severity });
+
+  it.each([
+    ["canceling statement due to lock timeout", "55P03"],
+    ["canceling statement due to statement timeout", "57014"],
+    ["canceling statement due to user request", "57014"],
+  ])("is one line when Postgres stopped its statement: %s", (text, code) => {
+    expect(inALine(postgresSaid(text, code, "ERROR"))).toBe(`${STATEMENT_STOPPED} (${text})`);
+  });
+
+  it("is one line when Postgres ended its session", () => {
+    const text = "terminating connection due to administrator command";
+
+    expect(inALine(postgresSaid(text, "57P01", "FATAL"))).toBe(`${SESSION_ENDED} (${text})`);
+  });
+
+  it.each(["Connection terminated unexpectedly", "Connection terminated"])(
+    "is one line when its connection was lost: %s",
+    (text) => {
+      expect(inALine(new Error(text))).toBe(`${CONNECTION_LOST} (${text})`);
+    },
+  );
+
+  it("is not one line when it is a migration that failed, or anything else", () => {
+    expect(inALine(postgresSaid('relation "x" does not exist', "42P01", "ERROR"))).toBeUndefined();
+    expect(inALine(new Error("Cannot read the migrations directory"))).toBeUndefined();
+    expect(inALine("a string")).toBeUndefined();
+  });
+});
+
+/** A migrations directory holding exactly `files`, and a new database to run them on. */
+const inDirectory = async (
+  files: Readonly<Record<string, string>>,
+  body: (database: Database, directory: string) => Promise<void>,
+): Promise<void> => {
+  const directory = await mkdtemp(join(tmpdir(), "migrations-"));
+
+  try {
+    await Promise.all(
+      Object.entries(files).map(([name, content]) =>
+        writeFile(join(directory, name), content, "utf8"),
+      ),
+    );
+    await inDatabase((database) => body(database, directory));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+describe("migrations", () => {
+  it("apply once: a second run finds nothing left to do", () =>
+    inDatabase(async (database) => {
+      expect(await migrationStatus(database, "migrations")).toMatchObject({ fresh: true });
+
+      await migrate(database, "migrations");
+
+      expect(await migrationStatus(database, "migrations")).toEqual({
+        fresh: false,
+        pending: [],
+        unknown: [],
+        misnamed: [],
+      });
+      expect(await migrate(database, "migrations")).toEqual([]);
+    }));
+
+  it("leave no trace when one fails, and run it again once it is fixed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "migrations-"));
+
+    try {
+      // This project's own migrations, and one more that goes wrong half-way.
+      await cp("migrations", directory, { recursive: true });
+      await writeFile(
+        join(directory, "9000_probe.sql"),
+        'create table "probe" ("id" integer primary key);\ninsert into "probe" ("id") values (1), (1);\n',
+        "utf8",
+      );
+
+      await inDatabase(async (database) => {
+        const outcome = await migrate(database, directory).then(
+          () => "applied",
+          () => "refused",
+        );
+        const probe = await database.client.query(`select to_regclass('"probe"') as found`);
+
+        expect(outcome).toBe("refused");
+        // The table its first statement created is gone with the rest of it...
+        expect(probe.rows).toEqual([{ found: null }]);
+        // ...and it is still pending, while everything before it was kept.
+        expect(await migrationStatus(database, directory)).toEqual({
+          fresh: false,
+          pending: ["9000_probe.sql"],
+          unknown: [],
+          misnamed: [],
+        });
+
+        await writeFile(
+          join(directory, "9000_probe.sql"),
+          'create table "probe" ("id" integer primary key);\n',
+          "utf8",
+        );
+
+        expect(await migrate(database, directory)).toEqual(["9000_probe.sql"]);
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  const ledgerOf = async (database: Database): Promise<readonly unknown[]> =>
+    (await database.client.query(`select to_regclass('"formation_migrations"') as found`)).rows;
+
+  it("stop at a directory that is not there, rather than finding nothing to do", () =>
+    inDatabase(async (database) => {
+      // Started from the wrong folder, or built into an image without them.
+      const missing = join(tmpdir(), "migrations-that-are-not-there");
+
+      await expect(migrationStatus(database, missing)).rejects.toThrow(missing);
+      await expect(migrate(database, missing)).rejects.toThrow(
+        "Cannot read the migrations directory",
+      );
+      // And nothing was done to the database on the way to finding that out. A
+      // ledger made here would have had the server take an empty database for
+      // one that is up to date, and listen with no tables.
+      expect(await ledgerOf(database)).toEqual([{ found: null }]);
+    }));
+
+  it("say which files they will never run, because of how those are named", () =>
+    inDirectory(
+      {
+        "0001_create_a.sql": 'create table "a" ("id" integer primary key);\n',
+        "0002_add-index.sql": 'create index "a_id" on "a" ("id");\n',
+        "0003_AddIndex.sql": 'create index "a_id" on "a" ("id");\n',
+        "004_short.sql": 'create index "a_id" on "a" ("id");\n',
+        "0005_backfill.SQL": 'insert into "a" ("id") values (1);\n',
+        "snapshot.json": "{}\n",
+      },
+      async (database, directory) => {
+        expect(await migrationStatus(database, directory)).toEqual({
+          fresh: true,
+          pending: ["0001_create_a.sql"],
+          unknown: [],
+          misnamed: [
+            "0002_add-index.sql",
+            "0003_AddIndex.sql",
+            "0005_backfill.SQL",
+            "004_short.sql",
+          ],
+        });
+        expect(await migrate(database, directory)).toEqual(["0001_create_a.sql"]);
+      },
+    ));
+
+  it("do not take a database with tables and no record of them for a new one", () =>
+    inDatabase(async (database) => {
+      // What a restore without the ledger leaves, or a database someone set up
+      // by hand: tables, rows, and no word on which migrations they have had.
+      await database.run('create table "kept" ("id" integer primary key);');
+
+      const status = await migrationStatus(database, "migrations");
+
+      // Not fresh and with migrations pending is what makes the server stop
+      // and say to run the migrate script, instead of running them itself.
+      expect(status.fresh).toBe(false);
+      expect(status.pending.length).toBeGreaterThan(0);
+      // The script, which someone runs on purpose, goes ahead.
+      expect(await migrate(database, "migrations")).toEqual(status.pending);
+      expect(await migrationStatus(database, "migrations")).toEqual({
+        fresh: false,
+        pending: [],
+        unknown: [],
+        misnamed: [],
+      });
+    }));
+
+  it("say what a database has had that the directory does not hold, and leave it alone", () =>
+    inDirectory(
+      {
+        "0001_create_a.sql": 'create table "a" ("id" integer primary key);\n',
+        "0002_add_note.sql": 'alter table "a" add column "note" text;\n',
+      },
+      async (database, directory) => {
+        await migrate(database, directory);
+        // The version before the second migration was written, deployed again
+        // over the database the later one migrated.
+        await rm(join(directory, "0002_add_note.sql"));
+
+        // Not pending and not fresh, so a server starts: going back a version
+        // is what is done when the later one is wrong.
+        expect(await migrationStatus(database, directory)).toEqual({
+          fresh: false,
+          pending: [],
+          unknown: ["0002_add_note.sql"],
+          misnamed: [],
+        });
+        // Nothing is undone and nothing is applied again...
+        expect(await migrate(database, directory)).toEqual([]);
+        expect((await database.client.query('select "note" from "a"')).rows).toEqual([]);
+        // ...and what was found is named, once there is something to name.
+        expect(unknownNotice(["0002_add_note.sql"]).join("\n")).toContain("0002_add_note.sql");
+        expect(unknownNotice([])).toEqual([]);
+      },
+    ));
+
+  it("leave a new database new when the very first one fails", () =>
+    inDirectory(
+      { "0001_broken.sql": 'create table "probe" ("id" integer primary key);\nselect 1 / 0;\n' },
+      async (database, directory) => {
+        await expect(migrate(database, directory)).rejects.toThrow("division by zero");
+        // No ledger stays behind. With one, the next start would take this for
+        // a database that is behind and refuse to set it up, though nothing
+        // was ever applied to it.
+        expect(await ledgerOf(database)).toEqual([{ found: null }]);
+        expect(await migrationStatus(database, directory)).toEqual({
+          fresh: true,
+          pending: ["0001_broken.sql"],
+          unknown: [],
+          misnamed: [],
+        });
+      },
+    ));
+
+  it("apply a file whose last statement has no semicolon", () =>
+    inDirectory(
+      {
+        "0001_bare.sql": 'create table "bare" ("id" integer primary key)',
+        "0002_noted.sql": 'create table "noted" ("id" integer primary key) -- and no line break',
+      },
+      async (database, directory) => {
+        expect(await migrate(database, directory)).toEqual(["0001_bare.sql", "0002_noted.sql"]);
+        expect(await migrationStatus(database, directory)).toMatchObject({ pending: [] });
+      },
+    ));
+
+  it("leave no ledger behind when there are none to apply", () =>
+    inDirectory({ "snapshot.json": "{}\n" }, async (database, directory) => {
+      expect(await migrate(database, directory)).toEqual([]);
+      expect(await migrationStatus(database, directory)).toEqual({
+        fresh: true,
+        pending: [],
+        unknown: [],
+        misnamed: [],
+      });
+    }));
+});
+
+// Two migrators at once is something the embedded Postgres cannot show: it is
+// one session, in this process, and a session never waits for a lock it holds
+// itself. What it can show is that a run takes the lock before it asks what
+// has been applied and lets go of it after, however the run ends, and that
+// Postgres agrees the lock was held and is not any more. Two processes
+// against one server is something to try by hand: `npm run migrate` twice at
+// once, with `DATABASE_URL` naming a database nothing has been applied to.
+// One says what it applied and the other that there was nothing to migrate.
+describe("one migrator at a time", () => {
+  /** How many advisory locks this database's sessions hold. */
+  const held = async (database: Database): Promise<number> =>
+    Number(
+      (
+        (
+          await database.client.query(
+            `select count(*)::int as "held" from pg_locks where locktype = 'advisory'`,
+          )
+        ).rows[0] as Readonly<{ held: number }>
+      ).held,
+    );
+
+  /**
+   * The database, with every statement of a run that has it to itself told
+   * to `said` first, and the number of locks held as each migration starts
+   * told to `during`.
+   */
+  const watched = (
+    database: Database,
+    said: (sql: string) => void,
+    during: (locks: number) => void,
+  ): Database => ({
+    ...database,
+    alone: (work) =>
+      database.alone((session) =>
+        work({
+          client: {
+            query: (sql, values) => {
+              said(sql);
+              return session.client.query(sql, values);
+            },
+          },
+          run: async (sql) => {
+            said(sql);
+            during(await held(database));
+            await session.run(sql);
+          },
+        }),
+      ),
+  });
+
+  it("holds the lock from before it asks what was applied until it is done", () =>
+    inDatabase(async (database) => {
+      const said = vi.fn<(sql: string) => void>();
+      const during = vi.fn<(locks: number) => void>();
+
+      const applied = await migrate(watched(database, said, during), "migrations");
+      const statements = said.mock.calls.map(([sql]) => sql);
+
+      expect(applied.length).toBeGreaterThan(0);
+      // First and last, and once each: everything a run asks or changes is
+      // between them. Nobody else held it, so it was taken at the first
+      // asking and never waited for.
+      expect(statements[0]).toBe(TRY_LOCK_MIGRATIONS);
+      expect(statements.at(-1)).toBe(UNLOCK_MIGRATIONS);
+      expect(statements.filter((sql) => sql === TRY_LOCK_MIGRATIONS)).toHaveLength(1);
+      expect(statements.filter((sql) => sql === LOCK_MIGRATIONS)).toHaveLength(0);
+      expect(statements.filter((sql) => sql === UNLOCK_MIGRATIONS)).toHaveLength(1);
+      expect(statements.length).toBeGreaterThan(2 + applied.length);
+      // And Postgres's own account: held while each file ran, and by nobody after.
+      expect(during.mock.calls.map(([locks]) => locks)).toEqual(applied.map(() => 1));
+      expect(await held(database)).toBe(0);
+    }));
+
+  it("takes it and lets it go when there is nothing to apply", () =>
+    inDatabase(async (database) => {
+      const said = vi.fn<(sql: string) => void>();
+
+      await migrate(database, "migrations");
+
+      // The second runner of two: it waited, and now finds everything done.
+      expect(
+        await migrate(
+          watched(database, said, () => {}),
+          "migrations",
+        ),
+      ).toEqual([]);
+      expect(said.mock.calls.map(([sql]) => sql).at(0)).toBe(TRY_LOCK_MIGRATIONS);
+      expect(said.mock.calls.map(([sql]) => sql).at(-1)).toBe(UNLOCK_MIGRATIONS);
+      expect(await held(database)).toBe(0);
+    }));
+
+  /**
+   * The database as a run meets it when something else is said to it in
+   * between: each statement of a run that has it to itself goes to `answer`
+   * first, and is put to the database only where that resolves nothing.
+   *
+   * The embedded Postgres has one session, which holds any lock it asks for
+   * however many times it asks. What a second session would be told is told
+   * here instead: these tests are about what a run does with the answer.
+   */
+  const answering = (
+    database: Database,
+    answer: (
+      sql: string,
+      session: Session,
+    ) => Promise<Readonly<{ rows: readonly unknown[] }> | undefined>,
+  ): Database => ({
+    ...database,
+    alone: (work) =>
+      database.alone((session) =>
+        work({
+          ...session,
+          client: {
+            query: async (sql, values) =>
+              (await answer(sql, session)) ?? session.client.query(sql, values),
+          },
+        }),
+      ),
+  });
+
+  it("says that it is waiting where another run holds the lock, and then waits for it", () =>
+    inDatabase(async (database) => {
+      const told = vi.fn<(line: string) => void>();
+      const asked = vi.fn<(sql: string) => void>();
+      const applied = await migrate(
+        answering(database, (sql) => {
+          asked(sql);
+          // Somebody else has it: what Postgres answers the first asking.
+          return Promise.resolve(
+            sql === TRY_LOCK_MIGRATIONS ? { rows: [{ held: false }] } : undefined,
+          );
+        }),
+        "migrations",
+        told,
+      );
+
+      expect(applied.length).toBeGreaterThan(0);
+      // Said once, before the statement that waits, and nothing more in a
+      // wait this short.
+      expect(told.mock.calls).toEqual([[WAITING_TO_MIGRATE]]);
+      expect(asked.mock.calls.map(([sql]) => sql).slice(0, 2)).toEqual([
+        TRY_LOCK_MIGRATIONS,
+        LOCK_MIGRATIONS,
+      ]);
+      expect(await held(database)).toBe(0);
+    }));
+
+  it("says nothing of waiting where nobody holds it", () =>
+    inDatabase(async (database) => {
+      const told = vi.fn<(line: string) => void>();
+
+      await migrate(database, "migrations", told);
+
+      expect(told).not.toHaveBeenCalled();
+    }));
+
+  // What a pooler that gives each transaction another connection does to a
+  // lock a session holds: the statement that lets it go lands where nothing
+  // is held, and Postgres answers false. The lock is still held where it was
+  // taken, and the run is the only one that has been told.
+  const stranding = (database: Database): Database =>
+    answering(database, async (sql, session) => {
+      if (sql !== UNLOCK_MIGRATIONS) return undefined;
+
+      // Let go for real, so the test leaves nothing held, and answered
+      // as the other connection would have.
+      await session.client.query(sql);
+      return { rows: [{ let_go: false }] };
+    });
+
+  /** What a run failed with, or `undefined` for one that did not. */
+  const failureOf = (run: Promise<unknown>): Promise<unknown> =>
+    run.then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+
+  it("has failed when Postgres answers that the lock was not its to let go, and says what it applied", () =>
+    inDatabase(async (database) => {
+      const told = vi.fn<(line: string) => void>();
+      const failed = inALine(await failureOf(migrate(stranding(database), "migrations", told)));
+      const { pending } = await migrationStatus(database, "migrations");
+
+      // A failure, said in a line by whatever ran it: what was applied, and
+      // then the sentence, which is all of what is said.
+      expect(failed).toMatch(/^Applied .+\.\n/);
+      expect(failed?.split("\n")[1]).toBe(LOCK_NOT_LET_GO);
+      expect(told).not.toHaveBeenCalled();
+      // And it stays applied.
+      expect(pending).toEqual([]);
+      // With nothing to apply it has failed all the same: the lock is no
+      // less held.
+      expect(inALine(await failureOf(migrate(stranding(database), "migrations", told)))).toBe(
+        LOCK_NOT_LET_GO,
+      );
+      expect(LOCK_NOT_LET_GO).toMatch(
+        /^The lock on this database's migrations was not let go: Postgres says this connection never held it\. What this run applied stays applied, and the run has failed all the same: the lock is still held, on another session, /,
+      );
+      expect(LOCK_NOT_LET_GO).toMatch(
+        / Migrations need one session from start to finish: a connection that goes to Postgres itself, or a pooler in session mode\. The lock goes when the pooler closes the connection it was taken on, or when the session that holds it is ended \(pg_terminate_backend\)\.$/,
+      );
+    }));
+
+  it("has failed the same way when it was the server setting a database up", () =>
+    inDatabase(async (database) => {
+      const failed = inALine(await failureOf(setUp(stranding(database), "migrations")));
+
+      expect(failed).toMatch(/^Applied .+\.\n/);
+      expect(failed?.endsWith(LOCK_NOT_LET_GO)).toBe(true);
+    }));
+
+  // A run that had already failed ends with its own failure, which is what
+  // there is to fix first, and the lock is said beside it.
+  it("says so beside a migration's own failure, which is what the run fails with", () =>
+    inDirectory(
+      { "0001_wrong.sql": "select no_such_function();\n" },
+      async (database, directory) => {
+        const told = vi.fn<(line: string) => void>();
+        const failed = await failureOf(migrate(stranding(database), directory, told));
+
+        expect(String(failed)).toContain("no_such_function");
+        expect(inALine(failed)).toBeUndefined();
+        expect(told.mock.calls).toEqual([[LOCK_NOT_LET_GO]]);
+      },
+    ));
+
+  it("lets it go when a migration fails", () =>
+    inDirectory(
+      { "0001_wrong.sql": "select no_such_function();\n" },
+      async (database, directory) => {
+        const said = vi.fn<(sql: string) => void>();
+        const outcome = await migrate(
+          watched(database, said, () => {}),
+          directory,
+        ).then(
+          () => "applied",
+          () => "refused",
+        );
+
+        expect(outcome).toBe("refused");
+        expect(said.mock.calls.map(([sql]) => sql).at(-1)).toBe(UNLOCK_MIGRATIONS);
+        expect(await held(database)).toBe(0);
+      },
+    ));
+
+  it("asks for no lock of a directory that is not there", () =>
+    inDatabase(async (database) => {
+      const said = vi.fn<(sql: string) => void>();
+
+      await expect(
+        migrate(
+          watched(database, said, () => {}),
+          "no-such-directory",
+        ),
+      ).rejects.toThrow("Cannot read the migrations directory");
+      expect(said).not.toHaveBeenCalled();
+    }));
+});
+
+// What the server does to a database with nothing in it (`setUp`), which is
+// the one thing it does to a database without being told to.
+describe("a database the server sets up itself", () => {
+  it("is set up when it has nothing in it", () =>
+    inDatabase(async (database) => {
+      const status = await migrationStatus(database, "migrations");
+
+      expect(status.fresh).toBe(true);
+      expect(await setUp(database, "migrations")).toEqual({
+        kind: "set-up",
+        applied: status.pending,
+      });
+      expect(await migrationStatus(database, "migrations")).toMatchObject({
+        fresh: false,
+        pending: [],
+      });
+    }));
+
+  // A server that found the database empty and then had to wait for the lock
+  // was waiting for somebody: here, for a run that left a table behind and
+  // none of this project's migrations. What it holds when the wait is over
+  // is not a database with nothing in it, and it is not this server's to
+  // migrate. Decided on what was found before the wait, every migration
+  // would be run over somebody's tables by a restart.
+  it("is left as it is when it stopped being empty while the lock was waited for", () =>
+    inDatabase(async (database) => {
+      const before = await migrationStatus(database, "migrations");
+
+      expect(before.fresh).toBe(true);
+
+      const found = await setUp(
+        {
+          ...database,
+          alone: (work) =>
+            database.alone(async (session) => {
+              // What the other run did while this one waited.
+              await session.run('create table "left_by_another" ("id" text);');
+              return work(session);
+            }),
+        },
+        "migrations",
+      );
+
+      expect(found).toEqual({ kind: "left", pending: before.pending });
+      expect(await migrationStatus(database, "migrations")).toEqual({
+        fresh: false,
+        pending: before.pending,
+        unknown: [],
+        misnamed: [],
+      });
+    }));
+
+  it("is left as it is when there is nothing left to apply, with nothing pending", () =>
+    inDatabase(async (database) => {
+      await migrate(database, "migrations");
+
+      expect(await setUp(database, "migrations")).toEqual({ kind: "left", pending: [] });
+    }));
+});
+
+// The extension that records statements (`auditExtension`, in
+// src/database.ts), which a migration run makes before its migrations where
+// the server has pgAudit loaded. The embedded Postgres has no pgAudit, which
+// is what every Postgres but RDS is like: it is asked and left alone. What RDS
+// answers is told here instead, the way "one migrator at a time" tells what a
+// second session would.
+describe("the extension that records statements", () => {
+  /** The session of a run, with what `answered` holds for a statement answered from it. */
+  const answering = (
+    session: Session,
+    answered: (sql: string) => Promise<Readonly<{ rows: readonly unknown[] }>> | undefined,
+  ): Session => ({
+    ...session,
+    client: { query: (sql, values) => answered(sql) ?? session.client.query(sql, values) },
+  });
+
+  /** What Postgres answers the asking, on a server with pgAudit's files. */
+  const found = (loaded: boolean, made: boolean) => (sql: string) =>
+    sql === AUDIT_ASKED
+      ? Promise.resolve({ rows: [{ available: true, loaded, made }] })
+      : undefined;
+
+  it("is left alone where the server has no pgAudit, and the migrations still apply", () =>
+    inDatabase(async (database) => {
+      const told = vi.fn<(line: string) => void>();
+      const { pending } = await migrationStatus(database, "migrations");
+
+      expect(await database.alone(auditExtension)).toEqual({ kind: "absent" });
+      expect(await migrate(database, "migrations", told)).toEqual(pending);
+      expect(told).not.toHaveBeenCalled();
+      expect(
+        (await database.client.query("select extname from pg_catalog.pg_extension")).rows,
+      ).not.toContainEqual({ extname: "pgaudit" });
+    }));
+
+  it("is made where the library is loaded, and said", () =>
+    inDatabase(async (database) => {
+      const sent = vi.fn<(sql: string) => void>();
+      const made = await database.alone((session) =>
+        auditExtension(
+          answering(session, (sql) => {
+            sent(sql);
+            return sql === MAKE_AUDIT ? Promise.resolve({ rows: [] }) : found(true, false)(sql);
+          }),
+        ),
+      );
+
+      expect(made).toEqual({ kind: "made" });
+      expect(sent.mock.calls).toEqual([[AUDIT_ASKED], [MAKE_AUDIT]]);
+      expect(auditNotice(made)).toEqual([AUDIT_MADE]);
+    }));
+
+  it("is not tried where the library is not loaded yet, which is said", () =>
+    inDatabase(async (database) => {
+      const sent = vi.fn<(sql: string) => void>();
+      const left = await database.alone((session) =>
+        auditExtension(
+          answering(session, (sql) => {
+            sent(sql);
+            return found(false, false)(sql);
+          }),
+        ),
+      );
+
+      expect(left).toEqual({ kind: "not-loaded" });
+      expect(sent.mock.calls).toEqual([[AUDIT_ASKED]]);
+      expect(auditNotice(left)).toEqual([AUDIT_NOT_LOADED]);
+    }));
+
+  it("is not made twice, and nothing is said of it", () =>
+    inDatabase(async (database) => {
+      const there = await database.alone((session) =>
+        auditExtension(answering(session, found(true, true))),
+      );
+
+      expect(there).toEqual({ kind: "there" });
+      expect(auditNotice(there)).toEqual([]);
+    }));
+
+  // The run goes on: what is lost is the kind and name of what a change of
+  // the database's shape changed, and a deploy that cannot migrate is worse.
+  //
+  // Whatever the database refused it with, and not the want of a right alone:
+  // pgAudit's README says an extension made with `pgaudit.log` already set
+  // can be refused, which is how the parameter group leaves it, and a first
+  // deploy that could not migrate for that would be the worst of it.
+  it.each([
+    ["the user may not make it", "permission denied to create extension", "42501"],
+    ["the database will not have it", "pgaudit.log must be unset", "XX000"],
+  ])("is said and passed over when %s, and the migrations still apply", (_why, message, code) =>
+    inDatabase(async (database) => {
+      const told = vi.fn<(line: string) => void>();
+      const refusal = Object.assign(new Error(message), { code, severity: "ERROR" });
+      const { pending } = await migrationStatus(database, "migrations");
+      const refusing: Database = {
+        ...database,
+        alone: (work) =>
+          database.alone((session) =>
+            work(
+              answering(session, (sql) =>
+                sql === MAKE_AUDIT ? Promise.reject(refusal) : found(true, false)(sql),
+              ),
+            ),
+          ),
+      };
+
+      expect(await migrate(refusing, "migrations", told)).toEqual(pending);
+      expect(told.mock.calls).toEqual([[`${AUDIT_REFUSED} (${refusal.message})`]]);
+    }),
+  );
+
+  // A connection that broke carries no severity, and Postgres ending the
+  // session says `FATAL`: either way there is nothing left to migrate on,
+  // and saying "refused" of it would be saying the wrong thing went wrong.
+  it.each([
+    ["the connection breaks", Object.assign(new Error("could not open"), { code: "ECONNRESET" })],
+    [
+      "Postgres ends the session",
+      Object.assign(new Error("could not open"), { code: "57P01", severity: "FATAL" }),
+    ],
+  ])("fails the run when %s under it, before any migration", (_why, failure) =>
+    inDatabase(async (database) => {
+      const broken: Database = {
+        ...database,
+        alone: (work) =>
+          database.alone((session) =>
+            work(
+              answering(session, (sql) =>
+                sql === MAKE_AUDIT ? Promise.reject(failure) : found(true, false)(sql),
+              ),
+            ),
+          ),
+      };
+
+      await expect(migrate(broken, "migrations")).rejects.toThrow("could not open");
+      expect(await migrationStatus(database, "migrations")).toMatchObject({ fresh: true });
+    }),
+  );
+});
+
+describe("a DATABASE_URL with nothing in it", () => {
+  // What a secret that was not found hands a container. Taken for unset, the
+  // server started on a database inside itself and said nothing was wrong.
+  it.each(["", "  ", "\n"])("is refused, and not taken for one that was never set: %j", (url) =>
+    expect(openConfiguredDatabase({ DATABASE_URL: url, DATA_DIR: "memory://" })).rejects.toThrow(
+      EMPTY_DATABASE_URL,
+    ),
+  );
+
+  // What the two entry points ask first, so as to say it in a line.
+  it("is told apart from one that is set and from one that is not", () => {
+    expect(["", "  ", "\n"].map((url) => databaseUrlIsEmpty({ DATABASE_URL: url }))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(databaseUrlIsEmpty({ DATABASE_URL: "postgres://localhost/app" })).toBe(false);
+    expect(databaseUrlIsEmpty({})).toBe(false);
+    // Empty is a space, a tab and the two that end a line, as the Rust
+    // service has it. A no-break space is something, and is refused as a URL
+    // that cannot be read by what tries to read it.
+    expect(databaseUrlIsEmpty({ DATABASE_URL: " \t\r\n" })).toBe(true);
+    expect(databaseUrlIsEmpty({ DATABASE_URL: "\u00a0" })).toBe(false);
+    expect(databaseUrlIsEmpty({ DATABASE_URL: "\ufeff" })).toBe(false);
+  });
+
+  it("says what to do about it", () => {
+    expect(EMPTY_DATABASE_URL).toMatch(/^DATABASE_URL is set and empty\. /);
+    expect(EMPTY_DATABASE_URL).toContain("Give it a postgres:// URL, or unset it.");
+  });
+
+  it("is not what leaving it unset is", async () => {
+    const database = await openConfiguredDatabase({ DATA_DIR: "memory://" });
+
+    onTestFinished(() => database.close());
+
+    expect(database.description).toBe("embedded Postgres in memory://");
+  });
+});
+
+// DATABASE_PASSWORD_FILE: the password read from a file each time a
+// connection is opened, and never from the URL beside it (src/database.ts,
+// "The password, from a file"). What is held here is what a deployment
+// leans on: that a password changed in the file is the one the next
+// connection signs in with, that the file's bytes are the password as they
+// are, and that a deployment which is not what somebody believes it is does
+// not start.
+describe("a database password in a file", () => {
+  /** A folder for one test, with a file in it that holds `contents`. */
+  const fileHolding = async (contents: string | Buffer): Promise<string> => {
+    const directory = await mkdtemp(join(tmpdir(), "password-"));
+
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writeFile(join(directory, "password"), contents);
+    return join(directory, "password");
+  };
+
+  /** A database opened as the environment says, at a stand-in that asks for a password. */
+  const opened = async (
+    path: string,
+    query = "",
+  ): Promise<Readonly<{ postgres: StandIn; database: Database }>> => {
+    const postgres = await standIn("a password");
+    const database = await openConfiguredDatabase({
+      // No password in it. The mode is named, as nothing here has TLS.
+      DATABASE_URL: `postgres://somebody@127.0.0.1:${postgres.port}/records?sslmode=disable${query}`,
+      DATABASE_PASSWORD_FILE: path,
+    });
+
+    onTestFinished(() => database.close());
+    return { postgres, database };
+  };
+
+  /** One statement on a connection that is opened for it and closed after it. */
+  const onANewConnection = (database: Database): Promise<number> =>
+    database.alone(async (session) => cameDown(await session.client.query("select 1")));
+
+  // The point of the file: whatever keeps it (a mounted secret that follows
+  // a database which changes its own password) changes it under a server
+  // that is running, and nothing restarts the server.
+  it("is read again for each connection that is opened, so a changed file is the next one's password", async () => {
+    const path = await fileHolding("the first\n");
+    const { postgres, database } = await opened(path);
+
+    await onANewConnection(database);
+    await writeFile(path, "the second\n");
+    await onANewConnection(database);
+    // And by the pool's own connections, which are what requests use.
+    await database.client.query("select 1");
+
+    expect(postgres.passwords()).toEqual(["the first", "the second", "the second"]);
+    expect(database.description.endsWith(PASSWORD_FROM_FILE)).toBe(true);
+  });
+
+  // A password may begin with a space or a brace, and one a service made up
+  // holds what ends a URL's password early. Only what ends a line is let go,
+  // and only at the end.
+  it.each([
+    ["a line ending after it", "s3cret\n", "s3cret"],
+    ["a line ending as Windows writes one", "s3cret\r\n", "s3cret"],
+    ["no line ending at all", "s3cret", "s3cret"],
+    ["spaces at both ends, which are the password's", "  s3cret \n", "  s3cret "],
+    ["what looks like JSON", '{"password":"s3cret"}\n', '{"password":"s3cret"}'],
+    ["what a URL cannot hold as it is", "p@ss/w:rd?#[%41]&=\n", "p@ss/w:rd?#[%41]&="],
+    ["a line ending in the middle, which is the password's", "one\ntwo\n", "one\ntwo"],
+  ])("is the file's bytes as they are, with %s", async (_what, contents, password) => {
+    const { postgres, database } = await opened(await fileHolding(contents));
+
+    await database.client.query("select 1");
+
+    expect(postgres.passwords()).toEqual([password]);
+  });
+
+  // The URL is taken apart so that the password can be handed over beside
+  // it (`inFields`, in src/database.ts, which leans on something
+  // node-postgres does not document). This is what holds that nothing the
+  // URL says is lost on the way.
+  it("leaves everything else the URL says as it was", async () => {
+    const { postgres, database } = await opened(
+      await fileHolding("s3cret"),
+      "&application_name=the-server",
+    );
+
+    await database.client.query("select 1");
+
+    expect(postgres.arrived()).toHaveLength(1);
+    expect(postgres.arrived()[0]).toContain("user\0somebody\0");
+    expect(postgres.arrived()[0]).toContain("database\0records\0");
+    expect(postgres.arrived()[0]).toContain("application_name\0the-server\0");
+  });
+
+  it.each([
+    ["after the user's name", "postgres://somebody:s3cret@127.0.0.1:1/records"],
+    ["in its query", "postgres://somebody@127.0.0.1:1/records?password=s3cret"],
+  ])("is refused beside a password in the URL, %s", async (_where, url) => {
+    const environment = { DATABASE_URL: url, DATABASE_PASSWORD_FILE: await fileHolding("other") };
+
+    expect(await databasePasswordFrom(environment)).toEqual({
+      kind: "refused",
+      problem: PASSWORD_GIVEN_TWICE,
+    });
+    await expect(openConfiguredDatabase(environment)).rejects.toThrow(PASSWORD_GIVEN_TWICE);
+    // It says which to take out, and is the Rust service's sentence too.
+    expect(PASSWORD_GIVEN_TWICE).toMatch(/^DATABASE_PASSWORD_FILE is set, and DATABASE_URL has/);
+    expect(PASSWORD_GIVEN_TWICE).toContain("Take it out of DATABASE_URL");
+    expect(PASSWORD_GIVEN_TWICE).not.toContain("s3cret");
+  });
+
+  it("is refused with no DATABASE_URL: a password is for a database", async () => {
+    const environment = {
+      DATABASE_PASSWORD_FILE: await fileHolding("s3cret"),
+      DATA_DIR: "memory://",
+    };
+
+    expect(await databasePasswordFrom(environment)).toEqual({
+      kind: "refused",
+      problem: PASSWORD_FOR_NO_DATABASE,
+    });
+    await expect(openConfiguredDatabase(environment)).rejects.toThrow(PASSWORD_FOR_NO_DATABASE);
+  });
+
+  // What a secret that has not arrived is: a file that is not there, or one
+  // with nothing in it. Started all the same, the server would sign in with
+  // no password, or be refused by its database at the first request.
+  it.each([
+    ["is not there", undefined, /could not be read from DATABASE_PASSWORD_FILE \(.+\): ENOENT/],
+    ["holds nothing", "", /^DATABASE_PASSWORD_FILE \(.+\) is empty\. /],
+    ["holds a line ending and nothing else", "\r\n", /^DATABASE_PASSWORD_FILE \(.+\) is empty\. /],
+    [
+      "is not text",
+      Buffer.from([0x70, 0xff, 0xfe]),
+      /^DATABASE_PASSWORD_FILE \(.+\) is not text: /,
+    ],
+  ])("is refused when the file %s", async (_what, contents, said) => {
+    const path = await fileHolding(contents ?? "");
+
+    if (contents === undefined) await rm(path);
+
+    const environment = {
+      DATABASE_URL: "postgres://somebody@127.0.0.1:1/records?sslmode=disable",
+      DATABASE_PASSWORD_FILE: path,
+    };
+    const found = await databasePasswordFrom(environment);
+
+    expect(found).toMatchObject({ kind: "refused", problem: expect.stringMatching(said) });
+    expect(found).toMatchObject({ problem: expect.stringContaining(path) });
+    await expect(openConfiguredDatabase(environment)).rejects.toThrow(said);
+  });
+
+  // A server that is running when the file goes: the connection that needed
+  // it fails, saying which file, and nothing signs in with no password or
+  // with the last one. What is already open goes on answering.
+  it("fails a new connection when the file goes, and never signs in without it", async () => {
+    const path = await fileHolding("s3cret-and-long-enough-to-look-for\n");
+    const { postgres, database } = await opened(path);
+
+    await database.alone(async (session) => {
+      await rm(path);
+
+      // The one connection there is is in use here, so the pool opens
+      // another for this.
+      const failed: unknown = await database.client.query("select 1").then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+
+      expect(failed).toBeInstanceOf(Error);
+      expect(String(failed)).toContain(`could not be read from DATABASE_PASSWORD_FILE (${path})`);
+      expect(String(failed)).not.toContain("s3cret");
+      // One sign-in, the first. The connection that failed got as far as
+      // being asked and said nothing.
+      expect(postgres.passwords()).toEqual(["s3cret-and-long-enough-to-look-for"]);
+      // The connection from before the file went is still there.
+      expect(cameDown(await session.client.query("select 1"))).toBe(1);
+    });
+  });
+
+  it("is not asked for when nobody set it: the URL is everything, as before", async () => {
+    const postgres = await standIn("a password");
+    const environment = {
+      DATABASE_URL: `postgres://somebody:in-the-url@127.0.0.1:${postgres.port}/records?sslmode=disable`,
+    };
+
+    // Set and empty is nobody having set it, as for every setting but the URL.
+    expect(await databasePasswordFrom(environment)).toEqual({ kind: "in-the-url" });
+    expect(await databasePasswordFrom({ ...environment, DATABASE_PASSWORD_FILE: " " })).toEqual({
+      kind: "in-the-url",
+    });
+
+    const database = await openConfiguredDatabase(environment);
+
+    onTestFinished(() => database.close());
+    await database.client.query("select 1");
+
+    expect(postgres.passwords()).toEqual(["in-the-url"]);
+    expect(database.description).not.toContain("DATABASE_PASSWORD_FILE");
+  });
+});
+
+/** An IPv4 address of this machine that is not its loopback, where it has one. */
+const reachable = Object.values(networkInterfaces())
+  .flatMap((addresses) => addresses ?? [])
+  .find((address) => address.family === "IPv4" && !address.internal)?.address;
+
+/**
+ * Something to do when every test in this file is over: a server to close.
+ *
+ * In place of `onTestFinished`, for the tests from here down, which run at
+ * the same time as one another. Each opens a port of its own on this machine
+ * and shares nothing with the next, and most of what they take is waiting:
+ * for a limit of a second, for a client that says nothing. Run in turn they
+ * are a third of what this file takes. But `onTestFinished` belongs to
+ * whichever test began last, so among tests that overlap it closes one
+ * test's server when another test ends. Nothing is lost by a server staying
+ * up until the end: nothing else asks it anything.
+ *
+ * So nothing from here down may share what vitest keeps one of: no
+ * `vi.fn()`, no `vi.spyOn`, no stubbed clock, and nothing read from or
+ * written to `process.env`.
+ */
+const leftOpen = new Set<() => unknown>();
+const atTheEnd = (close: () => unknown): void => {
+  leftOpen.add(close);
+};
+
+afterAll(() => Promise.all([...leftOpen].map((close) => close())));
+
+/** What was put on record, and the `Audit` that put it there. */
+type Kept = Readonly<{ audit: Audit; entries: () => readonly AuditEntry[] }>;
+
+/**
+ * A record of what was put on record, for the same tests. A list of this
+ * file's own and not `vi.fn()`: each time a test begins vitest forgets what
+ * every mock has been called with, and among tests that overlap that is the
+ * record of another test, half way through it.
+ */
+const keeping = (): Kept => {
+  const entries: AuditEntry[] = [];
+
+  return {
+    audit: (entry) => {
+      entries.push(entry);
+    },
+    entries: () => entries,
+  };
+};
+
+describe.concurrent("where the server listens, and for how long it gives a request", () => {
+  it("has a default for each setting nobody set", () => {
+    const unset = {
+      kind: "valid",
+      serving: { port: 3000, host: undefined, requestTimeout: 30_000, drain: 0 },
+    };
+
+    expect(settingsFrom({})).toEqual(unset);
+    // There and empty is what a file that names a setting and gives it
+    // nothing hands on: nobody set it.
+    expect(
+      settingsFrom({ PORT: "", HOST: " ", REQUEST_TIMEOUT_SECONDS: "", DRAIN_SECONDS: "\t" }),
+    ).toEqual(unset);
+    // And only those four characters are nothing: a no-break space is a
+    // value, and no port.
+    expect(settingsFrom({ PORT: "\u00a0" })).toMatchObject({ kind: "invalid" });
+  });
+
+  it("takes a port, an address and a number of seconds", () => {
+    expect(
+      settingsFrom({
+        PORT: "0",
+        HOST: "127.0.0.1",
+        REQUEST_TIMEOUT_SECONDS: "5",
+        DRAIN_SECONDS: " 15 ",
+      }),
+    ).toEqual({
+      kind: "valid",
+      serving: { port: 0, host: "127.0.0.1", requestTimeout: 5000, drain: 15_000 },
+    });
+    expect(settingsFrom({ PORT: " 8080 ", HOST: "::1" })).toMatchObject({
+      serving: { port: 8080, host: "::1" },
+    });
+    expect(settingsFrom({ HOST: "0.0.0.0" })).toMatchObject({ serving: { host: "0.0.0.0" } });
+  });
+
+  it.each(["http", "80.0", "-1", "65536", "0x50", "8e1", "80 80"])(
+    "refuses a PORT that is no port: %s",
+    (port) => {
+      expect(settingsFrom({ PORT: port })).toEqual({
+        kind: "invalid",
+        problems: [
+          `PORT is ${JSON.stringify(port)}. It is the port to listen on: a whole number from 0 to 65535, where 0 is any free one. Leave it unset for 3000.`,
+        ],
+      });
+    },
+  );
+
+  // A name is refused too, `localhost` with the rest: it is two addresses on
+  // most machines, and which one a server ends up on is not the server's choice.
+  it.each(["localhost", "127.0.0.1:3000", "256.0.0.1", "127.1", "fe80::1%eth0", "[::1]", "*"])(
+    "refuses a HOST that is not an address: %s",
+    (host) => {
+      expect(settingsFrom({ HOST: host })).toEqual({
+        kind: "invalid",
+        problems: [
+          `HOST is ${JSON.stringify(host)}. It is the address to listen on, written as numbers: 127.0.0.1 for this machine alone, 0.0.0.0 for every address it has. Leave it unset for every address.`,
+        ],
+      });
+    },
+  );
+
+  it.each(["0", "3601", "30s", "1.5", "-30"])(
+    "refuses a REQUEST_TIMEOUT_SECONDS that is no number of seconds: %s",
+    (seconds) => {
+      expect(settingsFrom({ REQUEST_TIMEOUT_SECONDS: seconds })).toEqual({
+        kind: "invalid",
+        problems: [
+          `REQUEST_TIMEOUT_SECONDS is ${JSON.stringify(seconds)}. It is how long one request may take, in whole seconds: from 1 to 3600. Leave it unset for 30.`,
+        ],
+      });
+    },
+  );
+
+  // 0 is a time, the one that is to stop at once, and so is the hour at the
+  // other end.
+  it.each([
+    ["0", 0],
+    ["5", 5000],
+    ["3600", 3_600_000],
+  ])("takes a DRAIN_SECONDS that is a number of seconds: %s", (seconds, drain) => {
+    expect(settingsFrom({ DRAIN_SECONDS: seconds })).toMatchObject({ serving: { drain } });
+  });
+
+  // What `Number(...)` made a time of (half a second, ten seconds), or no
+  // time at all without a word: a server set to wait that does not is one
+  // that drops requests each time it is replaced, and says nothing of why.
+  it.each(["3601", "5000", "5s", "0.5", "-1", "+5", "1e1", "five"])(
+    "refuses a DRAIN_SECONDS that is no number of seconds, and does not take it for none: %s",
+    (seconds) => {
+      expect(settingsFrom({ DRAIN_SECONDS: seconds })).toEqual({
+        kind: "invalid",
+        problems: [
+          `DRAIN_SECONDS is ${JSON.stringify(seconds)}. It is how long to go on answering after being told to stop, in whole seconds: from 0 to 3600, where 0 is to stop at once. Leave it unset for 0.`,
+        ],
+      });
+    },
+  );
+
+  it("says every setting that is wrong, and not the first alone", () => {
+    const settings = settingsFrom({
+      PORT: "http",
+      HOST: "localhost",
+      REQUEST_TIMEOUT_SECONDS: "0",
+      DRAIN_SECONDS: "soon",
+    });
+
+    expect(settings.kind === "invalid" ? settings.problems.length : 0).toBe(4);
+  });
+
+  it("says in words which addresses a server is at", () => {
+    expect(listeningAt(undefined)).toBe("at every address this machine has");
+    expect(listeningAt("127.0.0.1")).toBe("at 127.0.0.1");
+  });
+
+  it("listens where it is told, and nowhere else", async () => {
+    const listening = await listen(createApp(memoryRepositories()), LOCAL);
+
+    atTheEnd(() => listening.close());
+
+    expect((await fetch(`http://127.0.0.1:${listening.port}/health`)).status).toBe(200);
+    // The same port at this machine's other loopback address is nobody's.
+    await expect(fetch(`http://[::1]:${listening.port}/health`)).rejects.toThrow();
+  });
+
+  // The address that matters: one of this machine's that other machines
+  // reach it at. A server at every address passes the test above, since
+  // "every address" on most machines leaves out the IPv6 loopback, and
+  // answers here. Skipped on a machine that has no such address.
+  //
+  // What is not done here is the other half, a server at every address
+  // answering at this one: a test that listens there is offering what it
+  // serves to the network it runs on, which is what `LOCAL` is for. The
+  // address is this machine's own, so nothing is in the way of a connection
+  // to it but there being no server.
+  it.skipIf(reachable === undefined)(
+    "does not answer at an address other machines reach this one at",
+    async () => {
+      const listening = await listen(createApp(memoryRepositories()), LOCAL);
+
+      atTheEnd(() => listening.close());
+
+      await expect(fetch(`http://${reachable}:${listening.port}/health`)).rejects.toThrow();
+    },
+  );
+
+  it("says so in a line when it cannot listen there", async () => {
+    // An address kept for documentation (RFC 5737), which no machine has.
+    const elsewhere = { ...LOCAL, host: "192.0.2.1" };
+    const cause = await listen(createApp(memoryRepositories()), elsewhere).then(
+      (listening) => listening.close().then(() => undefined),
+      (refused: unknown) => refused,
+    );
+
+    expect(cause).toBeInstanceOf(Error);
+    expect(unbound(elsewhere, cause)).toMatch(
+      /^Cannot listen at 192\.0\.2\.1, port 0 \(.+\)\. HOST has to be an address this machine has, and PORT a port nothing else has taken\.$/,
+    );
+  });
+});
+
+/** A promise nothing ever settles: an answer that does not come. */
+const never = <Value>(): Promise<Value> => new Promise<Value>(() => {});
+
+/** Storage in memory whose every list is still being waited for. */
+const stalled = (): Repositories => {
+  const repositories = memoryRepositories();
+
+  return {
+    ...repositories,
+    ...Object.fromEntries(
+      Object.entries(repositories).map(([name, repository]) => [
+        name,
+        { ...repository, list: never },
+      ]),
+    ),
+  };
+};
+
+/** What a connection was sent back, and how long the server took to close it. */
+type Heard = Readonly<{ wire: string; closedAfter: number }>;
+
+/**
+ * Opens a connection to a port on this machine and writes each of `steps`
+ * to it: text at once, and a number is so many milliseconds to wait first.
+ * Then `drip`, if there is one, again and again, so often. Resolves what the
+ * server sent and when it closed the connection, which a server that never
+ * does leaves to the test's own time limit. Unless `atMost` says how long to
+ * wait before hanging up from this end: a test that asks whether the server
+ * closed at once then has `closedAfter` no less than that, and fails there
+ * and not half a minute on.
+ */
+const conversation = (
+  port: number,
+  steps: readonly (string | number)[],
+  drip?: Readonly<{ every: number; text: string }>,
+  atMost?: number,
+): Promise<Heard> =>
+  new Promise<Heard>((resolve) => {
+    const started = Date.now();
+    const socket = connect(port, "127.0.0.1");
+    const heard: string[] = [];
+    const patience = atMost === undefined ? undefined : setTimeout(() => socket.destroy(), atMost);
+    const dripping =
+      drip === undefined
+        ? undefined
+        : setInterval(() => {
+            if (!socket.destroyed) socket.write(drip.text);
+          }, drip.every);
+
+    socket.setEncoding("latin1");
+    socket.on("data", (chunk: string) => heard.push(chunk));
+    // A connection the server cut off is a closed one, which is what is asked.
+    socket.on("error", () => undefined);
+    socket.once("close", () => {
+      clearInterval(dripping);
+      clearTimeout(patience);
+      resolve({ wire: heard.join(""), closedAfter: Date.now() - started });
+    });
+    void steps.reduce<Promise<void>>(
+      (sent, step) =>
+        sent.then(() =>
+          typeof step === "number"
+            ? new Promise<void>((waited) => setTimeout(waited, step))
+            : new Promise<void>((written) => {
+                if (socket.destroyed) written();
+                else socket.write(Buffer.from(step, "latin1"), () => written());
+              }),
+        ),
+      Promise.resolve(),
+    );
+  });
+
+/** A request written out whole, sent to a port on this machine: everything it is answered, until the server hangs up. */
+const answeredBytes = (port: number, bytes: string): Promise<string> =>
+  new Promise<string>((resolve, reject) => {
+    const socket = connect(port, "127.0.0.1");
+
+    socket.once("error", reject);
+    text(socket).then(resolve, reject);
+    socket.write(Buffer.from(bytes, "latin1"));
+  });
+
+describe.skipIf(listable.length === 0).concurrent("a request that takes too long", () => {
+  /** The app over storage that never answers a list, giving each request so long. */
+  const impatient = async (milliseconds: number): Promise<number> => {
+    const listening = await listen(createApp(stalled(), undefined, everyRole, unrecorded), {
+      ...LOCAL,
+      requestTimeout: milliseconds,
+    });
+
+    atTheEnd(() => listening.close());
+    return listening.port;
+  };
+
+  it("is answered 408, with nothing after it, and its connection is closed", async () => {
+    const port = await impatient(200);
+
+    // Every byte of it: what Node's own server answers a request it gave up
+    // on, so that a client sees one answer whichever of them ran out of time.
+    expect(
+      await answeredBytes(port, `GET /${listable[0]} HTTP/1.1\r\nHost: app.test\r\n\r\n`),
+    ).toBe("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+  });
+
+  it("is a 408 to a client that reads answers and not bytes", async () => {
+    const response = await fetch(`http://127.0.0.1:${await impatient(200)}/${listable[0]}`);
+
+    expect([response.status, response.headers.get("connection"), await response.text()]).toEqual([
+      408,
+      "close",
+      "",
+    ]);
+  });
+
+  it("leaves a request that is answered in time alone", async () => {
+    const port = await impatient(200);
+    const answered = await fetch(`http://127.0.0.1:${port}/health`);
+
+    expect(answered.status).toBe(200);
+    // Long enough for its time to have run out, had anything still been
+    // counting: a connection kept open after an answer is not a request.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect((await fetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
+  });
+
+  // Two requests sent one behind the other on one connection, before either
+  // is answered. Node hands both over at once and sends their answers in
+  // order, so the connection is the first one's until that is sent whole.
+  // The second runs out of time here while it is not its turn, and its 408
+  // goes after the first answer and never into it.
+  it("is answered after the request ahead of it on the same connection, and not into its answer", async () => {
+    const port = await impatient(200);
+    const { wire } = await conversation(port, [
+      `GET /health HTTP/1.1\r\nHost: app.test\r\n\r\nGET /${listable[0]} HTTP/1.1\r\nHost: app.test\r\n\r\n`,
+    ]);
+    const second = wire.indexOf("HTTP/1.1 408 ");
+
+    // One whole answer, then the other, and nothing after.
+    expect(wire.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+    expect(wire.slice(0, second).endsWith('{"ok":true}')).toBe(true);
+    expect(wire.slice(second)).toBe("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+  });
+
+  it("ends the connection for the request behind it too, which is answered nothing", async () => {
+    const port = await impatient(200);
+    const { wire } = await conversation(port, [
+      `GET /${listable[0]} HTTP/1.1\r\nHost: app.test\r\n\r\nGET /health HTTP/1.1\r\nHost: app.test\r\n\r\n`,
+    ]);
+
+    expect(wire).toBe("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+  });
+
+  // The same wait, for an answer ahead that has begun and is not yet whole:
+  // one that is written a piece at a time. Asked of `answeredWithin` itself,
+  // around a server that does that, because nothing this project generates
+  // answers in pieces. The 408 for the request behind goes after the last
+  // piece, and never between two.
+  it("waits for an answer ahead of it that is still being written", async () => {
+    const server = createHttpServer((request, response) => {
+      if (request.url !== "/first") return;
+
+      response.write("one,");
+      setTimeout(() => response.end("two"), 500);
+    });
+
+    server.prependListener("request", answeredWithin(200));
+    await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+    atTheEnd(() => void server.close());
+
+    const { wire } = await conversation((server.address() as AddressInfo).port, [
+      "GET /first HTTP/1.1\r\nHost: app.test\r\n\r\nGET /second HTTP/1.1\r\nHost: app.test\r\n\r\n",
+    ]);
+    const second = wire.indexOf("HTTP/1.1 408 ");
+
+    // Both pieces, the line that ends an answer sent in pieces, and then the
+    // 408 and nothing else.
+    expect(wire.slice(0, second)).toMatch(/\r\n4\r\none,\r\n3\r\ntwo\r\n0\r\n\r\n$/);
+    expect(wire.slice(second)).toBe("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+  });
+
+  // Not later than it says, either: an answer that came of a limit ten times
+  // too long is still a 408.
+  it("is answered when its time is up, and not long after", async () => {
+    const { wire, closedAfter } = await conversation(await impatient(200), [
+      `GET /${listable[0]} HTTP/1.1\r\nHost: app.test\r\n\r\n`,
+    ]);
+
+    expect(wire.startsWith("HTTP/1.1 408 ")).toBe(true);
+    expect(closedAfter).toBeGreaterThanOrEqual(150);
+    expect(closedAfter).toBeLessThan(1200);
+  });
+});
+
+// The other half of the same limit, which is Node's to keep (`limitsOf`, in
+// src/timeout.ts): how long a request may take to arrive. Node looks at its
+// connections every so often and not at each as its time is up, a second
+// apart at the least, so each of these is over within the limit and a
+// second, and is given half a second more than that here.
+describe.concurrent("a request that takes too long to arrive", () => {
+  const LIMIT = 300;
+  const OVER_BY = LIMIT + 1000 + 500;
+
+  const impatient = async (): Promise<number> => {
+    const listening = await listen(createApp(memoryRepositories()), {
+      ...LOCAL,
+      requestTimeout: LIMIT,
+    });
+
+    atTheEnd(() => listening.close());
+    return listening.port;
+  };
+
+  it("is closed on a client that sends its header lines one at a time, for ever", async () => {
+    const { wire, closedAfter } = await conversation(
+      await impatient(),
+      ["GET /health HTTP/1.1\r\nHost: app.test\r\n"],
+      { every: 50, text: "X-More: 1\r\n" },
+    );
+
+    // Closed, in time, and what is promised of the answer is that it is no
+    // other: Node's own, or the framework's in its place, 408 either way. A
+    // client that is still sending when the connection goes can lose the
+    // answer to the reset that follows it (on Windows, now and then), so that
+    // it was read is not what is asked.
+    expect(wire === "" || wire.startsWith("HTTP/1.1 408 Request Timeout\r\n")).toBe(true);
+    expect(closedAfter).toBeGreaterThanOrEqual(LIMIT - 50);
+    expect(closedAfter).toBeLessThan(OVER_BY);
+  });
+
+  // What Node is told, to the number: the header lines never have longer
+  // than a minute, however long a request is given, and never no limit.
+  it("gives header lines the request's time, and a minute at most", () => {
+    expect(limitsOf(2000)).toEqual({
+      requestTimeout: 2000,
+      headersTimeout: 2000,
+      connectionsCheckingInterval: 1000,
+    });
+    expect(limitsOf(300_000)).toEqual({
+      requestTimeout: 300_000,
+      headersTimeout: 60_000,
+      connectionsCheckingInterval: 30_000,
+    });
+  });
+
+  it("is closed on a client that connects and sends nothing", async () => {
+    const { wire, closedAfter } = await conversation(await impatient(), []);
+
+    expect(wire.startsWith("HTTP/1.1 408 Request Timeout\r\n")).toBe(true);
+    expect(closedAfter).toBeLessThan(OVER_BY);
+  });
+
+  // An answer does not wait for a body nobody is going to read: a caller who
+  // is turned away is answered at once, and so is anybody asking for
+  // something that takes none. What becomes of the connection is `closing`,
+  // in src/timeout.ts: the answer says it is the last on it, and it is. Asked
+  // of a server that gives a request a long time, so that a connection closed
+  // with its answer is told from one closed when the body's time ran out.
+  describe("answered before its body has been read", () => {
+    const patient = async (audit: Audit = unrecorded): Promise<number> => {
+      const listening = await listen(createApp(memoryRepositories(), undefined, everyRole, audit), {
+        ...LOCAL,
+        requestTimeout: 30_000,
+      });
+
+      atTheEnd(() => listening.close());
+      return listening.port;
+    };
+
+    /** How many answers a connection was sent. */
+    const answers = (wire: string): number => wire.split("HTTP/1.1 ").length - 1;
+
+    it("is told the connection is closing, and it closes, while the body is still on its way", async () => {
+      const { wire, closedAfter } = await conversation(
+        await patient(),
+        ["GET /health HTTP/1.1\r\nHost: app.test\r\nContent-Length: 100000\r\n\r\n"],
+        { every: 50, text: "x" },
+        AT_ONCE,
+      );
+
+      expect(wire.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+      expect(wire).toMatch(/\r\nconnection: close\r\n/i);
+      expect(wire).toContain('{"ok":true}');
+      // One answer and nothing after it, on a connection that is gone long
+      // before anything would have given up on the body.
+      expect(answers(wire)).toBe(1);
+      expect(closedAfter).toBeLessThan(AT_ONCE);
+    });
+
+    it("is told the same when the body had arrived whole, and was not read", async () => {
+      const { wire, closedAfter } = await conversation(
+        await patient(),
+        ["GET /health HTTP/1.1\r\nHost: app.test\r\nContent-Length: 2\r\n\r\n{}"],
+        undefined,
+        AT_ONCE,
+      );
+
+      expect(wire.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+      expect(wire).toMatch(/\r\nconnection: close\r\n/i);
+      expect(answers(wire)).toBe(1);
+      expect(closedAfter).toBeLessThan(AT_ONCE);
+    });
+
+    // The rule asks whether a body is on its way and not what the method is.
+    // A HEAD is the one request other than a GET that every project answers,
+    // whatever its resources and whoever may write to them.
+    it("is told the same whatever the method is", async () => {
+      const { wire, closedAfter } = await conversation(
+        await patient(),
+        ["HEAD /health HTTP/1.1\r\nHost: app.test\r\nContent-Length: 100000\r\n\r\n"],
+        { every: 50, text: "x" },
+        AT_ONCE,
+      );
+
+      expect(wire.startsWith("HTTP/1.1 200 OK\r\n")).toBe(true);
+      expect(wire).toMatch(/\r\nconnection: close\r\n/i);
+      expect(answers(wire)).toBe(1);
+      expect(closedAfter).toBeLessThan(AT_ONCE);
+    });
+
+    // The other side of the rule: a body that was read to its end leaves the
+    // connection as it found it, whatever the answer. Read whole and found
+    // not to be JSON here, and the request behind it is answered too.
+    it.skipIf(creatable.length === 0)(
+      "keeps its connection when the body was read whole",
+      async () => {
+        const { wire } = await conversation(await patient(), [
+          `POST /${creatable[0]?.resource} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: 1\r\n\r\nx`,
+          100,
+          "GET /health HTTP/1.1\r\nHost: app.test\r\nConnection: close\r\n\r\n",
+        ]);
+        const second = wire.indexOf("HTTP/1.1 200 OK\r\n");
+
+        expect(wire.startsWith("HTTP/1.1 400 ")).toBe(true);
+        expect(wire.slice(0, second)).not.toMatch(/\r\nconnection: close\r\n/i);
+        // Kept, and said to be, with how long for: what a client that pools
+        // its connections goes by, to send nothing down one about to close.
+        expect(wire.slice(0, second)).toMatch(/\r\nkeep-alive: timeout=\d+\r\n/i);
+        expect(second).toBeGreaterThan(0);
+        expect(wire).toContain('{"ok":true}');
+      },
+    );
+  });
+
+  // What is put on record for a body that was cut off by time is what its
+  // sender was told: 408, and not that the body was malformed, which is what
+  // half a body looks like to whatever was reading it. Whichever clock gave
+  // up on it, this file's or Node's own.
+  describe.skipIf(creatable.length === 0)("with a body still to come when its time is up", () => {
+    const recording = async (limit: number): Promise<Readonly<{ port: number; kept: Kept }>> => {
+      const kept = keeping();
+      const listening = await listen(
+        createApp(memoryRepositories(), undefined, everyRole, kept.audit),
+        { ...LOCAL, requestTimeout: limit },
+      );
+
+      atTheEnd(() => listening.close());
+      return { port: listening.port, kept };
+    };
+    const at = `/${creatable[0]?.resource}`;
+    const head = `POST ${at} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n`;
+    /** What was put on record, once whatever was reading the body has been told it gets no more. */
+    const recorded = async (kept: Kept): Promise<readonly unknown[]> => {
+      await vi.waitFor(() => expect(kept.entries().length).toBeGreaterThan(0), { timeout: 2000 });
+
+      return kept.entries().map((entry) => ({
+        operation: entry.operation,
+        status: entry.status,
+      }));
+    };
+
+    it("is on record as 408 when this server's own clock gave up on it", async () => {
+      const { port, kept } = await recording(300);
+      const { wire, closedAfter } = await conversation(port, [`${head}{"`]);
+
+      // If anything was said it was 408. (A client still sending can lose the
+      // answer to the reset that follows it, on some systems.)
+      expect(wire === "" || wire.startsWith("HTTP/1.1 408 Request Timeout\r\n")).toBe(true);
+      expect(closedAfter).toBeLessThan(OVER_BY);
+      expect(await recorded(kept)).toEqual([{ operation: "create", status: 408 }]);
+    });
+
+    // Node counts from a request's first byte and this server from its last
+    // header line, so a request whose header lines took their time is one
+    // Node gives up on first: a second and a half in all, of which the header
+    // lines take most, and Node looks every second.
+    it("is on record as 408 when Node's clock gave up on it", async () => {
+      const { port, kept } = await recording(1500);
+      const [line, ...lines] = head.split("\r\n");
+      const { wire, closedAfter } = await conversation(port, [
+        `${line}\r\n`,
+        1200,
+        `${lines.join("\r\n")}{"`,
+      ]);
+
+      expect(wire === "" || wire.startsWith("HTTP/1.1 408 Request Timeout\r\n")).toBe(true);
+      // Before this server's own clock would have: 1.2 seconds, and 1.5 more.
+      expect(closedAfter).toBeLessThan(2650);
+      expect(await recorded(kept)).toEqual([{ operation: "create", status: 408 }]);
+    });
+  });
+});
+
+// How a server stops once `src/server.ts` is done draining: `close`, which
+// is `stoppedWithin` (src/timeout.ts) under every framework. Node's own
+// `close` waits for every connection that is in the middle of anything, and
+// stops keeping time on them as it does. One client that had sent half of a
+// request's header lines kept a stopping server up until its container was
+// killed, and nothing that comes after the stop was reached: not the wait
+// for the database, not the line that says what was left.
+describe.concurrent("a server told to stop", () => {
+  /** Far less than any limit here: a stop that ends this soon waited for nothing. */
+  const SOON = 1000;
+
+  /** A server that gives a request so long, and is stopped when the test is over if not before. */
+  const stopping = async (
+    limit: number,
+    repositories: Repositories = memoryRepositories(),
+  ): Promise<Listening> => {
+    const listening = await listen(createApp(repositories, undefined, everyRole, unrecorded), {
+      ...LOCAL,
+      requestTimeout: limit,
+    });
+
+    atTheEnd(() => listening.close());
+    return listening;
+  };
+
+  /** How long something took to resolve, and `Infinity` when it had not after `patience`. */
+  const took = (ending: () => Promise<void>, patience: number): Promise<number> => {
+    const started = Date.now();
+
+    return Promise.race([
+      ending().then(() => Date.now() - started),
+      new Promise<number>((late) => setTimeout(() => late(Infinity), patience)),
+    ]);
+  };
+
+  /** A moment for what was written to arrive. */
+  const arrived = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 100));
+
+  it.each([
+    ["is half way through its header lines", ["GET /health HTTP/1.1\r\nHost: app.test\r\n"]],
+    // To Node 22 a connection nothing has been sent on is one in use.
+    ["has connected and sent nothing", []],
+  ])("does not wait for a client that %s", async (_, steps) => {
+    const listening = await stopping(30_000);
+    // Each client hangs up by itself in the end, so that a server which did
+    // wait fails here and is not waited for in its turn.
+    const client = conversation(listening.port, steps, undefined, 3 * SOON);
+
+    await arrived();
+
+    expect(await took(listening.close, 2 * SOON)).toBeLessThan(SOON);
+    expect(await client).toMatchObject({ wire: "" });
+  });
+
+  // A request that had been handed over has its time, to the end of it, and
+  // the client that had not finished asking is closed on when that one has
+  // been answered: no sooner, and not a moment later.
+  it.skipIf(listable.length === 0)(
+    "answers what it had been asked, and then waits for nobody",
+    async () => {
+      const LIMIT = 400;
+      const listening = await stopping(LIMIT, stalled());
+      const asked = conversation(
+        listening.port,
+        [`GET /${listable[0]} HTTP/1.1\r\nHost: app.test\r\n\r\n`],
+        undefined,
+        3 * SOON,
+      );
+      const unfinished = conversation(
+        listening.port,
+        ["GET /health HTTP/1.1\r\nHost: app.test\r\n"],
+        undefined,
+        3 * SOON,
+      );
+
+      await arrived();
+
+      const stopped = await took(listening.close, 3 * SOON);
+
+      // The limit, less the moment waited above, and well short of the limit
+      // and a tenth (a second, for a limit this short), which is when what
+      // is left would have been closed whatever it was.
+      expect(stopped).toBeGreaterThanOrEqual(LIMIT - 200);
+      expect(stopped).toBeLessThan(LIMIT + 500);
+      expect((await asked).wire).toBe("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+      expect(await unfinished).toMatchObject({ wire: "" });
+    },
+  );
+
+  // The two steps themselves, asked of Node's server with nothing in front
+  // of it and a listener that never answers: nothing but the last step ends
+  // a request like that.
+  const unanswering = async (
+    limit: number,
+  ): Promise<Readonly<{ port: number; stop: () => Promise<void> }>> => {
+    const server = createHttpServer(() => undefined);
+    const stop = stoppedWithin(server, limit);
+
+    atTheEnd(() => {
+      server.closeAllConnections();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+    return { port: (server.address() as AddressInfo).port, stop };
+  };
+
+  it("closes whatever is left when a request's time and a tenth have passed", async () => {
+    const { port, stop } = await unanswering(200);
+    const client = conversation(
+      port,
+      ["GET / HTTP/1.1\r\nHost: app.test\r\n\r\n"],
+      undefined,
+      3000,
+    );
+
+    await arrived();
+
+    const stopped = await took(stop, 3000);
+
+    // 200 milliseconds, and a second: a tenth is never less.
+    expect(stopped).toBeGreaterThanOrEqual(1150);
+    expect(stopped).toBeLessThan(2200);
+    expect(await client).toMatchObject({ wire: "" });
+  });
+
+  // Two requests on one connection, the second waiting its turn behind the
+  // first, and a client that hangs up on both. On Node 22 the second answer
+  // is never told that its connection has gone, and a count kept by answers
+  // alone would say for good that something was still being answered.
+  it("does not go on counting a request whose connection has gone", async () => {
+    const { port, stop } = await unanswering(200);
+
+    await conversation(
+      port,
+      ["GET /one HTTP/1.1\r\nHost: app.test\r\n\r\nGET /two HTTP/1.1\r\nHost: app.test\r\n\r\n"],
+      undefined,
+      100,
+    );
+    await arrived();
+
+    const waiting = conversation(port, ["GET / HTTP/1.1\r\nHost: app.test\r\n"], undefined, 3000);
+
+    await arrived();
+
+    // At once, and not at the 1.2 seconds of the test above.
+    expect(await took(stop, 3000)).toBeLessThan(SOON);
+    expect(await waiting).toMatchObject({ wire: "" });
+  });
+});
+
+/** Every write that is not open to anyone and takes a body, with the address it is asked at. */
+const closedWrites = ruled
+  .filter(
+    ({ operation, grant }) =>
+      grant !== "anyone" && (operation === "create" || operation === "update"),
+  )
+  .map(({ resource, operation }) => ({
+    resource,
+    method: ASKED[operation].method,
+    at: ASKED[operation].one ? `/${resource}/00000000-0000-4000-8000-000000000000` : `/${resource}`,
+  }));
+
+/** Reads until an answer's head is whole, or until there is no more to read. */
+const headFrom = async (chunks: AsyncIterator<unknown>, heard: string): Promise<string> => {
+  if (heard.includes("\r\n\r\n")) return heard;
+
+  const next = await chunks.next();
+
+  return next.done === true ? heard : headFrom(chunks, heard + String(next.value));
+};
+
+/**
+ * How long a refusal may take that does not wait for a body: far less than
+ * any limit on a request, Node's own included, so that an answer which came
+ * of giving up on the body is not taken for one that never waited for it.
+ */
+const AT_ONCE = 2000;
+
+/**
+ * Sends a request's head and whatever of its body is given, never ends it,
+ * and resolves the status it is answered with and whether that was at once.
+ * A server that waits for the rest of the body before it answers never
+ * answers this until something gives up on the body, which is not at once.
+ *
+ * An answer is not waited for past that: nothing heard by then is no status
+ * (`NaN`) and not at once. The server would say 408 in the end, half a
+ * minute on, and what it says then is not what is being asked here.
+ */
+const statusOf = async (
+  port: number,
+  bytes: string,
+): Promise<Readonly<{ status: number; atOnce: boolean }>> => {
+  const started = Date.now();
+  const socket = connect(port, "127.0.0.1");
+  const patience = new AbortController();
+
+  socket.setEncoding("latin1");
+  socket.write(Buffer.from(bytes, "latin1"));
+
+  try {
+    const head = await Promise.race([
+      // Cut off below once the wait is over, which is no answer and not a failure.
+      headFrom(socket[Symbol.asyncIterator](), "").catch(() => ""),
+      new Promise<string>((silent) => {
+        const waited = setTimeout(() => silent(""), AT_ONCE);
+
+        // Or the test's process would stay up for it after an answer came.
+        patience.signal.addEventListener("abort", () => clearTimeout(waited));
+      }),
+    ]);
+
+    return { status: Number(head.split(" ")[1]), atOnce: Date.now() - started < AT_ONCE };
+  } finally {
+    patience.abort();
+    socket.destroy();
+  }
+};
+
+// Who is asking is settled before a byte of what they sent is read. Read
+// first, a body is taken in whole (up to the limit, for every caller there
+// is) on behalf of somebody the next line turns away, and a caller who may
+// not write learns from a 413 or a 400 what a caller who may would have.
+// Nothing to try in a project whose routes are open: nobody is refused there.
+describe.skipIf(closedWrites.length === 0).concurrent("a caller who may not write", () => {
+  const refusing = async (identify: Identify): Promise<number> => {
+    const listening = await listen(
+      createApp(memoryRepositories(), undefined, identify, unrecorded),
+      LOCAL,
+    );
+
+    atTheEnd(() => listening.close());
+    return listening.port;
+  };
+
+  it.each(closedWrites)(
+    "is refused $method $at before the body has arrived",
+    async ({ method, at }) => {
+      const port = await refusing(nobody);
+
+      // A hundred bytes promised and two sent: the rest never comes.
+      expect(
+        await statusOf(
+          port,
+          `${method} ${at} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"`,
+        ),
+      ).toEqual({ status: 401, atOnce: true });
+    },
+  );
+
+  it.each(closedWrites)(
+    "is refused $method $at whatever the size of what they would send",
+    async ({ method, at }) => {
+      const port = await refusing(nobody);
+
+      // Far more than any body may be, by its own account: answered as a
+      // caller who may not, and not as one whose body is too large.
+      expect(
+        await statusOf(
+          port,
+          `${method} ${at} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: 1000000000\r\n\r\n{"`,
+        ),
+      ).toEqual({ status: 401, atOnce: true });
+    },
+  );
+
+  it.each(
+    closedWrites.filter(({ resource, method }) =>
+      ruled.some(
+        (rule) =>
+          rule.resource === resource &&
+          ASKED[rule.operation].method === method &&
+          rule.grant !== "signed-in",
+      ),
+    ),
+  )(
+    "is refused $method $at as somebody known who holds no role, the same",
+    async ({ method, at }) => {
+      const port = await refusing(noRoles);
+
+      expect(
+        await statusOf(
+          port,
+          `${method} ${at} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"`,
+        ),
+      ).toEqual({ status: 403, atOnce: true });
+    },
+  );
+
+  // A caller who is let in, whose body arrived whole with the request, and
+  // who took until after the time was up to identify (an identity provider
+  // that is slow with its keys). They were answered 408. The body is there,
+  // and it is not read: nothing is created, and what is on record is the 408.
+  it.each(closedWrites.filter(({ method }) => method === "POST"))(
+    "changes nothing with $method $at when they are only identified once the time is up",
+    async ({ method, at, resource }) => {
+      const kept = keeping();
+      const slow: Identify = (...asked) =>
+        new Promise((resolve) => setTimeout(resolve, 450)).then(() => everyRole(...asked));
+      const listening = await listen(createApp(memoryRepositories(), undefined, slow, kept.audit), {
+        ...LOCAL,
+        requestTimeout: 300,
+      });
+
+      atTheEnd(() => listening.close());
+
+      const body = JSON.stringify(
+        creatable.find((example) => example.resource === resource)?.bodies.create ?? {},
+      );
+      const { wire } = await conversation(
+        listening.port,
+        [
+          `${method} ${at} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+        ],
+        undefined,
+        AT_ONCE,
+      );
+
+      expect(wire).toBe("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n");
+      await vi.waitFor(() => expect(kept.entries().length).toBeGreaterThan(0), { timeout: 2000 });
+      expect(kept.entries().map((entry) => [entry.operation, entry.status])).toEqual([
+        ["create", 408],
+      ]);
+    },
+  );
+
+  // And what becomes of the connection a refused caller is answered on, with
+  // their body still on its way: it is closed with the answer, which says so,
+  // and nothing is written on it afterwards. Left open, it is where the 408
+  // for the abandoned body would be written later, to be read as the answer
+  // to whatever that client, or a proxy sharing the connection, asked next.
+  it.each(closedWrites)(
+    "has the connection closed with the answer to $method $at, and nothing after it",
+    async ({ method, at }) => {
+      const { wire, closedAfter } = await conversation(
+        await refusing(nobody),
+        [
+          `${method} ${at} HTTP/1.1\r\nHost: app.test\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n{"`,
+        ],
+        { every: 50, text: "x" },
+        AT_ONCE,
+      );
+
+      expect(wire.startsWith("HTTP/1.1 401 ")).toBe(true);
+      expect(wire).toMatch(/\r\nconnection: close\r\n/i);
+      expect(wire.split("HTTP/1.1 ").length - 1).toBe(1);
+      expect(closedAfter).toBeLessThan(AT_ONCE);
+    },
+  );
+});

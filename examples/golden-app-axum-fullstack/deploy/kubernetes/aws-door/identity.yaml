@@ -1,0 +1,9 @@
+# Who a caller is, behind the load balancer. This project asks nobody, so
+# there is nothing here.
+#
+# A project created with `--auth client-certificate` has, in this file, the
+# ConfigMap that tells the server which headers the load balancer names a
+# caller's certificate and its issuer in, and which issuers sign people in.
+# One created with `--auth oidc` is told its identity provider by the
+# ConfigMap ../base/identity.yaml describes, which is the same behind this
+# load balancer as anywhere.

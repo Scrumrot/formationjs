@@ -1,0 +1,437 @@
+import type { Operation, Resource } from "@formationjs/resource";
+import { supports } from "@formationjs/resource";
+import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
+import {
+  ARRIVAL_OF,
+  ARRIVED_TYPE,
+  AUDIT_TYPE,
+  IDENTIFY_TYPE,
+  REQUEST_ID_HEADER,
+  ROUTES_MODULE,
+  arrivalImport,
+  arrivalOf,
+  auditNote,
+  nounOf,
+  onRecord,
+  putsOnRecord,
+  readsBody,
+  sentOnce,
+} from "@formationjs/server-kit";
+
+/**
+ * A resource's HTTP surface, as a Hono app to mount wherever the resource
+ * lives (`app.route("/orders", createOrderRoutes(repository))`).
+ *
+ * This is a binding and nothing more. What each operation answers (which
+ * status, what body) is decided by the kit's handlers module, which every API
+ * adapter shares; all that is written here is how Hono hands over a request's
+ * parts and how an answer becomes Hono's response. So the output is short, and
+ * there is nothing in it for two adapters to disagree about.
+ *
+ * "Wherever the resource lives" is why the key's parameter is not called `id`.
+ * Hono hands a route the parameters of the routes it is mounted under along
+ * with its own, and one name can only mean one of them: under
+ * `/shops/:id/products`, `c.req.param("id")` is the shop's. The parameter is
+ * named by the kit after the resource (`:productKey`), the same in every
+ * binding and in the API's description.
+ *
+ * Handing over a body is the one part with a decision in it, because a body
+ * has to be read before a handler can be asked and reading is where a limit
+ * belongs. The handlers declare the limit and the answer; this binding counts
+ * the bytes as they arrive and passes a marker in the body's place.
+ *
+ * Where a resource asks who is calling, the routes are handed the app's
+ * `identify` beside the repository, and each one finds the caller before it
+ * calls its handler. Whether the caller may is the handler's first question
+ * and its answer. The one thing sent from here is the `WWW-Authenticate`
+ * header of a 401, whose value the answer carries.
+ *
+ * Finding the caller is reading headers, and how they are read is the one
+ * thing about it this binding decides: see `linesOf` and `headerOf`.
+ *
+ * Where a request is put on record, its route also finds out how it arrived
+ * and hands the handler that last: see `arrival`.
+ */
+
+/**
+ * A request's header lines as they arrived, for a module that reads them: to
+ * find out who is calling (a resource's routes, and the app's own), or to put
+ * on record what they said of where the request came from. A header sent
+ * more than once is read as one that was not sent (`sentOnce`, in the kit's
+ * `emit-headers.ts`, says why), and that can only be told from the request as
+ * it arrived.
+ *
+ * Hono is handed a Fetch `Request`, in which it has not arrived that way. Two
+ * headers of one name are one value there, joined by a comma, and a
+ * certificate's subject is one value full of commas. What kept them apart is
+ * Node's, and `@hono/node-server` passes Node's request along as
+ * `c.env.incoming`, so that is where they are read from. It is read as a
+ * shape and not as that package's type: a resource's routes import Hono and
+ * nothing else, and stay so.
+ *
+ * Without it (`app.request(...)` in a test, or a runtime that is not Node)
+ * there is nothing to tell a repeat by, and two answers were possible. One was
+ * to know nobody, which would make every test that asks the app in process a
+ * test of an app that lets no one in. The other is the one taken: the
+ * headers are read as Hono has them, each name once with its values joined,
+ * and the generated comment says in so many words that a repeat is not seen
+ * there. They are still put through `sentOnce`, as name and value lines, so
+ * that what it refuses beside a repeat is refused there too: a value with
+ * bytes outside ASCII, and a request of a hundred names. A project is served
+ * through `@hono/node-server` (`src/listen.ts`), its tests ask it over HTTP,
+ * and that is the path the check is on.
+ */
+export const linesOf: readonly string[] = [
+  "/**",
+  " * Every header line of a request: a name, its value, the next name, and so",
+  " * on. It is what `sentOnce` reads a header out of, so that one sent more than",
+  " * once is read as one that was not sent.",
+  " *",
+  " * That takes the request as it arrived, which is Node's to hand over.",
+  " * `@hono/node-server` passes it along as `c.env.incoming`, and that is what",
+  " * serves this app (`src/listen.ts`, in a project formation created).",
+  " *",
+  " * Asked any other way (`app.request(...)` in a test, a runtime that is not",
+  " * Node), the app is handed a Fetch `Request` and nothing else. Its headers",
+  " * have already been put together: two of one name are one value, joined by a",
+  " * comma, and cannot be told from one value that holds a comma, as a",
+  " * certificate's subject does. So there the headers are read as Hono has",
+  " * them, a name and its joined value each, and a repeat is not seen. Nor is a",
+  " * request's length in lines: what is counted is its names. Whatever serves",
+  " * this app without Node's HTTP server has to refuse a request that repeats a",
+  " * header, or carries more than it should, before the app is asked.",
+  " */",
+  "const linesOf = (c: Context): readonly string[] => {",
+  "const raw: unknown = (c.env as { incoming?: { rawHeaders?: unknown } } | undefined)?.incoming",
+  "?.rawHeaders;",
+  "",
+  `return Array.isArray(raw) && raw.every((part): part is string => typeof part === "string")`,
+  "? raw",
+  ": Object.entries(c.req.header()).flat();",
+  "};",
+  "",
+];
+
+/**
+ * The way of reading a header that `identify` is handed, for a module that
+ * asks who is calling: `sentOnce` over the lines above. Apart from them
+ * because a module that puts requests on record and asks nobody who is
+ * calling reads the lines and has no use for this, and a function nothing
+ * calls does not compile under `noUnusedLocals`.
+ */
+export const headerOf: readonly string[] = [
+  "/**",
+  " * A way of reading one of a request's headers, to find out who sent it. A",
+  " * header sent more than once is read as one that was not sent: see `sentOnce`,",
+  " * and `linesOf` for where the lines come from.",
+  " */",
+  "const headerOf = (c: Context): ((name: string) => string | undefined) => {",
+  "const arrived = linesOf(c);",
+  "",
+  "return (name) => sentOnce(arrived, name);",
+  "};",
+  "",
+];
+
+/**
+ * How a request arrived, for a route whose request is put on record: the kit's
+ * `arrivalOf` (`emit-arrival.ts` there says what is in it and why), handed the
+ * two things that are Hono's to find.
+ *
+ * The headers are the lines `linesOf` finds, so what is said above of a
+ * repeat is true of these too. `arrivalOf` is handed the lines themselves,
+ * since it reads an id through `sentOnce` and where the request is said to
+ * have come from as it arrived.
+ *
+ * The address at the other end is Node's socket's, by the same door the
+ * header lines come through (`c.env.incoming`). Hono has no address of its
+ * own to ask for, and the helper its Node server offers for one is that
+ * package's: a resource's routes import Hono and nothing else. Asked without
+ * Node's request (`app.request(...)`, another runtime) there is no socket,
+ * and the entry has no `peer`. That is the honest record of it: none is made
+ * up, and none is taken from a header in its place.
+ *
+ * The id goes out as a header from here, set on the context before the
+ * handler is asked, so the answer carries it whatever the answer turns out to
+ * be: Hono writes what a context was given onto the response it makes from
+ * it, the one for a failure included.
+ */
+const arrival: readonly string[] = [
+  "/**",
+  " * How a request arrived, to go on record with what it is answered: the id",
+  " * this service gives it, the address it came from, and what its headers",
+  ` * said of either. The id is sent back as the \`${REQUEST_ID_HEADER}\` header of the answer,`,
+  " * whatever the answer is, so a caller's report can be joined to the entry.",
+  " *",
+  " * The address is the one at the other end of Node's socket, and never one a",
+  " * header names. Asked without Node's request (`app.request(...)` in a test, a",
+  " * runtime that is not Node) there is no socket to ask, and the entry says",
+  " * nothing of where the request came from.",
+  " */",
+  `const arrival = (c: Context): ${ARRIVED_TYPE} => {`,
+  "const peer: unknown = (",
+  "c.env as { incoming?: { socket?: { remoteAddress?: unknown } } } | undefined",
+  ")?.incoming?.socket?.remoteAddress;",
+  `const arrived = ${ARRIVAL_OF}(linesOf(c), typeof peer === "string" ? peer : undefined);`,
+  "",
+  `c.header(${JSON.stringify(REQUEST_ID_HEADER)}, arrived.request);`,
+  "",
+  "return arrived;",
+  "};",
+  "",
+];
+
+/**
+ * Turning an answer into a response. Each branch is emitted only when the
+ * resource has the operation that produces it: comparing a status the answer
+ * type does not have is a compile error in the project the code lands in.
+ */
+const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
+  "/** Hono's response for an answer. Everything it says was decided in `./handlers`. */",
+  `const send = (c: Context, answer: ${server.names.answerType}): Response => {`,
+  ...(supports(resource, "delete") ? ["if (answer.status === 204) return c.body(null, 204);"] : []),
+  ...(supports(resource, "create")
+    ? [
+        "if (answer.status === 201) {",
+        `c.header("Location", \`\${c.req.path.replace(/\\/$/, "")}/\${answer.location}\`);`,
+        "}",
+      ]
+    : []),
+  ...(server.guard === undefined
+    ? []
+    : [
+        "// What to come back with. A 401 that does not say leaves a client to guess.",
+        `if (answer.status === 401) c.header("WWW-Authenticate", answer.challenge);`,
+      ]),
+  "",
+  "return c.json(answer.body, answer.status);",
+  "};",
+  "",
+];
+
+/**
+ * Reading a body, emitted only where an operation takes one.
+ *
+ * `c.req.json()` was the whole of this once. It reads everything that was sent
+ * before anything can measure it, so the routes had no limit at all. Hono's
+ * own `bodyLimit` middleware was the rejected alternative: it answers a body
+ * over the limit itself, and what such a body is answered with is the
+ * handlers' to say, as it is for every other bad request.
+ *
+ * The read goes one chunk per call to itself, with no loop and no variable
+ * reassigned. It is not recursion that can run out of stack: every call
+ * follows an `await`, which starts it on a fresh one.
+ *
+ * Past the limit it stops reading and does not cancel the stream. Under
+ * Node, a request's body is the socket: an adapter that passes a cancel
+ * through destroys the connection, and the 413 is never delivered. What is
+ * left unread is the server's to discard once the answer is out, which
+ * `@hono/node-server` does and the other runtimes do themselves.
+ */
+const bodyOf: readonly string[] = [
+  "/**",
+  " * A body as text, counted as it arrives and read no further once it is over",
+  " * the limit: then `TOO_LARGE`. Reading all of it first and measuring it after",
+  " * would hold whatever was sent in memory, which is what a limit is there to",
+  " * prevent. A length the request states is not asked for: it is only a claim.",
+  " */",
+  `const textOf = async (body: Request["body"]): Promise<string | typeof TOO_LARGE> => {`,
+  "const reader = body?.getReader();",
+  "const decoder = new TextDecoder();",
+  "// One chunk per turn, carrying the text so far and how many bytes it took.",
+  "const read = async (text: string, size: number): Promise<string | typeof TOO_LARGE> => {",
+  "const chunk = await reader?.read();",
+  "",
+  "if (chunk === undefined || chunk.done) return `${text}${decoder.decode()}`;",
+  "// The rest is left unread, and not cancelled: to some servers a cancelled",
+  "// request is a connection to close, and the answer has yet to go out on it.",
+  "if (size + chunk.value.byteLength > MAX_BODY_BYTES) return TOO_LARGE;",
+  "",
+  "return read(",
+  "`${text}${decoder.decode(chunk.value, { stream: true })}`,",
+  "size + chunk.value.byteLength,",
+  ");",
+  "};",
+  "",
+  `return read("", 0);`,
+  "};",
+  "",
+  "/**",
+  " * Whether a body could not be read because the request was out of time:",
+  " * whether what the read failed with, or anything that names as its cause, has",
+  " * the code `ETIMEDOUT`. Whatever serves these routes ends a request that way",
+  " * when its time is up, and the code is all the two have to agree on.",
+  " */",
+  "const outOfTime = (cause: unknown): boolean =>",
+  `typeof cause === "object" &&`,
+  "cause !== null &&",
+  `(("code" in cause && cause.code === "ETIMEDOUT") || ("cause" in cause && outOfTime(cause.cause)));`,
+  "",
+  "/**",
+  " * A request's body as JSON. In its place, `TOO_LARGE` for a body over the",
+  " * limit, `TIMED_OUT` for one the request ran out of time before reading, and",
+  " * `MALFORMED` for one that is not JSON: what each is answered with is the",
+  " * handlers' to say.",
+  " *",
+  " * A body some middleware of the app's has already read cannot be read again.",
+  " * Hono kept what was read, so that is used, under whatever limit applied then.",
+  " */",
+  "const bodyOf = async (c: Context): Promise<unknown> => {",
+  "try {",
+  "const text = c.req.raw.bodyUsed ? await c.req.text() : await textOf(c.req.raw.body);",
+  "",
+  "return text === TOO_LARGE ? TOO_LARGE : (JSON.parse(text) as unknown);",
+  "} catch (cause) {",
+  "// Out of time, or else not JSON, or a body that stopped arriving part way:",
+  "// no JSON was sent.",
+  "return outOfTime(cause) ? TIMED_OUT : MALFORMED;",
+  "}",
+  "};",
+  "",
+];
+
+/**
+ * `who` is the caller as a handler's first argument, with its comma, where the
+ * resource asks who is calling, and nothing where it does not.
+ *
+ * `how` is how the request arrived as a handler's last argument, with its
+ * comma, for an operation that is put on record, and nothing for one that is
+ * not: its handler takes none.
+ */
+const routes = (
+  key: string,
+  who: string,
+  how: (operation: Operation) => string,
+): Readonly<Record<Operation, readonly string[]>> => ({
+  list: [
+    `app.get("/", async (c) =>`,
+    // The URL and not Hono's reading of its query: the handlers read the query
+    // themselves, so that every binding's list was asked the same thing.
+    `send(c, await handlers.list(${who}c.req.url${how("list")})),`,
+    ");",
+  ],
+  read: [
+    `app.get("/:${key}", async (c) => send(c, await handlers.read(${who}c.req.param("${key}")${how("read")})));`,
+  ],
+  // A body is handed over as a way of reading it. The handlers call it once
+  // they know the caller may, so one who may not is refused with it unread.
+  create: [
+    `app.post("/", async (c) => send(c, await handlers.create(${who}() => bodyOf(c)${how("create")})));`,
+  ],
+  update: [
+    `app.put("/:${key}", async (c) =>`,
+    `send(c, await handlers.update(${who}c.req.param("${key}"), () => bodyOf(c)${how("update")})),`,
+    ");",
+    `app.patch("/:${key}", async (c) =>`,
+    `send(c, await handlers.revise(${who}c.req.param("${key}"), () => bodyOf(c)${how("update")})),`,
+    ");",
+  ],
+  delete: [
+    `app.delete("/:${key}", async (c) => send(c, await handlers.remove(${who}c.req.param("${key}")${how("delete")})));`,
+  ],
+});
+
+/**
+ * One line per route for the factory's doc comment. The path column is as
+ * wide as the longer of the two paths, which depends on the resource's name.
+ */
+const routeSummary = (resource: Resource, key: string): Readonly<Record<Operation, string>> => {
+  const one = `/:${key}`;
+  const collection = "/".padEnd(one.length);
+
+  return {
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
+    read: `GET    ${one}  one record, or 404`,
+    // A 409 is promised only where a create can come to one: where the client
+    // mints the key, and may send one that is taken. It is what the API's
+    // description says, too.
+    create:
+      resource.key.mintedBy === "client"
+        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
+        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+    update: [
+      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, or 404`,
+      ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, or 409`,
+    ].join("\n"),
+    delete: `DELETE ${one}  204, or 404`,
+  };
+};
+
+export const emitRoutes = (input: ApiAdapterInput): string => {
+  const { resource, server } = input;
+  const factory = server.names.routesFactory;
+  const key = server.names.keyParameter;
+  const summary = routeSummary(resource, key);
+  const guarded = server.guard !== undefined;
+  // Whether the routes take somewhere to put what the resource is asked on
+  // record: its writes, and its reads too in a project that keeps those. The
+  // kit's answer, which is the one the handlers were written by.
+  const recorded = putsOnRecord(resource, server.audited);
+  const route = routes(key, guarded ? "await caller(c), " : "", (operation) =>
+    onRecord(operation, server.audited) ? ", arrival(c)" : "",
+  );
+
+  return [
+    // Node's own, and the one import here that is not Hono's: the id a request
+    // is given is made with it (`arrivalOf`).
+    ...(recorded ? [arrivalImport, ""] : []),
+    `import { Hono } from "hono";`,
+    `import type { Context } from "hono";`,
+    "",
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
+    "",
+    ...send(input),
+    ...(readsBody(resource) ? bodyOf : []),
+    // A header is read for two things: to find out who is calling, and to put
+    // on record what a request's headers said of where it came from.
+    ...(guarded || recorded ? [...sentOnce, ...linesOf] : []),
+    ...(guarded ? headerOf : []),
+    ...(recorded ? [...arrivalOf, ...arrival] : []),
+    "/**",
+    ` * The ${nounOf(resource)} routes, to mount under the resource's own path:`,
+    " *",
+    ` *     app.route("/${resource.slug}", ${factory}(repository${guarded ? ", identify" : ""}${recorded ? ", audit" : ""}));`,
+    " *",
+    ...resource.operations.map((operation) => ` *   ${summary[operation]}`),
+    " *",
+    ` * What each one answers is decided in \`./${server.handlersModule}\`, which has no Hono in it.`,
+    " * This module hands it a request's parts and sends back what it says.",
+    ...(guarded
+      ? [
+          " *",
+          " * `identify` is how the app finds out who sent a request. Every route asks it",
+          " * first and hands the handler what it says; whether that caller may is the",
+          " * handler's to decide.",
+        ]
+      : []),
+    ...auditNote(resource, guarded, server.audited),
+    " */",
+    `export const ${factory} = (${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : [])].join(", ")}): Hono => {`,
+    "const app = new Hono();",
+    `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""});`,
+    ...(guarded
+      ? [
+          "// Who sent a request: the app's `identify`, handed a way of reading a header",
+          "// in which one sent twice is one not sent.",
+          "const caller = (c: Context) => identify(headerOf(c));",
+        ]
+      : []),
+    "",
+    ...resource.operations.flatMap((operation) => route[operation]),
+    "",
+    "return app;",
+    "};",
+    "",
+  ].join("\n");
+};
+
+export const honoAdapter: ApiAdapter = (input) => ({
+  module: ROUTES_MODULE,
+  routes: input.server.names.routesFactory,
+  files: [{ path: `${ROUTES_MODULE}.ts`, content: emitRoutes(input) }],
+  diagnostics: [],
+  publicValues: [input.server.names.routesFactory],
+  publicTypes: [],
+});

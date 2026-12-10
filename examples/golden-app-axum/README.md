@@ -1,0 +1,2406 @@
+# golden-app-axum
+
+An HTTP API in Rust, on axum (Rust) and Postgres, created with
+[formation](https://github.com/Scrumrot/formationjs).
+
+```bash
+cargo run         # http://localhost:3000, keeping its records in memory
+cargo test
+```
+
+`cargo run` needs no database. With `DATABASE_URL` set, the server uses that Postgres and
+sets its tables up from `migrations/` the first time. Without it, records are kept in
+memory and are gone when the process stops, which is enough to see the API answer.
+
+```bash
+curl localhost:3000/tasks
+curl -X POST localhost:3000/tasks -H 'content-type: application/json' -d '{"title":"Write the docs"}'
+curl 'localhost:3000/tasks?done=false&limit=10'
+curl -X PATCH localhost:3000/tasks/<id> -H 'content-type: application/json' -d '{"done":true}'
+curl localhost:3000/openapi.json     # the API, described: OpenAPI 3.1
+```
+
+`PUT` replaces a record. `PATCH` replaces the fields its body names and keeps the rest,
+and a field sent as null is blanked. Two of them sent to one record at the same moment
+are applied one after the other, so neither undoes the other.
+
+A list is narrowed by a query parameter named for a field, to the records that hold
+exactly that value: the fields a client sends that are text, true or false, or a whole
+number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range apart, is
+answered 422 with its name, so a filter that was misspelled is not answered with every
+record. `/openapi.json` lists each resource's filters.
+
+A list is narrowed to a range by two more parameters, named for a field that holds a
+number or a date: `?total.from=10` for the records that hold at least 10 there, and
+`?total.to=20` for the ones that hold at most 20. Either is given without the other, and
+both ends are in the range. A whole number is read as a filter reads one, a fraction as a
+decimal number, a day as `2030-01-21`, and a point in time as `2030-01-21T09:30:00Z`: in
+UTC, and compared to the millisecond. The key and the server's own stamps have ranges
+too, which is how the records made since a moment are asked for. A record that holds
+nothing in the field is in no range of it. A least above its most is not an error:
+nothing is in that range, and the list is empty. An end that cannot be read is answered
+422, and so is an end of a field that has no range. `/openapi.json` lists each resource's
+ranges.
+
+A list is put in order by `sort`, which names one field: `?sort=title` for the smallest
+first, and `?sort=-title` for the largest. The fields are the ones that hold one plain
+value: text, a number, true or false, a date or a time, the key and the server's own
+stamps among them. Text is in the order of its characters' code points, not a
+dictionary's. Records that hold the same in the field come in the order of their keys,
+and one that holds nothing in it comes last, both ways. A `sort` that names anything else
+is answered 422, and with no `sort` a list is in its own order: oldest first where a
+record says when it was made, and by key where none does. `/openapi.json` lists what each
+resource can be sorted by.
+
+The description at `/openapi.json` is not a file to keep up by hand. Each resource's part
+of it is in `src/resources/<name>/openapi.rs`, written by formation from the schema, and
+written again by `formation sync` whenever the schema changes: it says what the schema
+said at the last sync, so sync after editing one. It is served under this crate's name
+and version (`Cargo.toml`); `app::open_api(title, version)` returns it under others.
+Point a client generator or an API explorer at it. To stop serving it, remove
+`"openapi"` from `formation.config.json` and sync, which also deletes each resource's
+`openapi.rs`. Nothing else has to change, and the test that reads the description finds
+nothing to ask.
+
+It needs Rust 1.94 or newer, which is what `sqlx` asks for.
+
+## What is here
+
+| Path                       | What it is                                                        | Who owns it                         |
+| -------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
+| `schemas/`                 | one schema per entity: the description everything follows from    | you                                 |
+| `formation.config.json`    | which schemas are resources, and what each is generated for       | you                                 |
+| `src/resources/<name>/`    | a resource: types, validation, repository, routes, table          | generated, then you                 |
+| `src/resources/mod.rs`     | the resources' modules, declared                                  | generated                           |
+| `src/app.rs`               | every resource mounted on one app, in memory or on Postgres       | generated                           |
+| `migrations/*.sql`         | how the database gets from one version of the schemas to next     | written once, yours                 |
+| `migrations/snapshot.json` | the tables the last migration left behind                         | formation: commit it, never edit it |
+| `src/main.rs`              | the entry point: database, migrations, listen                     | you                                 |
+| `src/database.rs`          | connecting to Postgres, and applying migrations                   | you                                 |
+| `src/auth.rs`              | how the server finds out who is calling, if it asks               | you                                 |
+| `src/settings.rs`          | where it listens and how long a request is given, from settings   | you                                 |
+| `src/timeout.rs`           | what happens to a request that takes too long                     | you                                 |
+| `src/listen.rs`            | serving connections: how long one has to ask, and how a stop goes | you                                 |
+| `src/logging.rs`           | how what the server says about itself is written                  | you                                 |
+| `src/lib.rs`               | the crate's modules                                               | you                                 |
+| `.cargo/config.toml`       | what `cargo run` sets: this machine alone                         | you                                 |
+| `tests/app.rs`             | the app as a whole, in memory and on Postgres                     | you                                 |
+| `Cargo.toml`               | the crates the generated code uses, and why each feature is on    | you                                 |
+| `Dockerfile`               | the server as an image: the program and its migrations            | you                                 |
+| `compose.yaml`             | that image beside a real Postgres, migrations as their own step   | you                                 |
+| `.github/workflows/ci.yml` | format, lint, test on Postgres, known vulnerabilities, an image   | you                                 |
+| `deploy/kubernetes/`       | the service on a cluster: a base, and an overlay per place        | you                                 |
+| `deploy/terraform/aws/`    | a cluster, a Postgres and a registry on AWS, for that base        | you                                 |
+
+`cargo test` writes to every resource, including ones you add later. Each resource is
+generated with an example of itself (`src/resources/<name>/example.rs`: a body to create a
+record and a body to replace it with, made from the schema), and the tests take each one
+through create, read, list, replace and delete. To choose the values, state `examples` in
+the schema and sync. Set `TEST_DATABASE_URL` to a Postgres database and the same tests
+also run over the Postgres repositories, in a schema of their own that the migrations set
+up.
+
+A generated file is yours to edit. formation records what it wrote in
+`.formation/manifest.json`: syncing again regenerates the files you have not touched and
+refuses, writing nothing, if you have edited one it would change (`--force` overwrites).
+Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays it out, so formatting
+the project does not count as editing it.
+
+## Changing it
+
+formation is a command, not a dependency of this crate. With Node installed:
+
+```bash
+npx @formationjs/cli add schemas/customer.json    # a new resource, from a schema
+npx @formationjs/cli sync                         # after editing a schema or the config
+```
+
+Each writes the resource's module, `src/app.rs`, `src/resources/mod.rs` and, where a table
+changed, the next migration. A schema is a JSON Schema or an OpenAPI document. Read a
+migration before you apply it: a change that could lose data says so in the file.
+
+## The database
+
+A migration is a file in `migrations/`, named like `0007_add_index.sql`, and is applied
+whole or not at all.
+
+- A database with nothing in it is set up by the server when it starts.
+- Any other is migrated by being told to: `cargo run -- migrate`. The server will not
+  start over a database with migrations pending, and says which they are.
+- A database that has had migrations `migrations/` does not hold is one a later version
+  of this project migrated. The server says which they are and starts: that is what going
+  back a version is.
+- Two migrators started at once (two replicas over a new database, a deploy step run
+  twice) do not collide. A run holds a Postgres advisory lock for as long as it takes. The
+  second says that it is waiting, and again every half minute, then finds nothing to do
+  and says so. It waits for as long as the first takes: what runs it (a Job, a deploy
+  step) has a deadline of its own to give it.
+- A server that had to wait before setting up an empty database looks again once it holds
+  the lock, and where the database is no longer empty it does what it does for any other:
+  starts if nothing is pending, and refuses if something is. A server that refuses may be
+  looking at a migration still running, and says so.
+- The lock is on the database, whichever schema the tables are in, and it is the
+  session's. A migrator that is killed leaves nothing locked once the statement it was in
+  the middle of has ended. A pooler in transaction mode (PgBouncer) is the one thing that
+  strands it: the lock is taken on one of the pooler's connections and let go on another,
+  where there is nothing to let go, and every later run waits until the pooler closes the
+  first. A run reads Postgres's answer to its letting go, and one that is answered there
+  was nothing to let go has failed, whatever it applied: `golden-app-axum migrate` exits 1, and
+  a server that was setting up an empty database does not start. Each says what it
+  applied, which stays applied, that the lock is still held on another session, and how
+  it goes: the pooler closing that connection, or the session being ended
+  (`pg_terminate_backend`). Not every such mistake can be seen that way. Two runs that a
+  pooler puts on one of its connections are one session to Postgres: both are answered
+  that they hold the lock, and that they let it go, and they migrate at once. Migrations
+  need one session from start to finish: a connection that goes to Postgres itself, or a
+  pooler in session mode.
+- A `DATABASE_URL` that is there and empty is not one left unset: it is what a secret
+  that was not found hands a container. The server and `migrate` stop on it
+  (`DATABASE_URL is set and empty.`), and do not carry on in memory.
+- The database's password can be given a second way, which is the one to use wherever
+  something else keeps the password and may change it. `DATABASE_PASSWORD_FILE` names a
+  file that holds the password and nothing else, beside a `DATABASE_URL` with no password
+  in it. What the file holds is the password, as it is: the line ending an editor or
+  `echo` leaves after it is let go, and nothing else is. No other space is taken off,
+  nothing is parsed, and the password is never written into a URL, so it may hold any
+  character. It is in no log line and no error.
+- That file is read when the server starts and every five seconds after, and a
+  connection that is opened signs in with what was last read. So a password that is
+  changed where it is kept is the one new connections use a few seconds later, and
+  nothing is restarted. Connections that are open stay open: Postgres asks for a
+  password when a session starts and never again. The server says in its log when the
+  password it read has changed, and not what it is.
+- The password is given one way. The server and `migrate` do not start with a password
+  in the URL as well, with a file that cannot be read, is empty or is not text, or with a
+  file named and no `DATABASE_URL`. Each stops with one line that says which, and what to
+  take out. A file that stops being readable while the server runs is another matter:
+  the server goes on with the last password it read, says so once in its log, and takes
+  up the file again when it is back. It never signs in without a password. Left unset,
+  nothing is different: the password is whatever the URL holds. On Kubernetes the file is
+  how the password is given ([On Kubernetes](#on-kubernetes)), and `compose.yaml` keeps
+  it in the URL, so that both ways are run.
+
+## Where it listens, and for how long
+
+Four settings, read when the server starts (`src/settings.rs`). One that cannot be what
+its name says stops the server with a line that says so, and one that is there and empty
+is taken for unset.
+
+| Setting                   | What it is                                                                            | Left unset                    |
+| ------------------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
+| `PORT`                    | the port: a whole number from 0 to 65535, where 0 is any free one                     | 3000                          |
+| `HOST`                    | the address to listen at, as numbers: `127.0.0.1`, `::1`, `0.0.0.0`                   | every address the machine has |
+| `REQUEST_TIMEOUT_SECONDS` | how long one request may take: whole seconds, from 1 to 3600                          | 30                            |
+| `DRAIN_SECONDS`           | how long it goes on answering after it is told to stop: whole seconds, from 0 to 3600 | 0, which is to stop at once   |
+
+A setting that is there and is not text at all (bytes that are not UTF-8, which is what
+a secret made from the wrong file hands a container) stops the program too, whichever
+setting it is, `DATABASE_URL` and the ones about who is calling included: it is never
+taken for unset.
+
+Every address (`0.0.0.0`) is what a container needs, and it is what the image,
+`compose.yaml` and `deploy/kubernetes` get by setting nothing. (`compose.yaml` then
+publishes the port on this machine alone, and says how to open it on purpose.) It also means that the
+program started by hand on your own machine offers itself to whatever network the machine
+is on. `cargo run` does not: cargo reads `.cargo/config.toml`, which sets
+`HOST=127.0.0.1`, this machine alone, for whatever cargo runs (a `HOST` already in the
+environment wins over the file). The line the server prints when it starts says which it
+is: `at every address this machine has`, or `at 127.0.0.1`. A name is refused,
+`localhost` with the rest: it is two addresses on most machines. `golden-app-axum health` asks
+`127.0.0.1`, so leave `HOST` unset in a container.
+
+One setting bounds three things. Two are counted from the moment a request's header
+lines have arrived (`src/timeout.rs`):
+
+- **Its answer.** A request with no answer begun `REQUEST_TIMEOUT_SECONDS` later is
+  answered `408 Request Timeout`, with no body and `Connection: close`, and its
+  connection is closed. Everything a handler waits for is inside that time: reading the
+  body, a query, the identity provider's keys.
+- **Its body.** Past that moment reading the body fails, at the moment and not after it,
+  whether the rest never comes, comes a byte at a time, or is all there unread. Work that
+  was still waiting for its body ends there, having changed nothing, and what goes on
+  record is the 408 its sender was told. The other half of a body cannot arrive after its
+  sender was told 408 and be carried out.
+
+The third is before either (`src/listen.rs`): how long a request's header lines may take
+to arrive, and how long a connection may be kept with nothing asked on it. Each has
+`REQUEST_TIMEOUT_SECONDS` or a minute, whichever is less, and the connection is then
+closed with nothing said. That is so whatever its first bytes are. Connections are served
+as HTTP/1 and nothing else, and one that has not handed the app a whole request in that
+time is closed by a clock of that file's own, whatever the HTTP library is doing with
+it. (So a route that turns a connection into something else, a WebSocket, is not served
+as the file stands. It says what to change.)
+
+Work that has read its body is not stopped: it runs as a task of its own, so a change
+that was being made is made, and is put on record, and a caller answered 408 should ask
+what happened before sending the request again. A client that hangs up stops nothing
+either. What bounds work nobody is waiting for is what bounds any work: the limit on
+reading its body, the 30 seconds the pool is waited on for a connection, and however long
+the database lets a statement run (`statement_timeout`, which is the database's to set).
+An answer that has begun is left to finish.
+
+At the limit itself either answer may be seen. Work makes its change, puts that on record
+and only then hands over its answer, and the time can run out in between: of 1,000
+requests timed to end at the limit, 7 were made, put on record as 201 and answered 408,
+each within about 2 milliseconds of it. What is on record is right, and it is one more
+reason to ask. A route of your own that takes its body with one of axum's extractors
+(`Json`, `Bytes`, `String`) answers a body cut off by the time 400 about one time in
+four, where the generated routes always answer 408. Nothing is made either way.
+
+A server told to stop does five things in order, and each ends. It goes on answering for
+`DRAIN_SECONDS`, asking each client to close its connection. It stops taking connections
+and answers what it has been asked, which the limit bounds. A second after that it closes
+whatever connections are left: a client half way through its header lines is not waited
+for. It waits as long again as one request is given for work nobody is waiting for any
+longer. And it lets go of the database, for which it waits 5 seconds. From the signal to
+the end that is `DRAIN_SECONDS`, twice `REQUEST_TIMEOUT_SECONDS`, and 6, at the outside:
+66 seconds as the settings are left, and 71 on Kubernetes, where the manifest sets a
+drain of 5. Work that outlasts its wait is counted in a warning, and so is a database
+that was still in use: what was using it is cut off on this side, and a statement
+Postgres had already been given is carried out all the same, with nothing put on record.
+
+That is what the same service answers in TypeScript, under each web framework formation
+writes one for. What follows is what a client meets, as measured against a project of
+each kind. `L` is the limit, and "by L and a tenth" is some moment from L to a tenth of L
+later (a second later, where a tenth is less):
+
+| What the client does                                    | Rust (axum)                                                                                                     | TypeScript (Hono, Express, Fastify)                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Sends a whole request that is not answered in time      | at L: `408`, no body, `Connection: close`, closed                                                               | the same, without the `Date` and `Content-Length: 0` this has          |
+| Sends part of a body, and has not been answered         | the same, at L; closed up to 5 seconds later where the route was still finding out who is calling               | the same                                                               |
+| The work such a request started                         | goes on to its end, unless it was still waiting for the body                                                    | the same                                                               |
+| Sends header lines that never finish                    | at L (at a minute, for a longer L): closed, with nothing said                                                   | by L and a tenth (a minute and a tenth, for a longer L): `408`, closed |
+| Connects and sends nothing                              | as the row above                                                                                                | as the row above                                                       |
+| Goes on sending a body after being refused (401, 403)   | answered with `Connection: close`, and closed at once                                                           | the same                                                               |
+| Sends a body to a route that reads none (`GET /health`) | the same while the body is unfinished; one that had arrived whole is dropped unread, and the connection is kept | answered with `Connection: close`, and closed at once, whole or not    |
+| Keeps a connection after an answer, and asks nothing    | closed after L (after a minute, for a longer L)                                                                 | closed after 6 seconds (73 on Fastify)                                 |
+| Sends two requests at once on one connection            | answered in order                                                                                               | answered in order                                                      |
+| Has not finished asking when the server is told to stop | closed, with nothing said, a second after what is in flight is answered; one that has sent nothing, at once     | closed, with nothing said, once what is in flight is answered          |
+
+These were measured on Windows. What closing on a caller who is refused costs was
+measured too, 200 requests of each kind:
+
+- **A caller refused while still sending a large body may not hear the refusal.** The
+  connection is closed with bytes on it that nobody read, a machine may turn that into a
+  reset, and a reset can overtake the answer. At 100 kB and under every answer was the
+  right one for a client that reads as it writes (one that wrote 64 kB and read a tenth
+  of a second later lost 1 of 200). At 1 MB a 401 was lost on 3 of 200 sent by Node's own client and 21 of 200 sent
+  by its `fetch`, and on most from a client that writes all of a body before it reads
+  anything. Through something in front that has no answer of its own to give, the refusal
+  becomes that thing's 502: the front of an app formation creates, in front of the
+  TypeScript service, which closes as this one does, handed back the refusal itself 9
+  times of 200 at 1 MB. Nothing is carried out either way. What closing buys is everybody
+  else's answers. With such connections kept, 99 to 132 of 200 requests sent beside
+  those uploads through that front were answered 502, and one was handed an answer meant
+  for another. With them closed, 198 to 200 are answered rightly and no answer goes
+  astray.
+- **A large answer begun before the body is read is cut short the same way.** As
+  measured against the TypeScript service, 5 MB sent to a client that was still sending
+  arrived whole 4 to 16 times of 20. No route here answers like that. One you add should
+  read its request's body first.
+- **It goes by the body and not by the method.** A `HEAD`, an `OPTIONS` or a `DELETE`
+  whose body has not arrived whole is closed on too. (One that had arrived whole is
+  dropped unread, as the table says, and a request sent behind it on the same connection
+  is answered. The TypeScript service drops that request with the body.)
+
+There is no limit on how many requests are in flight at once: that is bounded by the
+container's limits and by the database's pool.
+
+## What it says about itself
+
+A warning, a notice and the reason a server would not start are written to standard
+error, one to a line (`src/logging.rs`): the time, the level and the words. With
+`LOG_FORMAT=json` each is a line of JSON instead, with `timestamp`, `level` and
+`message`, for whatever collects a container's logs. Any other `LOG_FORMAT` stops the
+server. Warnings from the crates underneath come out the same way, sqlx's of a statement
+that took over a second among them: it names the SQL and never the values sent with it.
+(Not of one on the connection a migration run takes its lock on. A server that waits
+there for another's migration says that it is waiting, and is not then also warned that
+the wait was slow.)
+
+Three things are the same bytes whatever `LOG_FORMAT` says, because something reads each
+as it is: the line the server prints when it starts (and the migrations it applied
+setting up a new database), on standard output; everything `golden-app-axum migrate` and
+`golden-app-axum health` print; and the record of who changed what, which is JSON of its own
+shape on standard output.
+
+Everything else on standard error is an event, so under `LOG_FORMAT=json` every line
+there is a line of JSON. That takes in a failure a route answers 500 for (storage that
+failed, a caller who could not be identified), and a panic, which under `json` is said
+as one event and not in Rust's own three lines. Under `text` a panic is left as Rust
+says it, with the backtrace `RUST_BACKTRACE=1` adds.
+
+The routes are generated, and they say a failure as an event because
+`formation.config.json` asks for it: `"logs": "tracing"`, under `"server"`. It is
+there because this project has what an event needs, the `tracing` crate in `Cargo.toml`
+and a subscriber set up in `src/logging.rs`. Take the key out (or write `"stderr"`) and
+the next sync writes the routes to print a plain line on standard error, which is then
+the one thing there that is not JSON under `json`.
+
+## What is encrypted
+
+What this service and its database send each other is encrypted whenever the database
+can do it, with nothing to configure. `DATABASE_URL` is read the way Postgres's own tools
+read it:
+
+| `sslmode` in the URL       | What happens                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------- |
+| none, or `prefer`          | encrypted if the server offers TLS, plain if it does not                                          |
+| `require`                  | encrypted, or no connection at all                                                                |
+| `verify-ca`, `verify-full` | encrypted, and the server's certificate is checked (`sslrootcert=<file>` for a private authority) |
+| `disable`                  | never encrypted                                                                                   |
+
+The line the server prints when it starts says which it was, as the database reports it:
+`encrypted in transit (TLSv1.3)` or `NOT encrypted in transit`.
+
+**Post-quantum.** X25519MLKEM768 is a key exchange that does a classical one and a
+post-quantum one (ML-KEM) together, so that what is recorded today cannot be decrypted
+later by whoever has a quantum computer. It is used when both ends agree to it:
+
+- This service offers it because of one feature in `Cargo.toml`, `tls-rustls-aws-lc-rs`.
+  sqlx's ring-based TLS feature has no such exchange. That line is where to change it.
+- PostgreSQL accepts it only when its `ssl_groups` setting lists it, and by default that
+  setting lists classical exchanges only. `compose.yaml` sets it to `X25519MLKEM768` and
+  nothing else, so in that stack a connection is post-quantum or is not made. On a
+  managed database it is the provider's setting to change or to ask for.
+
+The driver does not say which exchange a connection used, so the start line names the
+protocol and not the exchange. A server that lists only the one, as `compose.yaml` does,
+is how to be sure of it.
+
+**What this project does not encrypt.** The API answers plain HTTP: put it behind whatever
+terminates TLS where it is deployed (a load balancer, an ingress, a reverse proxy). Data
+at rest is the database's and the disk's to encrypt. And `prefer` and `require` keep what
+is sent from being read on the way without proving whose server answered: across a
+network you do not own, use `verify-full`.
+
+## What it is made of
+
+Three things are fetched from somewhere to make this. Each can be fetched from somewhere
+else without a change to the code: a registry of your own, a mirror, or only what your
+organisation has approved.
+
+- **The images it starts from.** `rust:1-slim` to build and `debian:stable-slim` to run,
+  from Docker Hub, each pinned by its digest: the two `ARG` lines in the `Dockerfile`
+  read `rust:1-slim@sha256:...` and `debian:stable-slim@sha256:...`, and what follows
+  the `@` is the image that is built on. It is the same one on every machine until its
+  line changes, so building again never picks up a newer image, and one that mends
+  something has to be asked for. `docker buildx imagetools inspect debian:stable-slim`
+  prints, as its first `Digest:`, what that tag names today, and that goes after the
+  `@`. A tag and its digest change together, since Docker goes by the digest and never
+  checks the tag beside it.
+  `docker build --build-arg RUST_IMAGE=... --build-arg RUNTIME_IMAGE=...` names others
+  for one build, and the `ARG` lines name them for every build. That is how to build on
+  hardened images from a registry your programme has approved: by
+  that registry's name for each with its digest there, and not by a tag alone. The
+  comment above the lines says this where it is needed, and what each image has to have.
+- **The crates.** From crates.io, at the versions `Cargo.lock` holds and checked against
+  the checksums it holds (`--locked`), which is why that file is committed. Cargo is told
+  where else they come from in `.cargo/config.toml`, which is there already (a `[source]`
+  that replaces crates.io), and the image's build copies that file in with the rest.
+- **The Postgres beside it**, where there is one. `postgres:18`, from Docker Hub, by its
+  tag and not by a digest: it is the database for a machine of your own and for the
+  tests CI runs, and no part of what is deployed. `POSTGRES_IMAGE` names another for
+  `compose.yaml`, and the `images:` list in `deploy/kubernetes/local/kustomization.yaml`
+  names another for a cluster. Either can name one by its digest:
+  `postgres:18@sha256:...` in the first, and a `digest:` line in the second.
+
+Whether any of those crates has since been found to have a vulnerability is asked on
+every run of CI, and once a week with nothing pushed:
+
+```bash
+cargo install cargo-audit --locked
+cargo audit
+```
+
+`cargo audit` is the RustSec project's reader of its own advisory database, which is
+where a vulnerability in a crate is filed. It reads `Cargo.lock` and fails on one. The
+weekly run is for the finding made after the last change here, which no push would ever
+turn up. `cargo update` moves the lock file to the newest versions `Cargo.toml` lets in,
+and each version `Cargo.toml` names is one that had no known vulnerability when this
+project's template was last checked, so no build of it reaches back to one that had.
+
+`Cargo.lock` is the whole list of what the program is built from, by name, version and
+checksum. Cargo has no command of its own that writes that list in the form the tools
+that look crates up against known vulnerabilities read (CycloneDX, SPDX), so nothing here
+writes one: that takes a tool added to Cargo, and which one is yours to choose.
+
+## In a container
+
+```bash
+docker compose up --build
+```
+
+runs the image beside a Postgres server, with the migrations applied by a step of their
+own before the API starts. The image holds the program and `migrations/` and nothing it
+was built with, runs as an unprivileged user, and answers its own health check
+(`golden-app-axum health`).
+
+## On Kubernetes
+
+`deploy/kubernetes/` is this service as a cluster runs it, in three folders.
+
+- `base/` is what is the same wherever it runs: two servers behind a Service, and the
+  migrations as a Job. The pods run as a user that is not root, on a file system they
+  cannot write to, with no privileges to gain. All of it is in a namespace of the
+  project's own, named `golden-app-axum`, which refuses a pod that asks for more
+  ([where it runs, and what it may use](#where-it-runs-and-what-it-may-use)).
+- `local/` is an overlay for a cluster on your own machine (Docker Desktop, kind, k3d,
+  minikube): the base, the image as you built it, and a Postgres with the same settings
+  `compose.yaml` gives it.
+- `aws/` is an overlay for the cluster that `deploy/terraform/aws` makes. It has a
+  section of its own below.
+
+No pod of the project's may talk to anything it has not been let to.
+[Who the pods may talk to](#who-the-pods-may-talk-to), further down, says what is let and
+what is yours to let.
+
+**A project that checks tokens (`--auth oidc`) has one line to fill in first**: the range
+of addresses its identity provider answers in, as the `cidr` at the bottom of
+`deploy/kubernetes/base/identity.yaml`. Such a project is not applied until that line is
+filled in. The `kubectl apply` below makes everything else, says of the one policy that
+it is invalid and where to look, and fails. The file says what to put.
+
+```bash
+docker build --tag golden-app-axum:local .
+kubectl delete job golden-app-axum-migrate --namespace golden-app-axum --ignore-not-found
+kubectl apply --kustomize deploy/kubernetes/local
+kubectl wait --for=condition=complete job/golden-app-axum-migrate --namespace golden-app-axum
+kubectl rollout status deployment/golden-app-axum --namespace golden-app-axum
+kubectl port-forward service/golden-app-axum 3000:80 --namespace golden-app-axum
+```
+
+A cluster does not look in your machine's Docker for an image. Between the first two lines,
+put it where the cluster can see it: `kind load docker-image golden-app-axum:local`,
+`k3d image import golden-app-axum:local`, or nothing at all on Docker Desktop.
+
+Everything those lines make is in the namespace `golden-app-axum`, which the apply makes first.
+A `kubectl` line that names no namespace asks about `default`, where there is nothing of
+this project's, so each line here names it.
+`kubectl config set-context --current --namespace=golden-app-axum` makes it the one that is
+meant when none is named. `kubectl delete --kustomize deploy/kubernetes/local` takes the
+namespace away and everything in it with it: on a cluster of your own that is the
+database's disk, and what was stored on it.
+
+Those lines are also what a deploy is. The Job (`golden-app-axum migrate`) is deleted
+first because a Job cannot be changed once it exists. A server that finds a migration
+pending does not start, so the pods of a new image wait, restarting, until the Job has
+run, and the pods of the old image answer meanwhile.
+
+A pod that is being replaced does not stop the moment it is told to. It goes on answering
+for `DRAIN_SECONDS` (5, in `base/api.yaml`), asking each client to close the connection
+its request came on, and only then stops taking requests and finishes the ones in flight.
+The cluster tells whatever sends a pod requests that the pod is leaving at the moment it
+tells the pod, and requests keep arriving until that has got round: a server that stopped
+at once would refuse them. Something in front of the cluster that is slower to stop
+sending needs a larger number. Where `DRAIN_SECONDS` is not set, which is everywhere but
+here, the server stops as soon as it is told. It is a whole number of seconds, from 0 to
+3600: an hour is as long as anything in front of a server takes to hear that it is
+leaving, and a limit catches the number written in milliseconds. One that is not such a
+number stops the server when it starts, as the settings under Where it listens do, and
+is not taken for 0.
+
+What has to cover all of a stop is the time the pod is given for one
+(`terminationGracePeriodSeconds`), which the server is not told: past it the pod is
+killed, with nothing said of what it was in the middle of, and left unset it is 30
+seconds, which one slow request uses up. `base/api.yaml` sets 80: the 5 of
+the drain, 31 for a request and its connection, 30 more for work nobody is waiting for
+and 5 for the database, which is 71, and a margin. Raise it by as much as
+`DRAIN_SECONDS` is raised, and by twice as much as `REQUEST_TIMEOUT_SECONDS` is.
+
+A rollout replaces one server at a time. A machine being emptied does not, unless it is
+told to: `kubectl drain`, an upgrade, or a cluster that replaces its own machines asks to
+remove each pod on the machine, and both servers can be on it. `base/api.yaml` has a
+PodDisruptionBudget that lets one go at a time, so the second is refused until the first
+one's replacement is ready. No pod here is given a token for the cluster's own API
+(`automountServiceAccountToken: false`): none of them asks the cluster anything. Take the
+line out of a pod that you make do so. What the budget does not do is put the two servers
+on different machines. A machine that fails takes whatever is on it, with no asking: to survive that,
+spread the servers in your overlay (`topologySpreadConstraints`), which on a cluster that
+makes machines to order means paying for a second one.
+
+During a deploy the servers of the old version answer on tables the new version's
+migrations have already changed. A column that is added does them no harm. One that is
+removed or renamed does: they still read it, and answer 500 until they have been replaced.
+So take something away in two deploys: first a version that no longer uses it, and then
+the migration that removes it. `formation sync` warns when a migration it writes deletes
+a column (`migration/destructive`), and that warning is the moment to split the change.
+
+Going back a version is those lines again with the earlier tag. It does not undo a
+migration, and nothing does: the earlier version runs on the tables as the later one left
+them. It starts all the same, and says as it starts, as the Job does, which migrations the
+database has had that it does not hold. It reads and writes the columns it knows and
+leaves the others alone, so what the later version stored is still there when you go
+forward again. Two things it cannot run on: a table that has lost a column it still uses,
+which is the other reason to take one away in two deploys, and a column the later version
+made required and gave no default, which it cannot write a record without.
+
+A deployment has an overlay of its own beside `local/`, with four things in it: which
+image (from your registry), a Secret called `golden-app-axum-database` holding where the
+database is under the key `url` (a URL with no password in it) and its password under the
+key `password` (the server and the migrations mount that one as a file and are told its
+name, `DATABASE_PASSWORD_FILE`; `aws/` mounts the password from where AWS keeps it, in
+place of a Secret), a policy that lets the server and the migrations out to where
+that database is, and whatever is in front of the Service. The comment at the top
+of `base/kustomization.yaml` shows the shape.
+
+What is not here, and is yours to add in that overlay: an Ingress or a gateway, its
+certificate (the Service is plain HTTP inside the cluster) and the policy that lets it
+in, autoscaling, and the registry the image is pushed to.
+
+`.github/workflows/ci.yml` names each action it runs by the commit it is, with the
+release that commit is beside it in a comment: a tag such as `v7` can be pointed at
+other code tomorrow, and a commit cannot. To move one to a newer release, ask for the
+commit of that release's tag
+(`git ls-remote https://github.com/actions/checkout 'refs/tags/v7.0.1*'`, where a line
+ending `^{}` is the one to take if there are two) and change the commit and the comment
+together.
+
+### Where it runs, and what it may use
+
+Everything of the project's is in one namespace, named `golden-app-axum` as the project is
+(`base/namespace.yaml`), and not in `default` with whatever else a cluster holds. A
+namespace is what a cluster's own rules hang on: who may read the Secrets in it, how much
+it may use, and what a pod in it may ask for.
+
+This one asks the cluster to hold its pods to the `restricted` Pod Security Standard,
+the strictest of the three Kubernetes defines, and to refuse a pod that does not meet
+it: one that may run as root, keeps a capability, can gain privileges, mounts a folder of
+the machine's or shares its network. The project's own pods meet it. What that means for
+you is that anything you put in this namespace has to meet it too (a sidecar, a job of
+your own, a `kubectl run` to look at something), and the cluster says what is missing
+when one does not. A Deployment whose pods are refused is itself accepted, and it is
+`kubectl describe replicaset --namespace golden-app-axum` that has the refusal. Something that
+cannot meet the standard belongs in a namespace of its own, and not in this one made
+weaker. A cluster older than Kubernetes 1.23 does not act on these labels and enforces
+nothing by them.
+
+Every container says what it is promised and what it may not pass:
+
+| Pod                                                        | Processor it asks for | Memory it asks for | Memory it may not pass |
+| ---------------------------------------------------------- | --------------------- | ------------------ | ---------------------- |
+| a server (`base/api.yaml`)                                 | 50m                   | 32Mi               | 256Mi                  |
+| the migrations (`base/migrate.yaml`)                       | 50m                   | 32Mi               | 256Mi                  |
+| Postgres, on a cluster of your own (`local/postgres.yaml`) | 50m                   | 128Mi              | 512Mi                  |
+
+They are somewhere to start and not a measurement. Watch what a server uses under the
+load you give it (`kubectl top pod --namespace golden-app-axum`, on a cluster that measures)
+and change the numbers in your overlay. What is asked for is what the cluster sets aside,
+and what a busy machine shares its processor out by. The limit on memory is a ceiling: a
+container that passes it is killed and started again (`OOMKilled`, in
+`kubectl describe pod`), and without one the pod that is killed when a machine runs out
+is whichever the machine picks, which may be somebody else's.
+
+There is no limit on the processor, on purpose. A server over such a limit is not
+killed. It is stopped for the rest of each tenth of a second, in the middle of whatever
+request it was answering, and that happens while the machine has processor to spare.
+What it asks for already promises it its share when the machine has none. A namespace
+with a quota that counts processor limits asks for one all the same, and says so when
+this is applied.
+
+### Who the pods may talk to
+
+A cluster lets every pod reach every other, in every namespace, unless it is told
+otherwise, and a server that has been broken into is then a way to everything else the
+cluster runs. `base/network.yaml` tells it otherwise for this project's pods: nothing
+reaches them and they reach nothing. Each thing they do need is then let by a policy of
+its own, beside what needs it.
+
+| Policy                                                 | In                    | What it lets                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `golden-app-axum-default-deny`                         | `base/network.yaml`   | nothing, to or from any pod of the project's                                                                                                                                                                                                                                                                                                                                                                                |
+| `golden-app-axum-dns`                                  | `base/network.yaml`   | every pod look up a name, at the cluster's own DNS (the `kube-dns` pods in `kube-system`) and nowhere else                                                                                                                                                                                                                                                                                                                  |
+| `golden-app-axum-identity-provider`                    | `base/identity.yaml`  | the server out on HTTPS to the addresses the file names, to fetch the keys tokens are checked against. As created it names none: where your provider is, is yours to say, at the bottom of the file, and until it is said a cluster refuses this one policy and the apply fails. Live in a project that asks who is calling (`--auth oidc`); otherwise the file holds it with a `#` on every line, for the day that changes |
+| `golden-app-axum-from-proxy`                           | `base/identity.yaml`  | the proxy in, in a project that goes by a certificate (`--auth client-certificate`), where the file is about that proxy and holds this with a `#` on every line: which proxy it is, is yours to say                                                                                                                                                                                                                         |
+| `golden-app-axum-database`, `golden-app-axum-postgres` | `local/postgres.yaml` | the server and the migrations reach the Postgres pod, and nothing else reach it                                                                                                                                                                                                                                                                                                                                             |
+| `golden-app-axum-database`                             | `aws/network.yaml`    | the server and the migrations out to the network the database is in, on port 5432                                                                                                                                                                                                                                                                                                                                           |
+| `golden-app-axum-dns-address`                          | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it has not been seen by this project                                                                                                  |
+
+Policies add up: a pod may do what any one of them allows. So a rule is taken away by
+deleting it, and never by writing another.
+
+Five things follow from starting shut.
+
+- **Nothing lets a request in.** `kubectl port-forward` is not stopped, since it arrives
+  inside the pod. Anything else is: an Ingress controller, a gateway
+  or another service is let in by the overlay that adds it, with a policy that names who.
+  The top of `base/network.yaml` has one written out.
+- **An overlay of your own says where the database is**, as `local/` and `aws/` each do.
+  Without that the server cannot reach it, and a server that cannot reach its database
+  does not start.
+- **A project that checks tokens says where its provider is, and is not applied until it
+  has.** A policy names addresses and cannot name a host, and which addresses your
+  provider answers at is not something these files can know. So where the range goes, at
+  the bottom of `base/identity.yaml`, there is a sentence, and a cluster refuses a policy
+  whose range is not one. `kubectl apply --kustomize` makes everything else, says
+
+  ```text
+  The NetworkPolicy "golden-app-axum-identity-provider" is invalid: spec.egress[0].to[0].ipBlock.cidr:
+  Invalid value: "say where the identity provider is: see deploy/kubernetes/base/identity.yaml":
+  must be a valid CIDR value, (e.g. 10.9.8.0/24 or 2001:db8::/64)
+  ```
+
+  and fails, each time, until the line is filled in. With `--dry-run=server` it says the
+  same and makes nothing. With `--dry-run=client` the cluster is not asked, and nothing is
+  said. What a failed apply did make depends on what else has been said. As the project
+  was created, with no ConfigMap `golden-app-axum-identity`, it is a server that does not start:
+  each pod says which of its three settings it was not given, is restarted, and nothing
+  answers. With that ConfigMap made and the line still not filled in, it is a server that
+  starts and reaches no provider, and answers 500 to a request that carries a token. An
+  address nothing answers at would have been
+  taken without a word, and found out by a caller. The file says what to put
+  for a provider whose addresses stay put, for one in the cluster, and for one whose
+  addresses cannot be listed. What it does not do unasked is let the server out to
+  anywhere on that port: anywhere is the rest of the cluster, the address a machine's
+  metadata is served at, and every address on the internet.
+
+- **Names are looked up at the cluster's DNS and nowhere else.** Port 53 to any address
+  is a way out for whatever a pod holds, a name at a time. A cluster whose DNS is not
+  pods labelled `k8s-app: kube-dns` in `kube-system` (k3s, kind, minikube, Docker Desktop
+  and EKS's CoreDNS all are) needs the policy `golden-app-axum-dns` changed to say what it is, or
+  nothing of the project's can find its database by name.
+- **A policy is only as good as what enforces it.** A cluster whose network does not
+  enforce policies takes these, lists them, and does nothing with them. This tells which
+  yours is, once the project is deployed from `local/`:
+
+  ```bash
+  kubectl run stranger --namespace default --rm --attach --restart=Never --image=postgres:18 \
+    --command -- pg_isready --host=golden-app-axum-postgres.golden-app-axum --timeout=5
+  ```
+
+  The stranger is put in `default`, and so calls the database by its namespace as well as
+  its name. In the project's own namespace a pod made this way would be refused before
+  it asked anything, since it starts as root.
+
+  `no response` is a cluster that enforces them: a pod that is nothing of this project's
+  got no answer from its database. `accepting connections` is one that does not.
+
+## On AWS
+
+`deploy/terraform/aws/` makes a place on AWS for this service to run, and
+`deploy/kubernetes/aws/` is the overlay that puts it there. Terraform makes six things.
+
+- **A network of its own**, a VPC over two zones, so that nothing depends on what the
+  account already holds.
+- **A cluster**: EKS in Auto Mode, which makes and retires the machines itself. There is
+  no node group to size or patch, and no machine has an address the internet can reach.
+- **A Postgres**: RDS, PostgreSQL 18, with no public address, let in from the cluster
+  alone, its disk encrypted with the project's key, a week of backups kept, and protected
+  from deletion. Its password is AWS's to keep and to change, and is handed to nobody:
+  [the database's password](#the-databases-password).
+- **A registry**: ECR, where a tag that has been pushed cannot be pushed over.
+- **A record of what is asked of them**: what every container prints, the service's
+  record of who changed what among it, and the cluster's audit log, the network's
+  connections and the database's log, kept a year. [What is recorded](#what-is-recorded)
+  says what is in it, what it costs, and why who may read it matters.
+- **A key**: in KMS, the account's own, its key material replaced every year. The
+  database, what the cluster stores, the images and the logs are encrypted with it.
+  [What it is encrypted with](#what-it-is-encrypted-with) says what that means before an
+  apply, and before a destroy.
+
+The database accepts TLS 1.3 and the post-quantum key exchange (X25519MLKEM768) and
+nothing else, which is not what RDS does unless told. The service is handed a
+`DATABASE_URL` with `sslmode=verify-full` and the certificates of AWS's authorities, so it
+also checks that what answers is its own database. Both are yours to change:
+`database_key_exchange` in `variables.tf` is the first, and the URL is put together in
+`kubernetes.tf`. There is no password in it: [the database's password](#the-databases-password)
+is AWS's to keep, and the pods read it from AWS.
+
+Two things have to be said before Terraform will plan anything, and neither has a
+default. A deployment that is somewhere, and open to somebody, because nothing was said
+is not one anybody decided on.
+
+- `region`: where all of it is made.
+- `api_access_cidrs`: who may reach the cluster's API server, as IPv4 ranges. It asks for
+  AWS credentials whoever calls, and this decides who gets as far as being asked. Put the
+  addresses the people and pipelines that run the cluster reach AWS from, as AWS sees
+  them: one machine's, with `/32` after it (`curl https://checkip.amazonaws.com` says
+  yours); an office's or a VPN's range; or, for an organisation whose traffic leaves
+  through a boundary of its own (an agency network on its way to GovCloud through a cloud
+  access point), the ranges that boundary sends from, which whoever runs it will tell
+  you. These are public addresses: one inside a network of your own is not what AWS
+  sees, and EKS may refuse a private or reserved range at the apply. Every address there
+  is, `["0.0.0.0/0"]`, is accepted when it is written out.
+
+`terraform.tfvars.example` has both, empty, and what else is most often said. Copied to
+`terraform.tfvars` it is read without being asked for. Commit it, so that the next apply
+is told the same: nothing that belongs in it is a secret.
+
+You need Terraform 1.9 or newer, the AWS CLI signed in to an account, `kubectl` and
+Docker. Once, to make the place (about twenty minutes: it says what it will make and asks
+before it does):
+
+```bash
+cd deploy/terraform/aws
+cp terraform.tfvars.example terraform.tfvars   # and fill in `region` and `api_access_cidrs`
+terraform init
+terraform apply
+aws eks update-kubeconfig --region "$(terraform output -raw region)" --name "$(terraform output -raw cluster)"
+cd ../../..
+```
+
+Nothing is put in the cluster by hand. The database's password is not Terraform's to
+know and not yours to carry: AWS makes it, keeps it in Secrets Manager and changes it
+every week, and the pods that sign in to the database read it from there, as a file.
+[The database's password](#the-databases-password) says how, what happens while it is
+changing, and what a deployment that was applied the old way has to do.
+
+A project that checks tokens (`--auth oidc`) is not applied until
+`deploy/kubernetes/base/identity.yaml` says where its identity provider is: the release
+below makes everything else and fails at that one policy
+([who the pods may talk to](#who-the-pods-may-talk-to)). Fill the line in before the
+first release.
+
+Such a project has a second thing to fill in before then: whose tokens the servers
+believe, which on AWS is the ConfigMap at the end of
+`deploy/kubernetes/aws/identity.yaml`. Terraform makes no identity provider, so nothing
+it writes says which is yours, and the file makes nothing as the project is created: take
+the `#` off the ConfigMap and put your provider's addresses in. Left as it is, the
+servers stop as they start, saying which settings they lack, and the release waits at
+`kubectl rollout status` until it gives up.
+
+A project that goes by a certificate (`--auth client-certificate`) is not brought up by
+the lines below at all. Under this overlay nothing checks a certificate, so
+`deploy/kubernetes/aws/identity.yaml` tells its servers nothing, on purpose, and they
+stop as they start. It is released behind [a way in](#a-way-in), once Terraform has been
+told a domain and whose certificates to take
+([callers with a certificate](#callers-with-a-certificate)), with
+`deploy/kubernetes/aws-door` in the `kubectl apply` line in place of
+`deploy/kubernetes/aws`.
+
+The apply writes two files into `deploy/kubernetes/aws/`: `terraform.env` (where the
+registry is, which addresses are the network's own, which is as far as the overlay's
+policy lets the service go to find its database, the one address that answers the
+cluster's DNS, which is the only place a name may be asked, where the database is, as a
+URL with no password in it, and which secret in Secrets Manager its password is kept in,
+by name) and
+`database-ca.pem` (who signs the
+database's certificate). Neither is a
+secret, the overlay does not build without them, and both are to be committed. Then, for
+this release and each one after it:
+
+```bash
+registry="$(terraform -chdir=deploy/terraform/aws output -raw registry)"
+region="$(terraform -chdir=deploy/terraform/aws output -raw region)"
+aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "${registry%%/*}"
+docker build --platform linux/amd64 --tag "$registry:0.1.0" .
+docker push "$registry:0.1.0"
+kubectl delete job golden-app-axum-migrate --namespace golden-app-axum --ignore-not-found
+kubectl apply --kustomize deploy/kubernetes/aws
+kubectl wait --for=condition=complete --timeout=10m job/golden-app-axum-migrate --namespace golden-app-axum
+kubectl rollout status deployment/golden-app-axum --namespace golden-app-axum
+kubectl port-forward service/golden-app-axum 3000:80 --namespace golden-app-axum
+```
+
+A release is a new tag: in the two `docker` lines, and as `newTag` in
+`deploy/kubernetes/aws/kustomization.yaml`. Going back a version is putting the old tag
+back there. The first deploy waits a minute or two, because the cluster makes a machine
+when the first pod needs one.
+
+`kubectl delete --kustomize deploy/kubernetes/aws` takes the namespace away and
+everything in it with it, as it does for `local/`. Nothing in it was made by hand, so the
+next deploy makes all of it again. The database itself is not in the cluster, and is not
+touched, and neither is its password, which is in Secrets Manager. The same line takes away the setting
+that has the cluster enforce policies at all, for whatever else it runs
+(`aws/network.yaml` says more).
+
+`terraform test`, in `deploy/terraform/aws`, needs no account. It runs the configuration
+against providers that make nothing, and holds the decisions that are easy to lose in an
+edit: no public address, encryption on and with the project's key, the key exchange,
+deletion protection.
+
+**It costs money from the first minute.** The cluster, the network's way out (a NAT
+gateway) and the database are each billed by the hour, deployed to or not. The key is a
+dollar a month, a dollar more after each of its first two yearly rotations, and three
+cents for every ten thousand uses past a month's first twenty thousand. Those are the
+prices on AWS's page for KMS when this was written, and GovCloud's are its own. Nothing can be
+destroyed by accident: `terraform destroy` stops at the database until the deployment has
+been declared disposable. To take all of it down, the data included and with no last
+snapshot:
+
+```bash
+cd deploy/terraform/aws
+terraform apply -var disposable=true
+terraform destroy -var disposable=true
+```
+
+If an apply stopped part way (a permission whoever applied does not hold, a quota), the
+first of those two would try again to make what failed, and stop where it stopped before,
+with everything that was made still up and billed. Declare disposable only the two things
+that refuse to go until they are told they may, and then destroy:
+
+```bash
+terraform apply -var disposable=true -target=aws_db_instance.this -target=aws_ecr_repository.this
+terraform destroy -var disposable=true
+```
+
+A load balancer is the third such thing, where there is a way in:
+`-target='aws_lb.door[0]'`.
+
+What is recorded is kept on the same terms. Until the deployment has been declared
+disposable, a destroy leaves the log groups in the account (Terraform lets go of them
+and does not delete them) and stops at the bucket the load balancer's logs are in while
+there is anything in it: the record of a deployment outlives the deployment unless
+somebody says otherwise. A group that is left goes on being charged for what it holds
+until that is old enough to be deleted, and a new deployment of the same name stops at
+it, since it is already there: delete it, or `terraform import` it. In a stack that was
+never whole, the logs are named like the rest:
+`-target=aws_cloudwatch_log_group.cluster`, `-target=aws_cloudwatch_log_group.network`,
+`-target=aws_cloudwatch_log_group.database`, `-target=aws_cloudwatch_log_group.containers`
+and, where there is a way in,
+`-target='aws_s3_bucket.door_logs[0]'`.
+
+Name only the ones `terraform state list` shows. One that was never made would be made
+by this, to be destroyed.
+
+One thing is not gone when a destroy is done: the key. KMS deletes no key at once. A
+destroy asks for the deletion and the key then waits, seven days for a deployment that
+was declared disposable, listed in the account as pending deletion, of no use to anybody
+and not charged for. Nothing was left behind by mistake, and there is nothing to do
+about it. Its name, `alias/golden-app-axum`, goes at once, so the same deployment can be made
+again the same day. What is under the key can be read only while the key lives, and that
+includes the log groups an earlier destroy left in the account and any snapshot of the
+database taken by hand: [what it is encrypted with](#what-it-is-encrypted-with) says how
+to keep them, and it is to be read before the destroy.
+
+Whoever applies has to be allowed to hand two roles to the services that use them
+(`iam:PassRole`): the cluster's and the machines'. AWS lists both `eks.amazonaws.com` and
+`ec2.amazonaws.com` as who a role is handed to when a cluster is created, and an apply by
+somebody allowed the first alone made everything but the cluster and stopped there, for
+the machines' role. Terraform also did not read the credentials of an AWS CLI profile that
+assumes a role from one signed in with `aws login`. Hand them over in the environment
+instead: `eval "$(aws configure export-credentials --profile <name> --format env)"`.
+
+What is recorded adds to what whoever applies has to be allowed. A third role to hand
+over, the one the network's log is written with (`iam:PassRole`, to
+`vpc-flow-logs.amazonaws.com`, and the calls that make a role and give it a policy). The
+log groups: `logs:CreateLogGroup`, `logs:PutRetentionPolicy`, `logs:TagResource`,
+`logs:DeleteLogGroup`, and the calls that describe and list them. The network's log:
+`ec2:CreateFlowLogs`, `ec2:DescribeFlowLogs`, `ec2:DeleteFlowLogs`. And with a way in, a
+bucket and its settings: `s3:CreateBucket`, `s3:DeleteBucket`, and the `Put` and `Get` of
+its policy, its public access block, its encryption, its lifecycle and its tags.
+
+The key adds to it again. To make the key and read it back: `kms:CreateKey`,
+`kms:TagResource`, `kms:PutKeyPolicy`, `kms:EnableKeyRotation`, `kms:DescribeKey`,
+`kms:GetKeyPolicy`, `kms:GetKeyRotationStatus`, `kms:ListResourceTags`, `kms:CreateAlias`
+and `kms:ListAliases`. To take it down: `kms:DeleteAlias` and `kms:ScheduleKeyDeletion`.
+To hand it to what uses it: `kms:CreateGrant`, which the database, the cluster and the
+registry are each made with, and `kms:RetireGrant`, which ECR asks of whoever deletes a
+repository. And where callers are asked for a certificate, `kms:GenerateDataKey` and
+`kms:Decrypt`, to put the authorities' files in their bucket and for the load balancer to
+read them, which it does as whoever applies. The key's own policy allows those last two
+through S3 and not otherwise, so a policy of yours that allows them only that way
+(`kms:ViaService`) is enough. KMS makes no key whose policy would keep its maker from
+changing that policy afterwards, which is why `kms:PutKeyPolicy` is on the list from the
+start. The list is read from the provider's source and from AWS's pages for each service.
+No apply has shown it to be all of them.
+
+The database's password adds to it once more. A fourth role to hand over, the one the
+pods read the password as (`iam:PassRole`, to `pods.eks.amazonaws.com`). What mounts the
+password in a pod, which is an add-on of the cluster's: `eks:CreateAddon`,
+`eks:DescribeAddon`, `eks:UpdateAddon` and `eks:DeleteAddon`. What ties the pods' service
+account to that role: `eks:CreatePodIdentityAssociation`,
+`eks:DescribePodIdentityAssociation`, `eks:UpdatePodIdentityAssociation` and
+`eks:DeletePodIdentityAssociation`. And the secret itself, which RDS makes as whoever
+applies: `secretsmanager:CreateSecret` and `secretsmanager:TagResource`, and on the key
+`kms:DescribeKey`, `kms:GenerateDataKey`, `kms:Decrypt` and `kms:CreateGrant`, which is
+what RDS's page asks for a secret under a key of the account's own. The key's policy
+allows the middle two through Secrets Manager and not otherwise. Changing the password at
+a time of your own choosing is `secretsmanager:RotateSecret`. These are the calls each
+thing is made, read back, changed and deleted with, and what AWS's pages ask for. No
+apply has shown the list to be all of them.
+
+Keeping what the containers print adds a fifth role to hand over, the one the add-on's
+Fluent Bit writes as (`iam:PassRole`, to `pods.eks.amazonaws.com`), a second add-on with
+what ties it to that role, which are the same calls as the first, and three more log
+groups, which are the same calls as the others. No apply has shown that either.
+
+If you have added anything that makes the cluster create something in AWS (an Ingress
+makes a load balancer, a volume claim a disk), delete that from the cluster first, or the
+network it sits in cannot be removed.
+
+What is not here:
+
+- **A way in, until it is given a domain.** The last line above is a tunnel from your
+  own machine. _A way in_, below, is the rest.
+- **A place for Terraform's state.** It is a file beside the configuration. It holds no
+  password, since the database's is AWS's to keep, and it holds everything else Terraform
+  made, by name and in full: the network, who may reach the cluster, every role's
+  policy. `.gitignore` keeps it out
+  of the repository, and that is all that is done for it. For anything that is not thrown
+  away the same week, and before a second person or a pipeline applies it, keep the state
+  somewhere that is encrypted, keeps every version, and lets in only the people who
+  apply. `versions.tf` has an S3 backend written out with a `#` on every line, and says
+  how the state is moved into it.
+- **A change of password that no request notices.** AWS changes the database's password
+  every week, and a connection opened in the minute before the pods' file has caught up
+  is refused, and the request that needed it fails.
+  [The database's password](#the-databases-password) says what that comes to.
+- **Everything under the one key.** The load balancer's logs are encrypted with keys S3
+  holds, the machines' own disks are as the cluster makes them, and Terraform's state is
+  wherever it was put. [What it is encrypted with](#what-it-is-encrypted-with) says why
+  of each.
+- **A database role per service.** The service connects as the database's owner.
+- **Survival of a zone.** There is one NAT gateway and, unless `database_multi_az` is
+  set, one database machine.
+- **A pipeline that deploys.** The lines above are run by a person.
+
+### The database's password
+
+Nobody is handed the database's password, and nothing these files make holds it: not
+Terraform's state, not an output, and not a Secret in the cluster.
+
+- **AWS makes it and keeps it.** RDS makes the password when it makes the database and
+  puts it in Secrets Manager, in a secret of its own, encrypted with the project's key
+  (`database.tf`). Terraform is told which secret that is, and nothing more.
+- **AWS changes it**, every seven days, on the database and in the secret.
+- **The pods read it from there, as a file.** The server and the migrations mount the
+  password at `/etc/database-password/password` and are told to read it from there
+  (`DATABASE_PASSWORD_FILE`), beside a `DATABASE_URL` that has no password in it. What
+  mounts it is the Secrets Store CSI driver with AWS's provider for it, which Terraform
+  installs in the cluster as an EKS add-on (`password.tf`) and tells to look for a new
+  password once a minute.
+- **And only they can.** They run as a service account, `golden-app-axum-database`, which
+  Terraform ties to a role that may read that one secret and nothing else (EKS Pod
+  Identity). No other pod of the project's runs as it, and a pod that runs as anything
+  else is refused the secret by AWS (`deploy/kubernetes/aws/database.yaml`).
+
+**When it changes.** RDS sets the new password on the database and writes it to the
+secret, and the file in each pod follows within a minute or two: the driver looks once a
+minute, and the machine a pod is on hands the file over on a turn of its own. Connections
+that are open stay open: Postgres asks for a password when a session
+starts and never again. A connection opened in between, with the password the file still
+holds, is refused, and the request that needed it fails. A pod that starts in that minute
+is refused too and is started again by the cluster, and a migration is tried again by its
+Job.
+
+The server reads the file every five seconds and signs new connections in with what it
+last read, so it follows the file a few seconds behind, and nothing is restarted.
+
+So a change of password is, at the worst, a minute or two once a week in which some
+requests fail. When that falls is AWS's to say. To have it at a time of your own, ask RDS,
+which is the way its own page gives for a password it keeps:
+
+```bash
+aws rds modify-db-instance --db-instance-identifier golden-app-axum --rotate-master-user-password --apply-immediately
+```
+
+If new connections go on being refused long after a change, the file in the pods is not
+being brought up to date, and `password.tf` says what tells the driver to. Replacing the
+pods has each read the secret afresh:
+`kubectl rollout restart deployment/golden-app-axum --namespace golden-app-axum`.
+
+Whoever IAM allows can read the password as it is now, with
+`aws secretsmanager get-secret-value --secret-id "$(terraform -chdir=deploy/terraform/aws output -raw database_secret)"`.
+The secret is the
+database's: it cannot be deleted by itself, and RDS deletes it with the database.
+
+**A deployment that was applied with a password of Terraform's own.** These files are
+written when a project is created, so a project created now never had one. A deployment
+applied from files that made the password with Terraform, and put the database's URL in
+a Secret by hand, can be moved, and it is more than an apply. What a plan says once
+these files are over its own, as read in the provider's source and AWS's pages, and not
+seen happen:
+
+- **The database is changed in place**, not replaced: it is handed to RDS to keep its
+  password. AWS says the database does not stop for it. AWS also says the change is made
+  at once, whatever the maintenance window, and it makes a new password at once.
+- **The old password is forgotten** (`random_password.database` is destroyed). Run
+  `terraform init` again before the plan: that password was made by the `random`
+  provider, which these files no longer name, and Terraform needs it one last time.
+- **What mounts the password is made**: the add-on, the role and what ties the service
+  account to it. `terraform.env` is written again with two more lines, and the output
+  `database_url` is gone: `database_address` and `database_secret` are in its place.
+
+**A plan made straight away stops, with `Invalid index`.** The role that reads the
+secret is written in terms of the secret, and until RDS keeps the password Terraform
+takes the database to have none. So the provider reads at 6.74, and a plan for the
+database alone (`-target`) stops the same way. The database is therefore handed over by
+hand first, and Terraform is brought in after:
+
+```bash
+# 1. Build and push an image from the project as it is now, and have its release ready.
+
+# 2. Hand the database over, under the project's key. From here the old password is nobody's.
+aws rds modify-db-instance --db-instance-identifier golden-app-axum --manage-master-user-password \
+  --master-user-secret-kms-key-id "$(terraform -chdir=deploy/terraform/aws output -raw key)" --apply-immediately
+
+# 3. Wait for RDS, which goes on working after that command has returned. Go on once this
+#    says `active`: sooner, the plan stops as it did before, or AWS refuses the change.
+aws rds wait db-instance-available --db-instance-identifier golden-app-axum
+aws rds describe-db-instances --db-instance-identifier golden-app-axum \
+  --query "DBInstances[0].MasterUserSecret.SecretStatus" --output text
+
+# 4. Everything else: Terraform finds the secret RDS made, and makes what mounts it.
+terraform -chdir=deploy/terraform/aws init
+terraform -chdir=deploy/terraform/aws apply
+
+# 5. Commit terraform.env, and release.
+```
+
+The key is said at step 2 because the key a secret is under cannot be changed
+afterwards. A deployment with no key yet is brought under one first
+([What it is encrypted with](#what-it-is-encrypted-with)).
+
+From step 2 until the release is out the service is as good as down, so have the image
+first and do the five in one sitting. AWS makes the new password at once, whatever the
+maintenance window. Servers that are running keep the connections they have open, let go
+of the ones they are not using within seconds or minutes, and are refused every new one.
+A server built before this does not know `DATABASE_PASSWORD_FILE`, and would sign in
+with no password. Then
+take away what is left of the old way,
+`kubectl delete secret golden-app-axum-database --namespace golden-app-axum`, which nothing reads any
+longer. Older versions of Terraform's state still hold the old password, and it opens
+nothing.
+
+**None of this has been applied to AWS.** It is written from AWS's pages and from the
+provider's source, and what holds it is `terraform test`, the rules the built overlay is
+held to, and a cluster with no AWS behind it on which a Secret stands in for the mount.
+What only an apply shows, and the first apply is yours:
+
+- **That the add-on installs and comes up** on a cluster in Auto Mode, and takes what it
+  is told (`configuration_values`, in `password.tf`). AWS lists it for Auto Mode and for
+  GovCloud. If the apply stops at the add-on, the error names it.
+- **That the file follows the password.** Keeping a mounted file up to date is something
+  the driver does only when asked, and what asks is two words handed to the add-on,
+  which AWS says it does not check. Misspelled, nothing fails until the first change of
+  password, and then every new connection is refused until the pods are replaced. The
+  cluster can be asked on the first day whether the driver was told:
+  `kubectl get csidriver secrets-store.csi.k8s.io --output jsonpath='{.spec.requiresRepublish}'`
+  says `true` where it was, because the driver's own chart writes that line from the
+  same word. That shows the asking and not the doing, so ask for a change by hand
+  (above) as well, and watch that the servers go on answering a few minutes later.
+- **That a pod with no token for the cluster is given the secret.** The project's pods
+  mount no token for the cluster's own API (`automountServiceAccountToken: false`). The
+  driver is handed one by the machine the pod is on, made out for this purpose alone,
+  which is how Kubernetes says such a driver works, and AWS's pages do not speak of it.
+  EKS does put something in these pods all the same: to any pod whose service account is
+  tied to a role it adds a token for that role, and where to exchange it. So the server
+  and the migration could ask AWS for the role themselves. What the role reads is the
+  one secret, which is the password they hold already.
+- **That the role is taken up.** It is trusted for a pod of this cluster, in the
+  namespace `golden-app-axum`, running as `golden-app-axum-database`, by three conditions on what EKS
+  says of the pod, as EKS's page writes them. If the pods wait at `ContainerCreating`, `kubectl describe pod`
+  says what the driver was refused.
+- **That RDS goes on changing the password** under a key of the account's own.
+  `aws rds describe-db-instances --db-instance-identifier golden-app-axum --query "DBInstances[0].MasterUserSecret.SecretStatus"`
+  says `active` while it can, and `impaired` when it cannot, which is a password that
+  still works and is no longer changed. `keys.tf` says which statement of the key's
+  policy that goes by.
+- **That whoever applies is allowed all of it.** The list above is read, not observed.
+
+### What is recorded
+
+Five things write down what is asked of them, or what they did. Terraform makes the
+place each writes to before it turns the writing on (`logs.tf`), because a log group
+AWS makes for itself keeps what it holds for ever.
+
+| What                          | Where                                                                     | What is in it                                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The service's containers      | CloudWatch, `/aws/containerinsights/golden-app-axum/application`          | everything each container prints, the record of [who changed what](#who-changed-what) among it, with the pod, namespace and container it came from ([What the service prints](#what-the-service-prints))                                                                                                      |
+| The cluster's control plane   | CloudWatch, `/aws/eks/golden-app-axum/cluster`                            | every call to the cluster's API, by whom and with what answer (its audit log); who signed in to it; what its own parts did                                                                                                                                                                                    |
+| The network                   | CloudWatch, `/aws/vpc-flow-log/golden-app-axum`                           | every connection in the network, let through or refused: the two addresses, the ports, how much was sent. Not what was said                                                                                                                                                                                   |
+| The database                  | CloudWatch, `/aws/rds/instance/golden-app-axum/postgresql` and `/upgrade` | Postgres's own log: each connection, from which address, as which user and whether it was let in, when it ended, and the server's errors. And, by pgAudit, the statements that change the database's shape or who may do what in it, with the user that ran each ([below](#the-statements-the-database-runs)) |
+| The way in, once there is one | S3, in the bucket the output `door_logs` names                            | under `access/`, every request: when, from which address, for which path, with what answer. Under `connections/`, where callers are asked for a certificate, every connection: the certificate's subject and serial number, and whether it was let in or why not                                              |
+
+All of it is kept for `log_retention_days` and then deleted by AWS. That is 365 unless
+you say otherwise. A year is this project's default and nobody's ruling: what this system
+owes is decided by the baseline its own program is held to and by its records schedule,
+and is for whoever accredits it to confirm. Some ask for longer. OMB M-21-31, which
+FedRAMP's Rev. 5 baselines point to, is commonly read as twelve months within reach and
+eighteen more in cold storage: it is one to check, and not one these files have checked
+for you. To change the number, set `log_retention_days` in `terraform.tfvars` to one of
+the numbers of days CloudWatch takes (`variables.tf` lists them), and apply.
+
+**All of it is charged for**, by how much is written and by how long it is kept. The
+network's log grows with traffic and is the one to watch, and the containers' with how
+much the servers print. `log_retention_days` is the one number here that changes the
+bill.
+
+**These logs name people, and so does the service's own.** An address a caller came from
+is in the load balancer's log and the network's. Where callers sign in with a
+certificate, its subject is in the load balancer's connection log, and in the service's
+record of [who changed what](#who-changed-what): on a smart card that subject may be the
+holder's name and an ID number (`CN=LAST.FIRST.MIDDLE.1234567890`). So who may read
+these is a decision, and nothing here makes it. As applied, it is everyone in the account
+whose role lets them read CloudWatch Logs or that bucket, and everyone who may read pods'
+logs in the cluster. Narrow both, in IAM and in the cluster's own roles, to the people
+whose work it is.
+
+What is not recorded by any of this:
+
+- **What was read**, by anybody, unless the project says so. The service records changes,
+  and reads only with `"audit": "reads-and-writes"` in `formation.config.json`
+  ([Reads, too](#reads-too)). The database's log has the statements that change its
+  shape and its roles, and not what was read or written, unless `database_audit` says so
+  ([below](#the-statements-the-database-runs)).
+- **Calls to AWS itself**, which is CloudTrail's, and the account's to have on.
+- **An alarm on any of it.** Nothing here reads these logs.
+
+They are kept from being lost, and not from being changed by somebody with the account's
+own permissions. A deployment that has to show its records were not altered sends them
+somewhere its own administrators cannot write.
+
+#### What the service prints
+
+Every container's output, the servers' and the migration's among it, is sent to CloudWatch
+Logs as it is printed, by AWS's CloudWatch Observability add-on, which EKS installs and
+keeps (`logs.tf`). Its Fluent Bit runs on every machine and reads what each container
+prints off the machine's disk: the project's pods are not changed for it, and the overlay
+does not know of it. It all goes to `/aws/containerinsights/golden-app-axum/application`, under
+the project's key and kept for `log_retention_days` like the rest. Fluent Bit also writes
+what each machine's kubelet and container runtime said (`/dataplane`) and the machine's
+own system log (`/host`), which come with it, and are kept and charged for the same way.
+What else the add-on does is turned off: the cluster's metrics, instrumenting
+applications, an endpoint any pod may send telemetry to, and scraping Prometheus targets.
+This was asked for as a record and not as monitoring. Each is one word in `logs.tf`, and
+each would need the add-on's role to be let do more than it is.
+
+Each line arrives as a record of Fluent Bit's: the line as it was printed under `log`,
+the pod, namespace and container it came from under `kubernetes`, and, where the line was
+JSON, its fields under `log_processed`. So an entry of [who changed what](#who-changed-what)
+has `log_processed.log` set to `audit`, and a CloudWatch Logs Insights query on the group
+picks them out:
+
+```
+fields @timestamp, log_processed.operation, log_processed.resource, log_processed.key,
+  log_processed.status, log_processed.caller.subject, log_processed.request
+| filter log_processed.log = "audit"
+| sort @timestamp desc
+```
+
+`log_processed` is the name the add-on's own configuration gives (`Merge_Log_Key`, in its
+chart), and has not been seen in a group.
+
+**It names callers.** Where callers are identified, an entry says who: a certificate's
+subject, which on a smart card may be the holder's name and an ID number, or the name an
+identity provider knows them by. Anything else a server prints is there too. So who may
+read this group is who may read that, and as applied it is everyone in the account whose
+role lets them read CloudWatch Logs: the key lets whoever may read a group have it
+decrypted ([What it is encrypted with](#what-it-is-encrypted-with)). Narrow that in IAM
+(`logs:StartQuery`, `logs:GetLogEvents` and `logs:FilterLogEvents` on this group) to the
+people whose work it is.
+
+**It is charged for** like the other groups: by the gigabyte written, which is about half
+a dollar a gigabyte in the commercial regions and more in GovCloud, by the gigabyte kept,
+a few cents a month, and by the gigabyte a query reads. A gigabyte is millions of lines,
+and the group grows with how much the servers print. AWS's pricing page for CloudWatch has
+each region's numbers.
+
+**None of it has been applied to AWS.** It is written from AWS's pages for the add-on, from
+its chart and from Fluent Bit's source, and `terraform test` holds what a plan asks for.
+What only an apply shows, and the first apply is yours:
+
+- **That the add-on comes up on a cluster in Auto Mode** and takes what it is told
+  (`configuration_values`, in `logs.tf`). AWS lists it for Auto Mode. If the apply stops at
+  the add-on, the error names it, and `logs.tf` says how to see what a version takes. The
+  CloudWatch agent the add-on runs beside Fluent Bit is left with nothing to do, and that it
+  stays up so is not seen either.
+- **That Fluent Bit writes into groups it did not make, and that are under a key.** It
+  makes a group only when it finds none, and is not let make one here, so a group that is
+  missing stays missing and nothing is written to it. Under the key, whoever writes needs
+  the key as well: the role is given it, through CloudWatch Logs alone, and the key's
+  policy names the three groups.
+- **That the role is enough, and is taken up.** It may write log lines to the three
+  groups and do nothing else, which is less than AWS's page gives
+  (`CloudWatchAgentServerPolicy`): what it may do is read from Fluent Bit's source. It is
+  trusted for a pod of this cluster, in `amazon-cloudwatch`, running as `cloudwatch-agent`.
+  Too little, and nothing stops: the add-on is `ACTIVE` and the group stays empty. Every
+  pod's output goes there, the add-on's own included, so something should arrive within
+  minutes of the apply:
+  `aws logs describe-log-streams --log-group-name /aws/containerinsights/golden-app-axum/application --limit 1`
+  says whether it has, and `kubectl logs -n amazon-cloudwatch daemonset/fluent-bit` what
+  Fluent Bit was refused.
+
+#### The statements the database runs
+
+pgAudit writes them to the database's log, beside the connections, each with the user
+that ran it and the text of the statement. Which statements is `database_audit` in
+`terraform.tfvars` (`variables.tf`):
+
+| `database_audit`     | What is written down                                                                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ddl,role` (default) | every change to the database's shape (a table made, altered or dropped) and to who may do what in it (a role made or changed, a grant, a revoke). Few lines |
+| add `write`          | every insert, update and delete                                                                                                                             |
+| add `read`           | every select                                                                                                                                                |
+| `none`               | no statement: the connections alone                                                                                                                         |
+
+`write` and `read` cost more than money. The text of every such statement goes in a log
+that is kept for `log_retention_days` and read by more people than the data is, and on a
+busy service those lines are most of the log and of what it is charged. The values a
+statement was sent with are not written (`pgaudit.log_parameter` is left off, and
+`database.tf` says why). The service sends its values apart from its statements, so what
+is written of what it does is `$1` and `$2`. A statement somebody types into `psql` with
+the values written in it is written down as it was typed, except a password given to a
+role, which pgAudit leaves out, AWS's page says. A change of the setting is an apply,
+and is taken at once, with no restart.
+
+The library is loaded when the database starts: `shared_preload_libraries`, after
+`pg_stat_statements`, which is what RDS loads when it is told nothing. A database made by
+the apply starts with it. **A database that was applied before these files had it does
+not load it until it is rebooted**, and no apply reboots it. The service cannot reach
+its database for as long as the reboot takes, so it is down for that long:
+
+```bash
+region="$(terraform -chdir=deploy/terraform/aws output -raw region)"
+aws rds reboot-db-instance --db-instance-identifier golden-app-axum --region "$region"
+aws rds wait db-instance-available --db-instance-identifier golden-app-axum --region "$region"
+```
+
+Then run the migration Job again (the release above), or leave it to the next release.
+pgAudit also has an extension, made inside the database, that adds the kind and name of
+what a change of its shape changed. Each migration run makes it before the migrations,
+wherever the library is loaded and it has not been made, and says so in its log. Until
+the reboot it says instead that the library is not loaded. Anywhere else, the Postgres in
+`compose.yaml` and on a laptop included, there is no pgAudit, and it does nothing. A run
+the database refuses the extension says so, with what the database said, and goes on: the
+statements are still written down, without that detail, and no migration waits on it.
+
+**None of this has been applied to AWS.** It is written from AWS's pages for pgAudit on
+RDS, which do not name PostgreSQL 18, and from pgAudit's own. What only an apply shows:
+
+- **That RDS takes both settings** in a parameter group of the `postgres18` family, and
+  starts with the library loaded. `SHOW shared_preload_libraries;`, as the database's
+  owner, says `pgaudit` among the rest where it did.
+- **That `pg_stat_statements` is what it loads when told nothing.** AWS's page says so
+  of PostgreSQL 11 and later. If 18 loads something more, these files unload it.
+- **That the migration Job makes the extension.** AWS's page says making it takes
+  `rds_superuser`, which RDS gives the database's owner, who is the user the Job signs in
+  as. The Job's log says `Made the pgaudit extension` once, and
+  `select extname from pg_extension;` lists it after. pgAudit's own README says the
+  extension is to be made before `pgaudit.log` is set, and here the parameter group has
+  set it first. pgAudit 18's source refuses nothing for that, and its tests make the
+  extension with the setting at `all`. If RDS does refuse, the Job's log says
+  `The pgaudit extension could not be made` with RDS's reason, and the migrations apply
+  all the same. What pgAudit's README asks for then is the setting off while the
+  extension is made, and AWS's page on leaving a database out of the record has the
+  statements for one database: `ALTER DATABASE app SET pgaudit.log TO 'none';` before,
+  and `ALTER DATABASE app RESET pgaudit.log;` after.
+- **That the statements are in the log group**, as lines that begin `AUDIT:`.
+
+### What it is encrypted with
+
+Terraform makes one key in KMS (`keys.tf`), and what the deployment keeps is encrypted
+with it. It is a key of the account's own, which AWS calls a customer managed key. Left
+to themselves the same things are encrypted with keys AWS holds, and the difference is
+who decides. Who may use this one is written in its policy. Every use of it is in the
+account's CloudTrail. It can be turned off. And its key material is replaced every year,
+by KMS, with nothing that names the key changing.
+
+| What                               | What of it is under the key                                                |
+| ---------------------------------- | -------------------------------------------------------------------------- |
+| The database                       | its disk, its backups and every snapshot of it                             |
+| The database's password            | the secret RDS keeps it in, in Secrets Manager                             |
+| The cluster                        | everything its API stores                                                  |
+| The registry                       | the images                                                                 |
+| The logs in CloudWatch             | the containers', the cluster's, the network's and the database's           |
+| The bucket of callers' authorities | the files the load balancer reads, where it asks callers for a certificate |
+
+Three things are not. The load balancer's logs are encrypted with keys S3 holds, because
+a load balancer writes its logs to no other kind of bucket (`logs.tf`). The machines' own
+disks are Auto Mode's to make, and it puts them under a key of yours only for a NodeClass
+that names one, which is an object in the cluster and nothing these files make. Nothing
+of the project's is kept on them: its data is in the database. And Terraform's state is
+wherever you put it (above).
+
+**One key, and who may use it.** There is one key for the deployment and not one for
+each thing, so that whoever answers for it has one policy to read, one rotation to show
+and one key whose use to watch. The policy has four statements, and `keys.tf` gives the
+reason for each. Whoever IAM allows in this account may run the key: read it, change its
+policy, turn it off, hand it to a service, ask for it to be deleted. Whoever IAM allows
+may encrypt and decrypt with it, but only through RDS, ECR, S3, Secrets Manager or
+CloudWatch Logs in this region. Secrets Manager is there for one secret, the one RDS
+keeps [the database's password](#the-databases-password) in: RDS writes it and the pods
+that sign in to the database read it, each through that service.
+CloudWatch Logs may use it for the log groups made here and for no others.
+And whoever in this account writes to those groups or reads them has that done with the
+key, through CloudWatch Logs alone. The cluster's log and the database's are written by
+roles AWS keeps, which nothing here can give a permission to, and a log that is refused
+the key fails nothing: it is simply not there. So who reads the logs is decided by who
+IAM lets read the groups, as it was before there was a key.
+
+That is less than the policy AWS writes when none is given, which hands IAM everything.
+It keeps out the many roles that are allowed to use every key in an account. It does not
+keep out somebody allowed to run this one. They can rewrite its policy. They can also
+hand the key's use to themselves as they would to a service (a grant,
+`kms:CreateGrant`), and then call KMS with no service between: making a cluster needs
+that permission, so the policy cannot leave it out, and it is one to give the role that
+applies this and nobody else. And they can take a grant away (`kms:RevokeGrant`). A
+cluster whose grant is taken away cannot be had back, AWS's page says. What one key
+costs is that everything stands on it together: turned off or deleted, it takes the
+database, its password, the cluster, the registry and the logs with it at once.
+
+**A key you already hold.** A program whose keys are made somewhere else names one,
+`key_arn` in `terraform.tfvars`: the full ARN of a symmetric key in the same region.
+Then no key is made here, and the rotation and the policy of the one named are yours.
+Its policy has to let in what the one in `keys.tf` lets in, or the apply stops at the
+first thing that cannot use it. Say it before the first apply, like `region`, and do not
+change it afterwards. Named later, it has the key made here deleted while the cluster,
+which can never change keys, is still under it.
+
+**Deleting the key deletes what is under it.** KMS deletes no key when asked. It waits,
+seven days for a deployment that was declared disposable and thirty for a key deleted
+any other way, and for that long the key is listed as pending deletion, cannot be used
+and is not charged for. After that, whatever was encrypted with it cannot be read by
+anybody, AWS included. A destroy of a deployment nobody declared disposable does not get
+that far: it lets go of the log groups and stops at the database, and the key stays. The
+destroy that does finish, once the deployment is declared disposable, asks for the key
+to be deleted, and anything of the deployment's still in the account is under it: the
+log groups an earlier destroy left, and any snapshot of the database taken by hand. They
+stay listed, and charged for, after they can no longer be read. To keep them, keep the
+key. Within the wait:
+
+```bash
+aws kms cancel-key-deletion --key-id "$key"
+aws kms enable-key --key-id "$key"
+```
+
+`$key` is what `terraform output -raw key` said before the destroy, and KMS's page in
+the console lists the key for as long as it waits. A key that is had back stays, and is
+charged for, until somebody deletes it by hand. `keys.tf` has a second way, which keeps
+Terraform from asking for the deletion at all.
+
+**A deployment applied before it had a key.** These files are written when a project is
+created, so a project created now has the key from its first apply. A deployment that
+was applied from files with no key in them is another matter. Putting these files over
+its own does not bring it under the key, because which key a thing is under is decided
+when the thing is made. What a plan then says, as read in the provider's source and
+AWS's pages, and not seen happen:
+
+- **The database is to be replaced**: deleted, and made again empty. Unless the
+  deployment was declared disposable it is protected from deletion, so the apply stops
+  there with the database as it was, having done whatever came before it in the plan.
+  **Declared disposable, it is deleted, with no last snapshot.** AWS's way of moving a database under a key is a
+  snapshot, a copy of the snapshot made with the key
+  (`aws rds copy-db-snapshot --kms-key-id`), and a database restored from the copy, which
+  Terraform is then told of (`terraform import`). That is done by hand, with the service
+  stopped meanwhile, and it has not been done with these files.
+- **The registry is to be replaced**: deleted, and made again with no images. With
+  images in it the apply stops, unless the deployment was declared disposable, and then
+  they are deleted. Every image still wanted is pushed again afterwards.
+- **The cluster is given the key in place**, by a call EKS has for a cluster that had
+  none. It cannot be undone. AWS's page for it speaks of clusters older than the one
+  these files make, and whether a cluster of this version still takes it has not been
+  seen.
+- **The log groups are changed in place.** What was written before stays as it was
+  written, and what is written after is under the key.
+- **The bucket of authorities is changed in place**, and its files are uploaded again,
+  under the key.
+
+So read the plan before saying yes to it. Where it says the database or the registry
+`must be replaced`, do not apply it as it is: leave `kms_key_id` out of `database.tf`
+and `encryption_configuration` out of `registry.tf` until each has been moved.
+`terraform test` will then say those two are not under the key, which is so.
+
+**None of this has been applied to AWS.** What holds it is `terraform test`, which shows
+what a plan asks for and not that AWS agrees. What only an apply shows, and the first
+apply is yours:
+
+- **That the policy lets each service in.** It is written from AWS's pages for each of
+  them and is narrower than the examples there. If it is too narrow somewhere, the apply
+  stops at the thing that could not use the key, with an error that names KMS
+  (`AccessDenied`, or `KMSKeyNotAccessibleFault` from RDS), and `keys.tf` says which
+  statement that thing goes by.
+- **That whoever applies is allowed all that the key asks of them.** The list above is
+  read, not observed.
+- **That the logs go on being written.** This is the one to look at, because nothing
+  fails when it is wrong: a flow log that cannot write is still listed as active, and a
+  group that is refused the key is only empty. What shows it is a log stream in each of
+  three groups within a quarter of an hour of the apply: the cluster's
+  (`/aws/eks/<name>/cluster`), the network's (`/aws/vpc-flow-log/<name>`) and the
+  database's (`/aws/rds/instance/<name>/postgresql`). The fourth, `upgrade`, is empty
+  until the database is upgraded. The key's policy lets every writer in the account in,
+  for these groups and through CloudWatch Logs (`keys.tf`), so that the cluster's log
+  and the database's, which roles AWS keeps write, are not left to chance. If a group
+  stays empty all the same, CloudTrail has the refusal: `GenerateDataKey`, with
+  `AccessDenied`, by the role that was writing.
+- **That the first log group is made at the first try.** The groups are made straight
+  after the key, and AWS says a key can take up to five minutes to be usable by
+  CloudWatch Logs. If the first apply stops at a log group, with an error that names the
+  key, apply again before doubting the policy.
+- **That the load balancer reads callers' authorities from a bucket under the key.** AWS
+  says it reads them as whoever applies, and says nothing of a key. If the apply stops
+  where it makes the trust store, `door.tf` says how that one bucket is put back under
+  keys S3 holds.
+- **That the machines pull images from a registry under the key.** By AWS's page it is
+  ECR that uses the key, through a grant it keeps for the registry, and nothing is asked
+  of what pulls, so the machines' role is given nothing for it (`registry.tf`). If the
+  first pods cannot pull their image, and the error names KMS, that is where to look.
+- **That a cluster in Auto Mode is made with a key for what it stores**, in the
+  commercial regions and in GovCloud. AWS documents it for any cluster, and it has not
+  been seen for this one.
+
+### A way in
+
+Nothing above can be reached from outside the cluster. Give Terraform a domain and it
+makes the way in (`door.tf`): a load balancer in front of the server, a certificate for
+the name, and, where callers sign in with a certificate of their own, the check of that
+certificate. In a file called `terraform.tfvars`, beside the configuration:
+
+```hcl
+domain            = "app.example.com"
+zone_id           = "Z0123456789ABCDEFGHIJ" # the Route 53 zone the name is in, when it is in this account
+door_access_cidrs = ["203.0.113.0/24"]      # who may reach it, which has to be said
+```
+
+```bash
+terraform -chdir=deploy/terraform/aws apply
+kubectl apply --kustomize deploy/kubernetes/aws-door
+```
+
+`deploy/kubernetes/aws-door/` is everything `deploy/kubernetes/aws/` is, with the pods
+bound to the load balancer and a policy that lets it in. From then on it is the overlay a
+release applies, in place of the other. It is the same base underneath, so a project
+that checks tokens is not applied by this overlay either until
+`deploy/kubernetes/base/identity.yaml` says where its identity provider is. Whose tokens
+its servers believe is said once, in `deploy/kubernetes/aws/identity.yaml`, and this
+overlay has what that file makes. The apply writes `door.env` beside it (which
+target group, which addresses the load balancer sends from, what it checks of a caller,
+which header it names a caller's certificate in), to be committed as the other two files
+are. `kubectl delete --kustomize deploy/kubernetes/aws-door` takes away what the same
+line takes for `aws/`, which this overlay holds whole: the namespace, and everything in
+it.
+
+- **The certificate for the name.** With `zone_id`, AWS issues it, proves the name is
+  yours by a record in that zone, renews it, and points the name at the load balancer.
+  Where the name's DNS is somewhere else, give `certificate_arn` in its place (a
+  certificate already in AWS Certificate Manager: one from an authority of your own,
+  imported, say) and point the name at the output `door_address` yourself.
+- **What it accepts.** HTTPS on port 443 and nothing else: there is no listener on port
+  80, not even one that redirects. TLS 1.3, and 1.2 with forward secrecy, with the
+  post-quantum key exchange for a client that can do it. Unlike the database it does not
+  insist on that, because its callers are browsers nobody here chose. With `fips = true`
+  it is AWS's FIPS policy of the same.
+- **Who may reach it.** Whoever `door_access_cidrs` names, as IPv4 ranges, and Terraform
+  plans no way in until it is said: the networks callers come from, or, for people behind
+  a boundary of their own (an agency network on its way to GovCloud through a cloud
+  access point), the ranges that boundary sends from. For something meant for anyone,
+  `["0.0.0.0/0"]`, written out. `door_internal = true` gives it no address the internet
+  can reach.
+- **What it writes down.** Every request, and every connection where it asks for
+  certificates, in a bucket of its own ([What is recorded](#what-is-recorded)).
+- **What reaches the pods.** The load balancer and nothing else. Its security group is
+  let in on the one port, and `aws-door/door.yaml` lets in the addresses it sends from.
+
+#### Callers with a certificate
+
+For callers who sign in with a certificate (a smart card), name who signs those
+certificates, and what those authorities have taken back:
+
+```hcl
+client_ca_bundle        = "authorities.pem" # PEM, one authority after another
+client_issuers          = ["CN=EXAMPLE ID CA-59,OU=PKI,OU=Example,O=Example Agency,C=US"] # whose certificates sign people in
+client_revocation_lists = ["revoked.pem"]   # CRLs, as PEM
+```
+
+The load balancer then asks every caller for a certificate while the connection is made,
+and refuses one that no authority in the file signed, that is past its date, or that is on
+a list. A request it lets through carries the certificate's subject in the header
+`X-Amzn-Mtls-Clientcert-Subject`, and its issuer in `X-Amzn-Mtls-Clientcert-Issuer`: the
+first was seen where this was applied, and the second is as AWS documents it.
+
+A project created with `--auth client-certificate` reads those headers, and is told their
+names, and which issuers sign people in (`client_issuers`), by the overlay, from
+Terraform, and by nothing else. While the load balancer checks no certificates the names
+are empty and the server does not start. That is on purpose: a load balancer that asks
+nobody for a certificate passes on whatever a caller wrote in those headers. Name the
+authorities and the issuers, and make the change by the three lines below. Who
+has which roles is `CLIENT_CERT_ROLES` in `aws-door/identity.yaml`, by
+subject exactly as `/whoami` answers it, and the server reads it when it starts, so `kubectl rollout restart deployment/golden-app-axum --namespace golden-app-axum` after a change to it. A change of `client_issuers` needs no such restart: the overlay writes the list on the server's pods as well as in their settings (the annotation `door-issuers`), so applying the overlay with a new list replaces them, as a release does.
+
+**Turning the check of certificates on, or off, is three lines in this order**, and the
+way in answers nobody from the first until the last has finished:
+
+```bash
+terraform -chdir=deploy/terraform/aws apply
+kubectl delete targetgroupbinding golden-app-axum-door --namespace golden-app-axum --ignore-not-found
+kubectl apply --kustomize deploy/kubernetes/aws-door
+```
+
+A server started while certificates were checked believes the header that names a
+caller, and goes on believing it for as long as it runs. Were the check taken off the
+load balancer while such a server was behind it, whoever wrote the header would be
+whoever they wrote. Two things keep a server from being behind a load balancer it was
+not started for, and neither is a step for somebody to remember.
+
+- **Terraform does not change the load balancer where it stands.** When whether it
+  checks certificates changes, either way, the listener and the target group are both
+  replaced (`door.tf`), and the new target group has no server in it. The servers are
+  still bound to the old one, which is gone. So from that apply the way in answers `503`
+  to everybody, and that is the first line doing its work, not a fault.
+- **Every pod is marked with what the load balancer checked when the pod was made**
+  (the label `door-checks`, which the overlay writes from `door.env`), and every Service
+  sends only to pods that carry the mark for what it checks now. So when the third line
+  binds the Service to the new target group, a server left running from before is not
+  behind it. Where the check was taken off a project that goes by a certificate, the new
+  servers do not start, as above, and the way in goes on answering `503`: that project
+  has nothing to go by any more, and is to become one that asks somebody else.
+
+The second line is there because a binding cannot be pointed at another target group
+once it is made. Nothing is restarted by hand: a new mark is a change to the pods, and
+the third line replaces them.
+
+What this does not cover is a change made behind its back, and there are two. The check
+turned off on the listener itself, in AWS's console or by its CLI, leaves the target
+group and the servers behind it where they were, believing the header, until the next
+`terraform apply` puts the check back. And `door.env` is a file: edited by hand to name
+the new target group beside the old mark, it says what is not so, and the overlay
+believes it. Neither is done by accident and nothing here stops either. Who may change a
+listener is IAM's to say (`elasticloadbalancing:ModifyListener`), and `door.env` is
+written by Terraform and by nobody else.
+
+What to know before anybody is trusted by it:
+
+- **Take it that the load balancer does not check what a certificate is for.** It checks
+  that an authority in the file signed it, its dates and the lists: that much was seen
+  where this was applied. Whether it reads anything more of a certificate (its key usage,
+  its policy) has not been seen, and this project assumes that it does not: that every
+  certificate under any authority in the file gets as far as the service, and that any of
+  those authorities can put anybody's name on one. That is an assumption, made the way
+  round that costs nothing if it is wrong, and not something observed of AWS. It is why
+  `client_issuers` has to be set with `client_ca_bundle`, and Terraform
+  refuses the one without the other: the service takes a caller for somebody only when
+  the issuer the load balancer names is on the list
+  ([Who is calling](#who-is-calling)). Where one root signs for people and for other
+  things too, what belongs in the file and on the list is the authorities that issue
+  people's identity certificates: those intermediates, and any others whose certificates
+  you accept for signing in. Not the
+  root. Under the root, every email, device and software certificate would sign in, if
+  the load balancer does not tell one from a person's, as is assumed. Whether the load
+  balancer verifies a
+  certificate against intermediates with no root in the file is for you to see when you
+  apply. If it has to have the root, the list is all that keeps the rest of that root's
+  certificates out. **All of this is guidance for you to confirm**: what the load
+  balancer reads of a certificate, with AWS, and which authorities belong here, against
+  what the organisation that issues the certificates publishes and with whoever accredits
+  the system. None of it is
+  something this project has verified.
+- **A name on the list is the issuer as the load balancer writes it**, which AWS
+  documents as the name in RFC 2253 form: most specific part first, commas with no space
+  after them. This project has not seen that header on AWS. A name that does not match
+  signs nobody in, so the mistake shows at once: somebody with a good certificate is
+  answered as nobody by `/whoami`, and `kubectl logs deployment/golden-app-axum --namespace golden-app-axum` has the
+  issuer as it was written, to put in `client_issuers`.
+- **Revocation is by list, and a list is as current as the last apply.** The load
+  balancer reads the lists it was handed, and a certificate on one was refused where this
+  was applied. AWS documents no asking of an authority whether a certificate still holds
+  (no OCSP), and this project takes it that there is none. Fetch the authority's lists and
+  apply on the schedule it
+  publishes them, or a certificate taken back yesterday is let in today.
+- **AWS limits what it will hold.** As it documented them when this was written: 25
+  authorities, a chain four deep, 30 lists, 50 MB a list, half a million entries. None of
+  those was reached here. Some can be raised by asking AWS. A large authority has
+  more than fits, so name the ones that sign what your callers sign in with, not every
+  one it has.
+- **Two things to see for yourself.** AWS's documentation does not say what the load
+  balancer does with these headers when a caller sends their own. Where this was applied
+  it wrote over the subject's (below), which is what was seen and not a promise of AWS's.
+  The issuer's has not been tried at all. Send each, with a certificate of yours, and
+  read what comes back:
+
+  ```bash
+  curl --cert me.pem --key me.key -H "X-Amzn-Mtls-Clientcert-Subject: CN=somebody else" https://app.example.com/whoami
+  curl --cert me.pem --key me.key -H "X-Amzn-Mtls-Clientcert-Issuer: CN=not on the list" https://app.example.com/whoami
+  ```
+
+  The subject has to be yours both times, and the issuer in the second answer has to be
+  your certificate's own. An answer of nobody to the second means the load balancer
+  handed your header on, and then a caller chooses their issuer: the request that shows
+  it outright is one with a certificate from an authority in the file that is not on the
+  list, sending the header with a name that is. That has to be answered as nobody. If
+  either goes the other way, do not put this in front of anybody.
+
+**The way in has been applied to AWS once**, in `us-east-1`, in front of a project
+created with `--template rust-service --auth client-certificate`, with an authority and
+certificates made for the purpose. That was before the service read who issued a
+certificate: `client_issuers` and the issuer's header have not been applied to AWS. What
+was seen there:
+
+- The cluster bound its pods to the target group Terraform made, and the load balancer
+  found them healthy. A plan after the apply found nothing to do.
+- With no authorities named, the servers did not start, and said why.
+- With them named: a caller with no certificate, one the authority had taken back, one
+  past its date, and one signed by an authority nobody named were each refused while the
+  connection was made. A caller with a good one was answered by `/whoami` with their
+  certificate's subject, and so was the same caller sending that header with somebody
+  else's name in it, once, twice, and in lower case. The record of who changed what named
+  them.
+- A pod in the cluster that is not this project's could not reach a server to tell it
+  anything.
+- TLS 1.3 and 1.2 were accepted and 1.1 was not, nothing answered on port 80, and a client
+  offering the post-quantum key exchange alone was given it.
+
+What was not: a certificate issued by AWS and a name pointed by it (`zone_id`), since the
+run brought its own certificate and called the load balancer by its address; a real
+authority's lists, at their real size; the load balancer's FIPS policy (`fips = true`);
+and GovCloud, where nothing here says a load balancer checks callers' certificates at
+all.
+
+It was applied once more in front of an app (the `fullstack` template), where it leads to
+what serves the app and not to the server, and everything above held there too.
+
+Newer than both of those runs, and not applied to AWS at all: the namespace and what it
+holds pods to; where names may be asked; everything under
+[What is recorded](#what-is-recorded) and under
+[What it is encrypted with](#what-it-is-encrypted-with); and the replacing of the listener and the target
+group when the check of certificates changes. What holds them here is what can be held
+with no account: Terraform's own tests, and a cluster on one machine. Six things only
+an apply shows, and the first apply of each is yours:
+
+- **That the load balancer's logs are delivered.** The bucket lets in what delivers them
+  under both of the names AWS has for it, the service and the region's account
+  (`logs.tf` says why both). Which of the two delivers in a given region has not been
+  seen. An apply that stops at the load balancer with `Access Denied for bucket` is one
+  where what delivers in that region is neither of the two.
+- **That S3 takes the bucket's policy, wherever this is applied.** The policy names the
+  service that delivers those logs, and whether S3 knows that name in every AWS and
+  every region has not been seen. Where it does not, the apply stops earlier, at the
+  bucket's policy (`aws_s3_bucket_policy.door_logs`) and before any load balancer is
+  made, with `MalformedPolicy: Invalid principal in policy`. `logs.tf` says which line
+  to take out for that one, and what to change for the other.
+- **That RDS takes `log_connections` as it is written here**, which is the way
+  PostgreSQL 18 spells it: `receipt,authentication,authorization`, where earlier
+  versions took `on` (`database.tf`). If RDS wants it another way, the apply says so at
+  the database's parameter group.
+- **That the network's log is written at all.** The role AWS writes it as may write to
+  the one log group and do nothing else, which is less than AWS's own example gives it
+  (`logs.tf`). A flow log whose role cannot write is still listed as active, and says
+  nothing. What shows it is a log stream in `/aws/vpc-flow-log/golden-app-axum`, some minutes
+  after the apply.
+- **That names resolve on a cluster in Auto Mode.** The overlay lets names be asked at
+  one address, the `.10` address of the range the cluster gives its Services, which is
+  where AWS says such a cluster answers them. That is AWS's documented arrangement, and
+  it has not been seen by this project. If the migrations of a first deploy cannot find
+  the database by name, `aws/network.yaml` says how to see where the cluster's DNS
+  answers, and where to write it.
+- **The order things are replaced in when the check of certificates is turned off**, or
+  on: that Terraform replaces the target group and the listener together as `door.tf`
+  asks it to, and that between the three lines above nothing is behind the way in that
+  believes a header nobody vouches for.
+
+### On GovCloud
+
+AWS GovCloud (US) is another AWS: an account of its own, signed in to separately, in which
+some things are spelled differently. These files are written to run in either, and what
+differs is what they are told in `terraform.tfvars`: the region, and who may reach the
+cluster, which from an agency network is the ranges its boundary sends from and not an
+office's.
+
+```hcl
+region           = "us-gov-west-1"
+api_access_cidrs = ["203.0.113.0/24"] # the ranges your boundary reaches AWS from
+```
+
+Two things differ there, and both are worked out from the account Terraform finds itself
+signed in to (`data.aws_partition`, in `versions.tf`): the names of AWS's own policies,
+which begin `arn:aws-us-gov:` there, and where RDS publishes the certificates the service
+checks its database against. `terraform test` holds both. It also holds that an AWS these
+files were not written for (the regions in China, for one) is refused by name, since a
+guess there would fetch another AWS's certificates and leave the service refusing its own
+database.
+
+**Where the apply cannot reach that.** The bundle is fetched from a web address
+(`truststore.pki.us-gov-west-1.rds.amazonaws.com` for both GovCloud regions), which is
+not AWS's API, and it is the one thing an apply reaches for that is not. From inside a
+network with no way out to it the apply stops there, at its end. Fetch the region's bundle
+somewhere that can
+(`https://truststore.pki.us-gov-west-1.rds.amazonaws.com/<region>/<region>-bundle.pem`),
+carry it in, and name it in `terraform.tfvars`:
+
+```hcl
+database_ca_file = "us-gov-west-1-bundle.pem" # from deploy/terraform/aws, or a whole path
+```
+
+Nothing is fetched then, and an AWS these files do not know the address for is no longer
+refused. The file is read at every plan, a destroy's included, so keep it where it was
+named; it is no secret and may be committed. Terraform holds that it begins and ends as a
+bundle of certificates does, so that one cut short on the way is found at the plan, and
+that no private key is in it, since it is written where anybody reads it. A mark at its
+start that some editors and Windows PowerShell save a file with is taken off. Which
+authorities are in it is yours to have checked, and a bundle for another region leaves
+the service refusing its own database, which the migration's log says.
+
+What is recorded is spelled the same way: the role the network's log is written with,
+and the policy on the bucket the load balancer's logs go to, name the account and the
+partition Terraform finds itself in. What delivers a load balancer's logs is let into
+that bucket under both of the names AWS has for it. One is a service
+(`logdelivery.elasticloadbalancing.amazonaws.com`), which is what AWS's page recommends,
+without saying in which regions it delivers. The other is an account of AWS's own for
+each region, which that page calls the legacy policy and still supports, and which is
+the only one GovCloud's own guide speaks of. `terraform test` holds that in
+`us-gov-west-1` the bucket names the service and GovCloud's account for that region,
+spelled as GovCloud spells it. Which of the two delivers there has not been seen, and
+nor has whether S3 there knows the service by that name. An apply can stop over this in
+two places, and `logs.tf` names both, with what each means and what to change: at the
+bucket's policy, with `MalformedPolicy: Invalid principal in policy`, where S3 does not
+know one of the two; and at the load balancer, with `Access Denied for bucket`, where
+what delivers there is neither of them.
+
+The key's policy is spelled the same way: the account and the log groups by GovCloud's
+names, and CloudWatch Logs as the service of the region it is in. The services the key
+may be used through are named as they are everywhere, which is what KMS's page says of
+every AWS. `terraform test` holds all of that in `us-gov-east-1`. No apply has shown any
+of it, there or anywhere ([What it is encrypted with](#what-it-is-encrypted-with)), and
+with `fips = true` least of all: whether KMS names a service the same way when it is
+reached through a FIPS endpoint has not been seen.
+
+`fips = true`, in the same file, has Terraform itself talk to AWS through the endpoints
+validated under FIPS 140. It is about those calls, and about what fetches the database's
+password for the pods, which then asks Secrets Manager through its FIPS endpoint. It is
+not about what else the cluster does, or what the database accepts.
+
+**None of this has been applied in GovCloud.** What `terraform test` shows is that the
+files ask for things by the right names. It cannot show that GovCloud has everything they
+ask for, and three things here are newer than much of what is there: EKS Auto Mode,
+PostgreSQL 18 on RDS, and the post-quantum key exchange the database is told to insist on
+(`database_key_exchange`). A fourth is newer still: the add-on that mounts
+[the database's password](#the-databases-password), which AWS announced in November 2025
+and lists for GovCloud. The add-on that keeps what the containers print is listed for Auto
+Mode, and its pages say nothing of GovCloud either way. Neither has anything under
+[What is recorded](#what-is-recorded) been applied there, the database's `log_connections`
+as PostgreSQL 18 spells it included. AWS's own page of what differs for EKS in GovCloud says nothing
+of Auto Mode either way. Only an apply there finds out, and the first is best made with
+`disposable = true`, so that what it does make can be taken down again.
+
+## Why the Rust reads this way
+
+A record's key and its dates are `String`s here, where a Rust program would more often
+hold a `Uuid` and a date type, and in the Postgres module a number crosses to the
+database as text. All of it is on purpose (`src/resources/<name>/`), and for one reason:
+this is the API formation also generates in TypeScript, and the two answer alike, byte
+for byte.
+
+- **A key the server mints is a uuid, held as text in lower case.** A uuid is a number,
+  and a database compares the number and returns it in lower case, so that is the one
+  spelling every repository is asked by, whatever case a URL spelled it in.
+- **A date is the text a client is sent**: a day as `2030-01-21`, a point in time as
+  `2030-01-21T09:30:00.000Z`, in UTC and to the millisecond, which is the spelling a
+  database reads one back in. In that one spelling the order of the text is the order of
+  the instants, which is what a sorted list and a range compare.
+- **A record crosses between a table and a struct as JSON, and both crossings are made
+  in SQL**, with the expressions the TypeScript repository selects with. Text comes out
+  of the JSON as text and is cast to the column's type, which is how a number keeps
+  every digit and a date-time is read by Postgres itself. The alternative, a typed bind
+  and a typed decode for each column, would be a second mapping from the schema to Rust
+  types (uuid, timestamps, arrays, each behind a feature of sqlx) and a second place for
+  a date to be spelled. As it is, Postgres does the conversions, and it is the same
+  Postgres doing the same conversions whichever language asked.
+- **A whole number is an `i64` that never goes past 2^53 - 1**, the largest a JSON number
+  carries exactly, and `serde_json` is built to read a number to its last bit
+  (`float_roundtrip`, in `Cargo.toml`).
+
+## What it answers
+
+What each operation answers is in `src/resources/<name>/handlers.rs`, which has no web
+framework in it. It is the same API formation generates in TypeScript, status for status
+and message for message: a 422 lists each failing value at its dotted path
+(`lines.0.sku`), a body that is not JSON is a 400, one over 100 kB a 413, a key already
+taken a 409.
+
+## Who is calling
+
+`"auth"` under `"server"` in `formation.config.json` says whether this service asks, and
+each resource's `"access"` says who may do what to it:
+
+```json
+{
+  "server": { "auth": "client-certificate" },
+  "resources": [
+    {
+      "schema": "schemas/task.json",
+      "access": {
+        "list": "anyone",
+        "read": "signed-in",
+        "write": ["maintainer"],
+        "delete": ["admin"]
+      }
+    }
+  ]
+}
+```
+
+| `"auth"`             | What it means                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `none`               | Nobody is asked who they are, and every route is open. No resource has an `"access"`. |
+| `oidc`               | Every request carries a token an identity provider signed, and the service checks it. |
+| `client-certificate` | A proxy in front checks the caller's certificate, and says whose it was in a header.  |
+
+A rule is `"anyone"`, `"signed-in"` (whoever the service could identify) or a list of
+roles, any one of which is enough. `"read"` covers reading one record and listing them,
+and `"write"` covers creating, updating and deleting, unless the operation has a rule of
+its own. Every operation a resource has must be covered: nothing is granted by leaving
+it out, and `formation sync` stops and says which is missing.
+
+The rules are generated into each resource's `handlers.rs` as a table of constants
+(`MAY_CREATE` and the rest), and every handler asks its own before it looks at anything
+else about the request. A caller the service could not identify is answered `401`, with
+what to come back with in `WWW-Authenticate`. One it could, who holds none of the roles
+an operation asks for, is answered `403`. `GET /whoami` answers who the service takes
+the caller to be, as JSON: it is what an app in a browser asks before it draws anything
+for somebody.
+
+How a caller is identified is `src/auth.rs`, which is yours. In a project created with
+`--auth oidc` it checks the token's signature against the provider's published keys, and
+that it comes from the provider this service trusts, is meant for this service and has not
+expired. It reads these from the environment when the server starts, and the server does
+not start without the first three:
+
+| Setting                   | What it is                                                                                                                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OIDC_ISSUER`             | the provider, exactly as its tokens name it (`iss`)                                                                                                                                                          |
+| `OIDC_AUDIENCE`           | who a token must be meant for (`aud`): this service's name at the provider, which is its own and not an application's client id                                                                              |
+| `OIDC_JWKS_URL`           | where the provider publishes its signing keys, over `https://`                                                                                                                                               |
+| `OIDC_ROLES_CLAIM`        | optional. Where in a token the caller's roles are, as a dotted path. Left out, the roles they hold at this service alone: `roles` under `OIDC_AUDIENCE`'s name under `resource_access` (Keycloak). See below |
+| `OIDC_TOKEN_TYPE`         | optional. `at+jwt`, to take a token only when its header says it is an access token (RFC 9068). See below                                                                                                    |
+| `OIDC_AUTHORIZED_PARTIES` | optional. The client ids whose tokens are taken, with commas between. See below                                                                                                                              |
+| `OIDC_CA_FILE`            | optional. A PEM file of the authorities believed about the provider's own certificate, in place of the public ones compiled in                                                                               |
+| `OIDC_JWKS_UNENCRYPTED`   | optional, and for development only: the host of an `http://` `OIDC_JWKS_URL` in another container, said again. See below                                                                                     |
+
+The service never sees a password or a smart card. Signing in, with whatever it takes (a
+certificate on a card, a second factor), is the identity provider's, and what reaches this
+service is the provider's signed statement of who that was. `compose.yaml` hands them
+on from your shell or a `.env` file, and `base/api.yaml` reads them
+from a ConfigMap named `golden-app-axum-identity`, which a project that asks nobody does not
+need to have.
+
+The provider's keys are fetched when the first token arrives and kept for ten minutes.
+They are asked for again sooner when a token names a key that is not among them, at most
+every thirty seconds, which is how a provider's change of keys reaches a running service.
+When they cannot be had, a request that carries a token is answered `500` and not `401`:
+the caller was not refused, the service could not check. A token signed with a shared
+secret (`HS256`) is never believed, nor one that does not say when it expires, who issued
+it or who it is for.
+
+The keys come over HTTPS, and whose word is taken for the provider's certificate is
+compiled into the program: the public authorities, as Mozilla lists them
+(`webpki-root-certs` in `Cargo.toml`), and not whatever the machine holds. A provider
+inside an organisation answers with a certificate the organisation's own authority
+signed, which no public list has. Name that authority's certificate in `OIDC_CA_FILE`,
+and it is believed in place of the public ones, for fetching the keys and for nothing
+else. What goes in the file is the authority's own certificate as PEM, the one at the top
+that is signed by itself, and after it any between that and the provider's own that the
+provider does not send. The server reads it once, as it starts: with a file it cannot
+read, or one that holds no certificate, it does not start, and says which.
+
+Where the file is depends on where the server runs:
+
+- Under `cargo run`, anywhere on the machine: `OIDC_CA_FILE=/path/to/authority.pem`.
+- In compose the setting is a path inside the container, so the container has to be given
+  the file as well. `compose.yaml` has the lines for that behind a `#`: put the
+  certificate at `deploy/identity-ca.pem`, take the `#` off, and set
+  `OIDC_CA_FILE=/etc/identity-ca/ca.pem`.
+- On Kubernetes the file is a ConfigMap named `golden-app-axum-identity-ca`, which
+  `base/api.yaml` mounts at `/etc/identity-ca` wherever there is one. A project with none
+  runs as it did. `local/identity.yaml` and `aws/identity.yaml` offer that ConfigMap, and
+  the setting beside the others, each behind a second `#`, and `base/identity.yaml` says
+  what a server says when it has one and not the other. A server reads the file when it
+  starts and not again: after either ConfigMap is made or changed,
+  `kubectl rollout restart deployment/golden-app-axum --namespace golden-app-axum` starts the servers
+  again.
+
+What has been tried is the program, where this template is kept: started beside a
+provider whose certificate an authority made for the purpose signed, it does not fetch
+the keys untold, and does once the authority is named. This project's own tests do not
+try it: it takes a server with a certificate, and nothing in `Cargo.toml` makes one. What
+has not been tried is a real organisation's certificates, and a pod reading the file on a
+cluster. What these manifests build has been read as text, and no server has been
+started from them with such a provider beside it.
+
+Checking a token takes crates only a project created with `--auth oidc` is given, in
+its `Cargo.toml`: `jsonwebtoken`, `reqwest` and `webpki-root-certs`. And on Kubernetes
+the server has to be let out to fetch the keys, which is the policy in
+`base/identity.yaml`.
+
+**Which token.** A provider signs more than one kind of token with the same keys. When
+somebody signs in to an application, the application is handed an ID token: the
+provider's statement, to that application, of who signed in. It is not permission to call
+anything, and a service that took one would be called by whoever an application showed it
+to. A token does not have to say which kind it is, and no one mark is on every provider's
+ID token. `src/auth.rs` goes by the marks it knows, and refuses a token that
+
+- says in its header that it is anything but a JWT or an access token (a `typ` other
+  than `JWT` or `at+jwt`, with `application/` before it or without, in letters of
+  either case),
+- says among its claims that it is anything but `Bearer` (a `typ` there is Keycloak's
+  own: it writes `ID` in an ID token, and `DPoP` in a token that is good only with a
+  proof of possession, which this service does not check),
+- says among its claims that it is for anything but `access` (a `token_use` there is
+  Amazon Cognito's own: it writes `id` in an ID token, and marks one in no other way),
+  or
+- carries `at_hash` or `c_hash`, which OpenID Connect defines for an ID token and for
+  nothing else.
+
+It also refuses a token that carries `cnf`, which is not an ID token's mark. It binds a
+token to a key, and such a token is good only with a proof that whoever sends it has that
+key: a DPoP proof, or the certificate the connection was made with. This service checks
+no such proof, so a project whose provider issues DPoP or certificate-bound tokens cannot
+use this template as it is.
+
+A caller with such a token is answered as with any token that will not do: `401`, and
+nothing of why. Why is on the server's output, once for each reason and for the first
+twenty of them, and never the token. What a token said is shown there in plain
+characters, and 64 of them at most.
+
+That does not refuse an ID token that carries none of those marks, and a provider may
+sign one. What does is the audience. An ID token names the application it was issued to in
+`aud`, so give this service a name of its own at the provider for `OIDC_AUDIENCE`, and
+never the client id an application signs people in with. Two settings close what is left,
+where the provider allows:
+
+- `OIDC_TOKEN_TYPE=at+jwt` takes a token only when its header says it is an access
+  token (`at+jwt` or `application/at+jwt`), which is how RFC 9068 tells the two apart
+  for good. The provider has to be set to issue such tokens: against one that is not,
+  every caller is refused. With anything else in the setting the server does not start.
+- `OIDC_AUTHORIZED_PARTIES=web-app,cli` takes a token only when it was issued to one of
+  the clients listed: its `azp`, or its `client_id` where it has no `azp`. A token that
+  names neither is refused, and that is every token of a provider that names the client
+  some other way (Okta writes `cid`, and Entra ID `appid` in its version 1 tokens): do
+  not set it against one. With an entry that is empty the server does not start.
+
+One case nothing above is sure to close: a provider that knows the application and the
+service as one thing, as one app registration in Entra ID that is both. Its ID token
+names this service in `aud`, says `JWT` in its header and carries none of the marks, and
+it is taken. Register the service on its own there.
+
+**Whose roles.** With `OIDC_ROLES_CLAIM` left out, a caller's roles are the ones they hold
+at this service and nowhere else: `roles`, under the name `OIDC_AUDIENCE` holds, under
+`resource_access`, which is where Keycloak puts the roles of one client. The audience is
+taken as one name, dots and slashes included. A realm's roles (`realm_access.roles`) are
+not read unless the setting says so, because they are every service's at once: somebody
+made a `maintainer` there for another service would be one here. They were what a project
+read when the setting was left out, before, so a project that goes by them sets
+`OIDC_ROLES_CLAIM=realm_access.roles` to go on doing so. Without it, a caller whose roles
+are only the realm's is signed in with none, and is answered `403` wherever a role is
+asked for. The setting is a dotted path, one name to a step, so it cannot name a claim
+whose own name has a dot in it (`https://example.com/roles`).
+
+`OIDC_JWKS_URL` is an `https://` address. The keys are the whole of what the service
+believes, and keys that come unencrypted are keys whoever is on the way can replace with
+their own. An `http://` address is taken for a provider on the machine the service is
+being written on (`localhost`, `127.0.0.1`, `[::1]`) and for no other: with one anywhere
+else, a host inside the cluster or a private network included, the server does not start,
+and says why. Neither does it with an address that is not one of the two.
+
+There is one way to say otherwise, and it is for development only. A provider run in the
+next container (`http://keycloak:8080`, under compose or in a local cluster) has no
+certificate to offer, and is not on the machine the service runs on. Set
+`OIDC_JWKS_UNENCRYPTED` to the host of `OIDC_JWKS_URL`, exactly as that address writes
+it, port included (`keycloak:8080`), and the service fetches the keys from there over
+plain `http://`, and warns that it does every time it starts. It is the host, and not a
+yes, so that it cannot be left on: point `OIDC_JWKS_URL` at any other host and the two no
+longer agree, and the server does not start. Nor does it start with the setting beside an
+`https://` address or one on this machine, where nothing is given up, so that one left
+behind is noticed. Nothing here sets it, and it is not for anywhere a real person signs
+in: whoever is on the network between the service and that host can answer with keys of
+their own, and sign in as anybody.
+
+This has not been run against a real identity provider. The project's tests sign tokens
+with keys made for the test, and formation's own checks start the program against a
+stand-in that publishes keys the way a provider does.
+
+In a project created with `--auth client-certificate`, `src/auth.rs` checks nothing
+itself. A proxy in front of the project (a gateway, an Ingress controller, a cloud's load
+balancer) ends the TLS connection, asks the caller for a certificate, checks it against
+the authorities it trusts and against what they have revoked, and passes the request on
+with headers that say whose certificate it was and who issued it. `src/auth.rs` reads those
+headers. It is how a smart card signs somebody in with no identity provider in between.
+It reads these when the server starts, and the server does not start without the first:
+
+| Setting                       | What it is                                                                                                                                                                 |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLIENT_CERT_SUBJECT_HEADER`  | the header the proxy writes the certificate's subject in. For an AWS Application Load Balancer that verifies, `X-Amzn-Mtls-Clientcert-Subject`                             |
+| `CLIENT_CERT_ISSUER_HEADER`   | with the next, or not at all. The header the proxy writes the certificate's issuer in. For an AWS Application Load Balancer that verifies, `X-Amzn-Mtls-Clientcert-Issuer` |
+| `CLIENT_CERT_ISSUERS`         | with the one before, or not at all. The issuers whose certificates sign people in, as a JSON list of names: `["<issuer>"]`                                                 |
+| `CLIENT_CERT_VERIFIED_HEADER` | optional. The header in which the proxy says whether the certificate held, for a proxy that can pass a request on either way                                               |
+| `CLIENT_CERT_VERIFIED_VALUE`  | optional. What that header says of a certificate that held. Default `SUCCESS`, which is nginx's word                                                                       |
+| `CLIENT_CERT_ROLES`           | optional. Who has which roles, as JSON: `{ "<subject>": ["maintainer"] }`                                                                                                  |
+
+`compose.yaml` hands each of them on from your shell, and `base/api.yaml` reads them
+from a ConfigMap named `golden-app-axum-identity`, which a project that asks nobody does not
+need to have.
+
+The caller is the certificate's subject, whole, exactly as the proxy wrote it, such as
+`CN=DOE.JANE.Q.1234567890,OU=STAFF,OU=PKI,OU=Example,O=Example Agency,C=US`. That is what
+`/whoami` answers, what the record of who changed what holds, and what
+`CLIENT_CERT_ROLES` is written against. It is never taken apart to find a name or a
+number in it: proxies write a subject out differently, and a reader that gets one of them
+wrong takes one person for another. A header that is not plain text is read as one that
+was not sent, for the same reason. A certificate says who somebody is and nothing of
+what they may do here, so the roles are written down where the service is deployed, and
+somebody who is not listed is signed in with no roles. They are read once, when the
+server starts, which suits a few people and a prototype: `roles_in` in `src/auth.rs` is
+the function to replace with a table or a directory.
+
+**Say whose certificates count.** A subject is only a name. Unless you know otherwise
+of yours, a proxy lets through every certificate that any authority in its trust bundle
+signed, whatever the certificate is for, and any of those authorities can write any
+subject. So in a bundle of more than
+one authority (the ones that issue to people beside the ones for email, devices and
+software under the same root, or yours and a partner's) a certificate from the wrong one
+that carries somebody's subject is that somebody, with their roles.
+`CLIENT_CERT_ISSUER_HEADER` and `CLIENT_CERT_ISSUERS` are what stops that: a caller is
+somebody only when the issuer the proxy names is one of the names listed, compared whole
+and exactly, spaces and tabs at either end aside. A certificate from any other issuer, or
+a request that names none, is nobody's. The issuer a caller was let in under is in what
+`/whoami` answers (`"issuer"`) and on the record of everything they change. Who
+somebody is stays the subject, and the roles stay written against the subject alone:
+somebody whose card is issued again by another of the listed authorities keeps their
+roles.
+
+Set both, or neither. The server does not start on one without the other, on a list with
+nothing in it, or on one that is not a JSON list of names. Nor on a name that holds a
+character that is not printable ASCII (a letter with an accent, a tab, a no-break space
+pasted in from a document): an issuer is read from the proxy's header in those characters
+alone, so such a name could never match, and the server says which name it is. A name on
+the list is the issuer exactly as this proxy writes it, for the reason a subject is. To
+find it, list what you expect, sign in with a real certificate and ask `/whoami`: an
+answer that names you has the issuer in it. An answer of nobody means the name as listed
+is not the name as written, and the server has said so in its output, with the name as
+the proxy wrote it, to be copied from there. It says so once for each issuer, for the
+first twenty in a run, and then once that it will show no more: somebody with a
+certificate from another authority cannot fill the output by asking again. A name that
+never matches signs nobody in. It never signs everybody in.
+
+With neither set the issuer is not read, and a caller is whoever the subject says. The
+server says so in its output every time it starts: that every certificate the proxy
+vouches for signs its holder in, whichever authority issued it. That is right for one
+arrangement and no other: a proxy whose trust bundle holds one
+authority, which signs for nothing but the people meant to sign in. It is an assumption
+about the proxy that nothing in the service can check, so say whose certificates count
+wherever the bundle is, or could come to be, more than that. And it is a check of a name
+the proxy read off the certificate, not a second check of the signature: keep the bundle
+itself to authorities that would not sign under one another's names. `src/auth.rs` has the
+whole of it.
+
+**The service believes those headers, so whoever can send it one is whoever they say
+they are.** Two things have to be true where it runs, and neither can be checked from
+inside it:
+
+- Nothing but the proxy reaches the project. On Kubernetes that is `base/network.yaml`,
+  which lets nothing in, and one policy that lets the proxy in and nothing wider:
+  `base/identity.yaml` has it written out, for the overlay that adds the proxy. It also
+  takes a cluster that enforces policies, and
+  [Who the pods may talk to](#who-the-pods-may-talk-to) has the line that tells.
+- The proxy writes those headers itself on every request, over whatever a client sent
+  under the same names. Not every proxy's documentation says that it does, so find out,
+  for each header the service is told to read. Send a request through the proxy with the
+  subject's header already set to somebody else, and see who `/whoami` says you are: it
+  has to be you. Then the issuer's, which is the one a proxy may not write at all. With a
+  certificate from an authority the proxy trusts and you have not listed, send the
+  issuer's header set to an issuer that is listed: the answer has to be nobody. A proxy
+  that writes the subject and leaves the issuer to the caller makes the list check
+  nothing. With no such certificate to hand, send your own with the issuer's header set
+  to a name that is not listed: you have to be let in all the same, under your
+  certificate's own issuer, and an answer of nobody means the proxy handed yours on. The
+  same for the verdict's header, where one is read.
+
+Nothing in `compose.yaml` is such a proxy. Its ports are published on this machine
+alone, and whatever runs on the machine can send any header it likes, so with this way of
+asking it is for trying the project and not for running it. To be somebody without a proxy, say which header and send it yourself:
+
+```bash
+CLIENT_CERT_SUBJECT_HEADER=x-client-subject \
+CLIENT_CERT_ISSUER_HEADER=x-client-issuer \
+CLIENT_CERT_ISSUERS='["CN=MY AUTHORITY"]' \
+  cargo run
+curl -H 'x-client-subject: CN=ME' -H 'x-client-issuer: CN=MY AUTHORITY' http://localhost:3000/whoami
+```
+
+Leave the issuer's header off the request, or name another authority in it, and the
+answer is nobody.
+
+This has not been run behind a real proxy or with a real card. The project's tests stand
+where the proxy would be and write what one writes.
+
+Whichever way callers are identified, a header that says who is calling counts only when
+it arrives once. A request with two `Authorization` headers, or two of a header the proxy
+writes, is read as carrying none, and its sender is nobody. A proxy that adds its header
+beside the caller's own, where it should have written over it, hands on both: one of the
+two is the caller's, and nothing says which. The generated routes ask the request for
+every header of that name and go by one only when there is one (`sent_once`, in each
+resource's `routes.rs` and in `src/app.rs`).
+
+A header also counts only when its value holds nothing but printable ASCII, spaces and
+tabs: a subject, an issuer or a token with any other byte in it is not read (that is
+`to_str`, in `sent_once`), and `src/auth.rs` lets go of the spaces and tabs at a value's
+ends and of nothing else. The TypeScript templates read a header the same way, so a
+service rewritten from one to the other takes the same request for the same caller. They
+also refuse to read any such header in a request of a hundred header lines or more,
+because the server under them drops lines past a count without a word. Nothing here has
+to: the server under this project (hyper) refuses a request with more than a hundred
+headers outright, with its own answer, before a route sees it. That is the server's
+default and nothing in this project sets it, so a change to how the server is built
+(`src/listen.rs`) is where to look if that bound is ever raised.
+
+To start asking in a project that was created open: set `"auth"`, give every resource an
+`"access"`, run `formation sync`, and make `identify_from` in `src/auth.rs` return how.
+What `formation create --auth oidc` or `--auth client-certificate` writes there is the
+place to start from, and for `oidc` what it adds to `Cargo.toml` comes with it. The
+server refuses to start while the config says callers are identified and `src/auth.rs`
+identifies nobody.
+
+`cargo test` checks the rules as they are written: every operation that is not open to
+anyone answers `401` to a caller it cannot identify, and every one that asks for a role
+answers `403` to a caller who holds none. The tests read the rules from `app::GRANTS`,
+which is generated from the config, so a rule changed there is held to on the next run.
+
+## Who changed what
+
+Every attempt to change a record is put on record before it is answered: what was tried
+(`create`, `update` for a replace, `revise` for a `PATCH`, `remove`), on which record of
+which resource, and what it was answered with. The attempts that were refused are in it
+as much as the ones that changed something: a `422` and a `404` each leave an entry.
+Reading leaves none, unless the project says it should ([Reads, too](#reads-too)).
+
+Each entry also says which request it was and where it came from: an id the service made,
+the address the connection came from and, kept apart from both, what the request's own
+headers said ([Which request, and from where](#which-request-and-from-where)).
+
+With nothing said about where, an entry is a line of JSON on the server's own output,
+which is where a container's logs are collected from. Spread over lines here, to be read:
+
+```json
+{
+  "log": "audit",
+  "at": "2026-01-01T10:00:00.000Z",
+  "resource": "tasks",
+  "operation": "remove",
+  "key": "8c2f…",
+  "status": 204,
+  "request": "5f0c1c1e-3b0a-4f6e-9a61-0d2f6c1b7e42",
+  "peer": "10.0.3.17",
+  "claimed": { "forwardedFor": "203.0.113.9" }
+}
+```
+
+`"log": "audit"` is what tells these lines from everything else the server prints.
+On AWS that output is kept in CloudWatch, and
+[what the service prints](#what-the-service-prints) says how to pick these lines out of
+it. To
+put them somewhere else, hand `app::postgres_app_with` and `app::memory_app_with` in
+`src/main.rs` something of your own in place of `app::ToOutput`: anything that
+implements `app::Audit`, which is one function, `record`, that takes an entry. It is
+waited for before the request is answered, and a request whose entry could not be kept
+is answered `500`.
+
+In a project that asks who is calling, an entry also says who tried, as `"caller"`: the
+same thing `/whoami` answers, so `{ "kind": "anonymous" }` for somebody who was refused
+because the service could not identify them.
+
+What an entry is not:
+
+- **Who, where nobody is asked.** A project whose routes are open (`"auth": "none"`)
+  asks nobody who they are, so no entry says, and neither does a resource whose every
+  operation is open to `"anyone"`.
+- **What was written.** It names the record by its key and holds none of its fields. A
+  log is kept longer than the records it is about and read by more people.
+- **Proof of where a request came from.** It says the address the connection came from,
+  which behind a proxy is the proxy's, and what the request's headers said, which is
+  anybody's word ([Which request, and from where](#which-request-and-from-where)).
+- **A guarantee.** The entry is written after the change and not with it, so a process
+  that dies between the two has changed a record and said nothing. A record that has to
+  hold whatever happens is written in the same transaction as the change, in the
+  resource's Postgres repository (`src/resources/<name>/postgres.rs`).
+
+### Which request, and from where
+
+Every entry ends with how its request arrived, after `status`. Two of the three things
+are what the service knows and one is what it was told, and they are kept under
+different names so that neither is read for the other.
+
+| In an entry | What it is                                                                            | Whose word it is        |
+| ----------- | ------------------------------------------------------------------------------------- | ----------------------- |
+| `request`   | An id the service made for this one request: a random UUID                            | The service's           |
+| `peer`      | The address at the other end of the connection it arrived over, without its port      | The service's           |
+| `claimed`   | What its own headers said of where it came from, and of what it was called on the way | Whoever sent the header |
+
+- **`request` is in the answer too**, as the header `X-Request-Id`, so that somebody's
+  report of an answer can be joined to its entry. It is made here for every request
+  that is put on record, whatever the request said its id was, and it is unique and no
+  secret. A request that leaves no entry is given none: a read, in a project that keeps
+  only writes, and `/health`.
+- **`peer` is read from the connection and from no header.** It is the address
+  `src/listen.rs` accepted the connection from, which it hands the routes with each
+  request, with an IPv4 address that came in over IPv6 written as the IPv4 address it
+  is. Behind a proxy or a load balancer it is that proxy's address, the same for every
+  caller, which is true and is all the service can know. It is left out where there was
+  no connection to name (a router asked without one, as the tests ask it), and no
+  address is put in its place.
+- **`claimed` is somebody's word.** `forwardedFor` is the end of the request's
+  `X-Forwarded-For`, `requestId` its `X-Request-Id` and `traceId` the start of its
+  `X-Amzn-Trace-Id`. Anybody can send those. They are worth what a proxy in front of
+  the service makes them worth, by writing over what arrived or adding to it, and
+  how many of the addresses a proxy of yours wrote is known where the deployment is
+  known and not here.
+  **Nothing in the project decides anything from them**: nobody is let in, kept out,
+  limited or answered differently on their word, and an id a request was given is never
+  used as the service's own.
+
+What a header said is held to a shape before it is kept, so that nothing a caller sends
+can end a line of the log, start another, or pass for a part of this one:
+
+| Kept as        | What is kept                                                                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `forwardedFor` | The addresses the header ends with, five at most, with `, ` between, every line of it read as one list. An address is 2 to 53 characters of digits, `a` to `f`, `.`, `:`, `[` and `]` |
+| `requestId`    | The whole header, only when it is 1 to 128 characters of letters, digits and `+` `.` `/` `:` `;` `=` `@` `_` `-`                                                                      |
+| `traceId`      | The fields the header begins with, as many as fit in 128 characters with `;` between, each 1 or more letters, digits and `+` `.` `/` `:` `=` `@` `_` `-`                              |
+
+**`X-Forwarded-For` is read from its end**, because that is the end a proxy writes at.
+Every proxy a request passes adds the address it was reached from after whatever
+arrived. So:
+
+- **The right-most address is what the proxy nearest the service saw.**
+- **Any to its left is only as good as the proxy that passed it on**: what a proxy of
+  yours saw, where that proxy added its own, and otherwise whatever was sent to it.
+- **With no proxy in front of the service, all of it is the caller's own word.**
+
+The header is cut at its commas and read leftwards from the last part. Each part that
+is an address is kept, until one is not or five are, and what is kept is written in the
+order it arrived. Nothing to the left of that is read. So whatever a caller sends ahead
+of what a proxy adds, a word or kilobytes of them, what the proxy added is still on
+record. A header that ends with anything but an address (a word, or a comma with
+nothing after it) has nothing kept: a proxy that added an address left it last.
+
+A header sent on more than one line is read as one list: its lines joined with commas,
+in the order they arrived, which is what several lines of one list mean (RFC 9110,
+section 5.3). Some proxies add their address as a line of its own, after whatever
+arrived, rather than at the end of the line that did (HAProxy's `option forwardfor`
+does). A line a caller sent is then to the left of the proxy's, as anything a caller
+sends on one line is, and costs the record nothing of it. AWS's page on the headers its
+load balancers add says they append the client's address to the header that arrived,
+and says nothing of a request that arrives with more than one line of it.
+
+At most five are kept. That is more proxies than stand between a caller and a service
+(a content network, a load balancer, an ingress and a front server are four), and any
+part further left than the proxies you run is the caller's own word. It also bounds the
+line an entry is written on, since the longest part kept is 53 characters and five of
+them with `, ` between are 273.
+
+An address is kept as it was written. A proxy told to keep the caller's port writes
+the address with it, `203.0.113.9:54321`, and an IPv6 one in brackets so that the
+port can be told from it, `[2001:db8::1]:54321`: both are addresses here, and the
+port and the brackets are on record with them. 45 characters is the longest an IPv6
+address is written, and two brackets, a colon and five digits make it 53.
+
+**`X-Amzn-Trace-Id` is read from its start**, because that is where an AWS load
+balancer writes. Where a request arrives with one, the load balancer puts a field of
+its own (`Self=…`) ahead of what arrived and keeps the caller's fields after it, and
+where a request arrives without one, it writes one of its own (`Root=…`). The header
+is cut at its semicolons and read rightwards from the first field. Each field that is
+of the shape above is kept, for as long as what is kept fits in 128 characters, and
+the reading stops at the first that is not, an empty one included, or that does not
+fit. So a caller who adds a long field, or one with a space in it, costs the record
+nothing of what the load balancer wrote, which is the id its own access log names the
+request by. With no load balancer in front of the service, all of it is the caller's
+own word.
+
+A header that arrived more than once is one that was not sent, and so is an id that
+holds anything but printable ASCII: the reading `Identify` is given
+([Who is calling](#who-is-calling)). **`X-Forwarded-For` and `X-Amzn-Trace-Id` are
+the two headers read as they arrived, whatever bytes they hold.** Every other header
+read here either decides something or is one value that whatever sets it writes
+over, and refusing one that is not plain text costs nothing. These two are added to
+by what stands in front: what a caller sent and what a proxy or a load balancer added
+share a line, and refusing the line for a byte in the caller's part would throw away
+the rest. So a part or a field that holds such a byte is not kept, and the reading
+stops at it as at any other. `X-Forwarded-For` is read from every line it arrived on.
+`X-Amzn-Trace-Id` still has to arrive on one line: of two, it is not known which a
+load balancer wrote, and neither is kept.
+
+128 is room for a UUID, a W3C trace id, and the fields AWS's load balancers write. An
+`X-Request-Id` that does not fit is left out whole, and of an `X-Amzn-Trace-Id` the
+fields that fit are kept. Whatever is kept or left out, the request is answered
+exactly as it would have been. `claimed` is left out when nothing of it was kept.
+
+**Addresses are personal data.** An address says where somebody was when they asked.
+Every entry holds one or more, in a project that asks nobody who they are as in one that
+does, so the log is about people even where no entry names one. How long it is kept
+and who may read it is decided where the server's output is collected, and is worth
+deciding with this in mind.
+
+What an operation takes has not changed for this. What takes it is around them:
+`handlers::recorded`, in each resource, is handed how the request arrived (`&Arrived`,
+declared in `src/app.rs`) just before the attempt, and the generated routes make one for
+each request (`arrived_of`, in a resource's `routes.rs`). An `AuditEntry` built by hand,
+as a test builds one, names two more fields: `returned` and `arrived`. And `peer` is
+there because `src/listen.rs` puts each connection's address in its requests
+(`ConnectInfo`). Served some other way, hand `axum::serve` the router as
+`into_make_service_with_connect_info::<SocketAddr>()`, or entries have no `peer`.
+
+`cargo test` holds the project to this: every entry's id is one made here and is the
+one in the answer, `peer` is the address a request connected from and is absent where
+there was no connection, whatever `X-Forwarded-For` says, an `X-Forwarded-For` is kept
+from its end whatever was sent ahead of that, on its line or on a line of its own, a
+byte that is not plain text included, an `X-Amzn-Trace-Id` keeps the fields it begins
+with whatever was added after them, an id a header gave is kept only in the shape
+above, and an id sent twice is not kept.
+
+### Reads, too
+
+What is put on record is the project's to say, in `formation.config.json`, as `"audit"`
+under `"server"`:
+
+| `"audit"`          | What is put on record                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `writes`           | Every attempt to change a record. It is what leaving `"audit"` out means.                   |
+| `reads-and-writes` | Those, and every request to read a record (`read`) or to list them (`list`), refused or not |
+
+```json
+{ "server": { "audit": "reads-and-writes" } }
+```
+
+Set it and run `formation sync`: `handlers.rs` and `routes.rs` in each resource's
+module (`src/resources/<name>/`, and `model.rs` there in a project that asks nobody who
+is calling) and `src/app.rs` are generated again to put reads on record, and nothing
+else changes. Those are formation's files. One of them that was edited since formation
+wrote it stops the sync, which names the file and writes nothing: put the edit somewhere
+of your own, or run the sync with `--force` to have the file replaced. Take `"audit"`
+out and run it again to go back. No project is created with it.
+
+An entry for a read is an entry like any other: which resource, the record for a `read`,
+what it was answered with (`200`, `404`, `401`, `403`, and `422` for a list that was asked
+for wrongly), and by whom, where the resource asks who is calling. A caller who was
+refused a read is on record as refused. A list's entry names no record. Where it was answered `200` it says how many
+records it handed over, as `"returned"`, and neither which they were nor what the list
+was asked for: a filter's value is a record's value, and is no more for a log than the
+record is. `/health`, `/whoami` and the service's description are no resource's, and
+leave nothing.
+
+Two things come with it, and both are yours to weigh before it is turned on:
+
+- **The record gets much larger.** Most of what a service is asked is to read, so most of
+  what is then kept is entries for reads: one for every page of every list anybody looks
+  at. Whatever collects the server's output has to have room for that, for as long as
+  the entries are kept.
+- **Entries name people.** Each says who asked: the caller's subject, which for somebody
+  signed in with a certificate is the name and the ID number on it. With reads on record
+  the log says who looked at which record and when, of everybody who uses the service.
+  Who may read the log then matters as much as who may read the records.
+
+Neither is decided here. How long entries are kept, and who may read them, is decided
+where the server's output is collected.
+
+Two limits, of this record with reads in it as without:
+
+- **A request whose caller could not be worked out leaves no entry.** Where a resource
+  asks who is calling and finding that out fails outright (the identity provider's keys
+  cannot be fetched, say), the request is answered `500` before any handler runs, and
+  nothing is put on record of it. The server's own output says what failed.
+- **A request the time limit gave up on may be on record as answered.** Its caller was
+  told `408`, and the work went on to its end and was put on record as what it came to:
+  `200`, for a read. So the record can say a read was answered that nobody received. It
+  errs that way and never the other: nothing is handed over that it does not hold.
+
+### What holds it
+
+`cargo test` holds the project to it: each resource's example is created, replaced,
+revised and deleted and the entries are compared, a body that is refused is on record
+as refused, a key 300 characters long is on record as the `404` it was answered, and a
+request whose entry cannot be kept is answered as failed. The tests read `"audit"` from
+`formation.config.json`. Where it says reads are kept, a list and a read are compared
+the same way, a caller refused either is on record as refused, and a list or a read
+whose entry cannot be kept is answered `500` with nothing of a record in it. Where it
+does not, reading is checked to leave nothing.
+
+The cases about who is refused are made from the rules in `formation.config.json`, and
+counted against them: a rule that names roles and was held to nothing fails the run.

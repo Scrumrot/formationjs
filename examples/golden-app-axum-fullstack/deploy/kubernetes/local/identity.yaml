@@ -1,0 +1,21 @@
+# Who the servers believe, on a cluster of your own.
+#
+# This project's server asks nobody who is calling, so there is nothing to
+# tell it, and this file makes nothing. It is here because the overlay lists
+# it (./kustomization.yaml), and so that there is one place to look on the
+# day that changes.
+#
+# A server that does ask is told how it will know by the keys of a ConfigMap
+# named "golden-app-axum-fullstack-identity", which ../base/api.yaml already reads, and does
+# not start until it is told. A project created with `--auth oidc` or
+# `--auth client-certificate` has this file with the keys in it, and each of
+# them explained in its ../base/identity.yaml. On a cluster of your own that
+# ConfigMap is made here, as an object like any other, and the overlay's
+# `namespace` puts it where the server looks:
+#
+#   apiVersion: v1
+#   kind: ConfigMap
+#   metadata:
+#     name: "golden-app-axum-fullstack-identity"
+#   data:
+#     ...

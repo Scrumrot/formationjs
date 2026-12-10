@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Oddity",
+  "description": "A record made of everything the six golden resources do not have, so that each of those is compiled, run and compared too.",
+  "type": "object",
+  "required": ["type", "path", "ratio", "level", "codes", "matrix", "maybe", "flag", "modifiedAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true,
+      "description": "A key the schema declares and the server mints. Not required, and a record has it all the same."
+    },
+    "type": {
+      "type": "string",
+      "enum": ["in-progress", "in_progress", "done"],
+      "description": "A word Rust keeps for itself, and options two of which would be one variant: held as text."
+    },
+    "path": {
+      "type": "string",
+      "maxLength": 5,
+      "description": "Named as a reader's own parameter is."
+    },
+    "value": { "type": "integer", "description": "Named as a reader's own parameter is." },
+    "pair": {
+      "type": "string",
+      "pattern": "^..$",
+      "description": "Two of anything, as a pattern counts: one emoji is two, which a count of characters would not say."
+    },
+    "issues": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z]+$" },
+      "description": "Named as a reader's own parameter is. A pattern on a list's items, not on a field."
+    },
+    "fields": {
+      "type": "object",
+      "required": ["self"],
+      "properties": {
+        "self": { "type": "boolean", "description": "A keyword that cannot be written raw." },
+        "Self": {
+          "type": "string",
+          "description": "Folds to the same field name as the one above."
+        },
+        "2fa": { "type": "string", "description": "Starts with a digit." },
+        "+": { "type": "string", "description": "Has no letter a field name could be made of." },
+        "crate": {
+          "type": ["number", "null"],
+          "description": "May be left out, and may be null: two different things inside a document."
+        },
+        "any": { "description": "No type, inside a document: null is kept as null." },
+        "when": {
+          "type": "string",
+          "format": "date-time",
+          "description": "A date-time inside a document, which is kept as the text it was sent as."
+        },
+        "deep": {
+          "type": "object",
+          "properties": {
+            "n": { "type": "integer", "exclusiveMinimum": 0, "exclusiveMaximum": 10 }
+          }
+        }
+      }
+    },
+    "ratio": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+    "level": {
+      "enum": [0.5, 1, 1.5],
+      "description": "Options that are numbers, and not whole ones."
+    },
+    "mixed": { "enum": ["auto", 1, 2.5], "description": "Options that are text and numbers both." },
+    "codes": {
+      "type": "array",
+      "items": { "type": "string", "enum": ["a", "b"] },
+      "maxItems": 3,
+      "description": "A list of options: an enum of its own, named for one item."
+    },
+    "matrix": {
+      "type": "array",
+      "items": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 1 }
+    },
+    "maybe": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "Required, and may be null: null is a value here, and is stored as one."
+    },
+    "others": {
+      "type": "array",
+      "items": { "type": "string", "format": "uuid" },
+      "description": "A list of uuids: a database keeps each as the number it is, and hands it back in lower case."
+    },
+    "flag": { "type": "boolean" },
+    "-rank": {
+      "type": "integer",
+      "description": "Named with the sign that asks a list for the largest first: sort=-rank is this field from the smallest, and sort=--rank from the largest."
+    },
+    "mode": { "type": "string", "enum": ["fast", "slow"], "default": "fast" },
+    "retries": { "type": ["integer", "null"], "default": 3 },
+    "label": { "type": "string", "default": "none" },
+    "weight": { "type": "number", "default": 1.5 },
+    "active": { "type": "boolean", "default": true },
+    "status": { "type": "string", "enum": ["new", "seen"], "default": "new", "readOnly": true },
+    "audit": {
+      "type": "string",
+      "readOnly": true,
+      "description": "The server's, and nothing fills it."
+    },
+    "createdOn": { "type": "string", "format": "date", "readOnly": true },
+    "modifiedAt": { "type": "string", "format": "date-time", "readOnly": true },
+    "value.from": {
+      "type": "integer",
+      "description": "Named as the least of a range of value is asked for. A name with a dot in it is kept as it was sent and is nothing a list is narrowed by, so value.from=5 is still an end of that range, read beside a record that has a field of the name."
+    },
+    "wish": {
+      "type": "string",
+      "enum": [
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+        "\u0930\u0915\u094d\u200d\u0924",
+        "\ub300\uae30",
+        "co\u00adoperate"
+      ],
+      "description": "Options spelled with what cannot be seen, honestly: a Persian word with its non-joiner, a Hindi one with a joiner, a Korean one, and one with a soft hyphen. Each names a variant by its letters, and is the value it was written as."
+    },
+    "sign": {
+      "type": "string",
+      "enum": [
+        "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+        "\u0930\u0915\u094d\u200d\u0924",
+        "\ub300\uae30",
+        "co\u00adoperate",
+        "\u2764\ufe0f",
+        "\t"
+      ],
+      "description": "The same four beside a heart with its variation selector and a tab, which name no variant: held as text."
+    }
+  }
+}

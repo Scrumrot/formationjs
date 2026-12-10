@@ -1,0 +1,44 @@
+{
+  "server": {
+    "api": "express",
+    "out": "src/express",
+    "app": "src/express/app.ts",
+    "openapi": "/openapi.json"
+  },
+  "resources": [
+    {
+      "schema": "../golden/schemas/order.json"
+    },
+    {
+      "schema": "schemas/product.json",
+      "key": "sku"
+    },
+    {
+      "schema": "schemas/library.yaml",
+      "select": "Book"
+    },
+    {
+      "schema": "schemas/ticket.ts"
+    },
+    {
+      "schema": "schemas/meeting.ts"
+    },
+    {
+      "schema": "schemas/device.json"
+    },
+    {
+      "schema": "schemas/seat.json",
+      "key": "number"
+    },
+    {
+      "schema": "schemas/tag.json",
+      "key": "slug"
+    },
+    {
+      "schema": "schemas/category.ts"
+    },
+    {
+      "schema": "schemas/customer.ts"
+    }
+  ]
+}

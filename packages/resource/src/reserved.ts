@@ -1,0 +1,127 @@
+/**
+ * The names a resource cannot have, because the modules generated for it
+ * already mean something else by them.
+ *
+ * A resource's record type is exported under the resource's bare name
+ * (`Order`) and imported under it by the modules beside it. A resource called
+ * `Record` therefore puts its own `Record` in scope of a module that writes
+ * `Record<string, unknown>`, and the module stops compiling ("Type 'Record' is
+ * not generic"). One called `Date` is worse, because it does compile: the
+ * client's `T extends Date ? string : ...` then asks about the record and not
+ * about a date, and every reply is quietly mistyped.
+ *
+ * The list is here, in the one package every server generator depends on,
+ * because the names come from all of them and a name has to be refused before
+ * any of them runs. It is not maintained by memory. The golden project
+ * (examples/golden-api/src/names.test.ts) reads every identifier the committed
+ * generated modules look up in scope and fails for one that is neither derived
+ * from its own resource's name nor refused here, so an emitter that starts
+ * using a new global shows up as a failing test and a line to add.
+ *
+ * Not every name here breaks something today. TypeScript keeps values and
+ * types apart, so a record type called `Map` or `COLUMNS` and a module that
+ * says `new Map()` or declares a constant `COLUMNS` compile side by side. They
+ * are refused all the same. The generated files are the user's to edit, and a
+ * module in which `Map<string, number>` means a record is a trap laid for the
+ * first edit; and the rule a person can remember is "not a name the modules
+ * use", not "not a name they use in a type position".
+ *
+ * Refusing costs a user one `--name`. The alternative, aliasing the record
+ * type in each module that needs the global, has to be repeated in every
+ * emitter of every adapter and still cannot help `Readonly` or `Promise`,
+ * which break the model module's own declaration of the type.
+ */
+export const RESERVED_NAMES: readonly string[] = [
+  // TypeScript's and the platform's own, which generated modules name in a
+  // type or call by name. The last five are not used yet and are the next
+  // ones an emitter would reach for; a name a user could have had yesterday
+  // and not today is worse than five they never could.
+  "Array",
+  "Date",
+  "JSON",
+  "Map",
+  "Math",
+  "NonNullable",
+  "Number",
+  "Object",
+  "Pick",
+  "Promise",
+  "Readonly",
+  "ReadonlyMap",
+  "Record",
+  "RegExp",
+  "Request",
+  "RequestInit",
+  "Response",
+  "String",
+  "Symbol",
+  "TextDecoder",
+  "URLSearchParams",
+  "Uint8Array",
+  "Boolean",
+  "Error",
+  "Omit",
+  "Partial",
+  "Set",
+  // Imported from a web framework, by the routes and by the module that
+  // mounts them. `IncomingMessage` is Node's, and is what Fastify hands a
+  // body's parser.
+  "Context",
+  "Express",
+  "FastifyInstance",
+  "FastifyPluginAsync",
+  "FastifyReply",
+  "FastifyRequest",
+  "Hono",
+  "IncomingMessage",
+  "Router",
+  // Declared by a generated module itself: the app, the Postgres repository,
+  // the handlers, the client. Types (`Row`, `SqlClient`) collide with the
+  // record type outright, and so does a constant a module exports
+  // (`MALFORMED`); the other constants are here by the rule above.
+  "AccessGrant",
+  "ApiInfo",
+  "Arrived",
+  "Audit",
+  "AuditEntry",
+  "Caller",
+  "Described",
+  "Identify",
+  "Managed",
+  "Repositories",
+  "ResourceExample",
+  "Row",
+  "SqlClient",
+  "COLUMNS",
+  "COUNT",
+  "CREATE",
+  "LIST",
+  "READ",
+  "REMOVE",
+  "UPDATE",
+  "MALFORMED",
+  "FORBIDDEN",
+  "MAY",
+  "UNAUTHENTICATED",
+  "UUID",
+  "Held",
+  "CONTENDED",
+  "HELD",
+  "OWNED",
+  "REVISE",
+  "FILTERS",
+  "Narrowing",
+  "WHOLE",
+  "SORTED",
+  "SORTS",
+  "OnTheWire",
+  "UNDECODED",
+  // Not used themselves: a name *derived* from them is. A resource called
+  // `Sql` would have a client type `SqlClient`, which the Postgres repository
+  // module exports from the same folder; one called `OnThe` a wire type
+  // `OnTheWire`, which the client module declares for its own use.
+  "OnThe",
+  "Sql",
+];
+
+export const isReservedName = (name: string): boolean => RESERVED_NAMES.includes(name);

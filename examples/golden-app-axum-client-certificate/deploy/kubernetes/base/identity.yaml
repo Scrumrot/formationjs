@@ -1,0 +1,81 @@
+# Who is calling: the proxy in front of this project's server says, and this
+# file is about that proxy.
+#
+# The server is told who a caller is by headers (`src/auth.rs`). The proxy
+# that ends the TLS connection and checks the caller's certificate writes
+# them, and the server believes them. So the server is exactly as safe as these two
+# things are true, and both are settled here and in the overlay that adds the
+# proxy, not in the server:
+#
+#   1. Nothing but the proxy reaches the server. ./network.yaml lets nothing
+#      in. The policy below, with the `#` taken off and the proxy's own
+#      namespace and labels put in, lets the proxy in and nobody else. Do not
+#      widen it to a whole namespace other things run in: whatever can reach
+#      the server can say it is anybody.
+#   2. The cluster enforces policies. One whose network does not takes these
+#      and does nothing with them. The README has the line that tells.
+#
+# The server goes nowhere outside the cluster to find out who is calling (it
+# fetches no keys and asks no provider), so nothing here lets it out.
+#
+# The settings the server reads are the keys of a ConfigMap an overlay makes,
+# named "golden-app-axum-client-certificate-identity", which ./api.yaml already reads. The server does
+# not start without the first:
+#
+#   apiVersion: v1
+#   kind: ConfigMap
+#   metadata:
+#     name: "golden-app-axum-client-certificate-identity"
+#     # Said here for an overlay that has no `namespace` of its own
+#     # (../aws): the server reads this from its own namespace only.
+#     namespace: "golden-app-axum-client-certificate"
+#   data:
+#     # The header the proxy writes the certificate's subject in. This is an
+#     # AWS Application Load Balancer's, in its "verify" mode.
+#     CLIENT_CERT_SUBJECT_HEADER: X-Amzn-Mtls-Clientcert-Subject
+#     # Whose certificates sign people in: the header the proxy writes the
+#     # certificate's issuer in, and the issuers that count, each exactly as
+#     # the proxy writes it. Set both, or neither. Neither is for a proxy
+#     # whose trust bundle holds one authority that signs for nothing but the
+#     # people meant to sign in: with any other bundle, a certificate from
+#     # the wrong authority under the right name is believed. The server does
+#     # not start on one without the other, or on a list that is empty.
+#     CLIENT_CERT_ISSUER_HEADER: X-Amzn-Mtls-Clientcert-Issuer
+#     CLIENT_CERT_ISSUERS: |
+#       ["CN=EXAMPLE ID CA-59,OU=PKI,OU=Example,O=Example Agency,C=US"]
+#     # Who has which roles, by subject exactly as `/whoami` answers it.
+#     CLIENT_CERT_ROLES: |
+#       {
+#         "CN=DOE.JANE.Q.1234567890,OU=STAFF,OU=PKI,OU=Example,O=Example Agency,C=US": ["maintainer"]
+#       }
+#
+# And the policy that lets the proxy in. The selectors are an example: a
+# proxy's namespace and labels are its own, and `kubectl get pods -A
+# --show-labels` says what yours are. A load balancer outside the cluster
+# that sends straight to the pods has no labels to name, and is let in by the
+# addresses it sends from, as an `ipBlock` in place of the two selectors.
+#
+#   apiVersion: networking.k8s.io/v1
+#   kind: NetworkPolicy
+#   metadata:
+#     name: "golden-app-axum-client-certificate-from-proxy"
+#     labels:
+#       app.kubernetes.io/name: "golden-app-axum-client-certificate"
+#   spec:
+#     podSelector:
+#       matchLabels:
+#         app.kubernetes.io/name: "golden-app-axum-client-certificate"
+#         app.kubernetes.io/component: api
+#     policyTypes:
+#       - Ingress
+#     ingress:
+#       - from:
+#           - namespaceSelector:
+#               matchLabels:
+#                 kubernetes.io/metadata.name: gateway
+#             podSelector:
+#               matchLabels:
+#                 app.kubernetes.io/name: gateway
+#         ports:
+#           - protocol: TCP
+#             port: 3000

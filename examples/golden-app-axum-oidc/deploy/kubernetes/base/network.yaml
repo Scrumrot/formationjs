@@ -1,0 +1,132 @@
+# Who this project's pods may talk to: nobody, until something says so.
+#
+# A cluster lets every pod reach every other, in every namespace, unless it is
+# told otherwise, and a server that has been broken into is then a way to
+# everything else the cluster runs. The first policy below takes that away for
+# the pods that are this project's: nothing reaches them and they reach
+# nothing. It picks them by the project's label, in the project's own
+# namespace (./namespace.yaml), so a pod somebody runs there to look at
+# something is not shut in with them, and is not let through to them either.
+# Each thing they do need is then named, by a policy of its own, beside what
+# needs it:
+#
+#   here                      the cluster's DNS, for every pod
+#   identity.yaml             the identity provider, for a server that asks
+#                             who is calling
+#   ../local/postgres.yaml    the database, on a cluster of your own
+#   ../aws/network.yaml       the database, on AWS, and the cluster's DNS
+#                             as that cluster runs it
+#
+# Policies add up: a pod may do what any one of them allows, so a rule is
+# taken away by deleting it and never by writing another.
+#
+# Nothing here lets a request in. `kubectl port-forward` is not stopped by any
+# of this, since it arrives inside the pod. Whatever else is to reach the
+# project (an Ingress controller, a gateway, another service) is let in by
+# the overlay that adds it, with a policy that names who, and which pods of
+# the project's they are let in to. This one is for a project that is a
+# server and nothing in front of it:
+#
+#   apiVersion: networking.k8s.io/v1
+#   kind: NetworkPolicy
+#   metadata:
+#     name: golden-app-axum-oidc-from-ingress
+#   spec:
+#     podSelector:
+#       matchLabels:
+#         app.kubernetes.io/name: golden-app-axum-oidc
+#         app.kubernetes.io/component: api
+#     policyTypes: [Ingress]
+#     ingress:
+#       - from:
+#           - namespaceSelector:
+#               matchLabels:
+#                 kubernetes.io/metadata.name: ingress-nginx
+#             podSelector:
+#               matchLabels:
+#                 app.kubernetes.io/name: ingress-nginx
+#         ports:
+#           - protocol: TCP
+#             port: 3000
+#
+# In a project with a web app in front of its server (there is a ./web.yaml
+# beside this file), what comes from outside is let in to the pods that
+# serve the app, and never to the server's: `component: web` in place of
+# `api`, and port 8080 in place of 3000. The server is reached by those pods
+# alone, and ./web.yaml has the policy for that already.
+#
+# And a policy is only as good as what enforces it. A cluster whose network
+# does not takes these and does nothing with them, and says nothing. The
+# README has one line that tells which yours is. ../aws/network.yaml turns
+# enforcement on for the cluster ../../terraform/aws makes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "golden-app-axum-oidc-default-deny"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-oidc"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-oidc"
+  # Both named and no rule given for either: that is what shuts them.
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# Names, which every pod looks up before it reaches anything by one: the
+# database, the server.
+#
+# To the cluster's own DNS and nowhere else. A rule that named the port alone
+# would let every pod of the project's send anything to anybody on port 53,
+# and a name looked up at a server of somebody's choosing is a way to carry
+# what a pod holds out of the cluster, a few bytes a question.
+#
+# What answers a cluster's DNS is named here the way most clusters run it:
+# pods in `kube-system` that carry the label `k8s-app: kube-dns`. CoreDNS
+# carries it on kind, k3s, minikube, Docker Desktop, a cluster made with
+# kubeadm, and EKS with its CoreDNS add-on. The namespace is picked by a
+# label every namespace is given under its own name
+# (`kubernetes.io/metadata.name`), which nobody else can put on another.
+#
+# Two kinds of cluster answer some other way, and there this rule lets out
+# nothing and a second policy is added beside it, by the overlay for that
+# cluster:
+#
+#   - a program on the machine itself, at one address of the cluster's
+#     Service range (EKS in Auto Mode). ../aws/network.yaml has that policy,
+#     with the address Terraform works out
+#   - a cache at an address of the machine's own (NodeLocal DNSCache,
+#     usually 169.254.20.10): an `ipBlock` for that one address, on these
+#     two ports
+#
+# If no name resolves once this is applied, the server says it could not
+# find its database, and `kubectl get pods --namespace kube-system
+# --show-labels` says what the cluster's DNS is labelled.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "golden-app-axum-oidc-dns"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-oidc"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-oidc"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        # Both in one entry: pods with this label, in that namespace. As two
+        # entries it would be either, which is every pod in `kube-system`.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

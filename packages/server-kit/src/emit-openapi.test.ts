@@ -1,0 +1,626 @@
+import type { FieldNode, FieldShape } from "@formationjs/core";
+import type { Resource, ResourceOptions } from "@formationjs/resource";
+import { resourceFromForm } from "@formationjs/resource";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+import type { ServerKitOutput } from "./adapters.js";
+import { DEFAULT_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "./emit-handlers.js";
+import { pathItems } from "./emit-openapi.js";
+import { emitServerKit } from "./emit-server-kit.js";
+import { serverNames } from "./names.js";
+
+// The branches of the description the golden project's resources do not
+// reach. That the description is *true* is asserted there: the document is
+// validated as OpenAPI, and the server's real answers are validated against it
+// (examples/golden-api/src/openapi.test.ts).
+
+const field = (
+  name: string,
+  shape: FieldShape,
+  extra: Partial<Pick<FieldNode, "optional" | "readOnly">> = {},
+): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
+
+const text: FieldShape = { kind: "string" };
+const whole: FieldShape = { kind: "number", integer: true };
+
+const resourceOf = (fields: readonly FieldNode[], options: ResourceOptions = {}): Resource => {
+  const outcome = resourceFromForm({ name: "Order", fields, diagnostics: [] }, options);
+
+  if (outcome.kind === "failed") throw new Error("resource did not derive");
+  return outcome.value;
+};
+
+const emit = (
+  fields: readonly FieldNode[],
+  options: ResourceOptions = {},
+  openapi = true,
+): ServerKitOutput =>
+  emitServerKit({
+    resource: resourceOf(fields, options),
+    schemaModule: "schema",
+    schemaExport: "orderSchema",
+    schemaOrigin: "generated",
+    openapi,
+  });
+
+const moduleOf = (fields: readonly FieldNode[], options: ResourceOptions = {}): string =>
+  emit(fields, options).files.find((file) => file.path === "openapi.ts")?.content ?? "";
+
+const paths = (fields: readonly FieldNode[], options: ResourceOptions = {}) => {
+  const resource = resourceOf(fields, options);
+
+  return pathItems(resource, serverNames(resource));
+};
+
+type Described = Readonly<{
+  responses: Readonly<Record<string, unknown>>;
+  parameters?: readonly Readonly<{ name: string; schema: unknown }>[];
+}>;
+
+const statusesOf = (item: unknown, method: string): readonly string[] =>
+  Object.keys((item as Readonly<Record<string, Described>>)[method]?.responses ?? {});
+
+describe("when it is written", () => {
+  it("is written only when asked for, and then it is in the binding and the index", () => {
+    const without = emit([field("total", text)], {}, false);
+    const asked = emit([field("total", text)]);
+
+    expect(without.files.map((file) => file.path)).not.toContain("openapi.ts");
+    expect(without.binding.openapiModule).toBeUndefined();
+    expect(asked.files.map((file) => file.path)).toContain("openapi.ts");
+    expect(asked.binding.openapiModule).toBe("openapi");
+    expect(asked.binding.publicValues["openapi"]).toEqual(["orderOpenApi"]);
+  });
+});
+
+describe("the paths follow the operations", () => {
+  it("documents, for each operation, the statuses its handler answers with", () => {
+    const { collection, one } = paths([field("total", text)]);
+
+    // A list answers 422 too: a query parameter it does not have is refused.
+    expect(statusesOf(collection, "get")).toEqual(["200", "422"]);
+    expect(statusesOf(collection, "post")).toEqual(["201", "400", "413", "422"]);
+    expect(statusesOf(one, "get")).toEqual(["200", "404"]);
+    expect(statusesOf(one, "put")).toEqual(["200", "400", "404", "413", "422"]);
+    // A revise answers what a replace does, and 409 where it could not write.
+    expect(statusesOf(one, "patch")).toEqual(["200", "400", "404", "409", "413", "422"]);
+    expect(statusesOf(one, "delete")).toEqual(["204", "404"]);
+  });
+
+  it("leaves out a path none of the operations uses", () => {
+    const listOnly = paths([field("total", text)], { operations: ["list"] });
+    const readOnly = paths([field("total", text)], { operations: ["read"] });
+
+    expect(Object.keys(listOnly.collection ?? {})).toEqual(["get"]);
+    expect(listOnly.one).toBeUndefined();
+    expect(readOnly.collection).toBeUndefined();
+    expect(Object.keys(readOnly.one ?? {})).toEqual(["parameters", "get"]);
+  });
+
+  it("says a create can conflict only when the client chooses the key", () => {
+    const minted = paths([field("sku", text)], { key: "sku" });
+
+    expect(statusesOf(minted.collection, "post")).toEqual(["201", "400", "409", "413", "422"]);
+    // A key the server mints cannot already be taken.
+    expect(statusesOf(paths([field("total", text)]).collection, "post")).not.toContain("409");
+  });
+
+  it("states the list's limits as the handlers enforce them", () => {
+    const list = (paths([field("total", text)]).collection as Readonly<Record<string, Described>>)[
+      "get"
+    ];
+
+    expect(list?.parameters?.find((parameter) => parameter.name === "limit")?.schema).toEqual({
+      type: "integer",
+      minimum: 1,
+      maximum: MAX_LIMIT,
+      default: DEFAULT_LIMIT,
+    });
+  });
+
+  it("states the size a body is refused past as the handlers declare it", () => {
+    const create = (
+      paths([field("total", text)]).collection as Readonly<Record<string, Described>>
+    )["post"];
+
+    // One number, the handlers': a description that named its own could state
+    // a limit no binding enforces.
+    expect(JSON.stringify(create?.responses["413"])).toContain(`over ${MAX_BODY_BYTES} bytes`);
+    expect(JSON.stringify(create?.responses["413"])).toContain('{"const":"too_large"}');
+  });
+});
+
+describe("the ends of a range, described", () => {
+  type Parameter = Readonly<{ name: string; in: string; description?: string; schema: unknown }>;
+
+  const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+  const instant: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+  const parameters = (
+    fields: readonly FieldNode[],
+    options: ResourceOptions = {},
+  ): readonly Parameter[] =>
+    (
+      (paths(fields, options).collection as Readonly<Record<string, unknown>> | undefined)?.[
+        "get"
+      ] as Readonly<{ parameters?: readonly Parameter[] }> | undefined
+    )?.parameters ?? [];
+  const order = [
+    field("status", text),
+    field("total", whole),
+    field("price", { kind: "number", integer: false }),
+    field("dueOn", day, { optional: true }),
+    field("createdAt", instant, { readOnly: true }),
+  ];
+
+  it("are two parameters for each range, after the filters and in the schema's order", () => {
+    // What pages and sorts the list, then what narrows it to a value, then
+    // the ranges: the order every reader of `rangeFields` has them in.
+    expect(parameters(order).map(({ name }) => name)).toEqual([
+      "limit",
+      "offset",
+      "sort",
+      "status",
+      "total",
+      "total.from",
+      "total.to",
+      "price.from",
+      "price.to",
+      "dueOn.from",
+      "dueOn.to",
+      "createdAt.from",
+      "createdAt.to",
+    ]);
+    expect(parameters(order).every((parameter) => parameter.in === "query")).toBe(true);
+  });
+
+  it("are each described by a schema of the field's own kind", () => {
+    const schemaOf = (name: string): unknown =>
+      parameters(order).find((parameter) => parameter.name === name)?.schema;
+
+    expect(schemaOf("total.from")).toEqual({ type: "integer" });
+    expect(schemaOf("price.to")).toEqual({ type: "number" });
+    expect(schemaOf("dueOn.from")).toEqual({ type: "string", format: "date" });
+    expect(schemaOf("createdAt.to")).toEqual({ type: "string", format: "date-time" });
+    // Both ends of one range are described alike.
+    expect(schemaOf("total.to")).toEqual(schemaOf("total.from"));
+  });
+
+  it("say in a line which end each is, that it is in the range, and what a blank is", () => {
+    const said = (name: string): string | undefined =>
+      parameters(order).find((parameter) => parameter.name === name)?.description;
+
+    expect(said("total.from")).toBe(
+      "Only the orders that hold at least this in `total`, this value included. One that holds nothing there is left out.",
+    );
+    expect(said("total.to")).toBe(
+      "Only the orders that hold at most this in `total`, this value included. One that holds nothing there is left out.",
+    );
+    // What a schema cannot say of text: how it is spelled, and how finely it
+    // is compared.
+    expect(said("dueOn.from")).toBe(
+      "Only the orders that hold at least this in `dueOn`, this value included. One that holds nothing there is left out. A day, as YYYY-MM-DD.",
+    );
+    expect(said("createdAt.to")).toBe(
+      "Only the orders that hold at most this in `createdAt`, this value included. One that holds nothing there is left out. A date and time in UTC, ending in Z, compared to the millisecond.",
+    );
+  });
+
+  it("are left out where the name already means a filter, and where there is no list", () => {
+    // `total.from` is a field here, and `?total.from=5` the records that hold 5 in it.
+    const taken = parameters([field("total", whole), field("total.from", whole)]);
+
+    expect(taken.map(({ name }) => name)).toEqual([
+      "limit",
+      "offset",
+      "sort",
+      "total",
+      "total.from",
+      "total.from.from",
+      "total.from.to",
+    ]);
+    // The one parameter of that name is the filter: described as one, once.
+    expect(taken.filter(({ name }) => name === "total.from")).toHaveLength(1);
+    expect(taken.find(({ name }) => name === "total.from")?.description).not.toContain("at least");
+    expect(taken.map(({ name }) => name)).not.toContain("total.to");
+
+    expect(paths(order, { operations: ["read", "create"] }).collection).not.toHaveProperty("get");
+  });
+
+  it("are there for a list that nothing else narrows", () => {
+    expect(
+      parameters([field("price", { kind: "number", integer: false })]).map(({ name }) => name),
+    ).toEqual(["limit", "offset", "sort", "price.from", "price.to"]);
+  });
+});
+
+describe("the key", () => {
+  const keyOf = (fields: readonly FieldNode[], options: ResourceOptions = {}): unknown =>
+    (paths(fields, options).one as Described | undefined)?.parameters?.[0]?.schema;
+
+  it("is described in the path as what the handlers will read it as", () => {
+    expect(keyOf([field("total", text)])).toEqual({ type: "string", format: "uuid" });
+    expect(keyOf([field("id", whole, { readOnly: true })])).toEqual({
+      type: "integer",
+      minimum: 0,
+    });
+    expect(keyOf([field("sku", text)], { key: "sku" })).toEqual({ type: "string" });
+  });
+
+  it("is a path parameter named after the resource, in the template and in its description", () => {
+    const source = moduleOf([field("total", text)]);
+    const one = paths([field("total", text)]).one as Described | undefined;
+
+    // The name the bindings read the key by. A template that named another
+    // would describe a path parameter the path does not have.
+    expect(source).toContain("[`${mount}/{orderKey}`]: ");
+    expect(one?.parameters?.[0]?.name).toBe("orderKey");
+    expect(source).not.toContain("/{id}");
+  });
+
+  it("is merged into the record's schema when the server added it", () => {
+    const added = moduleOf([field("total", text)]);
+
+    expect(added).toContain(
+      'properties: { id: {"type":"string","format":"uuid"}, ...record.properties },',
+    );
+    expect(added).toContain('required: ["id", ...(record.required ?? [])],');
+    // Not joined on with allOf: the validator's schema allows no property but
+    // its own, and nothing could satisfy both.
+    expect(added).not.toContain("allOf");
+  });
+
+  it("is added to the object the validator describes, whose own schema is published beside it", () => {
+    const added = moduleOf([field("total", text)]);
+
+    // A reference inside the validator's schema means the validator's schema.
+    // Pointed at the record, a tree's children would each be required to
+    // carry a key, which the server adds to the record and nowhere else.
+    expect(added).toContain('const own = described(orderSchema, "output", "OrderWithoutKey");');
+    expect(added).toContain("const record = objectOf(own);");
+    expect(added).toContain('"OrderWithoutKey": own,');
+  });
+
+  it("is left to the validator when the schema declares it", () => {
+    const declared = moduleOf([field("sku", text)], { key: "sku" });
+
+    expect(declared).toContain('"Order": described(orderSchema, "output", "Order"),');
+    expect(declared).not.toContain("...record.properties");
+    // Nothing is added, so nothing is built from the validator's schema and
+    // nothing is published twice.
+    expect(declared).not.toContain("const record");
+    expect(declared).not.toContain("const own = described(");
+    expect(declared).not.toContain("WithoutKey");
+  });
+});
+
+type Schema = Readonly<Record<string, unknown>>;
+
+type Helpers = Readonly<{
+  placed: (schema: unknown, at: string) => unknown;
+  objectOf: (schema: Schema) => Schema;
+  described: (schema: unknown, io: "input" | "output", name: string) => Schema;
+}>;
+
+/**
+ * The helpers a generated module places a schema with, run.
+ *
+ * They are emitted as text, and what they have to get right is what they do
+ * with a schema, which no assertion about text can show. So the text is taken
+ * from a real module, compiled the way the project it lands in would compile
+ * it, and called. The one thing they take from zod is the schema itself, so
+ * `z` is stood in for by whatever `written` says `z.toJSONSchema` returned.
+ */
+const helpers = (written: Schema = {}): Helpers => {
+  const source = moduleOf([field("total", text)]);
+  const emitted = source.slice(source.indexOf("/**"), source.indexOf("export const orderOpenApi"));
+  const script = ts.transpileModule(emitted, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText;
+
+  return new Function("z", `${script}\nreturn { placed, objectOf, described };`)({
+    toJSONSchema: () => ({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      ...written,
+    }),
+  }) as Helpers;
+};
+
+// Each schema below is what Zod 4 writes for the shape named, copied from
+// `z.toJSONSchema`, so that the helpers are held to real input.
+describe("a schema's references, once it is part of a document", () => {
+  const AT = "#/components/schemas/CategoryWithoutKey";
+  const { placed, objectOf } = helpers();
+
+  it("point at the schema where it now lives, for a schema that contains itself", () => {
+    // z.object({ name, get children() { return z.array(category) } })
+    const tree = {
+      type: "object",
+      properties: { name: { type: "string" }, children: { type: "array", items: { $ref: "#" } } },
+      required: ["name", "children"],
+      additionalProperties: false,
+    };
+
+    // Left as `#`, this is the whole OpenAPI document: valid as a schema, and
+    // satisfied by anything at all.
+    expect(placed(tree, AT)).toEqual({
+      ...tree,
+      properties: { name: { type: "string" }, children: { type: "array", items: { $ref: AT } } },
+    });
+    // The schema it was handed is not changed.
+    expect(tree.properties.children.items.$ref).toBe("#");
+  });
+
+  it("point into the schema's own `$defs`, for a part it names", () => {
+    // z.object({ billing: address, shipping: address }), address.meta({ id: "Address" })
+    const customer = {
+      type: "object",
+      properties: { billing: { $ref: "#/$defs/Address" }, shipping: { $ref: "#/$defs/Address" } },
+      $defs: {
+        Address: { type: "object", properties: { next: { $ref: "#/$defs/Address" } } },
+      },
+    };
+
+    // Left as written, `#/$defs/Address` leads nowhere in the document.
+    expect(placed(customer, AT)).toEqual({
+      type: "object",
+      properties: {
+        billing: { $ref: `${AT}/$defs/Address` },
+        shipping: { $ref: `${AT}/$defs/Address` },
+      },
+      $defs: {
+        Address: { type: "object", properties: { next: { $ref: `${AT}/$defs/Address` } } },
+      },
+    });
+  });
+
+  it("are found wherever a schema can stand: in a list of alternatives, a tuple, a negation", () => {
+    const schema = {
+      anyOf: [{ $ref: "#" }, { type: "null" }],
+      prefixItems: [{ $ref: "#/$defs/__schema0" }],
+      not: { $ref: "#" },
+      additionalProperties: { $ref: "#" },
+    };
+
+    expect(placed(schema, AT)).toEqual({
+      anyOf: [{ $ref: AT }, { type: "null" }],
+      prefixItems: [{ $ref: `${AT}/$defs/__schema0` }],
+      not: { $ref: AT },
+      additionalProperties: { $ref: AT },
+    });
+  });
+
+  it("are told from a field that only shares a keyword's name", () => {
+    // Under `properties` a key is a field's name. A field called `default` or
+    // `enum` holds a schema like any other field, and one called `$ref` is not
+    // a reference.
+    const schema = {
+      type: "object",
+      properties: {
+        default: { $ref: "#/$defs/Address" },
+        enum: { type: "array", items: { $ref: "#" } },
+        properties: { $ref: "#" },
+        $ref: { type: "string" },
+      },
+    };
+
+    expect(placed(schema, AT)).toEqual({
+      type: "object",
+      properties: {
+        default: { $ref: `${AT}/$defs/Address` },
+        enum: { type: "array", items: { $ref: AT } },
+        properties: { $ref: AT },
+        $ref: { type: "string" },
+      },
+    });
+  });
+
+  it("are told from a value that only looks like one", () => {
+    // What a keyword like `default` holds is a value of the field, not a
+    // schema. Respelling a `$ref` in it would change what the default is.
+    const schema = {
+      type: "object",
+      default: { $ref: "#/home" },
+      const: { $ref: "#" },
+      enum: [{ $ref: "#/a" }],
+      examples: [{ $ref: "#/$defs/Address" }],
+      example: { $ref: "#" },
+    };
+
+    expect(placed(schema, AT)).toEqual(schema);
+  });
+
+  it("are left alone when they are not one of the two spellings Zod writes", () => {
+    // A reference written by hand, with `.meta({ $ref })`: to another document,
+    // or to somewhere in this one. Either already says where it leads, and the
+    // second would be broken by being moved.
+    const schema = {
+      properties: {
+        other: { $ref: "https://example.com/schemas/other.json" },
+        money: { $ref: "#/components/schemas/Money" },
+      },
+    };
+
+    expect(placed(schema, AT)).toEqual(schema);
+  });
+
+  describe("and the object a key is added to", () => {
+    const address = { type: "object", properties: { street: { type: "string" } } };
+
+    it("is the schema itself, without the parts it only refers to", () => {
+      const plain = { type: "object", properties: { name: { type: "string" } }, $defs: {} };
+
+      expect(objectOf(plain)).toEqual({ type: "object", properties: { name: { type: "string" } } });
+    });
+
+    it("is what a named schema's reference leads to", () => {
+      // z.object({ total, billing: address }).meta({ id: "Invoice" }): the
+      // schema is a reference and nothing else. A key added beside it would be
+      // refused by `additionalProperties: false` on what it leads to.
+      const invoice = {
+        type: "object",
+        properties: { total: { type: "number" }, billing: { $ref: `${AT}/$defs/Address` } },
+        required: ["total", "billing"],
+        additionalProperties: false,
+      };
+
+      expect(
+        objectOf({ $ref: `${AT}/$defs/Invoice`, $defs: { Invoice: invoice, Address: address } }),
+      ).toEqual(invoice);
+    });
+
+    it("keeps what the schema says beside its reference", () => {
+      // .meta({ id: "Named" }).describe("root says"), and .readonly()
+      const named = { type: "object", description: "A named thing" };
+
+      expect(
+        objectOf({
+          description: "root says",
+          readOnly: true,
+          $ref: `${AT}/$defs/Named`,
+          $defs: { Named: named },
+        }),
+      ).toEqual({ type: "object", description: "root says", readOnly: true });
+    });
+
+    it("follows a name that leads to another name", () => {
+      // z.lazy(() => b).meta({ id: "A" }), where b has the id "B"
+      const chained = {
+        $ref: `${AT}/$defs/A`,
+        $defs: { A: { $ref: `${AT}/$defs/B` }, B: address },
+      };
+
+      expect(objectOf(chained)).toEqual(address);
+    });
+
+    it("reads a name the way a JSON pointer spells it", () => {
+      // .meta({ id: "a/b~c" }) is referred to as "#/$defs/a~1b~0c"
+      expect(objectOf({ $ref: `${AT}/$defs/a~1b~0c`, $defs: { "a/b~c": address } })).toEqual(
+        address,
+      );
+    });
+
+    it("stops at a name that leads back to itself", () => {
+      const looped = { $ref: `${AT}/$defs/A`, $defs: { A: { $ref: `${AT}/$defs/A` } } };
+
+      expect(objectOf(looped)).toEqual({});
+    });
+  });
+
+  describe("and a validator, described", () => {
+    it("is a schema without the dialect a standalone schema announces", () => {
+      const plain = { type: "object", properties: { name: { type: "string" } } };
+
+      expect(helpers(plain).described(undefined, "output", "Order")).toEqual(plain);
+    });
+
+    it("is never only a reference into its own parts, which is how a named schema is written", () => {
+      // z.object({ name, billing: address }).meta({ id: "Customer" })
+      const written = {
+        $ref: "#/$defs/Customer",
+        $defs: {
+          Customer: {
+            type: "object",
+            properties: { name: { type: "string" }, billing: { $ref: "#/$defs/Address" } },
+            required: ["name", "billing"],
+          },
+          Address: { type: "object", properties: { street: { type: "string" } } },
+        },
+      };
+      const customer = {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          billing: { $ref: "#/components/schemas/CustomerInput/$defs/Address" },
+        },
+        required: ["name", "billing"],
+      };
+
+      // A reader that puts a reference's target where the reference was takes
+      // `$defs` away with it, and then `.../$defs/Address` leads nowhere. As
+      // the object itself, with its parts beside it, every reference resolves
+      // however the document is read.
+      expect(helpers(written).described(undefined, "input", "CustomerInput")).toEqual({
+        ...customer,
+        $defs: {
+          Customer: customer,
+          Address: { type: "object", properties: { street: { type: "string" } } },
+        },
+      });
+    });
+  });
+});
+
+describe("what the module imports", () => {
+  it("asks the validators, and restates no field", () => {
+    const source = moduleOf([
+      field("total", text),
+      field("notes", { kind: "array", of: text }, { optional: true }),
+    ]);
+
+    expect(source).toContain('const own = described(orderSchema, "output", "OrderWithoutKey");');
+    expect(source).toContain('"OrderInput": described(orderInputSchema, "input", "OrderInput"),');
+    expect(source).not.toContain("notes");
+  });
+
+  it("names a field once more only as a parameter that narrows the list", () => {
+    const source = moduleOf([field("total", text), field("gift", { kind: "boolean" })]);
+
+    expect(source.match(/name"?: ?"total"/g)).toHaveLength(1);
+    expect(source.match(/name"?: ?"gift"/g)).toHaveLength(1);
+  });
+
+  it("imports the input validator only when a body is read", () => {
+    const readOnly = moduleOf([field("total", text)], { operations: ["list", "read"] });
+    const unlisted = moduleOf([field("total", text)], { operations: ["read"] });
+
+    expect(readOnly).not.toContain("orderInputSchema");
+    // A list refuses a query with issues, so the issue is described with it.
+    expect(readOnly).toContain("OrderIssue");
+    expect(unlisted).not.toContain("OrderIssue");
+    expect(readOnly).toContain('import { orderSchema } from "./schema";');
+  });
+
+  it("imports nothing at all when no operation answers with a record or reads a body", () => {
+    const deleteOnly = moduleOf([field("total", text)], { operations: ["delete"] });
+
+    // An unused import is a compile error in the project this lands in.
+    expect(deleteOnly).not.toContain("import ");
+    expect(deleteOnly).not.toContain("const placed");
+    expect(deleteOnly).toContain("schemas: {\n},");
+  });
+});
+
+describe("what the module says of itself", () => {
+  it("does not promise that the document allows only what the server accepts", () => {
+    const source = moduleOf([field("total", text)]);
+
+    // It used to say the document "cannot describe a body the server would not
+    // accept". A refinement has no JSON Schema form, so an authored validator
+    // with one refuses bodies its own description allows.
+    expect(source).not.toContain("cannot describe a body");
+    expect(source).toContain("A rule it has none for (a refinement, a");
+    expect(source).toContain("body this document allows can still be answered with a 422.");
+  });
+});
+
+describe("a revise, described", () => {
+  it("takes a body made from the input's own description, with nothing required", () => {
+    const source = moduleOf([field("total", text)]);
+
+    expect(source).toContain(
+      '"OrderPatch": revisable(described(orderInputSchema, "input", "OrderPatch")),',
+    );
+    expect(source).toContain("required: _required,");
+    expect(source).toContain('{ anyOf: [property, { type: "null" }] },');
+    expect(source).toMatch(/operationId"?: ?"reviseOrder"/);
+  });
+
+  it("is not described without an update", () => {
+    const source = moduleOf([field("total", text)], { operations: ["list", "read", "create"] });
+
+    expect(source).not.toContain("revisable");
+    expect(source).not.toContain("OrderPatch");
+    expect(source).not.toContain("reviseOrder");
+  });
+});

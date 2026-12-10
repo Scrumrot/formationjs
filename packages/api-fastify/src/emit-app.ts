@@ -1,0 +1,93 @@
+import { composeAppWith } from "@formationjs/server-kit";
+
+/**
+ * The module that mounts a project's resources on one Fastify instance.
+ * Everything about it that is not Fastify (the repositories, their factories,
+ * the list of paths, its description of itself) is the kit's `composeAppWith`;
+ * what follows is what is.
+ *
+ * A resource's routes are a plugin, and registering one is not done until the
+ * instance is ready. Nothing here waits for that: `listen` does, and so does
+ * `inject`, which are the two ways an instance is ever asked anything. So
+ * `createApp` hands back an instance, at once, as it does for every other
+ * framework.
+ *
+ * The instance is made with two options, and the first is the reason this
+ * binding has a declaration of its own. Fastify decodes a path before it looks
+ * for a route, and answers one it cannot decode itself, with a 400 in its own
+ * words. A resource's routes cannot change that: no route is found, so none
+ * of their code runs. The instance can, by rewriting the path first, and the
+ * app module is where the instance is made. So a project created on Fastify
+ * answers such a key the way a project on Hono or Express does (it names no
+ * record: 404, from the handlers), and the one place the difference is left
+ * is routes registered by hand on an instance made without the option.
+ *
+ * The second is for the same reason, about a key that is long. Fastify's
+ * router matches no parameter over 100 characters and answers the request
+ * itself (414, in fastify 5.12), so the handlers never see it: nothing says
+ * the record is not there, and nothing is put on record of an attempt to
+ * change it, where a project on Hono or Express keeps an entry for the 404
+ * its handlers gave. With the limit lifted the key reaches the handlers like
+ * any other. It goes under `routerOptions`: the same option beside the
+ * others is deprecated in fastify 5 and warns when the instance is made.
+ */
+export const composeApp = composeAppWith({
+  imports: [`import Fastify from "fastify";`, `import type { FastifyInstance } from "fastify";`],
+  appType: "FastifyInstance",
+  declarations: [
+    "/**",
+    " * A path in which every escape that cannot be decoded is escaped once more.",
+    " *",
+    " * Fastify decodes a path before it looks for a route, and one it cannot decode",
+    " * (`%zz`, or bytes that are not UTF-8) it answers itself: a 400, in its own",
+    " * words. But such a key is only a key that names no record, and saying so is",
+    " * the handlers' business. Escaped again, the text decodes to what was sent,",
+    " * and reaches a route like any other key.",
+    " */",
+    "const decodable = (path: string): string =>",
+    "path.replace(/(?:%[0-9A-Fa-f]{2})+|%/g, (escaped) => {",
+    "try {",
+    "decodeURIComponent(escaped);",
+    "",
+    "return escaped;",
+    "} catch {",
+    `return escaped.replace(/%/g, "%25");`,
+    "}",
+    "});",
+    "",
+  ],
+  create: [
+    "const app = Fastify({",
+    "// Before a route is looked for: see `decodable`. The query is not a route's",
+    "// to decode, and is left as it was sent.",
+    "rewriteUrl: (request) => {",
+    `const [path = "", ...query] = (request.url ?? "").split("?");`,
+    "",
+    `return [decodable(path), ...query].join("?");`,
+    "},",
+    "// A key of any length reaches its route. Left to itself Fastify's router",
+    "// matches no parameter over 100 characters and answers the request itself,",
+    "// so no handler says the record is not there and nothing is put on record",
+    "// of the attempt. That limit is for a route whose parameter is matched by a",
+    "// pattern, and no route generated here has one: give a route of your own",
+    "// that does a length in its pattern. What bounds a key here is what bounds",
+    "// a request, which is Node's to say (16 KiB of request line and headers,",
+    "// unless it is started with another figure).",
+    "routerOptions: { maxParamLength: Number.MAX_SAFE_INTEGER },",
+    "});",
+  ],
+  json: (path, expression) => [`app.get(${JSON.stringify(path)}, async () => (${expression}));`],
+  caller: (path) => [
+    `app.get(${JSON.stringify(path)}, async (request, reply) => {`,
+    "// Who somebody is changes with the request that asks: no cache keeps it.",
+    `void reply.header("cache-control", "no-store");`,
+    "",
+    "// Read from the request as Node took it in (`request.raw`): a header sent twice",
+    "// is one not sent, which `request.headers` could no longer tell.",
+    "return identify((name) => sentOnce(request.raw.rawHeaders, name));",
+    "});",
+  ],
+  // `register` answers with something that can be awaited. It is not awaited,
+  // on purpose (see above), and `void` says that it was not forgotten.
+  mount: (path, routes) => `void app.register(${routes}, { prefix: ${JSON.stringify(path)} });`,
+});

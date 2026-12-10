@@ -1,0 +1,186 @@
+import { lstat, readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+
+import type { Diagnostic, Outcome } from "@formationjs/core";
+import { failed, fileText, ok } from "@formationjs/core";
+
+import { TEMPLATE_FILE, parseTemplate } from "./manifest.js";
+import type { Template, TemplateSource } from "./template.js";
+import { BASE, invalidTemplate, templateDirectory, templateOptionNames } from "./template.js";
+
+/**
+ * A template from a directory: one that is not this package's own.
+ *
+ * What is checked here is what can be checked before a project is asked for:
+ * that the directory is a template at all, and that what its manifest says
+ * agrees with what the directory holds. The files themselves are checked as
+ * they are read (`readTemplate`), since which of them a project gets depends
+ * on the choices made.
+ */
+
+type Kind = "absent" | "directory" | "file" | "link" | "other";
+
+/** What a path is, without following it: a link is a link, wherever it leads. */
+const kindOf = async (path: string): Promise<Kind> =>
+  lstat(path).then(
+    (stats) =>
+      stats.isSymbolicLink()
+        ? "link"
+        : stats.isDirectory()
+          ? "directory"
+          : stats.isFile()
+            ? "file"
+            : "other",
+    () => "absent" as const,
+  );
+
+/** The directories directly inside one, by name. */
+const directoriesIn = async (directory: string): Promise<readonly string[]> =>
+  (await readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+/**
+ * A directory for an option has to be one the manifest knows: a layer nothing
+ * lists is a layer no project can get, and the usual way to have one is a
+ * misspelling (`api/expres`), after which `--api express` would create the
+ * base alone and say nothing.
+ */
+const layerProblems = async (
+  root: string,
+  template: Template,
+  source: string,
+): Promise<readonly Diagnostic[]> =>
+  (
+    await Promise.all(
+      templateOptionNames.map(async (option) => {
+        const directory = join(root, option);
+
+        if ((await kindOf(directory)) !== "directory") return [];
+
+        const offered = template.options[option];
+
+        if (offered === undefined) {
+          return [
+            invalidTemplate(
+              `The template has a "${option}" directory and its manifest lists no ${option} option. List the choices under "options", or the layers in it are never used.`,
+              source,
+              ["options", option],
+            ),
+          ];
+        }
+
+        return (await directoriesIn(directory))
+          .filter((choice) => !offered.includes(choice))
+          .map((choice) =>
+            invalidTemplate(
+              `"${option}/${choice}" is a layer the manifest does not list. The ${option} option offers: ${offered.join(", ")}.`,
+              source,
+              ["options", option],
+            ),
+          );
+      }),
+    )
+  ).flat();
+
+/**
+ * A project being created reads its starter schemas from the template's base,
+ * so each has to be a file there, and a file of the template's own.
+ */
+const schemaProblems = async (
+  root: string,
+  template: Template,
+  source: string,
+): Promise<readonly Diagnostic[]> =>
+  (
+    await Promise.all(
+      template.config.resources.map(async (entry, index) => {
+        const kind = await kindOf(join(templateDirectory(root), entry.schema));
+
+        return kind === "file"
+          ? []
+          : [
+              invalidTemplate(
+                kind === "absent"
+                  ? `There is no "${BASE}/${entry.schema}". Each schema the config lists is a file in the template's ${BASE} directory, where the project's copy comes from.`
+                  : `"${BASE}/${entry.schema}" is not a file of the template's own. Each schema the config lists is one.`,
+                source,
+                ["config", "resources", String(index), "schema"],
+              ),
+            ];
+      }),
+    )
+  ).flat();
+
+/**
+ * The template in `directory`, or what is wrong with it. `name` is what
+ * messages call it: the directory as whoever asked for it spelt it.
+ */
+export const loadTemplate = async (
+  directory: string,
+  name: string,
+): Promise<Outcome<TemplateSource>> => {
+  // Followed, unlike everything inside it: where a template is kept is its
+  // owner's business, and a package manager's `node_modules` is all links.
+  const isDirectory = await stat(directory).then(
+    (stats) => stats.isDirectory(),
+    () => false,
+  );
+
+  if (!isDirectory) {
+    return failed([
+      invalidTemplate(
+        `There is no directory at "${name}". A template of your own is a directory holding ${TEMPLATE_FILE} and a ${BASE} directory.`,
+        directory,
+      ),
+    ]);
+  }
+
+  const source = join(directory, TEMPLATE_FILE);
+  const manifest = await kindOf(source);
+
+  if (manifest !== "file") {
+    return failed([
+      invalidTemplate(
+        manifest === "absent"
+          ? `"${name}" has no ${TEMPLATE_FILE}, so it is not a template. That file says what the template is called and what stack its projects start with.`
+          : `"${name}/${TEMPLATE_FILE}" is not a file of the template's own.`,
+        source,
+      ),
+    ]);
+  }
+
+  // Read as every other file somebody wrote is read (core's `fileText`):
+  // UTF-8, strictly. Read with Node's own "utf8" this was the one file left
+  // in which bytes of another encoding became U+FFFD without a word, and a
+  // template's name or an option's is a name like any other.
+  const read = fileText(await readFile(source));
+
+  if (read.kind === "unreadable") {
+    return failed([
+      invalidTemplate(`"${name}/${TEMPLATE_FILE}" cannot be read: ${read.why}`, source),
+    ]);
+  }
+
+  const parsed = parseTemplate(read.text, source);
+
+  if (parsed.kind === "failed") return parsed;
+
+  const problems = [
+    ...((await kindOf(templateDirectory(directory))) === "directory"
+      ? []
+      : [
+          invalidTemplate(
+            `"${name}" has no ${BASE} directory. A template's files are in one: the project every choice starts from.`,
+            source,
+          ),
+        ]),
+    ...(await layerProblems(directory, parsed.value, source)),
+    ...(await schemaProblems(directory, parsed.value, source)),
+  ];
+
+  return problems.length > 0
+    ? failed(problems)
+    : ok({ name, root: directory, template: parsed.value });
+};

@@ -1,0 +1,51 @@
+{
+  "name": "@formationjs/api-hono",
+  "version": "0.0.0",
+  "description": "API adapter: Hono routes for a resource, and the app that mounts a project's resources.",
+  "keywords": [
+    "api",
+    "code-generation",
+    "formation",
+    "generator",
+    "hono",
+    "rest"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/api-hono"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/resource": "workspace:*",
+    "@formationjs/server-kit": "workspace:*"
+  },
+  "devDependencies": {
+    "@formationjs/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

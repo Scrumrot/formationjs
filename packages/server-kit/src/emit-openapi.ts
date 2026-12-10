@@ -1,0 +1,902 @@
+import { jsonText, splitWords, tsString } from "@formationjs/core";
+import type { FilterKind, KeyType, Operation, RangeKind, Resource } from "@formationjs/resource";
+import {
+  SORT_DESCENDING,
+  SORT_PARAMETER,
+  filterFields,
+  rangeFields,
+  sortFields,
+  supports,
+} from "@formationjs/resource";
+import type { SaidSchema } from "@formationjs/schema-zod";
+import { saidOfFields } from "@formationjs/schema-zod";
+
+import type { Guard, ServerKitInput } from "./adapters.js";
+import {
+  DEFAULT_LIMIT,
+  MAX_BODY_BYTES,
+  MAX_LIMIT,
+  readsBody,
+  refusesRequests,
+} from "./emit-handlers.js";
+import { defaulted } from "./emit-model.js";
+import type { ServerNames } from "./names.js";
+import { MODEL_MODULE, keyText, nounOf } from "./names.js";
+
+/**
+ * The OpenAPI module: a resource's routes, described.
+ *
+ * A description of an API is only worth having if it cannot be wrong, and it
+ * has two halves that can go wrong in different ways.
+ *
+ * What a *body* looks like is the validator's business, and the validator
+ * already exists: the routes run it. So the generated module does not restate
+ * a schema. It asks the validators for theirs (`z.toJSONSchema`), when the
+ * document is asked for, and a field added to the schema is in the document
+ * without anything being regenerated.
+ *
+ * That makes the description unable to fall behind, which is not the same as
+ * complete. JSON Schema has no word for a refinement or a transform, so a rule
+ * written as one is enforced by the server and absent from the document: a
+ * body the document allows can still be answered with a 422. The generated
+ * comment says so, because "cannot describe a body the server would refuse"
+ * was what it used to say, and for an authored validator it was not true.
+ *
+ * Asking the validator has one more consequence, and it is the reason for the
+ * two helpers the module carries. Zod writes a schema to stand alone: a schema
+ * that contains itself refers to `#`, and a part it was given a name for
+ * (`.meta({ id })`) is written once under `$defs` and referred to as
+ * `#/$defs/<name>`. Both are addressed from the schema's own root. Copied into
+ * a document as they are, `#` is the whole document (so anything at all is
+ * valid there) and `#/$defs/<name>` is nothing (so the document is invalid).
+ * Every reference is therefore respelled from where the schema is put.
+ *
+ * What the *routes* are (which paths, which statuses) is the handlers'
+ * business, and the handlers are emitted by this kit from the same resource.
+ * That half is written here as data, from the same `supports` questions the
+ * handlers module asks, so the two are derived together rather than kept in
+ * step by hand.
+ *
+ * OpenAPI 3.1 is the target because it describes a body with JSON Schema
+ * itself (draft 2020-12), which is what the validators export. Under 3.0 every
+ * schema would have to be translated to a dialect, and a translation is one
+ * more thing to be wrong.
+ */
+
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+type PathItem = { readonly [key: string]: Json };
+
+const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
+
+const body = (description: string, schema: Json): Json => ({
+  description,
+  content: { "application/json": { schema } },
+});
+
+/** What a failed request is answered with: `{ "error": "<code>" }`. */
+const problem = (description: string, code: string, extra: PathItem = {}): Json =>
+  body(description, {
+    type: "object",
+    properties: { error: { const: code }, ...extra },
+    required: ["error", ...Object.keys(extra)],
+  });
+
+// Exhaustive on purpose: a new key type has to say how it is described.
+const KEY_SCHEMAS: Readonly<Record<KeyType, Json>> = {
+  uuid: { type: "string", format: "uuid" },
+  // The handlers read digits and nothing looser, so no sign and no fraction.
+  integer: { type: "integer", minimum: 0 },
+  string: { type: "string" },
+};
+
+const pluralNoun = (resource: Resource): string =>
+  splitWords(resource.plural)
+    .map((word) => word.toLowerCase())
+    .join(" ");
+
+const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
+
+const capitalized = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+
+/** Whether a create can find its key taken: only when the client chose the key. */
+const canConflict = (resource: Resource): boolean =>
+  supports(resource, "create") && resource.key.mintedBy === "client";
+
+const notFound = (resource: Resource): Json =>
+  problem(`No ${nounOf(resource)} has that key.`, "not_found");
+
+const malformed = problem("The body was not JSON.", "malformed");
+
+// The number is the one the handlers module declares and every binding reads
+// a body up to, so the description cannot state a limit nothing enforces.
+const tooLarge = problem(
+  `The body was over ${MAX_BODY_BYTES} bytes, and was not read.`,
+  "too_large",
+);
+
+const invalid = (names: ServerNames): Json =>
+  problem(
+    "The body was rejected. Each issue names the value at fault by its dotted path.",
+    "invalid",
+    { issues: { type: "array", items: ref(names.issueType) } },
+  );
+
+/**
+ * What a list answers a query it cannot read. Every list has it, narrowed or
+ * not: a parameter the list does not have is refused and never passed over.
+ */
+const unreadable = (names: ServerNames): Json =>
+  problem(
+    "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, or an order it cannot be put in. Each issue names the parameter in `path`.",
+    "invalid",
+    { issues: { type: "array", items: ref(names.issueType) } },
+  );
+
+// Exhaustive on purpose: a new kind of filter has to say how it is described.
+const FILTER_SCHEMAS: Readonly<Record<FilterKind, Json>> = {
+  text: { type: "string" },
+  boolean: { type: "boolean" },
+  integer: { type: "integer" },
+};
+
+// Exhaustive on purpose: a new kind of range has to say how an end of one is
+// described. The formats say less than the handlers hold the text to:
+// `date-time` allows an offset and a small `z`, and both formats the year
+// 0000, all of which are refused. What is taken is in the words beside the
+// schema (`RANGE_NOTES`), where a reader looks; a pattern long enough to say
+// it would be read by nobody.
+const RANGE_SCHEMAS: Readonly<Record<RangeKind, Json>> = {
+  integer: { type: "integer" },
+  number: { type: "number" },
+  date: { type: "string", format: "date" },
+  instant: { type: "string", format: "date-time" },
+};
+
+/**
+ * What a reader of the document cannot tell from a schema: how the text of an
+ * end of a range is taken. Nothing for a number, whose schema says it all.
+ */
+// Exhaustive on purpose, for the same reason.
+const RANGE_NOTES: Readonly<Record<RangeKind, string>> = {
+  integer: "",
+  number: "",
+  date: " A day, as YYYY-MM-DD.",
+  instant: " A date and time in UTC, ending in Z, compared to the millisecond.",
+};
+
+/**
+ * The name the document files its one security scheme under. An operation
+ * that asks who is calling points at it, and the app's document declares it
+ * (`composeAppWith`), so it is declared here once for both to spell.
+ */
+export const SECURITY_SCHEME = "caller";
+
+/**
+ * Whether an operation asks who is calling: the resource has rules, and this
+ * operation's is not `anyone`. An operation the rules leave out is described
+ * as one that asks, which is how the handlers treat it.
+ */
+const asks = (guard: Guard | undefined, operation: Operation): boolean =>
+  guard !== undefined && guard.access[operation]?.kind !== "anyone";
+
+/** What such an operation says beside its responses: that it takes the document's scheme. */
+const secured = (guard: Guard | undefined, operation: Operation): PathItem =>
+  asks(guard, operation) ? { security: [{ [SECURITY_SCHEME]: [] }] } : {};
+
+/**
+ * The answers such an operation has for a caller who may not: a 401 for one
+ * the app could not identify, and a 403 only where roles are asked for, since
+ * someone identified is never refused by an operation open to all who are.
+ *
+ * The 403 does not say which roles would have done. The description is served
+ * to whoever asks for it, and who holds what is the app's own business.
+ */
+const refusals = (guard: Guard | undefined, operation: Operation): PathItem =>
+  guard === undefined || !asks(guard, operation)
+    ? {}
+    : {
+        "401": {
+          description:
+            "The caller could not be identified: nothing was sent to say who it is, or what was sent does not hold.",
+          headers: {
+            "WWW-Authenticate": {
+              description: "What to come back with.",
+              schema: { const: guard.challenge },
+            },
+          },
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                properties: { error: { const: "unauthenticated" } },
+                required: ["error"],
+              },
+            },
+          },
+        },
+        ...(guard.access[operation]?.kind === "roles"
+          ? {
+              "403": problem(
+                "The caller is identified, and holds no role this is open to.",
+                "forbidden",
+              ),
+            }
+          : {}),
+      };
+
+const requestBody = (names: ServerNames): Json => ({
+  required: true,
+  content: { "application/json": { schema: ref(names.inputType) } },
+});
+
+/** One operation as OpenAPI describes it. The statuses are the ones its handler answers with. */
+const operation = (
+  resource: Resource,
+  names: ServerNames,
+  guard: Guard | undefined,
+): Readonly<Record<Operation, PathItem>> => {
+  const noun = nounOf(resource);
+  const tags = [resource.slug];
+
+  return {
+    list: {
+      operationId: `list${resource.plural}`,
+      summary: `List ${pluralNoun(resource)}`,
+      tags,
+      parameters: [
+        {
+          name: "limit",
+          in: "query",
+          description: "How many to return. Out of range, it is brought back into range.",
+          schema: { type: "integer", minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
+        },
+        {
+          name: "offset",
+          in: "query",
+          description: "How many to skip.",
+          schema: { type: "integer", minimum: 0, default: 0 },
+        },
+        // From the list the handlers look a `sort` up in, so an order offered
+        // here is one the routes go by. Each name both ways, written out: a
+        // client generated from this document then has the choices as a
+        // type, where a pattern would have left it a string.
+        {
+          name: SORT_PARAMETER,
+          in: "query",
+          description: `What to put the ${pluralNoun(resource)} in order of: a field's name for the smallest first, and with a \`${SORT_DESCENDING}\` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.`,
+          schema: {
+            type: "string",
+            enum: sortFields(resource).flatMap(({ name }) => [name, `${SORT_DESCENDING}${name}`]),
+          },
+        },
+        // From the list the handlers read their filters from, so a parameter
+        // described here is one the routes answer.
+        ...filterFields(resource).map(({ name, kind }) => ({
+          name,
+          in: "query",
+          description: `Only the ${pluralNoun(resource)} that hold exactly this value.`,
+          schema: FILTER_SCHEMAS[kind],
+        })),
+        // And from the list they read their ranges from, the two ends of each
+        // side by side. Either may be sent without the other.
+        ...rangeFields(resource).flatMap(({ name, kind, from, to }) =>
+          [
+            { parameter: from, bound: "at least" },
+            { parameter: to, bound: "at most" },
+          ].map(({ parameter, bound }) => ({
+            name: parameter,
+            in: "query",
+            description: `Only the ${pluralNoun(resource)} that hold ${bound} this in \`${name}\`, this value included. One that holds nothing there is left out.${RANGE_NOTES[kind]}`,
+            schema: RANGE_SCHEMAS[kind],
+          })),
+        ),
+      ],
+      ...secured(guard, "list"),
+      responses: {
+        "200": body(`A page of ${pluralNoun(resource)}.`, ref(names.pageType)),
+        ...refusals(guard, "list"),
+        "422": unreadable(names),
+      },
+    },
+    read: {
+      operationId: `read${resource.name}`,
+      summary: `Read one ${noun}`,
+      tags,
+      ...secured(guard, "read"),
+      responses: {
+        "200": body(`The ${noun}.`, ref(names.recordType)),
+        ...refusals(guard, "read"),
+        "404": notFound(resource),
+      },
+    },
+    create: {
+      operationId: `create${resource.name}`,
+      summary: `Create ${article(noun)} ${noun}`,
+      tags,
+      requestBody: requestBody(names),
+      ...secured(guard, "create"),
+      responses: {
+        ...refusals(guard, "create"),
+        "201": {
+          description: `The ${noun}, as stored.`,
+          headers: {
+            Location: { description: "Where it now lives.", schema: { type: "string" } },
+          },
+          content: { "application/json": { schema: ref(names.recordType) } },
+        },
+        "400": malformed,
+        ...(canConflict(resource)
+          ? {
+              "409": problem(
+                `${capitalized(article(noun))} ${noun} with that key already exists.`,
+                "conflict",
+              ),
+            }
+          : {}),
+        "413": tooLarge,
+        "422": invalid(names),
+      },
+    },
+    update: {
+      operationId: `replace${resource.name}`,
+      summary: `Replace ${article(noun)} ${noun}`,
+      description: "Replaces the whole record: a field the body leaves out is gone, not kept.",
+      tags,
+      requestBody: requestBody(names),
+      ...secured(guard, "update"),
+      responses: {
+        "200": body(`The ${noun}, as stored.`, ref(names.recordType)),
+        "400": malformed,
+        ...refusals(guard, "update"),
+        "404": notFound(resource),
+        "413": tooLarge,
+        "422": invalid(names),
+      },
+    },
+    delete: {
+      operationId: `delete${resource.name}`,
+      summary: `Delete ${article(noun)} ${noun}`,
+      tags,
+      ...secured(guard, "delete"),
+      responses: {
+        "204": { description: "Deleted." },
+        ...refusals(guard, "delete"),
+        "404": notFound(resource),
+      },
+    },
+  };
+};
+
+// Exhaustive on purpose: a new operation has to say which path and method it is.
+const METHODS: Readonly<Record<Operation, Readonly<{ on: "collection" | "one"; method: string }>>> =
+  {
+    list: { on: "collection", method: "get" },
+    create: { on: "collection", method: "post" },
+    read: { on: "one", method: "get" },
+    update: { on: "one", method: "put" },
+    delete: { on: "one", method: "delete" },
+  };
+
+/**
+ * What differs between the servers a description is written for, where the
+ * statuses they answer with are not the same ones.
+ */
+export type Described = Readonly<{
+  /**
+   * Whether a revise can answer 409. A TypeScript repository reads, decides
+   * and writes, and gives up when the record was written to each time it was
+   * about to. The Rust one holds the record while it decides, so a revise
+   * there waits its turn and has no such answer. A status no route gives is
+   * not left in a description to be handled.
+   */
+  reviseConflicts: boolean;
+}>;
+
+/** What every server answered until one differed, and what a caller that says nothing gets. */
+const AS_TYPESCRIPT: Described = { reviseConflicts: true };
+
+/**
+ * A revise, which is the second thing an update is: the same record, by
+ * `PATCH`. It answers what a replace answers, and 409 besides where the
+ * server can lose a race.
+ */
+const revise = (
+  resource: Resource,
+  names: ServerNames,
+  guard: Guard | undefined,
+  described: Described,
+): PathItem => {
+  const noun = nounOf(resource);
+
+  return {
+    operationId: `revise${resource.name}`,
+    summary: `Revise ${article(noun)} ${noun}`,
+    description:
+      "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+    tags: [resource.slug],
+    requestBody: {
+      required: true,
+      content: { "application/json": { schema: ref(names.patchType) } },
+    },
+    // A revise is an update, to whoever wrote the rules: one rule covers both.
+    ...secured(guard, "update"),
+    responses: {
+      "200": body(`The ${noun}, as stored.`, ref(names.recordType)),
+      "400": malformed,
+      ...refusals(guard, "update"),
+      "404": notFound(resource),
+      ...(described.reviseConflicts
+        ? {
+            "409": problem(
+              `The ${noun} was written to each time this was about to write. Nothing was written, and the request can be sent again.`,
+              "conflict",
+            ),
+          }
+        : {}),
+      "413": tooLarge,
+      "422": invalid(names),
+    },
+  };
+};
+
+const methodsOn = (
+  resource: Resource,
+  names: ServerNames,
+  on: "collection" | "one",
+  guard: Guard | undefined,
+  described: Described,
+): PathItem => {
+  const operations = operation(resource, names, guard);
+
+  return Object.fromEntries(
+    resource.operations
+      .filter((candidate) => METHODS[candidate].on === on)
+      .flatMap((candidate) => [
+        [METHODS[candidate].method, operations[candidate]],
+        ...(candidate === "update" ? [["patch", revise(resource, names, guard, described)]] : []),
+      ]),
+  );
+};
+
+/**
+ * The two paths of a resource, as data: the collection, and one record. A path
+ * none of the resource's operations uses is `undefined`, and is left out.
+ */
+export const pathItems = (
+  resource: Resource,
+  names: ServerNames,
+  guard?: Guard,
+  described: Described = AS_TYPESCRIPT,
+): Readonly<{ collection: PathItem | undefined; one: PathItem | undefined }> => {
+  const collection = methodsOn(resource, names, "collection", guard, described);
+  const one = methodsOn(resource, names, "one", guard, described);
+
+  return {
+    collection: Object.keys(collection).length === 0 ? undefined : collection,
+    one:
+      Object.keys(one).length === 0
+        ? undefined
+        : {
+            parameters: [
+              {
+                // The name the bindings read the key by, and the one in the
+                // path's own template: a parameter the template does not name
+                // is not a valid description.
+                name: names.keyParameter,
+                in: "path",
+                required: true,
+                description: `The ${nounOf(resource)}'s ${resource.key.name}.`,
+                schema: KEY_SCHEMAS[resource.key.type],
+              },
+            ],
+            ...one,
+          },
+  };
+};
+
+/** The schemas that are the same for every resource of this shape, and so are written out. */
+const fixedSchemas = (resource: Resource, names: ServerNames): PathItem => ({
+  ...(supports(resource, "list")
+    ? {
+        [names.pageType]: {
+          type: "object",
+          properties: {
+            items: { type: "array", items: ref(names.recordType) },
+            total: {
+              type: "integer",
+              minimum: 0,
+              description: "How many there are in all, so a caller can page.",
+            },
+          },
+          required: ["items", "total"],
+        },
+      }
+    : {}),
+  ...(refusesRequests(resource)
+    ? {
+        [names.issueType]: {
+          type: "object",
+          properties: {
+            path: {
+              type: "string",
+              description:
+                "The dotted path of the value at fault: `lines.0.sku`. For a list's query, the parameter's name.",
+            },
+            message: { type: "string" },
+          },
+          required: ["path", "message"],
+        },
+      }
+    : {}),
+});
+
+/** Whether any operation answers with, or lists, a record. */
+const describesRecord = (resource: Resource): boolean =>
+  supports(resource, "list") ||
+  supports(resource, "read") ||
+  supports(resource, "create") ||
+  supports(resource, "update");
+
+// On one line: the formatter then breaks an object only where it has to. Given
+// an indented literal, it would keep every key on a line of its own.
+const literal = (value: Json): string => jsonText(value);
+
+/** An object literal's entries, without its braces, to sit beside computed entries. */
+const entriesOf = (value: PathItem): readonly string[] =>
+  Object.entries(value).map(([key, entry]) => `${tsString(key)}: ${literal(entry)},`);
+
+/** Whether the record has a key the validator's schema does not describe. */
+const addsKey = (resource: Resource): boolean => resource.key.origin === "added";
+
+/**
+ * The name the validator's own schema is published under when the record is
+ * that schema and a key: `OrderWithoutKey`. See `recordSchema`.
+ */
+const ownSchemaName = (names: ServerNames): string => `${names.recordType}WithoutKey`;
+
+/**
+ * Placing a schema in the document, emitted into every module that describes
+ * a validator.
+ *
+ * `placed` is a walk that knows where it is, and has to be. A reference is the
+ * string under `$ref` *where a keyword can stand*. The same key is a property's
+ * name under `properties` (a field called `$ref`, or `default`, or `enum`) and
+ * a value's own property under `default` or `const`, and respelling either
+ * would change what the schema says instead of where it lives. So the walk is
+ * told which of the three it is in, and only rewrites in the first.
+ *
+ * It recurses, unlike the handlers' walk over a request body. That one reads
+ * what a stranger sent and must not be made to overflow; this one reads a
+ * schema the project's own author wrote, as deep as they wrote it.
+ *
+ * `described` then makes sure no component is only a reference into its own
+ * `$defs`, which is what Zod writes for a schema with a name. That is valid
+ * JSON Schema, and it is also where tools part ways: the OpenAPI validator the
+ * golden project checks the document with replaces a reference by its target,
+ * siblings and all, and then cannot find `$defs`. A description is for tools
+ * to read, so it is written the way the most literal of them reads it.
+ */
+const placing: readonly string[] = [
+  "/**",
+  " * Keywords whose value is data and not a schema. A `$ref` inside one is a",
+  " * property of a value (of a default, say), and is left as it was written.",
+  " */",
+  `const DATA_KEYWORDS: readonly string[] = ["const", "default", "enum", "example", "examples"];`,
+  "",
+  "/**",
+  " * Keywords whose value is schemas by name. What they are keyed by is a name",
+  " * and not a keyword, even a name spelled `default` or `$ref`.",
+  " */",
+  `const NAMING_KEYWORDS: readonly string[] = ["$defs", "dependentSchemas", "patternProperties", "properties"];`,
+  "",
+  "/**",
+  " * A schema written to stand alone, as it has to read at `at` in a document.",
+  " *",
+  " * Zod addresses every reference from the root of the schema it is in: `#` for",
+  " * a schema that contains itself, `#/$defs/Address` for a part it wrote once",
+  " * and uses twice. In an OpenAPI document `#` is the document. Left as written,",
+  " * the first would allow anything at all and the second would lead nowhere, so",
+  " * each is respelled from where the schema now lives.",
+  " *",
+  " * Those two spellings are the only ones Zod writes, and the only ones touched.",
+  " * A reference put in by hand (`.meta({ $ref })`) to somewhere else in the",
+  " * document already says where it leads.",
+  " */",
+  "const placed = <T>(schema: T, at: string, named = false): T =>",
+  "(Array.isArray(schema)",
+  "? schema.map((item: unknown) => placed(item, at))",
+  `: typeof schema === "object" && schema !== null`,
+  "? Object.fromEntries(",
+  "Object.entries(schema).map(([key, held]: [string, unknown]) => [",
+  "key,",
+  "named",
+  "? placed(held, at)",
+  `: key === "$ref" && typeof held === "string" && (held === "#" || held.startsWith("#/$defs/"))`,
+  "? `${at}${held.slice(1)}`",
+  ": DATA_KEYWORDS.includes(key)",
+  "? held",
+  ": placed(held, at, NAMING_KEYWORDS.includes(key)),",
+  "]),",
+  ")",
+  ": schema) as T;",
+  "",
+  // `objectOf` follows a reference more than once because Zod can write a name
+  // that leads to a name (a `z.lazy` given an id, around a schema that has
+  // one), and a bounded number of times because nothing here should loop.
+  "/**",
+  " * What a schema says of itself, without its `$defs`: the object it describes.",
+  " *",
+  " * A schema that was given a name (`.meta({ id })`) is written as nothing but a",
+  " * reference to that name among its own `$defs`. So the reference is followed,",
+  " * and what it leads to is what the schema says. It is followed a few times at",
+  " * most: a name that led back to itself would otherwise never end.",
+  " */",
+  "const objectOf = (",
+  "schema: z.core.JSONSchema.BaseSchema,",
+  "parts = schema.$defs,",
+  "hops = 8,",
+  "): z.core.JSONSchema.BaseSchema => {",
+  "const { $ref: reference, $defs: _parts, ...said } = schema;",
+  "// The name is the reference's last segment, spelled the way a JSON pointer",
+  "// spells it: `~1` for a slash and `~0` for a tilde.",
+  "const name = reference",
+  `?.slice(reference.lastIndexOf("/") + 1)`,
+  `.replace(/~1/g, "/")`,
+  `.replace(/~0/g, "~");`,
+  "const part = name === undefined ? undefined : parts?.[name];",
+  "",
+  "return part === undefined || hops === 0",
+  "? said",
+  ": { ...objectOf(part, parts, hops - 1), ...said };",
+  "};",
+  "",
+  "/**",
+  " * A validator as JSON Schema, which is what OpenAPI 3.1 describes a body with,",
+  " * placed under `name` among the document's schemas. A value JSON Schema has no",
+  " * word for (a Date, the result of a transform) is described as anything at",
+  " * all, rather than failing the whole document.",
+  " *",
+  " * What comes back is never a bare reference into its own `$defs`, which is how",
+  " * Zod writes a schema that has a name. Much of what reads an OpenAPI document",
+  " * puts what a reference leads to in the reference's place, `$defs` beside it",
+  " * and all, and after that nothing can find the parts. So the schema is the",
+  " * object itself, with its parts beside it.",
+  " */",
+  "const described = (",
+  "schema: z.ZodType,",
+  `io: "input" | "output",`,
+  "name: string,",
+  "): z.core.JSONSchema.BaseSchema => {",
+  'const { $schema: _dialect, ...rest } = z.toJSONSchema(schema, { io, unrepresentable: "any" });',
+  "const own = placed(rest, `#/components/schemas/${name}`);",
+  "",
+  "return own.$defs === undefined ? objectOf(own) : { ...objectOf(own), $defs: own.$defs };",
+  "};",
+  "",
+];
+
+/**
+ * The description of what a revise is sent, made from the description of what
+ * a replace is: the same properties, none of them required, each of them also
+ * null. Made when the document is asked for, as the rest is, so it follows the
+ * validator and restates nothing.
+ */
+const revisable: readonly string[] = [
+  "/**",
+  " * A body's description as a revise takes it: no property has to be there, and",
+  " * each may be null, which blanks it.",
+  " */",
+  "const revisable = ({",
+  "required: _required,",
+  "properties,",
+  "...rest",
+  "}: z.core.JSONSchema.BaseSchema): z.core.JSONSchema.BaseSchema => ({",
+  "...rest,",
+  "properties: Object.fromEntries(",
+  "Object.entries(properties ?? {}).map(([name, property]): [string, z.core.JSONSchema._JSONSchema] => [",
+  "name,",
+  "// `true` is a property that may be anything, null included, and `false` one",
+  "// that may be nothing: neither has anything to add null to.",
+  `typeof property === "boolean" ? property : { anyOf: [property, { type: "null" }] },`,
+  "]),",
+  "),",
+  "});",
+  "",
+];
+
+/**
+ * The record's schema, and beside it the validator's own when the two differ.
+ *
+ * A key the server added is not in the validator, so it is added to what the
+ * validator describes. It is merged into the object rather than joined on
+ * with `allOf`: the validator's schema allows no properties but its own, and
+ * an `allOf` beside that can never be satisfied.
+ *
+ * The validator's schema is then published too, under a name of its own, and
+ * every reference in the record leads into it. That is what the references
+ * mean. A tree's children are what the validator accepts, which is a record
+ * without a key; pointed at the record instead, the document would demand a
+ * key of every nested child, and the server never adds one there.
+ */
+const recordSchema = (input: ServerKitInput, names: ServerNames): readonly string[] =>
+  addsKey(input.resource)
+    ? [
+        `${tsString(names.recordType)}: {`,
+        "...record,",
+        "// The key is the server's, added to what the schema describes.",
+        `properties: { ${keyText(input.resource.key.name)}: ${literal(KEY_SCHEMAS[input.resource.key.type])}, ...record.properties },`,
+        `required: [${tsString(input.resource.key.name)}, ...(record.required ?? [])],`,
+        "},",
+        `${tsString(ownSchemaName(names))}: own,`,
+      ]
+    : [
+        `${tsString(names.recordType)}: described(${input.schemaExport}, "output", ${tsString(names.recordType)}),`,
+      ];
+
+/** A body's description as a revise takes it. What the emitted `revisable` does, done here. */
+const revisableSchema = ({ required: _required, properties, ...rest }: SaidSchema): SaidSchema => ({
+  ...rest,
+  properties: Object.fromEntries(
+    Object.entries(properties ?? {}).map(([name, property]) => [
+      name,
+      // `true` is a property that may be anything, null included, and `false`
+      // one that may be nothing: neither has anything to add null to.
+      typeof property === "boolean" ? property : { anyOf: [property, { type: "null" }] },
+    ]),
+  ),
+});
+
+/** A resource's part of a description, as data. */
+export type DescribedPart = Readonly<{
+  tag: Readonly<{ name: string; description?: string }>;
+  /** The two paths' items. One that no operation uses is left out. */
+  collection?: PathItem;
+  one?: PathItem;
+  /** The route parameter the second path reads a key from: `{orderKey}`. */
+  keyParameter: string;
+  /** For the document's `components.schemas`. */
+  schemas: Readonly<Record<string, unknown>>;
+}>;
+
+/**
+ * A resource's part of an OpenAPI 3.1 document, worked out here and not by
+ * the server when it is asked: for a target that has no validators to ask.
+ *
+ * It is what the module `emitOpenApi` writes returns when it is called, for
+ * a resource whose schema is generated from a document, and it is made the
+ * same way, half for half. The routes come from the same `pathItems`. The
+ * schemas come from the same question put to the same validators
+ * (`z.toJSONSchema`): `@formationjs/schema-zod` builds the validator a
+ * TypeScript resource would have been given, and the input a model module
+ * would have derived from it, and asks. So this restates nothing of what Zod
+ * prints, and the two descriptions differ only where `described` says the
+ * servers do.
+ *
+ * What the written module does besides, this has no need to: it respells a
+ * reference a schema makes into itself, and unfolds one that was given a
+ * name. Both come of something an author wrote (a schema that contains
+ * itself, `.meta({ id })`). A validator built from the IR is a tree with no
+ * names in it, and Zod writes one out whole.
+ *
+ * Not for an authored schema, which is code this cannot build: there is
+ * nothing here to ask. A target that takes one has validators of its own.
+ */
+export const describeResource = (
+  resource: Resource,
+  names: ServerNames,
+  guard: Guard | undefined,
+  described: Described,
+): DescribedPart => {
+  const paths = pathItems(resource, names, guard, described);
+  const { record, input } = saidOfFields(resource.fields, {
+    omitted: resource.managed.map((entry) => entry.name),
+    // The fields the model module gives a default, by its own test of which.
+    defaults: defaulted(resource).map(
+      (field) => [field.path[field.path.length - 1] ?? "", field.defaultValue] as const,
+    ),
+  });
+
+  return {
+    tag: {
+      name: resource.slug,
+      ...(resource.description === undefined ? {} : { description: resource.description }),
+    },
+    ...(paths.collection === undefined ? {} : { collection: paths.collection }),
+    ...(paths.one === undefined ? {} : { one: paths.one }),
+    keyParameter: names.keyParameter,
+    schemas: {
+      ...(!describesRecord(resource)
+        ? {}
+        : addsKey(resource)
+          ? {
+              // The key is the server's, added to what the schema describes,
+              // and the schema's own is published beside it: see `recordSchema`.
+              [names.recordType]: {
+                ...record,
+                properties: {
+                  [resource.key.name]: KEY_SCHEMAS[resource.key.type],
+                  ...record.properties,
+                },
+                required: [resource.key.name, ...(record.required ?? [])],
+              },
+              [ownSchemaName(names)]: record,
+            }
+          : { [names.recordType]: record }),
+      ...(readsBody(resource) ? { [names.inputType]: input } : {}),
+      ...(supports(resource, "update") ? { [names.patchType]: revisableSchema(input) } : {}),
+      ...fixedSchemas(resource, names),
+    },
+  };
+};
+
+export const emitOpenApi = (input: ServerKitInput, names: ServerNames, guard?: Guard): string => {
+  const { resource } = input;
+  const paths = pathItems(resource, names, guard);
+  const withRecord = describesRecord(resource);
+  const noun = nounOf(resource);
+
+  return [
+    // The one thing zod is imported for is describing a validator.
+    ...(withRecord || readsBody(resource) ? [`import { z } from "zod";`, ""] : []),
+    ...(readsBody(resource) ? [`import { ${names.inputSchema} } from "./${MODEL_MODULE}";`] : []),
+    ...(withRecord ? [`import { ${input.schemaExport} } from "./${input.schemaModule}";`] : []),
+    "",
+    ...(withRecord || readsBody(resource) ? placing : []),
+    ...(supports(resource, "update") ? revisable : []),
+    "/**",
+    ` * The ${noun} routes as their part of an OpenAPI 3.1 document: the paths, and`,
+    " * the schemas the paths refer to (for the document's `components.schemas`).",
+    " *",
+    " * The schemas are worked out from the validators the routes themselves run,",
+    " * each time this is called, so they cannot fall behind those validators. They",
+    " * say what JSON Schema has words for. A rule it has none for (a refinement, a",
+    " * transform) is enforced by the server all the same and is absent here, so a",
+    " * body this document allows can still be answered with a 422.",
+    " *",
+    " * `mount` is the path the routes are mounted under.",
+    " */",
+    `export const ${names.openApiFactory} = (mount = ${tsString(`/${resource.slug}`)}) => {`,
+    ...(withRecord && addsKey(resource)
+      ? [
+          `// What the validator describes is ${article(noun)} ${noun} without its key, which is the`,
+          "// server's to add. It is in the document under a name of its own, because that",
+          "// is what a reference inside it means: a schema that contains itself contains",
+          "// what the validator accepts, and nothing nested in a record is given a key.",
+          `const own = described(${input.schemaExport}, "output", ${tsString(ownSchemaName(names))});`,
+          "// The record is that object with the key added. Its references lead into",
+          "// `own`, where the parts they name are, so the parts are not repeated here.",
+          "const record = objectOf(own);",
+          "",
+        ]
+      : []),
+    "return {",
+    `tag: ${literal({
+      name: resource.slug,
+      ...(resource.description === undefined ? {} : { description: resource.description }),
+    })},`,
+    "paths: {",
+    ...(paths.collection === undefined ? [] : [`[mount]: ${literal(paths.collection)},`]),
+    ...(paths.one === undefined
+      ? []
+      : [`[\`\${mount}/{${names.keyParameter}}\`]: ${literal(paths.one)},`]),
+    "},",
+    "schemas: {",
+    ...(withRecord ? recordSchema(input, names) : []),
+    ...(readsBody(resource)
+      ? [
+          `${tsString(names.inputType)}: described(${names.inputSchema}, "input", ${tsString(names.inputType)}),`,
+        ]
+      : []),
+    ...(supports(resource, "update")
+      ? [
+          `${tsString(names.patchType)}: revisable(described(${names.inputSchema}, "input", ${tsString(names.patchType)})),`,
+        ]
+      : []),
+    ...entriesOf(fixedSchemas(resource, names)),
+    "},",
+    "};",
+    "};",
+    "",
+  ].join("\n");
+};

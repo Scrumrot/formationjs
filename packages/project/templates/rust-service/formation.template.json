@@ -1,0 +1,25 @@
+{
+  "formation": 1,
+  "label": "Rust service",
+  "summary": "An HTTP API in Rust, on axum and Postgres, that keeps its records in memory until it is given a database",
+  "config": {
+    "server": {
+      "api": "axum",
+      "db": "postgres",
+      "auth": "none",
+      "out": "src/resources",
+      "app": "src/app.rs",
+      "migrations": "migrations",
+      "openapi": "/openapi.json",
+      "logs": "tracing"
+    },
+    "resources": [
+      {
+        "schema": "schemas/task.json"
+      }
+    ]
+  },
+  "options": {
+    "auth": ["none", "oidc", "client-certificate"]
+  }
+}

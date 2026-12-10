@@ -1,0 +1,238 @@
+// Not generated. The smallest server that mounts the generated resources, so
+// that the golden spec can put to them, over HTTP, the questions it puts to
+// the TypeScript ones.
+//
+// It listens on a port the system picks and prints it on a line of its own:
+// the spec starts one of these per case, with nothing stored, and reads where
+// to ask.
+//
+// Told nothing, it keeps its records in memory. Told a database
+// (`GOLDEN_DATABASE_URL`) and a schema of its own to work in
+// (`GOLDEN_SCHEMA`), it makes that schema, creates in it the table each
+// module's `table.sql` describes, and mounts the Postgres repositories on
+// those. The routes are the same routes either way: they are written against
+// the repository trait and are never told which they were given.
+
+use std::net::SocketAddr;
+use std::str::FromStr;
+
+use axum::routing::get;
+use axum::{Json, Router};
+use golden_rust::{books, devices, oddities, orders, products, seats, tags, tokens, visits};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use tokio::net::TcpListener;
+
+/// Every module's table, as the generator wrote it.
+const TABLES: [&str; 9] = [
+    include_str!("books/table.sql"),
+    include_str!("devices/table.sql"),
+    include_str!("oddities/table.sql"),
+    include_str!("orders/table.sql"),
+    include_str!("products/table.sql"),
+    include_str!("seats/table.sql"),
+    include_str!("tags/table.sql"),
+    include_str!("tokens/table.sql"),
+    include_str!("visits/table.sql"),
+];
+
+/// A pool on a schema of this process's own, with every table made in it.
+async fn database(url: &str, schema: &str) -> Result<PgPool, Box<dyn std::error::Error>> {
+    // The schema is made on a connection that is not in it yet, and every
+    // connection of the pool is then put in it and nowhere else.
+    let outside = PgPoolOptions::new().max_connections(1).connect(url).await?;
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(r#"create schema "{schema}""#)))
+        .execute(&outside)
+        .await?;
+    outside.close().await;
+
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(PgConnectOptions::from_str(url)?.options([("search_path", schema)]))
+        .await?;
+
+    for table in TABLES {
+        sqlx::raw_sql(table).execute(&pool).await?;
+    }
+
+    Ok(pool)
+}
+
+/// What each module says of its own routes, by the name it is mounted under:
+/// its part of an OpenAPI document, which the spec holds to the part the
+/// TypeScript module generated from the same schema gives.
+fn described(products_at: &str) -> Value {
+    json!({
+        "books": books::openapi::book_open_api("/books"),
+        "devices": devices::openapi::device_open_api("/devices"),
+        "oddities": oddities::openapi::oddity_open_api("/oddities"),
+        "orders": orders::openapi::order_open_api("/orders"),
+        "products": products::openapi::product_open_api(products_at),
+        "seats": seats::openapi::seat_open_api("/seats"),
+        "tags": tags::openapi::tag_open_api("/tags"),
+        "tokens": tokens::openapi::token_open_api("/tokens"),
+        "visits": visits::openapi::visit_open_api("/visits"),
+    })
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Where the products are mounted, when the spec wants them somewhere other
+    // than their own path: below a route with a parameter of its own.
+    let products_at = std::env::var("PRODUCTS_AT").unwrap_or_else(|_| "/products".to_string());
+    let app = match (
+        std::env::var("GOLDEN_DATABASE_URL"),
+        std::env::var("GOLDEN_SCHEMA"),
+    ) {
+        (Ok(url), Ok(schema)) => {
+            let pool = database(&url, &schema).await?;
+
+            Router::new()
+                .nest(
+                    "/orders",
+                    orders::routes::order_routes(
+                        orders::postgres::PostgresOrderRepository::new(pool.clone()),
+                        orders::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    &products_at,
+                    products::routes::product_routes(
+                        products::postgres::PostgresProductRepository::new(pool.clone()),
+                        products::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/books",
+                    books::routes::book_routes(
+                        books::postgres::PostgresBookRepository::new(pool.clone()),
+                        books::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/devices",
+                    devices::routes::device_routes(
+                        devices::postgres::PostgresDeviceRepository::new(pool.clone()),
+                        devices::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/oddities",
+                    oddities::routes::oddity_routes(
+                        oddities::postgres::PostgresOddityRepository::new(pool.clone()),
+                        oddities::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/seats",
+                    seats::routes::seat_routes(
+                        seats::postgres::PostgresSeatRepository::new(pool.clone()),
+                        seats::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/tags",
+                    tags::routes::tag_routes(
+                        tags::postgres::PostgresTagRepository::new(pool.clone()),
+                        tags::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/tokens",
+                    tokens::routes::token_routes(
+                        tokens::postgres::PostgresTokenRepository::new(pool.clone()),
+                        tokens::handlers::ToOutput,
+                    ),
+                )
+                .nest(
+                    "/visits",
+                    visits::routes::visit_routes(
+                        visits::postgres::PostgresVisitRepository::new(pool),
+                        visits::handlers::ToOutput,
+                    ),
+                )
+        }
+        _ => Router::new()
+            .nest(
+                "/orders",
+                orders::routes::order_routes(
+                    orders::repository::MemoryOrderRepository::new(),
+                    orders::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                &products_at,
+                products::routes::product_routes(
+                    products::repository::MemoryProductRepository::new(),
+                    products::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/books",
+                books::routes::book_routes(
+                    books::repository::MemoryBookRepository::new(),
+                    books::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/devices",
+                devices::routes::device_routes(
+                    devices::repository::MemoryDeviceRepository::new(),
+                    devices::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/oddities",
+                oddities::routes::oddity_routes(
+                    oddities::repository::MemoryOddityRepository::new(),
+                    oddities::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/seats",
+                seats::routes::seat_routes(
+                    seats::repository::MemorySeatRepository::new(),
+                    seats::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/tags",
+                tags::routes::tag_routes(
+                    tags::repository::MemoryTagRepository::new(),
+                    tags::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/tokens",
+                tokens::routes::token_routes(
+                    tokens::repository::MemoryTokenRepository::new(),
+                    tokens::handlers::ToOutput,
+                ),
+            )
+            .nest(
+                "/visits",
+                visits::routes::visit_routes(
+                    visits::repository::MemoryVisitRepository::new(),
+                    visits::handlers::ToOutput,
+                ),
+            ),
+    };
+    let parts = described(&products_at);
+    let app = app.route("/described", get(move || async move { Json(parts) }));
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+
+    println!("{}", listener.local_addr()?.port());
+    // With each connection's address handed to the routes: what puts an
+    // attempt on record says where it came from, and reads that from here and
+    // from no header. Served without it, an entry has no `peer` and is
+    // otherwise the entry it was.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+
+    Ok(())
+}

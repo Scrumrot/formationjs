@@ -1,0 +1,59 @@
+# The whole of it on a cluster on your own machine (Docker Desktop, kind,
+# k3d, minikube): the service, and a Postgres for it to use.
+#
+#   docker build --tag golden-app-axum-oidc:local .
+#   # put the image where the cluster can see it: `kind load docker-image
+#   # golden-app-axum-oidc:local`, `k3d image import golden-app-axum-oidc:local`, or nothing at all
+#   # on Docker Desktop
+#   kubectl delete job golden-app-axum-oidc-migrate --namespace golden-app-axum-oidc --ignore-not-found
+#   kubectl apply --kustomize deploy/kubernetes/local
+#   kubectl wait --for=condition=complete job/golden-app-axum-oidc-migrate --namespace golden-app-axum-oidc
+#   kubectl rollout status deployment/golden-app-axum-oidc --namespace golden-app-axum-oidc
+#   kubectl port-forward service/golden-app-axum-oidc 3000:80 --namespace golden-app-axum-oidc     # http://localhost:3000
+#
+# Those lines are also what a deploy is, with the image and the overlay
+# changed. The Job is deleted first because a Job cannot be changed once it
+# exists, and the next image is a change to it.
+#
+# All of it is in a namespace of the project's own, `golden-app-axum-oidc`, which the
+# apply makes (../base/namespace.yaml), so every other line says which one.
+# `kubectl config set-context --current --namespace=golden-app-axum-oidc` says it once
+# for all of them. Taking it all away again is
+# `kubectl delete --kustomize deploy/kubernetes/local`, which deletes the
+# namespace and so everything in it, the database's data included.
+#
+# The user, password and database are `app`, written here in the open, for
+# a database on your own machine. Nothing in this folder is a secret, and
+# nothing in it should be copied to a place that needs one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The project's own, as in ../base, for what this overlay adds: the Postgres
+# and the Secret.
+namespace: "golden-app-axum-oidc"
+resources:
+  - ../base
+  - postgres.yaml
+  # Who the servers believe, which a project that asks nobody leaves empty.
+  - identity.yaml
+images:
+  - name: "golden-app-axum-oidc"
+    newName: "golden-app-axum-oidc"
+    newTag: local
+  # The Postgres comes from Docker Hub. Where the cluster may not pull from
+  # there, say where it does come from:
+  #
+  # - name: postgres
+  #   newName: registry.example.com/postgres
+secretGenerator:
+  # Where the database is, with no password in it, and the password by
+  # itself: the base mounts the second as the file the server reads its
+  # password from (../base/api.yaml), which is how every deployment of this
+  # project is given one.
+  - name: "golden-app-axum-oidc-database"
+    literals:
+      - url=postgres://app@golden-app-axum-oidc-postgres:5432/app
+      - password=app
+generatorOptions:
+  # Under the name the base asks for, as it is: nothing here is rolled out
+  # by a change to the Secret's name.
+  disableNameSuffixHash: true

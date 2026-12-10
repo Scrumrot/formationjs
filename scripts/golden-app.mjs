@@ -1,0 +1,1239 @@
+// Recreates each golden app with the CLI as built, then puts it through what a
+// person who had just created it would: typecheck, its own tests, a production
+// build, and the smoke check against the running bundle. Then it changes the
+// project's config the ways a person is told they may, and checks that what
+// they are left with still compiles and still passes (see `variants`). And it
+// breaks the generated code the ways a generator could, and checks that the
+// project's own tests then fail (see `faults`).
+//
+// There is one golden app per choice a template offers. A template layer that
+// no project is made from is a layer nothing checks, so offering a choice
+// means adding its app here.
+//
+//   node scripts/golden-app.mjs      (after `pnpm build`)
+import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const cli = fileURLToPath(new URL("../packages/cli/dist/bin.js", import.meta.url));
+const smoke = fileURLToPath(new URL("./smoke-app.mjs", import.meta.url));
+const smokeWeb = fileURLToPath(new URL("./smoke-web.mjs", import.meta.url));
+
+const apps = [
+  { directory: "examples/golden-app", name: "@formationjs/example-golden-app", options: [] },
+  {
+    directory: "examples/golden-app-express",
+    name: "@formationjs/example-golden-app-express",
+    options: ["--api", "express"],
+  },
+  {
+    directory: "examples/golden-app-fastify",
+    name: "@formationjs/example-golden-app-fastify",
+    options: ["--api", "fastify"],
+  },
+  {
+    // The other choice of the other option: a project that asks who is
+    // calling. One framework is enough for it, because who may do what is
+    // decided in the handlers, which are the same under all three, and each
+    // framework's way of handing them a caller is typechecked and run by the
+    // variant below that turns the asking on in the other apps.
+    //
+    // It is also the one app that puts every read on record. No template
+    // starts a project that way, so there is no option to create it with:
+    // it is created, its config is told ("audit": "reads-and-writes" under
+    // "server"), and it is synced, which is what its README tells a person
+    // to do. So what is committed, typechecked, tested, built and started
+    // here is the output with reads on record, and every other app is the
+    // output with the setting left out.
+    directory: "examples/golden-app-oidc",
+    name: "@formationjs/example-golden-app-oidc",
+    options: ["--auth", "oidc"],
+    reads: true,
+  },
+
+  {
+    // The service with a web app in front of it. Its own tests draw the app
+    // in a browser's document against the service itself, and its build is
+    // both halves. The variants matter more here than anywhere: each changes
+    // what `src/web/pages.tsx` lists or whom it shows it to, under an
+    // `App.tsx` and a test that were written once. Turning the asking on is
+    // the sharpest of them: the app as created signs nobody in, and has to
+    // say so on the page and not draw pages that cannot load.
+    directory: "examples/golden-app-fullstack",
+    name: "@formationjs/example-golden-app-fullstack",
+    options: ["--template", "fullstack"],
+  },
+  {
+    // The same app, signing somebody in: the one golden app whose tests take
+    // a person from the button, through an identity provider, to a page, with
+    // the project's own service checking that provider's tokens. One web
+    // framework is enough for it, for the reason given above.
+    directory: "examples/golden-app-fullstack-oidc",
+    name: "@formationjs/example-golden-app-fullstack-oidc",
+    options: ["--template", "fullstack", "--auth", "oidc"],
+  },
+  {
+    // The other way of asking: a proxy in front checks the caller's
+    // certificate (a smart card's, for one) and says whose it was. Once, and
+    // as the whole app, because that holds both halves: the service's
+    // `src/auth.ts`, which is the service template's own file, and the app's
+    // `src/web/session.ts`. The handlers and the rules are the ones above.
+    // What is checked here and nowhere else is a built server that has to
+    // believe a proxy's headers and nothing less than all of them, and an
+    // app drawn behind something standing where the proxy would.
+    directory: "examples/golden-app-fullstack-client-certificate",
+    name: "@formationjs/example-golden-app-fullstack-client-certificate",
+    options: ["--template", "fullstack", "--auth", "client-certificate"],
+  },
+];
+
+/** The app that identifies its callers: where a fault in doing so is made. */
+const IDENTIFYING = "examples/golden-app-oidc";
+
+const inherit = { cwd: root, stdio: "inherit" };
+
+// ---- The project after its config has changed ------------------------------------
+//
+// A created project has files that are written once (`src/server.ts`, the
+// tests) and a file that is regenerated on every sync (`src/app.ts`). The
+// first kind is written against the second. So a change to the config that
+// changes what the app module exports can break a project without anyone
+// touching a line of it, and nothing about the project as it was created shows
+// that. Each variant below is such a change, made to a copy of a golden app.
+// The claim checked is the one a user relies on: after the change and a sync,
+// the project typechecks and its own tests pass. That is found out by
+// compiling it and running them, not by looking for a string in `src/app.ts`.
+
+// What a copy leaves behind: what is installed, what is built, and what a run
+// made. The record of what formation wrote is taken across separately.
+const NOT_COPIED = ["node_modules", "dist", ".formation", ".data"];
+
+const customer = `${JSON.stringify(
+  {
+    title: "Customer",
+    type: "object",
+    required: ["name"],
+    properties: {
+      name: { type: "string", minLength: 1 },
+      email: { type: "string", format: "email" },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+const rewriteJson = (path, change) =>
+  writeFileSync(
+    path,
+    `${JSON.stringify(change(JSON.parse(readFileSync(path, "utf8"))), null, 2)}\n`,
+  );
+
+const withoutDescription = (config) => {
+  const { openapi: _openapi, ...server } = config.server;
+
+  return { ...config, server };
+};
+
+/** The same config with the project asking who is calling, or no longer asking. */
+const withCallersTheOtherWay = (config) =>
+  (config.server.auth ?? "none") === "none"
+    ? {
+        ...config,
+        server: { ...config.server, auth: "oidc" },
+        resources: config.resources.map((resource) => ({
+          ...resource,
+          // One rule of each kind, so that all three answers are asked for.
+          access: { list: "anyone", read: "signed-in", write: ["maintainer"], delete: ["admin"] },
+        })),
+      }
+    : {
+        ...config,
+        server: { ...config.server, auth: "none" },
+        resources: config.resources.map(({ access: _access, ...resource }) => resource),
+      };
+
+/**
+ * The same config with the customers of the variant below read only by
+ * whoever holds a role. Nothing else in a golden app's config asks a role of
+ * a read, so nothing else has a read that is refused for want of one: the
+ * 403 a list and a read are then answered with, and the entry that says so
+ * where reads are kept, would be asserted by no run at all.
+ */
+const withCustomersForAuditors = (config) => ({
+  ...config,
+  resources: config.resources.map((resource) =>
+    resource.schema === "schemas/customer.json"
+      ? { ...resource, access: { read: ["auditor"] } }
+      : resource,
+  ),
+});
+
+/** The same config with every read put on record, or no longer. */
+const withReadsTheOtherWay = (config) => {
+  const { audit, ...server } = config.server;
+
+  return {
+    ...config,
+    server: audit === "reads-and-writes" ? server : { ...server, audit: "reads-and-writes" },
+  };
+};
+
+const variants = [
+  {
+    // The created project's own README: to put every read on record, set
+    // "audit" to "reads-and-writes" under "server" and run npm run sync. That
+    // changes what every resource's handlers put on record, under tests that
+    // were written once and read the setting to know what to hold the app
+    // to. In the app that was made keeping reads it is the same change made
+    // backwards, which is the way out the README gives.
+    //
+    // In an app created asking nobody the asking is turned on with it. An
+    // entry for a read then says who asked, and each web framework's way of
+    // handing a list and a read their caller is what puts that there. The
+    // app that keeps reads and stops asking is the next variant, in the app
+    // that was made keeping them.
+    //
+    // And a resource that can only be read is added. Where reads are kept
+    // its routes take somewhere to put entries, and where they are not they
+    // take none, because it changes nothing: the one resource whose routes
+    // are called differently by the app on either side of the setting.
+    //
+    // Read by whoever holds a role, and by nobody else (see
+    // `withCustomersForAuditors`). The project's tests then refuse a caller
+    // with no role a list and a read, and where reads are kept hold both
+    // refusals to their entries. They count them against the config too, so
+    // a run in which none was asserted fails and does not pass for want of
+    // anything to do.
+    name: "reads-the-other-way",
+    steps: (project) => {
+      const config = join(project.copy, "formation.config.json");
+      const asking = (JSON.parse(readFileSync(config, "utf8")).server.auth ?? "none") !== "none";
+
+      rewriteJson(config, (current) =>
+        withReadsTheOtherWay(asking ? current : withCallersTheOtherWay(current)),
+      );
+      project.formation("sync");
+      writeFileSync(join(project.copy, "schemas", "customer.json"), customer);
+      project.formation("add", "schemas/customer.json", "--operations", "list,read");
+      rewriteJson(config, withCustomersForAuditors);
+      project.formation("sync");
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
+    // The created project's own README: to start asking who is calling, set
+    // "auth", give every resource an "access" and run npm run sync. That
+    // changes the signature of every handler and every route factory, under
+    // an entry point and tests that were written once. In an app that was
+    // created asking, it is the same change made backwards. Either way the
+    // project has to compile and pass afterwards, and in the first its tests
+    // then hold each of the three kinds of rule to its answer, through that
+    // app's own web framework.
+    name: "callers-the-other-way",
+    steps: (project) => {
+      rewriteJson(join(project.copy, "formation.config.json"), withCallersTheOtherWay);
+      project.formation("sync");
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
+    // The created project's own README: "To stop serving it, remove "openapi"
+    // from formation.config.json and run npm run sync". Doing so used to take
+    // a parameter away from `createApp` that `src/server.ts` still passed, and
+    // leave a test asking for a document nothing served.
+    name: "no-description",
+    steps: (project) => {
+      rewriteJson(join(project.copy, "formation.config.json"), withoutDescription);
+      project.formation("sync");
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
+    // A resource that is mounted and cannot be listed. The project's tests
+    // used to ask every mounted resource for a page, and parse a 404.
+    name: "not-listable",
+    steps: (project) => {
+      writeFileSync(join(project.copy, "schemas", "customer.json"), customer);
+      project.formation("add", "schemas/customer.json", "--operations", "read,create");
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
+    // A project with no resources yet, with a description and then without:
+    // the two parameters of `createApp` that then go unread, one at a time and
+    // together. Only the app module is compiled. The entry point and the
+    // tests are about an app with a database behind it, and an app that
+    // mounts nothing has no resource to take a database client's type from.
+    name: "no-resources",
+    steps: (project) => {
+      const config = join(project.copy, "formation.config.json");
+
+      writeFileSync(
+        join(project.copy, "tsconfig.app.json"),
+        `${JSON.stringify({ extends: "./tsconfig.json", include: ["src/app.ts"] }, null, 2)}\n`,
+      );
+      rewriteJson(config, (current) => ({ ...current, resources: [] }));
+      project.formation("sync");
+      project.typecheck("-p", "tsconfig.app.json");
+      rewriteJson(config, withoutDescription);
+      project.formation("sync");
+      project.typecheck("-p", "tsconfig.app.json");
+    },
+  },
+];
+
+// ---- What the project's own tests would notice -----------------------------------
+//
+// A created project's tests are worth what they catch, and for a long time
+// they caught nothing a generator could get wrong in storage: they asked every
+// resource for a page, of a database with nothing in it. Each fault below is a
+// mistake of that kind, made to a copy of a golden app: a statement that
+// deletes nothing, two values stored in each other's columns, a record
+// changed and never kept. Each still compiles, which is checked, because a
+// mistake the compiler sees needs no test. The claim checked is that the
+// project's own `npm test` then fails.
+//
+// They are all made to the storage of one resource of one app. The files they
+// change are the same in every golden app (a repository knows nothing of the
+// web framework in front of it), and so are the tests.
+
+const POSTGRES = "src/resources/tasks/repository.postgres.ts";
+const MEMORY = "src/resources/tasks/repository.ts";
+
+const faults = [
+  {
+    name: "a delete statement that deletes nothing",
+    file: POSTGRES,
+    from: 'delete from "tasks" where "id" = $1',
+    to: 'delete from "tasks" where false and "id" = $1',
+  },
+  {
+    name: "an insert that stores two values in each other's columns",
+    file: POSTGRES,
+    from: "values ($1, $2, $3, $4, $5)",
+    to: "values ($2, $1, $3, $4, $5)",
+  },
+  {
+    name: "an update that writes two values into each other's columns",
+    file: POSTGRES,
+    from: 'const UPDATE = `update "tasks"\nset "title" = $2, "notes" = $3',
+    to: 'const UPDATE = `update "tasks"\nset "title" = $3, "notes" = $2',
+  },
+  // A revise has a statement of its own, so each of the two can be wrong alone.
+  {
+    name: "a revise that writes two values into each other's columns",
+    file: POSTGRES,
+    from: 'const REVISE = `update "tasks"\nset "title" = $2, "notes" = $3',
+    to: 'const REVISE = `update "tasks"\nset "title" = $3, "notes" = $2',
+  },
+  {
+    name: "a revise that never finds the row it read",
+    file: POSTGRES,
+    from: 'where "id" = $1 and xmin::text = $7',
+    to: 'where "id" = $1 and false and xmin::text = $7',
+  },
+  {
+    name: "an update that matches no row",
+    file: POSTGRES,
+    from: 'where "id" = $1\nreturning',
+    to: 'where "id" = $1 and false\nreturning',
+  },
+  {
+    name: "a column read back under another field's name",
+    file: POSTGRES,
+    from: '"id", "title", "notes",',
+    to: '"id", "title", "title" as "notes",',
+  },
+  {
+    name: "an in-memory revise that writes nothing and says it did",
+    file: MEMORY,
+    from: "const record = await repository.update(id, changed.input);",
+    to: "const record = await repository.read(id);",
+  },
+  {
+    name: "an in-memory delete that says it deleted and did not",
+    file: MEMORY,
+    from: "remove: async (id) => records.delete(id),",
+    to: "remove: async (id) => records.has(id),",
+  },
+  {
+    name: "an in-memory update that answers with the new record and keeps the old",
+    file: MEMORY,
+    from: "records.set(id, record);",
+    to: "",
+  },
+];
+
+// The same claim about who is let in. Each fault below still compiles, and is
+// one a generator or a careless edit could make: a rule looser in the code than
+// in the config, a check that believes anybody, a route that never asks, a
+// token believed for the wrong reason. They are made to the app that
+// identifies its callers, whose rules are the ones `formation create` starts a
+// project with.
+
+const HANDLERS = "src/resources/tasks/handlers.ts";
+const ROUTES = "src/resources/tasks/routes.ts";
+const AUTH = "src/auth.ts";
+
+const SOMEBODY = '{ kind: "identified", subject: "", roles: [] }';
+
+const accessFaults = [
+  {
+    name: "a rule that is looser in the code than in the config",
+    file: HANDLERS,
+    from: '  delete: "signed-in",\n} as const;',
+    to: '  delete: "anyone",\n} as const;',
+  },
+  {
+    name: "a check that takes a caller nobody identified for one somebody did",
+    file: HANDLERS,
+    from: 'grant === "anyone" || caller.kind === "identified" ? undefined : UNAUTHENTICATED;',
+    to: 'grant === "anyone" || caller.kind !== undefined ? undefined : UNAUTHENTICATED;',
+  },
+  {
+    name: "a route that asks nobody who is calling",
+    file: ROUTES,
+    from: 'handlers.remove(await caller(c), c.req.param("taskKey"), arrival(c))',
+    to: `handlers.remove(${SOMEBODY}, c.req.param("taskKey"), arrival(c))`,
+  },
+  {
+    name: "a refusal that does not say what to come back with",
+    file: ROUTES,
+    from: '  if (answer.status === 401) c.header("WWW-Authenticate", answer.challenge);\n',
+    to: "",
+  },
+  {
+    name: "an app that takes a caller for somebody when it is told no way to find out",
+    file: "src/app.ts",
+    from: 'const nobody: Identify = () => Promise.resolve({ kind: "anonymous" });',
+    to: `const nobody: Identify = () => Promise.resolve(${SOMEBODY});`,
+  },
+  {
+    name: "a token believed whoever it was meant for",
+    file: AUTH,
+    from: "        audience: settings.audience,\n",
+    to: "",
+  },
+  {
+    name: "a token believed whichever provider issued it",
+    file: AUTH,
+    from: "        issuer: settings.issuer,\n",
+    to: "",
+  },
+  {
+    name: "a token believed for ever, for not saying when it expires",
+    file: AUTH,
+    from: '        requiredClaims: ["exp"],\n',
+    to: "",
+  },
+  {
+    name: "a token believed an hour after it expired",
+    file: AUTH,
+    from: "const CLOCK_TOLERANCE_SECONDS = 5;",
+    to: "const CLOCK_TOLERANCE_SECONDS = 3600;",
+  },
+  {
+    // Every machine taken for this one, which is the one place plain HTTP
+    // is let through.
+    name: "keys fetched unencrypted from another machine",
+    file: AUTH,
+    from: "/^127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(url.hostname)",
+    to: "/./.test(url.hostname)",
+  },
+  {
+    // The one way round that refusal is the keys' host said a second time.
+    // Taken on any word at all, it is a switch somebody leaves on.
+    name: "keys fetched unencrypted on a word that is not their host",
+    file: AUTH,
+    from: "exec(written)?.[1] === unencrypted",
+    to: "exec(written)?.[1] !== undefined",
+  },
+  // A token the provider signed for something else: an ID token above all,
+  // which an application is handed when somebody signs in to it. Each of
+  // these takes away one of the marks such a token is known by, or one of
+  // the two settings that ask for more. The signature, the issuer, the
+  // audience and the expiry all still hold, so nothing above notices.
+  {
+    name: "a token taken whatever its header says it is",
+    file: AUTH,
+    from: "if (kind !== undefined && !TOKEN_TYPES.includes(kind)) {",
+    to: 'if (kind === "" && !TOKEN_TYPES.includes(kind)) {',
+  },
+  {
+    name: "a token taken whatever it says it is among its claims",
+    file: AUTH,
+    from: 'Object.hasOwn(payload, "typ") && payload["typ"] !== "Bearer"',
+    to: 'Object.hasOwn(payload, "typ") && payload["typ"] === ""',
+  },
+  {
+    name: "a token that carries what only an ID token does, taken",
+    file: AUTH,
+    from: '["at_hash", "c_hash"].find(',
+    to: '["c_hash"].find(',
+  },
+  {
+    // Told to take access tokens only, and taking what says it is any JWT.
+    name: "a token taken that does not say it is an access token, where only those are asked for",
+    file: AUTH,
+    from: 'settings.tokenType === "at+jwt" && kind !== ACCESS_TOKEN_TYPE',
+    to: 'settings.tokenType === "at+jwt" && kind !== undefined && !TOKEN_TYPES.includes(kind)',
+  },
+  {
+    // Amazon Cognito's ID token, which has no other mark.
+    name: "a token taken whatever it says it is for",
+    file: AUTH,
+    from: 'Object.hasOwn(payload, "token_use") && payload["token_use"] !== "access"',
+    to: 'Object.hasOwn(payload, "token_use") && payload["token_use"] === ""',
+  },
+  {
+    // Refused only where it is bound the one way somebody thought of.
+    name: "a token bound to a key taken as if it were bound to none",
+    file: AUTH,
+    from: 'if (Object.hasOwn(payload, "cnf")) {',
+    to: 'if (Object.hasOwn(payload, "cnf") && typeof payload["cnf"] === "string") {',
+  },
+  {
+    // The other way to get this wrong: a token every provider would call a
+    // JWT, turned away for the way its header spells that.
+    name: "a token refused for saying application/jwt, which is a JWT",
+    file: AUTH,
+    from: 'return lowered.startsWith("application/") ? lowered.slice("application/".length) : lowered;',
+    to: "return lowered;",
+  },
+  {
+    // What a token says is whatever somebody put in it, and as long as a
+    // request may be.
+    name: "what a token said written into the log however long it is",
+    file: AUTH,
+    from: "characters.slice(0, SHOWN_AT_MOST).map(written)",
+    to: "characters.map(written)",
+  },
+  {
+    // A line separator that is not a control character, and the mark that
+    // turns the rest of a line to read backwards.
+    name: "what a token said written into the log in characters that are not plain ones",
+    file: AUTH,
+    from: ": /^[\\x20-\\x7e]$/.test(character)",
+    to: ": /^[^\\x00-\\x1f]$/u.test(character)",
+  },
+  {
+    // A list of roles that something put on every object is then every
+    // caller's.
+    name: "roles read from a name the token does not hold",
+    file: AUTH,
+    from: "!Array.isArray(held) && Object.hasOwn(held, name)\n",
+    to: "!Array.isArray(held) && name in held\n",
+  },
+  {
+    name: "a token taken whichever client it was issued to, where the clients are listed",
+    file: AUTH,
+    from: 'typeof party === "string" && settings.authorizedParties.includes(party)',
+    to: 'typeof party === "string" && settings.authorizedParties.length > 0',
+  },
+  {
+    // What the default was: every service's roles at once.
+    name: "roles taken from the whole realm when nothing says where they are",
+    file: AUTH,
+    from: '  "resource_access",\n  audience,\n  "roles",\n];',
+    to: '  "realm_access",\n  ...(audience === "" ? [] : ["roles"]),\n];',
+  },
+  {
+    // The audience as a dotted path, which an address is not.
+    name: "a service name with a dot in it read as two names when the roles are looked for",
+    file: AUTH,
+    from: '  "resource_access",\n  audience,\n  "roles",\n];',
+    to: '  "resource_access",\n  ...audience.split("."),\n  "roles",\n];',
+  },
+  {
+    // Whoever holds one such token then writes to the server's output for
+    // as long as they care to.
+    name: "the reason a signed token was refused said every time it is sent",
+    file: AUTH,
+    from: "if (told.has(why) || told.size > most) return;",
+    to: "if (told.size > most) return;",
+  },
+];
+
+// And the same claim about how a request's headers are read to find out who
+// sent it, which is the one part of that a web framework is under. Three
+// things are decided by the reader (`sentOnce`, declared in a resource's
+// routes and again in the app for its own route), and each fault takes one
+// of them away in one of the two places:
+//
+//   - a header sent twice names nobody. Read as its first, it is the caller's
+//     own whenever a proxy adds its header after it.
+//   - neither does any header of a request with a hundred lines or more. Node
+//     drops lines past a bound without a word, so with no limit a caller who
+//     sends enough of them is whoever their first line says.
+//   - nor a value with a byte outside ASCII, which the Rust output refuses
+//     and JavaScript would trim into somebody.
+//
+// What the reader is handed is the framework's (`request.rawHeaders`,
+// `request.raw.rawHeaders`, `c.env.incoming`), and the tests that notice ask
+// over a socket. So these are made under each framework and not in one app:
+// in a copy of each app that was created asking nobody, after the asking is
+// turned on in it, which is what `callers-the-other-way` does. Without that,
+// nothing committed would run Express's or Fastify's reader at all.
+const APP = "src/app.ts";
+
+const readerFaults = [ROUTES, APP].flatMap((file) =>
+  [
+    {
+      name: "the first of a header sent twice believed",
+      from: "    values.length === 1 &&\n",
+      to: "    values.length >= 1 &&\n",
+    },
+    {
+      name: "a request believed however many header lines it arrives with",
+      from: "const HEADER_LINES = 100;\n",
+      to: "const HEADER_LINES = 100000;\n",
+    },
+    {
+      name: "a header believed whatever bytes its value holds",
+      from: "/^[\\t\\x20-\\x7e]*$/.test(value)",
+      to: "/^[^]*$/.test(value)",
+    },
+  ].map((fault) => ({ ...fault, file, name: `${fault.name}, in ${file}` })),
+);
+
+// And one about when a request's body is read, which is the framework's
+// business too: each of them reads a body its own way (`bodyOf`, in a
+// resource's routes), and what the handlers are given is a way of asking
+// for it. Asked for before the caller is known to be allowed, every answer
+// is still the same answer, and only its timing differs: a caller who may
+// not write has their body taken in whole, or waited for, before they are
+// told. The tests that notice send a body that never finishes arriving, so
+// like the reader's these are made under each framework with the asking on.
+const bodyFaults = [
+  {
+    name: "a body read before it is known whether its sender may write",
+    file: HANDLERS,
+    from: "  create: async (caller, sent) => {\n    const denied = refusal(caller, MAY.create);\n\n    if (denied !== undefined) return denied;\n\n    const body = await sent();\n",
+    to: "  create: async (caller, sent) => {\n    const body = await sent();\n    const denied = refusal(caller, MAY.create);\n\n    if (denied !== undefined) return denied;\n",
+  },
+];
+
+/** The apps created asking nobody, one to a web framework. */
+const BY_FRAMEWORK = [
+  "examples/golden-app",
+  "examples/golden-app-express",
+  "examples/golden-app-fastify",
+];
+
+// And one that is Fastify's alone. Its router matches no key over 100
+// characters unless the instance is made to, and answers such a request
+// itself: no handler says the record is not there, and nothing is put on
+// record of an attempt to change it. The app module lifts the limit where it
+// makes the instance, and the test that notices asks by a key of 300.
+const LONG_KEYED = "examples/golden-app-fastify";
+
+const routerFaults = [
+  {
+    name: "a long key answered by the router, and what was tried by it left off the record",
+    file: APP,
+    from: "    routerOptions: { maxParamLength: Number.MAX_SAFE_INTEGER },\n",
+    to: "",
+  },
+];
+
+// And the same claim about the record of who changed what. Each of these
+// leaves every request answered exactly as it was, so only a test that reads
+// the record can tell: a write that leaves no trace, an entry that says what
+// did not happen, an app that keeps nothing when it is not told where.
+const auditFaults = [
+  {
+    name: "a delete that is not put on record",
+    file: HANDLERS,
+    from: '    remove: (caller, raw, arrived) =>\n      recorded("remove", caller, raw, arrived, handlers.remove(caller, raw, arrived)),\n',
+    to: "",
+  },
+  {
+    name: "an entry that says a refused attempt went through",
+    file: HANDLERS,
+    from: "        answer.status,\n",
+    to: "        200,\n",
+  },
+  {
+    name: "an entry for a create that does not say which record it made",
+    file: HANDLERS,
+    from: "        answer.status === 201 ? decodeURIComponent(answer.location) : key,\n",
+    to: "        key,\n",
+  },
+  {
+    name: "an app that keeps no record when it is not told where to put one",
+    file: "src/app.ts",
+    from: '  console.log(JSON.stringify({ log: "audit", at: new Date().toISOString(), ...entry }));',
+    to: "  void entry;",
+  },
+  // And of what was only read, which the app these are made in keeps too
+  // (see `apps`). A read answers exactly as it did with or without its
+  // entry, so again only a test that reads the record can tell.
+  {
+    name: "a read that is not put on record",
+    file: HANDLERS,
+    from: '    read: (caller, raw, arrived) =>\n      recorded("read", caller, raw, arrived, handlers.read(caller, raw, arrived)),\n',
+    to: "",
+  },
+  {
+    name: "a list that is not put on record",
+    file: HANDLERS,
+    from: '    list: (caller, url, arrived) =>\n      recorded("list", caller, undefined, arrived, handlers.list(caller, url, arrived)),\n',
+    to: "",
+  },
+  {
+    // The refusals of a change are still on record as refusals, so the
+    // tests of those pass: it takes one about a read to notice.
+    name: "a refused read recorded as let through",
+    file: HANDLERS,
+    from: "        answer.status,\n",
+    to: '        operation === "read" && answer.status === 401 ? 200 : answer.status,\n',
+  },
+  {
+    // A record handed over with no entry that says to whom: what keeping
+    // reads is there to prevent. Every entry is still asked to be kept, so
+    // every test that reads the record passes. It takes one whose record
+    // cannot be written.
+    //
+    // Made where a read is handed to what records it, and not inside that:
+    // past a `return` for the two reads the compiler takes what is left for
+    // no list, and the line that counts what a list handed over stops
+    // compiling. A fault has to be one the compiler lets through.
+    name: "a read answered though it could not be put on record",
+    file: HANDLERS,
+    from: '      recorded("read", caller, raw, arrived, handlers.read(caller, raw, arrived)),\n',
+    to: [
+      '      recorded("read", caller, raw, arrived, handlers.read(caller, raw, arrived)).catch(() =>',
+      "        handlers.read(caller, raw, arrived),",
+      "      ),",
+      "",
+    ].join("\n"),
+  },
+  // And of how a request arrived, which every entry ends with: which request
+  // it was, and where it came from. The two things an entry says of that on
+  // the service's own word must stay the service's own, and what a header
+  // said must stay a header's and be held to a shape. Each of these answers
+  // every request exactly as before, so again only a test that reads the
+  // record can tell, and three of the four only one that asks over a socket.
+  {
+    // What a list handed over, which an entry says the size of and nothing
+    // more. Left out, a list is still on record as asked for and answered.
+    name: "a list on record with nothing of how many records it handed over",
+    file: HANDLERS,
+    from: '        operation === "list" && answer.status === 200\n          ? (answer.body as TaskPage).items.length\n          : undefined,\n',
+    to: "        undefined,\n",
+  },
+  {
+    // The id something in front gave the request, used as the service's own.
+    // A caller then chooses what their request is on record as, and two
+    // requests can be on record as one.
+    name: "a request on record by the id it was given, and not one made here",
+    file: ROUTES,
+    from: "    request: randomUUID(),\n",
+    to: "    request: requestId ?? randomUUID(),\n",
+  },
+  {
+    // The address a header names, taken for the connection's. Every entry
+    // then says a request came from wherever its sender liked.
+    name: "a request on record as from the address its own header names",
+    file: ROUTES,
+    from: '  const arrived = arrivalOf(linesOf(c), typeof peer === "string" ? peer : undefined);\n',
+    to: '  const arrived = arrivalOf(\n    linesOf(c),\n    headerOf(c)("x-forwarded-for") ?? (typeof peer === "string" ? peer : undefined),\n  );\n',
+  },
+  {
+    // Where a request is said to have come from, read as every other header
+    // is: as plain text, or not at all. It is the one header that must not
+    // be. A proxy adds its address after whatever a caller sent, on the same
+    // line, so one byte from the caller that is not plain text then throws
+    // the line away, and the address the proxy vouched for with it.
+    // `asItArrived` is still asked, so that the fault is in what is read and
+    // not in a function left unused.
+    name: "a line with a byte that is not plain is thrown away whole",
+    file: ROUTES,
+    from: '  const forwardedFor = nearest(asItArrived(raw, "x-forwarded-for").join(","));\n',
+    to: '  const forwardedFor = nearest(\n    asItArrived(raw, "x-forwarded-for")\n      .flatMap((line) => sentOnce(["x-forwarded-for", line], "x-forwarded-for") ?? [])\n      .join(","),\n  );\n',
+  },
+  {
+    // Two lines of it read as none, which is the rule this one replaced. A
+    // proxy that adds its address as a line of its own, after whatever
+    // arrived, then has it taken off the record by any caller who sends a
+    // line of their own.
+    name: "what a proxy added on a line of its own left out because a caller sent a line too",
+    file: ROUTES,
+    from: '  const forwardedFor = nearest(asItArrived(raw, "x-forwarded-for").join(","));\n',
+    to: '  const forwardedFor = nearest(\n    asItArrived(raw, "x-forwarded-for")\n      .filter((_, _at, lines) => lines.length === 1)\n      .join(","),\n  );\n',
+  },
+  {
+    // A trace id kept whole or not at all, which is the rule this one
+    // replaced. A caller who adds one long or odd field after the one a load
+    // balancer wrote first then takes the balancer's off the record.
+    // `leading` is still asked, so that the fault compiles.
+    name: "the trace id a load balancer wrote left out because a caller added a field after it",
+    file: ROUTES,
+    from: "  const traceId = traced !== undefined && again.length === 0 ? leading(traced) : undefined;\n",
+    to: "  const traceId =\n    traced !== undefined && again.length === 0 && leading(traced) === traced ? traced : undefined;\n",
+  },
+  {
+    // The first of two trace ids believed. Which of them a load balancer
+    // wrote is not known, and the first may be the caller's own.
+    name: "the first of two trace ids on record",
+    file: ROUTES,
+    from: "  const traceId = traced !== undefined && again.length === 0 ? leading(traced) : undefined;\n",
+    to: "  const traceId = traced !== undefined && again.length <= 1 ? leading(traced) : undefined;\n",
+  },
+  {
+    // What a header said of where a request came from, kept only when every
+    // part of it is an address: the rule this one replaced. A caller then takes
+    // the address a proxy added off the record by sending anything that is no
+    // address ahead of it.
+    name: "what a proxy added to a header left out because of what a caller sent ahead of it",
+    file: ROUTES,
+    from: "  const kept = last.slice(last.lastIndexOf(undefined) + 1);\n",
+    to: "  const kept = last.includes(undefined) ? [] : last;\n",
+  },
+  {
+    // Read from its start, which is the end a caller writes at. What is on
+    // record of a request that passed proxies is then whatever its sender put
+    // first, and what the nearest proxy saw only when little came before it.
+    name: "what a header said of where a request came from read from its start",
+    file: ROUTES,
+    from: "    .slice(-FORWARDED_FOR_KEPT)\n",
+    to: "    .slice(0, FORWARDED_FOR_KEPT)\n",
+  },
+  {
+    // One more than is said to be kept. The bound is what holds a line of
+    // the log to a length, and what a project's README tells whoever reads
+    // the log: a sixth address is on record and nobody was told.
+    name: "what a header said of where a request came from kept one address past its bound",
+    file: ROUTES,
+    from: "    .slice(-FORWARDED_FOR_KEPT)\n",
+    to: "    .slice(-FORWARDED_FOR_KEPT - 1)\n",
+  },
+  {
+    // A part that is no address, kept as it stands. `AN_ADDRESS` is still
+    // asked, so that the fault is in what is kept and not in a pattern left
+    // unused, and the parts are still said to be ones that may be absent, so
+    // that the line after this one still compiles.
+    name: "what a header said of where a request came from kept whatever it is",
+    file: ROUTES,
+    from: "    .map((part) => AN_ADDRESS.exec(part)?.[1]);\n",
+    to: "    .map((part): string | undefined => AN_ADDRESS.exec(part)?.[1] ?? part);\n",
+  },
+];
+
+/**
+ * Runs something in a copy of a golden app, and removes the copy.
+ *
+ * The copy goes inside the app's own directory, so that every import in it
+ * resolves to the packages installed for the app, with nothing linked and
+ * nothing installed twice. And inside `.formation/`, which git ignores, and
+ * which neither the app's `tsconfig` nor its test run looks in: a copy that a
+ * stopped run left behind is in nobody's way, and is removed by the next one.
+ */
+const inCopyOf = (directory, name, body) => {
+  const source = join(root, directory);
+  const scratch = join(source, ".formation", "variant");
+  const copy = join(scratch, name);
+  const tool = (...path) => join(source, "node_modules", ...path);
+
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(join(copy, ".formation"), { recursive: true });
+  readdirSync(source)
+    .filter((entry) => !NOT_COPIED.includes(entry))
+    .forEach((entry) => cpSync(join(source, entry), join(copy, entry), { recursive: true }));
+  // What formation wrote into the project it was copied from, so that the
+  // copy's sync finds those files to be its own and not somebody's edits.
+  copyFileSync(
+    join(source, ".formation", "manifest.json"),
+    join(copy, ".formation", "manifest.json"),
+  );
+
+  try {
+    body({ copy, tool });
+  } finally {
+    // Windows lets go of a stopped process's files a moment after it exits.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+};
+
+/**
+ * Makes one fault in a copy of a golden app and checks that its tests fail.
+ *
+ * The text a fault replaces has to be there, exactly once. A fault that no
+ * longer applies (the generator writes that statement differently now) would
+ * otherwise leave the copy as it was, and "the tests pass" would be reported
+ * as the tests missing it. It is an error of this script, said as one.
+ */
+const checkFault = (directory, fault, position, prepare = () => {}) =>
+  inCopyOf(directory, `fault-${position + 1}`, ({ copy, tool }) => {
+    // What the copy is put through first, where the fault is in something
+    // the app as created does not have.
+    prepare(copy);
+
+    const path = join(copy, fault.file);
+    const before = readFileSync(path, "utf8");
+
+    if (before.split(fault.from).length !== 2) {
+      throw new Error(
+        `${directory}: cannot make the fault "${fault.name}". ${fault.file} does not hold ${JSON.stringify(fault.from)} exactly once. The generator's output has changed: change the fault to match it.`,
+      );
+    }
+
+    // A function as the replacement, so that "$1" stays the two characters it is.
+    writeFileSync(
+      path,
+      before.replace(fault.from, () => fault.to),
+    );
+    execFileSync(process.execPath, [tool("typescript", "bin", "tsc"), "--noEmit"], {
+      cwd: copy,
+      stdio: "inherit",
+    });
+
+    const tested = spawnSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], {
+      cwd: copy,
+      encoding: "utf8",
+    });
+
+    if (tested.status === 0) {
+      console.error(tested.stdout);
+      throw new Error(
+        `${directory}, with ${fault.name}: the project still compiles, and its own tests still pass. They did not notice.`,
+      );
+    }
+
+    console.log(`${directory}, with ${fault.name}: its own tests fail, as they should`);
+  });
+
+/** Turns the asking of callers on in a copy of an app created asking nobody. */
+const turnAskingOn = (copy) => {
+  rewriteJson(join(copy, "formation.config.json"), withCallersTheOtherWay);
+  execFileSync(process.execPath, [cli, "sync"], { cwd: copy, stdio: "inherit" });
+};
+
+/** Runs a variant in a copy of a golden app. */
+const checkVariant = (directory, variant) =>
+  inCopyOf(directory, variant.name, ({ copy, tool }) => {
+    const inCopy = { cwd: copy, stdio: "inherit" };
+
+    variant.steps({
+      copy,
+      formation: (...args) => execFileSync(process.execPath, [cli, ...args], inCopy),
+      // The project's own `typecheck` and `test` scripts, run as what they
+      // are, since the copy is not a package pnpm knows to run a script in.
+      typecheck: (...args) =>
+        execFileSync(
+          process.execPath,
+          [tool("typescript", "bin", "tsc"), "--noEmit", ...args],
+          inCopy,
+        ),
+      test: () => execFileSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], inCopy),
+    });
+    console.log(`${directory}, ${variant.name}: still compiles and still passes`);
+  });
+
+// Named on the command line, only those apps are gone through: one app's
+// journey takes minutes, and a change to one template is about one of them.
+// CI names none and so runs them all.
+//
+//   node scripts/golden-app.mjs golden-app-fullstack
+const only = process.argv.slice(2);
+const unknown = only.filter((asked) => !apps.some((app) => app.directory.endsWith(`/${asked}`)));
+
+if (unknown.length > 0) {
+  throw new Error(
+    `No golden app is called ${unknown.join(", ")}. There are: ${apps.map((app) => app.directory.replace("examples/", "")).join(", ")}.`,
+  );
+}
+
+const chosen = (directory) =>
+  only.length === 0 || only.some((asked) => directory.endsWith(`/${asked}`));
+
+apps
+  .filter((app) => chosen(app.directory))
+  .forEach(({ directory, name, options, reads }) => {
+    execFileSync(
+      process.execPath,
+      // The goldens are recreated wholesale; nobody hand-edits them.
+      [cli, "create", directory, "--name", name, "--cli", "workspace:*", "--force", ...options],
+      inherit,
+    );
+
+    // See the note on the app that has this.
+    if (reads === true) {
+      rewriteJson(join(root, directory, "formation.config.json"), withReadsTheOtherWay);
+      execFileSync(process.execPath, [cli, "sync"], {
+        cwd: join(root, directory),
+        stdio: "inherit",
+      });
+    }
+
+    ["typecheck", "test", "build"].forEach((script) =>
+      execSync(`pnpm --filter ${name} run ${script}`, inherit),
+    );
+
+    execFileSync(process.execPath, [smoke, directory], inherit);
+
+    // A project with an app in front of its service has a second thing that
+    // is built and started: what serves the app. Known by the file it is
+    // built from, so that a template that gains one is checked without being
+    // named here.
+    if (existsSync(join(root, directory, "src", "web-server.ts"))) {
+      execFileSync(process.execPath, [smokeWeb, directory], inherit);
+    }
+
+    variants.forEach((variant) => checkVariant(directory, variant));
+  });
+
+// ---- One migrator at a time, over a Postgres server ------------------------------
+//
+// A created project's own tests run on the embedded Postgres, which has one
+// session. Two runs cannot meet in it, and the half of `src/database.ts`
+// that talks to a server (a pool, a connection a run has to itself, a lock
+// another session holds) is run by none of them. Here it is run, by the
+// built programs as a deploy runs them: `node dist/migrate.js` and
+// `node dist/server.js`, over a schema of this run's own.
+//
+// It needs a server, named by GOLDEN_DATABASE_URL. CI names one and fails
+// without it; anywhere else these steps are skipped, and say so.
+
+const fail = (message) => {
+  console.error(`\nFAILED: ${message}`);
+  process.exit(1);
+};
+
+const pause = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const overPostgres = async (directory, databaseUrl) => {
+  const project = join(root, directory);
+  const { Client } = createRequire(join(project, "package.json"))("pg");
+  // The number a migration run locks, from the one place it is written.
+  const key = /^const MIGRATION_LOCK = "(-?\d+)";$/m.exec(
+    readFileSync(join(project, "src", "database.ts"), "utf8"),
+  )?.[1];
+
+  if (key === undefined) fail(`${directory}/src/database.ts does not say which lock a run takes`);
+
+  const schema = `golden_app_${process.pid}`;
+  const separator = databaseUrl.includes("?") ? "&" : "?";
+  const url = `${databaseUrl}${separator}options=${encodeURIComponent(`-c search_path=${schema}`)}`;
+  const session = async () => {
+    const client = new Client({ connectionString: databaseUrl });
+
+    await client.connect();
+    return client;
+  };
+  const outside = await session();
+  const asked = async (text) => (await outside.query(text)).rows;
+  const emptied = () =>
+    outside.query(`drop schema if exists "${schema}" cascade; create schema "${schema}"`);
+  /** How many sessions of this database are waiting for an advisory lock. */
+  const waiting = async () =>
+    (
+      await asked(
+        `select count(*)::int as "waiting" from pg_locks
+         where locktype = 'advisory' and not granted
+           and database = (select oid from pg_database where datname = current_database())`,
+      )
+    )[0].waiting;
+  const untilWaiting = async (tries = 300) => {
+    if ((await waiting()) > 0) return;
+    if (tries === 0) fail("nothing came to wait for the lock in thirty seconds");
+    await pause(100);
+    return untilWaiting(tries - 1);
+  };
+  /** One of the project's built programs, run to its end. */
+  const ran = (program) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [join("dist", program)], {
+        cwd: project,
+        // On this machine alone, on any free port, were it to get as far as
+        // listening: none of these is meant to.
+        env: { ...process.env, DATABASE_URL: url, PORT: "0", HOST: "127.0.0.1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const said = { stdout: [], stderr: [] };
+      // A server that started, where it was to refuse, would never end.
+      const patience = setTimeout(() => child.kill(), 60_000);
+
+      child.stdout.on("data", (chunk) => said.stdout.push(chunk));
+      child.stderr.on("data", (chunk) => said.stderr.push(chunk));
+      child.once("close", (status) => {
+        clearTimeout(patience);
+        resolve({
+          status,
+          stdout: Buffer.concat(said.stdout).toString("utf8").trim(),
+          stderr: Buffer.concat(said.stderr).toString("utf8").trim(),
+        });
+      });
+    });
+  /** A session that holds the lock a run takes, as another migrator would. */
+  const holding = async () => {
+    const holder = await session();
+
+    await holder.query(`select pg_advisory_lock(${key})`);
+    return holder;
+  };
+
+  try {
+    await emptied();
+
+    console.log(`\n${directory}, over Postgres: two migrators started together`);
+
+    const together = await Promise.all([ran("migrate.js"), ran("migrate.js")]);
+
+    together.forEach((migrator) => {
+      if (migrator.status !== 0) {
+        fail(`a migrator started beside another ended with ${migrator.status}: ${migrator.stderr}`);
+      }
+    });
+
+    const said = together.map((migrator) => migrator.stdout).sort();
+
+    if (
+      !said[0].startsWith("Applied 0001_create_tasks.sql (Postgres at DATABASE_URL") ||
+      !said[1].startsWith("Nothing to migrate (Postgres at DATABASE_URL")
+    ) {
+      fail(`two migrators at once said: ${said.join(" | ")}`);
+    }
+    if (
+      (await asked(`select count(*)::int as "applied" from "${schema}"."formation_migrations"`))[0]
+        .applied !== 1
+    ) {
+      fail("two migrators at once did not leave each migration on record once");
+    }
+
+    // The server's own decision, taken when it holds the lock and not before.
+    // It finds the schema empty, waits for the migrator this script plays,
+    // and is let in to a schema that has a table and none of its migrations.
+    console.log(
+      `\n${directory}, over Postgres: a server that waited for a migrator asks again what the database holds`,
+    );
+    await emptied();
+
+    const migrator = await holding();
+    const server = ran("server.js");
+
+    await untilWaiting();
+    await migrator.query(`create table "${schema}"."left_by_another" ("id" text)`);
+    await migrator.query(`select pg_advisory_unlock(${key})`);
+    await migrator.end();
+
+    const refused = await server;
+
+    if (refused.status !== 1) {
+      fail(
+        `over a database that stopped being empty it ended with ${refused.status}: ${refused.stdout}`,
+      );
+    }
+    [
+      "Another migration of this database is running. Waiting for it to finish.",
+      "This database has not had a migration: 0001_create_tasks.sql",
+      "A migration of this database may be running at this moment.",
+    ].forEach((line) => {
+      if (!refused.stderr.includes(line)) fail(`it did not say "${line}": ${refused.stderr}`);
+    });
+    if ((await asked(`select to_regclass('"${schema}"."tasks"') as "made"`))[0].made !== null) {
+      fail("a server migrated a database that was no longer empty when it got the lock");
+    }
+
+    // A run whose session Postgres ends under it: said in a line, with no
+    // stack, and not as an event nobody was listening for.
+    console.log(
+      `\n${directory}, over Postgres: a migrator whose session is ended says so in a line`,
+    );
+    await emptied();
+
+    const blocking = await holding();
+    const cut = ran("migrate.js");
+
+    await untilWaiting();
+    await outside.query(
+      `select pg_terminate_backend(pid) from pg_locks
+       where locktype = 'advisory' and not granted
+         and database = (select oid from pg_database where datname = current_database())`,
+    );
+
+    const ended = await cut;
+
+    await blocking.end();
+
+    const lines = ended.stderr.split(/\r?\n/);
+
+    if (
+      ended.status !== 1 ||
+      lines.length !== 2 ||
+      lines[0] !== "Another migration of this database is running. Waiting for it to finish." ||
+      !lines[1].startsWith("Postgres ended the session this was running on. ")
+    ) {
+      fail(
+        `a migrator whose session was ended ended with ${ended.status} and said: ${ended.stderr}`,
+      );
+    }
+  } finally {
+    await outside.query(`drop schema if exists "${schema}" cascade`);
+    await outside.end();
+  }
+};
+
+if (chosen(apps[0].directory)) {
+  if (process.env.GOLDEN_DATABASE_URL !== undefined) {
+    await overPostgres(apps[0].directory, process.env.GOLDEN_DATABASE_URL);
+  } else if (process.env.CI !== undefined) {
+    fail("GOLDEN_DATABASE_URL is not set on CI");
+  } else {
+    console.log(
+      "\nSKIPPED: the Postgres steps. Set GOLDEN_DATABASE_URL to a Postgres server to run them.",
+    );
+  }
+}
+
+// Once, in the first app: see the note over `faults`.
+(chosen(apps[0].directory) ? faults : []).forEach((fault, position) =>
+  checkFault(apps[0].directory, fault, position),
+);
+// And once in the app that asks who is calling: see the notes over
+// `accessFaults` and `auditFaults`.
+(chosen(IDENTIFYING) ? [...accessFaults, ...auditFaults] : []).forEach((fault, position) =>
+  checkFault(IDENTIFYING, fault, faults.length + position),
+);
+// And under each web framework, with the asking turned on: see the notes
+// over `readerFaults` and `bodyFaults`.
+BY_FRAMEWORK.filter(chosen).forEach((directory) =>
+  [...readerFaults, ...bodyFaults].forEach((fault, position) =>
+    checkFault(
+      directory,
+      fault,
+      faults.length + accessFaults.length + auditFaults.length + position,
+      turnAskingOn,
+    ),
+  ),
+);
+// And in the app on Fastify, as it was created: see the note over
+// `routerFaults`.
+(chosen(LONG_KEYED) ? routerFaults : []).forEach((fault, position) =>
+  checkFault(
+    LONG_KEYED,
+    fault,
+    faults.length +
+      accessFaults.length +
+      auditFaults.length +
+      readerFaults.length +
+      bodyFaults.length +
+      position,
+  ),
+);

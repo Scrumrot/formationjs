@@ -1,0 +1,88 @@
+// Regenerates every golden resource with the CLI as built. The output under
+// src/generated, src/express and src/fastify is committed: a diff there after a generator
+// change is that change's effect on real output, reviewable as code.
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../../packages/cli/dist/bin.js", import.meta.url));
+
+// One resource per way a record can be identified and owned, because that is
+// what the generated code branches on:
+//   order    no key in the schema, so a uuid is added; nothing server-owned
+//   product  a key the client mints (a SKU), and two stamped timestamps
+//   book     a key the database numbers, read from an OpenAPI document
+//   ticket   an authored Zod schema with a server-owned field nothing can fill
+//   meeting  an authored Zod schema whose two sides differ: dates held as Date
+//            objects, and defaults the validator fills in
+//
+// And three for the keys a client can mint that the first five do not have.
+// What a client mints, a client can get wrong in ways a URL cannot carry, and
+// each kind of key goes wrong in its own way:
+//   device   a uuid, which is one key however its letters are cased. It also
+//            carries what a table can refuse and a validator cannot: a field
+//            with no type, an enum past 32 bits, defaults that break their rules
+//   seat     a whole number, which a URL reads as digits and nothing else
+//   tag      free text with no pattern to keep "." or "" out; and property
+//            names that fold to one column name, or have no ASCII letter
+//
+// And two for what a validator says of itself once it is asked to describe
+// itself. Zod writes a schema to stand alone, and refers from its root; in an
+// API's description the schema is one part of a document with a root of its
+// own:
+//   category a schema that contains itself, which refers to "#"
+//   customer a schema with parts it names, and a name itself: "#/$defs/..."
+const resources = [
+  ["../golden/schemas/order.json"],
+  ["schemas/product.json", "--key", "sku"],
+  ["schemas/library.yaml", "--select", "Book"],
+  ["schemas/ticket.ts"],
+  ["schemas/meeting.ts"],
+  ["schemas/device.json"],
+  ["schemas/seat.json", "--key", "number"],
+  ["schemas/tag.json", "--key", "slug"],
+  ["schemas/category.ts"],
+  ["schemas/customer.ts"],
+];
+
+resources.forEach((args) =>
+  execFileSync(
+    process.execPath,
+    [
+      cli,
+      "resource",
+      ...args,
+      "--api",
+      "hono",
+      "--db",
+      "postgres",
+      "--client",
+      "fetch",
+      "--openapi",
+      "--out",
+      "src/generated",
+      // The goldens are regenerated wholesale; nobody hand-edits them.
+      "--force",
+    ],
+    { stdio: "inherit" },
+  ),
+);
+
+// The same resources again, for a second API framework. This time they
+// are a project (formation.config.json, `formation sync`), so the module that
+// mounts them is generated and typechecked too. No database and no client are
+// asked for: the spec hands these routes the repositories generated above,
+// which is the claim that routes know a repository's type and nothing more.
+execFileSync(process.execPath, [cli, "sync", "--force"], { stdio: "inherit" });
+
+// And once more, for a third. One run per resource and no project: this tree
+// is only its routes and what they are bound to, which is what the spec needs
+// to put the same questions to a third framework. The module that mounts a
+// project's resources on Fastify is checked where a project is: the golden
+// app made with `--api fastify`.
+resources.forEach((args) =>
+  execFileSync(
+    process.execPath,
+    [cli, "resource", ...args, "--api", "fastify", "--openapi", "--out", "src/fastify", "--force"],
+    { stdio: "inherit" },
+  ),
+);

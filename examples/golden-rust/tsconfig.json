@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "noEmit": true,
+    "skipLibCheck": true,
+
+    // The same settings examples/golden-api holds generated TypeScript to: the
+    // trees under ./typescript and ./web are generated, and the spec imports
+    // the golden API's own.
+    //
+    // ./web is the web side of the Rust modules: what a browser is sent to
+    // call them with. It is compiled here in one program with the rest, so
+    // this says its files are sound and not that a folder stands on its own:
+    // what holds each to importing only its own files and zod is the spec
+    // (spec/web-text.test.ts).
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true
+  },
+  "include": ["spec", "typescript", "web"]
+}

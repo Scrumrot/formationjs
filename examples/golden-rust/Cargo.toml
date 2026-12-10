@@ -1,0 +1,34 @@
+[package]
+name = "golden-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# What the generated modules use, and what each feature is asked for:
+#
+#   regress      a pattern is matched as JavaScript matches it, which is the
+#                language a schema's pattern is written for; `utf16` because
+#                that is how JavaScript reads the text it matches against
+#   serde_json   `float_roundtrip`, so that a number is read as the double
+#                JavaScript reads it as, to the last bit. `preserve_order`,
+#                so that a description lists what it does in the order the
+#                TypeScript one does, which the spec holds it to
+#   sqlx         the Postgres repository: `json` because a record crosses to
+#                and from the database as JSON, and no default features,
+#                because those bring in every database and a migration tool
+#   time         a stamp is spelled, and a date-time respelled, as ISO text
+#   url          a URL is one the URL standard can parse
+#   uuid         a key the server mints, and the id a request is given to
+#                go on record by (`Arrived`, in a resource's handlers)
+#
+# tokio is for `main.rs`, which is not generated.
+[dependencies]
+axum = "0.8.9"
+regress = { version = "0.12.0", features = ["utf16"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["json", "postgres", "runtime-tokio"] }
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }

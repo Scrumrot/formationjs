@@ -1,0 +1,673 @@
+import type { Audited, Operation, Resource } from "@formationjs/resource";
+import { supports } from "@formationjs/resource";
+import {
+  FORWARDED_FOR_HEADER,
+  GIVEN_TRACE_ID_HEADER,
+  REQUEST_ID_HEADER,
+} from "@formationjs/server-kit";
+
+import type { AccessSource } from "./emit-access.js";
+import { guards, sentOnce } from "./emit-access.js";
+import { keepsReads, putsOnRecord } from "./emit-audit.js";
+import { addressesOne, conflicts, refuses } from "./emit-handlers.js";
+import { readsBody } from "./emit-model.js";
+import type { AxumLogs } from "./logs.js";
+import { DEFAULT_AXUM_LOGS, sayFailed } from "./logs.js";
+import type { RustNames } from "./names.js";
+import { rustString } from "./rust.js";
+
+/**
+ * A resource's HTTP surface, as an axum `Router` to nest wherever the
+ * resource lives (`Router::new().nest("/orders", order_routes(repository))`).
+ *
+ * Like every API adapter, this is a binding and nothing more. What each
+ * operation answers is decided by the handlers module; what is written here
+ * is how axum hands over a request's parts and how an answer becomes axum's
+ * response.
+ *
+ * Three things about axum decide the shape of the output, and each is there
+ * so that a request is answered in the handlers' words and not in axum's.
+ *
+ * - **A body.** axum's `Json` extractor answers a body it cannot parse, one
+ *   with no JSON content type and one over its own limit itself, each in its
+ *   own text. So a route takes the request whole and reads the body here: up
+ *   to the limit the handlers declare and no further, as UTF-8 whatever a
+ *   header claims, then as JSON. Whatever is wrong with it is a value passed
+ *   in the body's place.
+ * - **A key.** axum's extractors for a path parameter (`Path`, and
+ *   `RawPathParams` too, which decodes what it hands over) answer one that is
+ *   not UTF-8 once decoded with a 400, and read `%zz` as the text `%zz`. So a
+ *   key is taken from the path itself, as the segment it was sent as, and
+ *   decoded here: one that cannot be decoded is handed over as it was sent,
+ *   which is what the other bindings do with it.
+ * - **An address.** A nested router is shown the path with its own prefix
+ *   taken off, which is not an address a client can use. The `Location` of a
+ *   created record is built from the path the request was sent to.
+ *
+ * A resource that changes records is also handed where each attempt is put on
+ * record, and every route that changes one puts it there before it answers.
+ * That is the routes' to do and not something to leave to whoever mounts
+ * them, for the reason the TypeScript bindings give: a resource whose writes
+ * go unrecorded looks exactly like one whose writes are recorded, until
+ * somebody asks who changed what.
+ *
+ * A route that puts its request on record also finds out how it arrived
+ * (`arrived_of`), hands that to what records it, and names the request in
+ * its answer (`naming`). The handlers themselves are not handed it: they are
+ * free functions that answer, and the one function that records is the one
+ * with an entry to write it into. So what an operation takes is what it took,
+ * and `handlers::recorded` gains one parameter.
+ */
+
+/**
+ * How a request arrived, for a route that puts its request on record, and the
+ * answer that names it.
+ *
+ * The address is asked for as an extension that may not be there
+ * (`Option<Extension<ConnectInfo<SocketAddr>>>`), and not with axum's
+ * `ConnectInfo` extractor. That one answers a request with no such extension
+ * itself, with a 500: every test that asks the app in process would be
+ * refused, and so would every request of a server somebody wrote without it.
+ * An entry with no address in it is the honest record of both.
+ *
+ * Whoever serves the routes puts the extension there: axum's own
+ * `into_make_service_with_connect_info::<SocketAddr>()`, or what a project's
+ * `src/listen.rs` does as it accepts each connection.
+ */
+const arriving: readonly string[] = [
+  "/// How a request arrived, to go on record with what it is answered: the id",
+  "/// this service gives it, the address it came from, and what its headers",
+  "/// said of either (`Arrived`, where the handlers are).",
+  "///",
+  "/// The address is the one whatever serves these routes says the connection",
+  "/// came from, as a `ConnectInfo<SocketAddr>` among the request's extensions,",
+  "/// and never one a header names. Where it says nothing (a test that asks the",
+  "/// app in process, a server that was not told to) the entry says nothing of",
+  "/// where the request came from.",
+  "///",
+  "/// The id a header gave the request is read as every header here is: once,",
+  "/// and as text (`sent_once`). The two that something in front adds to are",
+  "/// handed on as the bytes that arrived, whatever they are, since a byte in",
+  "/// what a caller sent must not cost the record what a proxy added beside it.",
+  "/// `X-Forwarded-For` is every line of it, joined with commas in the order the",
+  "/// lines arrived, which is what several lines of a list mean (RFC 9110,",
+  "/// section 5.3): a proxy may add its address as a line of its own, after the",
+  "/// caller's, and `Arrived::of` reads the list from its end. `X-Amzn-Trace-Id`",
+  "/// is its one line, and two lines of it are none, since it is not known which",
+  "/// a load balancer wrote: `Arrived::of` reads it from its start.",
+  "fn arrived_of(headers: &HeaderMap, peer: Option<Extension<ConnectInfo<SocketAddr>>>) -> Arrived {",
+  "let forwarded = headers",
+  `.get_all(${rustString(FORWARDED_FOR_HEADER)})`,
+  ".iter()",
+  ".map(HeaderValue::as_bytes)",
+  ".collect::<Vec<_>>()",
+  ".join(&b',');",
+  `let mut traced = headers.get_all(${rustString(GIVEN_TRACE_ID_HEADER)}).iter();`,
+  "let traced = match (traced.next(), traced.next()) {",
+  "(Some(value), None) => Some(value.as_bytes()),",
+  "_ => None,",
+  "};",
+  "",
+  "Arrived::of(",
+  "&|name| sent_once(headers, name),",
+  "&forwarded,",
+  "traced,",
+  "peer.map(|Extension(ConnectInfo(peer))| peer.ip()),",
+  ")",
+  "}",
+  "",
+  `/// The header an answer names its request in: \`${REQUEST_ID_HEADER}\`.`,
+  `const REQUEST_ID: HeaderName = HeaderName::from_static(${rustString(REQUEST_ID_HEADER.toLowerCase())});`,
+  "",
+  "/// A response that names the request it answers, by the id that is on record",
+  "/// for it, so a caller's report can be joined to the entry. Whatever the",
+  "/// answer is: one that failed is the one somebody is most likely to ask about.",
+  "fn naming(arrived: &Arrived, mut response: Response) -> Response {",
+  "// An id made here is always fit to be a header's value. Were it ever not,",
+  "// the answer would go out without one, and not fail for want of it.",
+  "if let Ok(id) = HeaderValue::from_str(&arrived.request) {",
+  "response.headers_mut().insert(REQUEST_ID, id);",
+  "}",
+  "",
+  "response",
+  "}",
+  "",
+];
+
+const send = (
+  resource: Resource,
+  names: RustNames,
+  guarded: boolean,
+  logs: AxumLogs,
+): readonly string[] => {
+  const found = supports(resource, "read") || supports(resource, "update");
+
+  return [
+    "/// axum's response for an answer. Everything it says was decided in `handlers`.",
+    `fn send(answer: Result<${names.answer}, ${names.storageError}>) -> Response {`,
+    "let answer = match answer {",
+    "Ok(answer) => answer,",
+    "Err(error) => {",
+    "// Storage failed. What went wrong is the operator's to read and not a",
+    "// client's.",
+    sayFailed(logs, `${resource.slug}: {error}`),
+    "return StatusCode::INTERNAL_SERVER_ERROR.into_response();",
+    "}",
+    "};",
+    "let status = StatusCode::from_u16(answer.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);",
+    "",
+    "match answer {",
+    ...(supports(resource, "list")
+      ? [`${names.answer}::Listed(page) => (status, Json(page)).into_response(),`]
+      : []),
+    ...(found ? [`${names.answer}::Found(record) => (status, Json(record)).into_response(),`] : []),
+    ...(supports(resource, "create")
+      ? [
+          "// Where the record now lives is added by the route that created it,",
+          "// which is the one that knows what address it was asked at.",
+          `${names.answer}::Created { record, .. } => (status, Json(record)).into_response(),`,
+        ]
+      : []),
+    ...(supports(resource, "delete")
+      ? [`${names.answer}::Removed => status.into_response(),`]
+      : []),
+    ...(guarded
+      ? [
+          "// A 401 says what to come back with (RFC 9110, 15.5.2). What that is was",
+          "// decided by how the project identifies its callers.",
+          `${names.answer}::Refused(problem @ ${names.problem}::Unauthenticated) => (`,
+          "status,",
+          "[(header::WWW_AUTHENTICATE, handlers::CHALLENGE)],",
+          "Json(problem),",
+          ")",
+          ".into_response(),",
+        ]
+      : []),
+    ...(refuses(resource, guarded)
+      ? [`${names.answer}::Refused(problem) => (status, Json(problem)).into_response(),`]
+      : []),
+    "}",
+    "}",
+    "",
+  ];
+};
+
+const bodyOf = (names: RustNames): readonly string[] => [
+  "/// A request body as the handlers take one: read up to the limit they declare",
+  "/// and no further, as UTF-8 whatever a header claims, and parsed as JSON.",
+  "/// Whatever is wrong with it is a value, and theirs to answer.",
+  "///",
+  "/// Nothing is read until this is awaited, and a route does not await it: it",
+  "/// hands the handlers the future, and they wait for it only after they have",
+  "/// asked whether the caller may. A caller who may not is told so with what",
+  "/// they sent left unread.",
+  "///",
+  "/// A body that could not be read to its end is one of two things. Read past",
+  "/// the time the request was given, which whatever serves these routes says",
+  "/// with an error whose cause is a `std::io::Error` of kind `TimedOut`: that",
+  "/// is `TimedOut`, and nothing else is. Anything else that stopped the read is",
+  "/// `TooLarge`, the limit itself among it.",
+  `async fn body_of(body: Body) -> ${names.body} {`,
+  "let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {",
+  "Ok(bytes) => bytes,",
+  `Err(error) if out_of_time(&error) => return ${names.body}::TimedOut,`,
+  `Err(_) => return ${names.body}::TooLarge,`,
+  "};",
+  "let text = String::from_utf8_lossy(&bytes);",
+  "",
+  "// A byte order mark is not part of the text it marks.",
+  "serde_json::from_str(text.strip_prefix('\\u{FEFF}').unwrap_or(&text))",
+  `.map_or(${names.body}::Malformed, ${names.body}::Json)`,
+  "}",
+  "",
+  "/// Whether a read failed because the time was up: whether the error, or",
+  "/// anything it says caused it, is a `std::io::Error` of kind `TimedOut`. The",
+  "/// error a read fails with is wrapped once by each thing the body passed",
+  "/// through, so the cause is looked for all the way down. Found with the",
+  "/// standard library alone, so that what puts a clock on a body and these",
+  "/// routes need no type in common.",
+  "fn out_of_time(error: &(dyn std::error::Error + 'static)) -> bool {",
+  "let mut cause = Some(error);",
+  "",
+  "while let Some(error) = cause {",
+  "if error",
+  ".downcast_ref::<std::io::Error>()",
+  ".is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut)",
+  "{",
+  "return true;",
+  "}",
+  "",
+  "cause = error.source();",
+  "}",
+  "",
+  "false",
+  "}",
+  "",
+];
+
+const keyIn: readonly string[] = [
+  "/// The key a path ends in, as the text a client meant: its last segment, with",
+  "/// the percent-encoding undone. A segment that cannot be decoded is handed over",
+  "/// as it was sent. Whether that names a record is the handlers' to say.",
+  "fn key_in(uri: &Uri) -> String {",
+  "let raw = uri.path().rsplit('/').next().unwrap_or_default();",
+  "",
+  "decoded(raw).unwrap_or_else(|| raw.to_string())",
+  "}",
+  "",
+  "/// A path segment with its percent-encoding undone, or `None` when a `%` is",
+  "/// not followed by two hex digits or the bytes it spells are not UTF-8.",
+  "fn decoded(raw: &str) -> Option<String> {",
+  "let mut bytes = raw.bytes();",
+  "let mut text = Vec::with_capacity(raw.len());",
+  "",
+  "while let Some(byte) = bytes.next() {",
+  "if byte == b'%' {",
+  "let high = char::from(bytes.next()?).to_digit(16)?;",
+  "let low = char::from(bytes.next()?).to_digit(16)?;",
+  "",
+  "text.push((high * 16 + low) as u8);",
+  "} else {",
+  "text.push(byte);",
+  "}",
+  "}",
+  "",
+  "String::from_utf8(text).ok()",
+  "}",
+  "",
+];
+
+/**
+ * What a resource's routes hold beside the repository: where attempts go on
+ * record, for one that changes records, and how to find out who is asking,
+ * for one that asks.
+ *
+ * `reads` is whether a route that only reads puts itself on record as well,
+ * which is the project's to say (`Audited`). It is never so where `records`
+ * is not: with nowhere to put an entry there is nothing to put.
+ */
+type Holding = Readonly<{ records: boolean; guarded: boolean; reads: boolean }>;
+
+const typeParameters = ({ records, guarded }: Holding): readonly string[] => [
+  "R",
+  ...(records ? ["A"] : []),
+  ...(guarded ? ["I"] : []),
+];
+
+const turbofishOf = (holding: Holding): string => `::<${typeParameters(holding).join(", ")}>`;
+
+/**
+ * The state one route takes. Every route is handed all of it, and names only
+ * what it uses: a route that changes nothing takes the audit and does not
+ * name it.
+ */
+const stateOf = ({ records, guarded }: Holding, audits: boolean): string => {
+  const parts = [
+    "repository",
+    ...(records ? [audits ? "audit" : "_"] : []),
+    ...(guarded ? ["identify"] : []),
+  ];
+  const types = ["Arc<R>", ...(records ? ["A"] : []), ...(guarded ? ["I"] : [])];
+
+  return parts.length === 1
+    ? "State(repository): State<Arc<R>>,"
+    : `State((${parts.join(", ")})): State<(${types.join(", ")})>,`;
+};
+
+/**
+ * Who sent a request, for routes that ask. It is the routes that find out and
+ * the handlers that decide what the answer means, as it is the routes that
+ * read a body and the handlers that say whether it will do.
+ */
+const who = (resource: Resource, logs: AxumLogs): readonly string[] => [
+  "/// Who sent a request, as whatever these routes were handed makes of its",
+  "/// headers. `None` when that could not be found out, which is this server's",
+  "/// failure and is answered as one: the reason is the operator's to read and",
+  "/// not the caller's.",
+  "async fn who<I: Identify>(identify: &I, headers: &HeaderMap) -> Option<Caller> {",
+  "let named = |name: &str| sent_once(headers, name);",
+  "",
+  "match identify.identify(&named).await {",
+  "Ok(caller) => Some(caller),",
+  "Err(error) => {",
+  sayFailed(logs, `${resource.slug}: {error}`),
+  "None",
+  "}",
+  "}",
+  "}",
+  "",
+];
+
+const handlersFor = (
+  names: RustNames,
+  holding: Holding,
+): Readonly<Record<Operation, readonly string[]>> => {
+  const { records, guarded, reads } = holding;
+  const generic = `<${[
+    `R: ${names.repository}`,
+    ...(records ? ["A: Audit"] : []),
+    ...(guarded ? ["I: Identify"] : []),
+  ].join(", ")}>`;
+  const recordingState = stateOf(holding, true);
+  // A route that only reads names the audit where its reads are kept, and
+  // takes it unnamed where they are not.
+  const state = reads ? recordingState : stateOf(holding, false);
+  const headers = guarded ? ["headers: HeaderMap,"] : [];
+  // What a route that is put on record takes beside: the headers, whether or
+  // not it asks who is calling, and where the connection came from.
+  const arriving = ["headers: HeaderMap,", "peer: Option<Extension<ConnectInfo<SocketAddr>>>,"];
+  // Found out after the caller is, and before anything is asked of the
+  // repository: it is made once, handed to what records, and then named in
+  // the answer.
+  const arrived = "let arrived = arrived_of(&headers, peer);";
+  // Asked before the request is looked at any further. What the answer means
+  // for the operation is the handler's to say, and it is the first thing the
+  // handler says.
+  const identifying = guarded
+    ? [
+        "let Some(caller) = who(&identify, &headers).await else {",
+        "return StatusCode::INTERNAL_SERVER_ERROR.into_response();",
+        "};",
+      ]
+    : [];
+  const caller = guarded ? "&caller, " : "";
+
+  return {
+    list: [
+      `async fn list${generic}(`,
+      state,
+      ...(reads ? arriving : headers),
+      "query: Result<Query<Vec<(String, String)>>, QueryRejection>,",
+      ") -> Response {",
+      ...identifying,
+      ...(reads ? [arrived] : []),
+      "// A query that cannot be read at all is read as none: a list has a default",
+      "// for both of the parameters that page it. What was sent is handed over whole,",
+      "// each parameter as often as it was given: which of them the list has is the",
+      "// handlers' to say.",
+      "let query = query.map(|Query(query)| query).unwrap_or_default();",
+      ...(reads
+        ? [
+            `let answer = handlers::list(${caller}&*repository, &query).await;`,
+            // A list names no record. How many it handed over is read off the
+            // answer by what records it, and nothing else of what it answered
+            // with: an entry holds nothing of what the records hold.
+            `let answer = handlers::recorded(&audit, AuditOperation::List, ${caller}None, &arrived, answer).await;`,
+            "",
+            "naming(&arrived, send(answer))",
+          ]
+        : ["", `send(handlers::list(${caller}&*repository, &query).await)`]),
+      "}",
+      "",
+    ],
+    read: reads
+      ? [
+          `async fn read${generic}(${[state, ...arriving, "uri: Uri"].join(" ")}) -> Response {`,
+          ...identifying,
+          arrived,
+          "let key = key_in(&uri);",
+          `let answer = handlers::read(${caller}&*repository, &key).await;`,
+          `let answer = handlers::recorded(&audit, AuditOperation::Read, ${caller}Some(&key), &arrived, answer).await;`,
+          "",
+          "naming(&arrived, send(answer))",
+          "}",
+          "",
+        ]
+      : [
+          `async fn read${generic}(${[state, ...headers, "uri: Uri"].join(" ")}) -> Response {`,
+          ...identifying,
+          ...(guarded ? [""] : []),
+          `send(handlers::read(${caller}&*repository, &key_in(&uri)).await)`,
+          "}",
+          "",
+        ],
+    create: [
+      `async fn create${generic}(`,
+      recordingState,
+      ...arriving,
+      "OriginalUri(uri): OriginalUri,",
+      "request: Request,",
+      ") -> Response {",
+      ...identifying,
+      arrived,
+      // The body is handed over unread: a future the handler waits for once it
+      // knows the caller may go on, and never where it refuses first.
+      `let answer = handlers::create(${caller}&*repository, body_of(request.into_body())).await;`,
+      `let answer = handlers::recorded(&audit, AuditOperation::Create, ${caller}None, &arrived, answer).await;`,
+      "// The path the request was sent to is the path these routes are nested",
+      "// under, as it was asked for and not as a pattern.",
+      "let location = match &answer {",
+      `Ok(${names.answer}::Created { location, .. }) => {`,
+      "HeaderValue::from_str(&format!(\"{}/{location}\", uri.path().trim_end_matches('/'))).ok()",
+      "}",
+      "_ => None,",
+      "};",
+      "let mut response = send(answer);",
+      "",
+      "if let Some(location) = location {",
+      "response.headers_mut().insert(header::LOCATION, location);",
+      "}",
+      "",
+      "naming(&arrived, response)",
+      "}",
+      "",
+    ],
+    update: [
+      `async fn update${generic}(`,
+      recordingState,
+      ...arriving,
+      "request: Request,",
+      ") -> Response {",
+      ...identifying,
+      arrived,
+      "let key = key_in(request.uri());",
+      "let body = body_of(request.into_body());",
+      `let answer = handlers::update(${caller}&*repository, &key, body).await;`,
+      `let answer = handlers::recorded(&audit, AuditOperation::Update, ${caller}Some(&key), &arrived, answer).await;`,
+      "",
+      "naming(&arrived, send(answer))",
+      "}",
+      "",
+      `async fn revise${generic}(`,
+      recordingState,
+      ...arriving,
+      "request: Request,",
+      ") -> Response {",
+      ...identifying,
+      arrived,
+      "let key = key_in(request.uri());",
+      "let body = body_of(request.into_body());",
+      `let answer = handlers::revise(${caller}&*repository, &key, body).await;`,
+      `let answer = handlers::recorded(&audit, AuditOperation::Revise, ${caller}Some(&key), &arrived, answer).await;`,
+      "",
+      "naming(&arrived, send(answer))",
+      "}",
+      "",
+    ],
+    delete: [
+      `async fn remove${generic}(${[recordingState, ...arriving, "uri: Uri"].join(" ")}) -> Response {`,
+      ...identifying,
+      arrived,
+      "let key = key_in(&uri);",
+      `let answer = handlers::remove(${caller}&*repository, &key).await;`,
+      `let answer = handlers::recorded(&audit, AuditOperation::Remove, ${caller}Some(&key), &arrived, answer).await;`,
+      "",
+      "naming(&arrived, send(answer))",
+      "}",
+      "",
+    ],
+  };
+};
+
+/**
+ * One line per route for the factory's doc comment. The path column is as
+ * wide as the longer of the two paths, which depends on the resource's name.
+ */
+const routeSummary = (resource: Resource, key: string): Readonly<Record<Operation, string>> => {
+  const one = `/{${key}}`;
+  const collection = "/".padEnd(one.length);
+
+  return {
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
+    read: `GET    ${one}  one record, or 404`,
+    // A 409 is promised only where a create can come to one: where the client
+    // mints the key, and may send one that is taken.
+    create: conflicts(resource)
+      ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
+      : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+    update: [
+      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, or 404`,
+      `/// PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, or 404`,
+    ].join("\n"),
+    delete: `DELETE ${one}  204, or 404`,
+  };
+};
+
+const METHODS: Readonly<Record<Operation, Readonly<{ method: string; handler: string }>>> = {
+  list: { method: "get", handler: "list" },
+  read: { method: "get", handler: "read" },
+  create: { method: "post", handler: "create" },
+  update: { method: "put", handler: "update" },
+  delete: { method: "delete", handler: "remove" },
+};
+
+/** `.route(path, get(a::<R>).post(b::<R>))` for the operations that share a path, or nothing. */
+const route = (
+  resource: Resource,
+  path: string,
+  among: readonly Operation[],
+  holding: Holding,
+): readonly string[] => {
+  const here = resource.operations.filter((operation) => among.includes(operation));
+  const turbofish = turbofishOf(holding);
+
+  return here.length === 0
+    ? []
+    : [
+        `.route(${rustString(path)}, ${here
+          .map((operation, index) => {
+            const { method, handler } = METHODS[operation];
+
+            // An update is two methods on the one path: a replace and a revise.
+            return `${index === 0 ? "" : "."}${method}(${handler}${turbofish})${operation === "update" ? `.patch(revise${turbofish})` : ""}`;
+          })
+          .join("")})`,
+      ];
+};
+
+export const emitRoutes = (
+  resource: Resource,
+  names: RustNames,
+  access?: AccessSource,
+  // How a route says why it answered 500: see `logs.ts`.
+  logs: AxumLogs = DEFAULT_AXUM_LOGS,
+  // What the project puts on record: its writes, or its reads as well. Left
+  // out, its writes, and the module is the one written before there was a
+  // choice, to the character.
+  audited?: Audited,
+): string => {
+  const reads = readsBody(resource);
+  const creates = supports(resource, "create");
+  const lists = supports(resource, "list");
+  const key = names.keyParameter;
+  const summary = routeSummary(resource, key);
+  const records = putsOnRecord(resource, audited);
+  const guarded = guards(access);
+  const holding: Holding = { records, guarded, reads: records && keepsReads(audited) };
+  const emitted = handlersFor(names, holding);
+  const handed = ["repository", ...(records ? ["audit"] : []), ...(guarded ? ["identify"] : [])];
+  // The first method on a path is a function of `axum::routing`; the rest
+  // are methods of what it returns.
+  const routing = [
+    ...new Set(
+      [
+        resource.operations.find((operation) => operation === "list" || operation === "create"),
+        resource.operations.find(
+          (operation) => operation === "read" || operation === "update" || operation === "delete",
+        ),
+      ].flatMap((operation) => (operation === undefined ? [] : [METHODS[operation].method])),
+    ),
+  ].sort();
+  const extract = [
+    ...(records ? ["ConnectInfo"] : []),
+    ...(creates ? ["OriginalUri"] : []),
+    ...(lists ? ["Query"] : []),
+    ...(reads ? ["Request"] : []),
+    "State",
+  ];
+
+  return [
+    // Where a connection came from, for a route that puts its request on record.
+    ...(records ? ["use std::net::SocketAddr;"] : []),
+    "use std::sync::Arc;",
+    "",
+    ...(reads ? ["use axum::body::Body;"] : []),
+    ...(lists ? ["use axum::extract::rejection::QueryRejection;"] : []),
+    `use axum::extract::{${extract.join(", ")}};`,
+    `use axum::http::{${[...(guarded || records ? ["HeaderMap"] : []), ...(records ? ["HeaderName"] : []), ...(creates || records ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded ? ["header"] : [])].join(", ")}};`,
+    "use axum::response::{IntoResponse, Response};",
+    `use axum::routing::${routing.length === 1 ? (routing[0] ?? "") : `{${routing.join(", ")}}`};`,
+    `use axum::{${[...(records ? ["Extension"] : []), "Json", "Router"].join(", ")}};`,
+    "",
+    `use super::handlers::{${["self", ...(records ? ["Arrived", "Audit", "AuditOperation"] : []), ...(guarded ? ["Caller", "Identify"] : []), ...(reads ? ["MAX_BODY_BYTES"] : []), names.answer, ...(reads ? [names.body] : []), ...(guarded ? [names.problem] : [])].join(", ")}};`,
+    `use super::repository::{${names.repository}, ${names.storageError}};`,
+    "",
+    ...send(resource, names, guarded, logs),
+    // A header is read for two things: to find out who is calling, and to put
+    // on record what a request's headers said of where it came from.
+    ...(guarded || records ? sentOnce : []),
+    ...(guarded ? who(resource, logs) : []),
+    ...(records ? arriving : []),
+    ...(reads ? bodyOf(names) : []),
+    ...(addressesOne(resource) ? keyIn : []),
+    ...resource.operations.flatMap((operation) => emitted[operation]),
+    `/// The ${names.noun} routes, to nest under the resource's own path:`,
+    "///",
+    // Marked as text: an indented or unmarked block in a doc comment is Rust
+    // that `cargo test` compiles and runs.
+    "/// ```text",
+    `/// Router::new().nest("/${resource.slug}", ${names.routes}(${handed.join(", ")}))`,
+    "///",
+    ...resource.operations.map((operation) => `/// ${summary[operation]}`),
+    "/// ```",
+    "///",
+    "/// What each one answers is decided in `handlers`, which has no axum in it.",
+    "/// This module hands it a request's parts and sends back what it says.",
+    ...(!records
+      ? []
+      : keepsReads(audited)
+        ? [
+            "///",
+            "/// `audit` is where every request is put on record, one that only reads as",
+            "/// much as one that changes a record: what was asked for, of which record,",
+            "/// and what it was answered with. `ToOutput` writes each as a line of the",
+            "/// process's output. `Unrecorded` keeps none, which is for a test and not",
+            "/// for a server.",
+          ]
+        : [
+            "///",
+            "/// `audit` is where every attempt to change a record is put on record: what",
+            "/// was tried, on which record, and what it was answered with. `ToOutput`",
+            "/// writes each as a line of the process's output. `Unrecorded` keeps none,",
+            "/// which is for a test and not for a server.",
+          ]),
+    ...(guarded
+      ? [
+          "///",
+          "/// `identify` is how to find out who sent a request. Every route asks it,",
+          "/// and the handlers say what the answer means: 401 for a caller it could not",
+          "/// identify where the operation is not open to anyone, 403 for one it could",
+          "/// who holds none of the roles the operation asks for.",
+        ]
+      : []),
+    `pub fn ${names.routes}<${[`R: ${names.repository}`, ...(records ? ["A: Audit"] : []), ...(guarded ? ["I: Identify"] : [])].join(", ")}>(${["repository: R", ...(records ? ["audit: A"] : []), ...(guarded ? ["identify: I"] : [])].join(", ")}) -> Router {`,
+    "Router::new()",
+    ...route(resource, "/", ["list", "create"], holding),
+    ...route(resource, `/{${key}}`, ["read", "update", "delete"], holding),
+    handed.length === 1
+      ? ".with_state(Arc::new(repository))"
+      : `.with_state((Arc::new(repository), ${handed.slice(1).join(", ")}))`,
+    "}",
+    "",
+  ].join("\n");
+};

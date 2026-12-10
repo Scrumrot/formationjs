@@ -1,0 +1,49 @@
+{
+  "name": "@formationjs/project",
+  "version": "0.0.0",
+  "description": "A project's config file, and the templates a new project starts from.",
+  "keywords": [
+    "code-generation",
+    "formation",
+    "generator",
+    "scaffold",
+    "template"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/project"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "templates",
+    "parts",
+    "TEMPLATES.md"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

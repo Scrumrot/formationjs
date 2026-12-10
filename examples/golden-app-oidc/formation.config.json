@@ -1,0 +1,22 @@
+{
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "client": "fetch",
+    "auth": "oidc",
+    "out": "src/resources",
+    "app": "src/app.ts",
+    "migrations": "migrations",
+    "openapi": "/openapi.json",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "schemas/task.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    }
+  ]
+}

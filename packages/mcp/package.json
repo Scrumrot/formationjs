@@ -1,0 +1,52 @@
+{
+  "name": "@formationjs/mcp",
+  "version": "0.0.0",
+  "description": "An MCP server that exposes formation's generators as tools for coding agents.",
+  "keywords": [
+    "agent",
+    "ai",
+    "code-generation",
+    "formation",
+    "generator",
+    "mcp"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/mcp"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "bin": {
+    "formation-mcp": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/cli": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

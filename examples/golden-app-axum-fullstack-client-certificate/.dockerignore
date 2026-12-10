@@ -1,0 +1,24 @@
+# What an image is built from is the source. This is made again inside it.
+target/
+
+# The app and what serves it, which are an image of their own
+# (web/Dockerfile) and no part of this one. Sent here they would be copied in
+# with the rest, packages and all, and the service would be compiled again
+# on every change to a page.
+web/
+
+.git/
+.github/
+.formation/lock
+
+# How it is deployed, which no image is built from. Terraform also keeps its
+# providers here (hundreds of megabytes) and its state, which holds the
+# database's password, and neither should be sent to a build.
+deploy/
+
+# What starts the image, which no image is built from. Sent to a build it is
+# copied in with the source (`COPY . .`), and a change to it, a port or a
+# setting, is then a change to what the program is compiled from: the next
+# `docker compose up --build` compiles the whole service again, to make the
+# image it already had.
+compose.yaml

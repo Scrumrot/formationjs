@@ -1,0 +1,123 @@
+[package]
+name = "golden-app-axum-oidc"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# What the generated modules use, and what each feature is asked for:
+#
+#   jsonwebtoken a caller's token is checked: its signature, who issued it,
+#                who it is for and when it stops being good (`src/auth.rs`).
+#                No default features: those read keys from PEM files, and the
+#                keys here come as the provider publishes them. `aws_lc_rs` is
+#                the library that checks the signature, the one sqlx encrypts
+#                with, so there is one cryptography library in the program
+#   http-body    the trait a request's body is read through. `src/timeout.rs`
+#                has a body of its own, one that cannot be read once a
+#                request's time is up, and a type has to name the trait to
+#                be one. Kept by the hyper project, and in this program
+#                already: it is the trait axum's own body is read through,
+#                at the version axum builds with. No features: it has none.
+#                MIT
+#   hyper-util   each connection is served with a clock, and can be told to
+#                finish (`src/listen.rs`). Kept by the hyper project, and in
+#                this program already: `axum::serve` is written with it.
+#                `http1`, `server`, `service` and `tokio` are the features
+#                axum asks of it, and no other is asked for here. `http2`
+#                is left out, as axum leaves it out: it would bring a crate
+#                (h2), for a protocol nothing in front of this service
+#                speaks to it. So is everything that needs it, which is why
+#                `src/listen.rs` tells connections to finish itself. MIT
+#   regress      a pattern is matched as JavaScript matches it, which is the
+#                language a schema's pattern is written for
+#   reqwest      the identity provider's keys are fetched over HTTPS. No
+#                default features: `rustls` alone, which is TLS by the same
+#                library as the rest. Left out with the others are HTTP/2,
+#                cookies, and reading the machine's proxy settings beyond
+#                `HTTPS_PROXY`
+#   serde_json   `float_roundtrip`, so that a number is read to the last bit.
+#                `preserve_order`, so that the description at /openapi.json
+#                lists a record's properties as its schema does, and not by
+#                name. It takes no crate the others had not already brought
+#   sqlx         the Postgres repositories. `json` because a record crosses to
+#                and from the database as JSON. No default features: those
+#                bring in every database. `tls-rustls-aws-lc-rs` is how the
+#                connection is encrypted, and which library does it is the
+#                point: aws-lc-rs offers X25519MLKEM768, a key exchange that
+#                holds against a quantum computer as well as against today's.
+#                `tls-rustls-ring-webpki` has no such exchange, and
+#                `tls-native-tls` has whatever the machine's own TLS library
+#                has. To trust the authorities the machine trusts and not the
+#                ones compiled in, use `tls-rustls-aws-lc-rs-native-roots`
+#   time         a stamp is spelled as ISO text
+#   tracing      what a running server says about itself is an event
+#                (`src/logging.rs`). The generated routes say why they
+#                answered 500 as one too, because formation.config.json
+#                asks for that (`"logs": "tracing"`): take this crate out
+#                and that key goes with it, or they stop compiling at the
+#                next sync. Kept by the Tokio project, and in this
+#                program already: sqlx and tower say what they have to say
+#                through it. Asked for without its default features, which
+#                are the `#[instrument]` attribute: nothing here uses it.
+#                That keeps this program from leaning on it, and takes
+#                nothing out of the build: sqlx asks for tracing with them,
+#                and Cargo builds one tracing with everything anybody asked
+#                for. MIT
+#   tracing-subscriber
+#                writes those events to standard error, as text or as JSON.
+#                Kept by the Tokio project, with tracing. No default
+#                features: those are colour for a terminal, a bridge from
+#                the `log` crate, and `smallvec`. `fmt` writes the lines,
+#                and brings what it keeps track of threads with
+#                (sharded-slab, thread_local, lazy_static). `json` writes
+#                them as JSON, for which it brings tracing-serde, the same
+#                project's. MIT
+#   url          a URL is one the URL standard can parse
+#   uuid         a key the server mints
+#   webpki-root-certs
+#                the public authorities believed about the identity provider's
+#                certificate, compiled in: Mozilla's list, as of the version
+#                named. The image this ships as has no list of its own, and
+#                `OIDC_CA_FILE` names other authorities where these are not
+#                the ones. A list compiled in is as old as the build: raise
+#                the version to take in what Mozilla has added and removed
+#
+# tokio is for the files that are yours: `src/main.rs`, `src/listen.rs`, the
+# clock in `src/timeout.rs`, and in `src/database.rs` the wait for a lock and
+# the task that reads the database's password from its file again. `sync` is
+# what the work in flight is counted with (`src/timeout.rs`), and what
+# `src/auth.rs` has one request at a time fetch the provider's keys with.
+#
+# Each version is the lowest this project will build with, and is one that
+# had no known vulnerability when the template was last checked: `tokio =
+# "1"` would let in every release since 1.0.0, and what has been found wrong
+# with those since. Cargo takes the newest that fits, so raising one of these
+# costs nothing; `cargo update` moves the lock file, and `cargo audit` says
+# whether what it holds has since been found wanting.
+[dependencies]
+axum = "0.8.9"
+http-body = "1.1.0"
+hyper-util = { version = "0.1.21", default-features = false, features = ["http1", "server", "service", "tokio"] }
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
+regress = { version = "0.12.0", features = ["utf16"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["json", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
+time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4"] }
+webpki-root-certs = "1.0.12"
+
+# For `tests/app.rs`: a request is put to the app in process, with no port.
+# (One of its tests does open one, on this machine alone, with tokio: what it
+# asks is what the server does with a request that is still arriving.)
+# For `tests/auth.rs`: aws-lc-rs makes the keys a test signs its tokens with,
+# so that no private key is kept in the repository. It is the library already
+# in the program, named here because the tests call it themselves.
+[dev-dependencies]
+aws-lc-rs = "1.19.0"
+tower = { version = "0.5.3", features = ["util"] }

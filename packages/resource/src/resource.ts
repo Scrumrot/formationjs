@@ -1,0 +1,1344 @@
+import type {
+  Diagnostic,
+  FieldNode,
+  FieldShape,
+  FormIR,
+  Outcome,
+  StringFormat,
+} from "@formationjs/core";
+import {
+  failed,
+  flattenFields,
+  hiddenCharacters,
+  keptAs,
+  ok,
+  splitWords,
+  legible,
+  notNormalized,
+} from "@formationjs/core";
+
+import { isReservedName } from "./reserved.js";
+
+/**
+ * The Resource IR: a schema read as a *stored entity* rather than as a form.
+ *
+ * FormIR says what the data is. A resource adds the three things a server
+ * needs and a form never asked: which field identifies a record, which fields
+ * the server owns, and which operations exist. Every backend generator (the
+ * routes, the table, the repository) reads this one description, which is what
+ * keeps an API's validation, its storage and the form that posts to it from
+ * drifting apart.
+ *
+ * The fields themselves are FormIR's `FieldNode`s, untouched. A second field
+ * model here would be a second place for "optional" or "nullable" to mean
+ * something slightly different.
+ */
+
+export type Operation = "list" | "read" | "create" | "update" | "delete";
+
+/** Every operation, in the order routes and repository members are emitted. */
+export const operations: readonly Operation[] = ["list", "read", "create", "update", "delete"];
+
+export type KeyType = "uuid" | "integer" | "string";
+
+export type ResourceKey = Readonly<{
+  /** The property that identifies a record. */
+  name: string;
+  type: KeyType;
+  /**
+   * `declared`: the schema has this field. `added`: it has none, so a stored
+   * record is the schema's data plus this key, and the key is not among
+   * `Resource.fields`.
+   */
+  origin: "declared" | "added";
+  /**
+   * Who mints the value. A server-minted key is never accepted from a client;
+   * a client-minted one (a SKU, a slug) is part of what a create sends.
+   */
+  mintedBy: "server" | "client";
+}>;
+
+/**
+ * Why the server owns a field, which decides what fills it: the key is minted
+ * and the two timestamps are stamped. Anything else is filled from the default
+ * the schema states for it (see `defaultedFields`), or, when every record must
+ * have it and there is no such default, has no source the generator can know
+ * (see `suppliedFields` and `resource/managed-unfilled`).
+ */
+export type ManagedRole = "key" | "created-at" | "updated-at" | "other";
+
+export type ManagedField = Readonly<{
+  name: string;
+  role: ManagedRole;
+  field: FieldNode;
+}>;
+
+export type Resource = Readonly<{
+  /** PascalCase singular: `Order`. */
+  name: string;
+  /** PascalCase plural: `Orders`. */
+  plural: string;
+  /** The plural as a URL segment: `orders`, `purchase-orders`. */
+  slug: string;
+  description?: string;
+  key: ResourceKey;
+  /** The schema's top-level fields, in schema order. An added key is not among them. */
+  fields: readonly FieldNode[];
+  /** The top-level fields a client never sends, the declared server-minted key included. */
+  managed: readonly ManagedField[];
+  operations: readonly Operation[];
+  /**
+   * The schema's examples of itself as a whole, as it wrote them and
+   * unchecked: see `exampleOf`, which is what reads them.
+   */
+  examples?: readonly unknown[];
+}>;
+
+export type ResourceOptions = Readonly<{
+  /** Which top-level field identifies a record. Default: `id`, added when the schema has none. */
+  key?: string;
+  /** Overrides the plural derived from the name. */
+  plural?: string;
+  /** Default: all five. */
+  operations?: readonly Operation[];
+}>;
+
+const DEFAULT_KEY = "id";
+
+const nameOf = (field: FieldNode): string => field.path[field.path.length - 1] ?? "";
+
+/**
+ * "Purchase Order" → "Purchase Orders". As conservative as core's
+ * `singularize`, for the same reason: a plural that reads slightly off is lost
+ * polish, a mangled one ("Statuss") is a URL someone has to live with. Irregular
+ * nouns (person, child) are what `--plural` is for.
+ */
+export const pluralize = (word: string): string => {
+  const lower = word.toLowerCase();
+
+  return /[^aeiou]y$/.test(lower)
+    ? `${word.slice(0, -1)}ies`
+    : /(s|x|z|ch|sh)$/.test(lower)
+      ? `${word}es`
+      : `${word}s`;
+};
+
+const pluralName = (name: string): string => {
+  const words = splitWords(name);
+  const last = words[words.length - 1] ?? name;
+
+  return [...words.slice(0, -1), pluralize(last)].join("");
+};
+
+const slugOf = (plural: string): string =>
+  splitWords(plural)
+    .map((word) => word.toLowerCase())
+    .join("-");
+
+const unusable = (message: string, path: readonly string[]): Diagnostic => ({
+  severity: "error",
+  code: "resource/key-unusable",
+  message,
+  path,
+});
+
+// No `default` arm: a new FieldShape has to say here whether it can identify a
+// record, or fail to compile.
+const keyTypeOf = (shape: FieldShape): KeyType | undefined => {
+  switch (shape.kind) {
+    case "string":
+      return shape.format === "uuid" ? "uuid" : "string";
+    case "number":
+      return shape.integer ? "integer" : undefined;
+    case "boolean":
+    case "enum":
+    case "date":
+    case "file":
+    case "array":
+    case "object":
+    case "union":
+    case "unsupported":
+      return undefined;
+  }
+};
+
+type TextShape = Extract<FieldShape, { kind: "string" }>;
+type NumberShape = Extract<FieldShape, { kind: "number" }>;
+
+/**
+ * Whether text matches a schema's pattern, tested the way the generated
+ * validator tests it (`new RegExp(pattern)`, no flags).
+ *
+ * The `try` is the whole reason this is a function. A pattern comes from a
+ * schema file and need not be one JavaScript can compile, and the constructor
+ * reports that by throwing. Here it is an answer like any other: text matches
+ * no pattern that is not a pattern.
+ */
+const matches = (pattern: string, value: string): boolean => {
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    return false;
+  }
+};
+
+// Exhaustive on purpose: a new format has to say here what a value of it is
+// called when one is not. The formats that check nothing are named too, and
+// never said: no text breaks them (see `keptAs`).
+const FORMAT_RULES: Readonly<Record<StringFormat, string>> = {
+  uuid: "being a uuid",
+  email: "being an email address",
+  url: "being a URL",
+  password: "being a password",
+  phone: "being a phone number",
+  multiline: "being text",
+  color: "being a color",
+};
+
+/** How long a uuid is as text, hyphens included. */
+const UUID_LENGTH = 36;
+
+/**
+ * Uuids as a server mints them (version 4, lower case), chosen so that every
+ * hex digit and both ends of the variant nibble are among them. A pattern is
+ * tried against these rather than refused on sight: `format: uuid` beside a
+ * pattern that spells a uuid out is what many document generators write, and
+ * such a key is perfectly mintable. A pattern for something else (a ULID, a
+ * version 7 uuid, upper case only) fails at least one.
+ */
+const SAMPLE_UUIDS = [
+  "00000000-0000-4000-8000-000000000000",
+  "0123abcd-4567-489a-9bcd-ef0123456789",
+  "89abcdef-0123-4567-a89b-cdef01234567",
+  "ffffffff-ffff-4fff-bfff-ffffffffffff",
+] as const;
+
+const everyUuidMatches = (pattern: string): boolean =>
+  SAMPLE_UUIDS.every((sample) => matches(pattern, sample));
+
+// Exhaustive on purpose: a new format has to say here whether a uuid is a
+// value of it, or fail to compile.
+const UUID_IS_ONE: Readonly<Record<StringFormat, boolean>> = {
+  uuid: true,
+  // These two pick a control and check nothing, so any text is one.
+  password: true,
+  multiline: true,
+  email: false,
+  url: false,
+  phone: false,
+  color: false,
+};
+
+/**
+ * The rules a text key states that no uuid satisfies, in the schema author's
+ * words. A server-minted text key is minted as a uuid by every repository
+ * (`crypto.randomUUID()` in memory, `gen_random_uuid()` in a table), so each
+ * of these is a rule every record would break: a table that checks it refuses
+ * every insert, and one that cannot check it stores records the API's own
+ * description calls invalid.
+ *
+ * A format the IR has no name for (a ULID, a nanoid, one version of uuid)
+ * cannot be seen from here: its ingest keeps neither the format nor, for a Zod
+ * schema, the pattern Zod restates it as.
+ */
+const beyondUuid = (shape: TextShape): readonly string[] => [
+  ...(shape.format === undefined || UUID_IS_ONE[shape.format]
+    ? []
+    : [`the format "${shape.format}"`]),
+  ...(shape.max !== undefined && shape.max.value < UUID_LENGTH
+    ? [`at most ${shape.max.value} characters`]
+    : []),
+  ...(shape.min !== undefined && shape.min.value > UUID_LENGTH
+    ? [`at least ${shape.min.value} characters`]
+    : []),
+  ...(shape.pattern !== undefined && !everyUuidMatches(shape.pattern.value)
+    ? [`the pattern ${shape.pattern.value}`]
+    : []),
+];
+
+type KeyLookup =
+  | Readonly<{ kind: "found"; key: ResourceKey }>
+  | Readonly<{ kind: "problem"; problem: Diagnostic }>;
+
+const resolveKey = (fields: readonly FieldNode[], requested: string | undefined): KeyLookup => {
+  const name = requested ?? DEFAULT_KEY;
+  const field = fields.find((candidate) => nameOf(candidate) === name);
+
+  if (field === undefined) {
+    return requested === undefined
+      ? {
+          kind: "found",
+          key: { name: DEFAULT_KEY, type: "uuid", origin: "added", mintedBy: "server" },
+        }
+      : {
+          kind: "problem",
+          problem: unusable(
+            `The schema has no top-level field "${name}" to use as the key. Top-level fields: ${fields.map(nameOf).join(", ")}.`,
+            [name],
+          ),
+        };
+  }
+
+  const type = keyTypeOf(field.shape);
+
+  if (type === undefined) {
+    return {
+      kind: "problem",
+      problem: unusable(
+        `"${name}" cannot identify a record: a key is a string or a whole number, and this is ${field.shape.kind === "number" ? "a fractional number" : `a ${field.shape.kind}`}.${requested === undefined ? " Name another field with --key." : ""}`,
+        field.path,
+      ),
+    };
+  }
+  if (field.nullable) {
+    return {
+      kind: "problem",
+      problem: unusable(
+        `"${name}" may be null, and a record cannot be identified by null.`,
+        field.path,
+      ),
+    };
+  }
+
+  // An optional key reads the same as a read-only one: a create that may
+  // leave it out is a create the server completes. Accepting a client's
+  // value *sometimes* would make "who owns this" depend on the request.
+  const mintedBy = field.readOnly === true || field.optional ? "server" : "client";
+  const unmet =
+    mintedBy === "server" && field.shape.kind === "string" ? beyondUuid(field.shape) : [];
+
+  if (unmet.length > 0) {
+    return {
+      kind: "problem",
+      problem: unusable(
+        `The server mints "${name}", and what it mints is a uuid, which the schema's own rules for the field rule out: ${unmet.join(", ")}. Either make the field a uuid with no other rule (format: uuid in a document, z.uuid() in Zod), or let the client mint it by making the field required and not read-only.`,
+        field.path,
+      ),
+    };
+  }
+
+  return { kind: "found", key: { name, type, origin: "declared", mintedBy } };
+};
+
+const CREATED = /^created(at|on)?$/;
+const UPDATED = /^(updated|modified)(at|on)?$/;
+
+const roleOf = (field: FieldNode, key: ResourceKey): ManagedRole => {
+  const name = nameOf(field);
+
+  if (name === key.name) return "key";
+  if (field.shape.kind !== "date") return "other";
+
+  // Compared with separators and case folded away, so `created_at`,
+  // `createdAt` and `CreatedAt` are one name.
+  const folded = splitWords(name).join("").toLowerCase();
+
+  return CREATED.test(folded) ? "created-at" : UPDATED.test(folded) ? "updated-at" : "other";
+};
+
+const managedOf = (fields: readonly FieldNode[], key: ResourceKey): readonly ManagedField[] =>
+  fields
+    .filter(
+      (field) =>
+        field.readOnly === true || (nameOf(field) === key.name && key.mintedBy === "server"),
+    )
+    .map((field) => ({ name: nameOf(field), role: roleOf(field, key), field }));
+
+/**
+ * Whether every stored record has this field.
+ *
+ * Not the same question as `optional`, which is about what a client may leave
+ * out. An authored validator can fill a field in (`.default()`), and a record
+ * is typed by what the validator returns, so such a field is optional to send
+ * and always there to read. Everything that shapes a *record* (a column's
+ * nullability, how a row is read back, what a replace carries over) asks this;
+ * everything that shapes a *request* keeps asking `optional`.
+ */
+export const requiredInRecord = (field: FieldNode): boolean =>
+  !field.optional || field.requiredInOutput === true;
+
+/**
+ * Whether a field's value can be null by the time a repository is handed it.
+ *
+ * `nullable` says so for a field with a type. A field with none (`{}` in a
+ * document, `z.unknown()`, a map with no fixed properties, a file) is
+ * validated as "anything", and null is something: the validator hands it over
+ * although the IR never called the field nullable. Both repositories ask this
+ * one question, because the answer decides what null means in storage. Where
+ * a record may lack the field, null is its blank and is stored left out;
+ * where every record has it, null is a value and is stored as one.
+ */
+export const holdsNull = (field: FieldNode): boolean => field.nullable || untyped(field.shape);
+
+// No `default` arm: a new shape has to say whether its validator takes anything.
+const untyped = (shape: FieldShape): boolean => {
+  switch (shape.kind) {
+    case "unsupported":
+    case "file":
+      return true;
+    // A union takes whatever its loosest variant takes.
+    case "union":
+      return shape.variants.some(untyped);
+    case "string":
+    case "number":
+    case "boolean":
+    case "enum":
+    case "date":
+    case "array":
+    case "object":
+      return false;
+  }
+};
+
+/**
+ * Text no storage holds, by the test every generated handler puts a body to
+ * before a repository sees it (`FILTER_MESSAGES.unstorable` is its answer):
+ * U+0000, which a text column and jsonb both refuse, and half of a surrogate
+ * pair, which is not text at all.
+ *
+ * Here for what a *schema* states in such text. A request that carries it is
+ * refused when it arrives, but a schema's own values are written into what is
+ * generated: a default into `default '…'` and an option into `check (… in
+ * (…))`, and Postgres refuses a statement with U+0000 anywhere in it. So the
+ * question has to be asked of the schema while it is read as a resource, and
+ * not left for a database to answer with a syntax error.
+ *
+ * `\0` and not the `\u` spelling of it: the same character, and one that
+ * cannot be turned into the raw character by a tool on its way to this file.
+ */
+const UNSTORABLE_TEXT = /\0|\p{Cs}/u;
+
+const unstorable = (value: unknown): boolean =>
+  typeof value === "string" && UNSTORABLE_TEXT.test(value);
+
+export const textRulesBrokenBy = (shape: TextShape, value: string): readonly string[] => {
+  // Counted in code points, as the validator and a table's `char_length` count.
+  const length = [...value].length;
+
+  return [
+    // Not a rule the schema states, and one every text of a record is held to
+    // all the same: a handler refuses it and no column takes it. A default or
+    // an example that breaks it is a value the service itself would refuse.
+    ...(unstorable(value) ? ["holding no character that cannot be stored"] : []),
+    // Every format the validator checks, by the validator's own test of it
+    // (`keptAs`, which is Zod's patterns kept in one place). Only a uuid used
+    // to be asked about, and loosely: it is also the column's type, and `uuid
+    // default ''` is not DDL a database accepts. An email or a URL was left
+    // as "whatever Zod says" so as not to restate it slightly wrong, which
+    // let `www.example.com` through as the example of a field that is a URL.
+    ...(shape.format !== undefined && keptAs(shape.format, value) === undefined
+      ? [FORMAT_RULES[shape.format]]
+      : []),
+    ...(shape.min !== undefined && length < shape.min.value
+      ? [`at least ${shape.min.value} characters`]
+      : []),
+    ...(shape.max !== undefined && length > shape.max.value
+      ? [`at most ${shape.max.value} characters`]
+      : []),
+    ...(shape.pattern !== undefined && !matches(shape.pattern.value, value)
+      ? [`the pattern ${shape.pattern.value}`]
+      : []),
+  ];
+};
+
+// `step` is left out: whether a float is a multiple of another is a question
+// with a tolerance in its answer, no table checks it, and a wrong "no" here
+// would drop a default that was fine.
+export const numberRulesBrokenBy = (shape: NumberShape, value: number): readonly string[] => [
+  ...(shape.integer && !Number.isInteger(value) ? ["being a whole number"] : []),
+  // `1e21` is a whole number and no layer holds it as one. The validator's
+  // whole numbers are the ones a double holds exactly (Zod's `.int()`), a
+  // Rust reader's are an `i64`, and a table's are a `bigint`. Past the first
+  // of those limits the number written in the schema is not even the number
+  // a parser read from it (`9007199254740993` is read as `…992`).
+  ...(shape.integer && Number.isInteger(value) && !Number.isSafeInteger(value)
+    ? [`being a whole number no further from zero than ${Number.MAX_SAFE_INTEGER}`]
+    : []),
+  ...(shape.min !== undefined &&
+  (shape.min.exclusive === true ? value <= shape.min.value : value < shape.min.value)
+    ? [`${shape.min.exclusive === true ? "more than" : "at least"} ${shape.min.value}`]
+    : []),
+  ...(shape.max !== undefined &&
+  (shape.max.exclusive === true ? value >= shape.max.value : value > shape.max.value)
+    ? [`${shape.max.exclusive === true ? "less than" : "at most"} ${shape.max.value}`]
+    : []),
+];
+
+/**
+ * What a text field has against a default its format takes but keeps in
+ * another spelling: a URL with a space around it, which the validator accepts
+ * and stores without the space.
+ *
+ * A default is not put through the validator. It is filled in as written, and
+ * a table states it as written, so a record that left the field out would
+ * hold a value no request could have given it, the one the validator itself
+ * would have respelled. That is a default the format refuses in every way
+ * that matters, and an example is already held to the same (see
+ * `heldAsWritten` beside the examples).
+ */
+const respelledBy = (shape: TextShape, value: string): readonly string[] => {
+  const kept = shape.format === undefined ? value : keptAs(shape.format, value);
+
+  return kept === undefined || kept === value
+    ? []
+    : [`being written the way the field keeps it (${JSON.stringify(kept)})`];
+};
+
+/**
+ * The field's own rules that a default of its kind breaks, in the schema
+ * author's words. Only text and numbers state rules a literal can break: a
+ * boolean has none, and an enum's one rule (being an option) is what made the
+ * value one of its kind in the first place.
+ */
+const rulesBrokenBy = (shape: FieldShape, value: string | number | boolean): readonly string[] =>
+  shape.kind === "string" && typeof value === "string"
+    ? [...textRulesBrokenBy(shape, value), ...respelledBy(shape, value)]
+    : shape.kind === "number" && typeof value === "number"
+      ? numberRulesBrokenBy(shape, value)
+      : [];
+
+/** The schema's default when it is a literal of the field's own kind, whether or not its rules allow it. */
+const defaultOfOwnKind = (field: FieldNode): string | number | boolean | undefined => {
+  const value = field.defaultValue;
+  const shape = field.shape;
+  const fits =
+    (shape.kind === "string" && typeof value === "string") ||
+    (shape.kind === "number" && typeof value === "number" && Number.isFinite(value)) ||
+    (shape.kind === "boolean" && typeof value === "boolean") ||
+    (shape.kind === "enum" && shape.options.some((option) => option.value === value));
+
+  return fits &&
+    (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    ? value
+    : undefined;
+};
+
+/**
+ * The default a schema states for a field, when it is one every layer can
+ * apply and get the same value: a text, a number, a boolean or an enum value,
+ * of the field's own kind, that the field's own rules allow.
+ *
+ * One function because three places apply it and must not disagree: the input
+ * validator (for a document's default), the table (the column's `default`) and
+ * the in-memory repository (for a field the server owns). A list, an object or
+ * a date is left out on purpose: a table cannot state those as it states a
+ * literal, and a default only some layers applied is the drift this exists to
+ * prevent.
+ *
+ * A default that breaks the field's own rules (`minimum: 5, default: 1`) is
+ * not one either, and for the same reason. A validator applies a default
+ * without checking it and a table checks every row, so the in-memory
+ * repository stored the value and the table refused it: a create that left
+ * the field out was a 201 on one and an unexplained 500 on the other. Nothing
+ * applies such a default now, and the run says which one it skipped (see
+ * `resource/default-ignored`).
+ */
+export const statedDefault = (field: FieldNode): string | number | boolean | undefined => {
+  const value = defaultOfOwnKind(field);
+
+  return value === undefined || rulesBrokenBy(field.shape, value).length > 0 ? undefined : value;
+};
+
+/**
+ * What a field has against a default that is not a value of its kind at all,
+ * in the words `rulesBrokenBy` uses for a rule: a text on a number, a number
+ * past what a double is, a value that is none of an enum's options.
+ *
+ * Nothing for null where the field allows null, which is a default like any
+ * other (see `defaultFor`, which applies it). And nothing for a date, a list,
+ * an object or a field with no type: a default of those is left out by
+ * `statedDefault` because no table can state it, which is not the field
+ * refusing it.
+ */
+const kindBrokenBy = (field: FieldNode): readonly string[] => {
+  if (field.defaultValue === null && field.nullable) return [];
+
+  // No `default` arm: a new shape has to say here what its default must be.
+  switch (field.shape.kind) {
+    case "string":
+      return ["being text"];
+    case "number":
+      return ["being a number"];
+    case "boolean":
+      return ["being true or false"];
+    case "enum":
+      return ["being one of its options"];
+    case "date":
+    case "file":
+    case "array":
+    case "object":
+    case "union":
+    case "unsupported":
+      return [];
+  }
+};
+
+/**
+ * Everything a field has against the default its schema states, or nothing
+ * where there is no default or nothing against it. The one question behind
+ * both `statedDefault` (which then applies nothing) and the warning (which
+ * says so), so that a default is never dropped by one and passed over by the
+ * other.
+ */
+const defaultRefusedFor = (field: FieldNode): readonly string[] => {
+  const value = defaultOfOwnKind(field);
+
+  return field.defaultValue === undefined
+    ? []
+    : value === undefined
+      ? kindBrokenBy(field)
+      : rulesBrokenBy(field.shape, value);
+};
+
+/**
+ * One warning per default that was skipped because its own field refuses it:
+ * for breaking a rule the field states, or for not being a value of the field
+ * at all. Said for every top-level field, required ones included: a table
+ * states a default for those too.
+ *
+ * The second kind used to be skipped without a word, on the reasoning that it
+ * was "never a default". It is one to whoever wrote it: `enum: ["a", "b"],
+ * default: "c"` is a schema whose author believes a record starts as "c", and
+ * every layer starting it as nothing is exactly what they need to be told.
+ *
+ * The last sentence is for an authored Zod schema, whose `.default()` nothing
+ * generated can take back. The validator goes on filling the value in and the
+ * table goes on refusing it, so there the warning is the whole remedy.
+ */
+/**
+ * A default as a message shows it. A number is spelled by `String`:
+ * `JSON.stringify` writes `null` for one that is no finite number, and a
+ * document's `1e999` is read as infinity. Told that its default of null is
+ * not a number, an author would look for a null the schema does not hold.
+ */
+const shown = (value: unknown): string =>
+  typeof value === "number" ? String(value) : (JSON.stringify(value) ?? String(value));
+
+const ignoredDefaults = (fields: readonly FieldNode[]): readonly Diagnostic[] =>
+  fields.flatMap((field) => {
+    const broken = defaultRefusedFor(field);
+
+    return broken.length === 0
+      ? []
+      : [
+          {
+            severity: "warning" as const,
+            code: "resource/default-ignored" as const,
+            message: `The schema gives "${nameOf(field)}" a default of ${shown(field.defaultValue)}, which the field's own rules do not allow: ${broken.join(", ")}. It is not applied: the table's column gets no default and the generated input validator fills nothing in. A Zod schema that states it with .default() still applies it itself, unchecked, so correct it there.`,
+            path: field.path,
+          },
+        ];
+  });
+
+/** What a create writes into a server-owned field from its schema's default. */
+export type DefaultedField = Readonly<{
+  name: string;
+  value: string | number | boolean | null;
+}>;
+
+/**
+ * The value a server-owned field is given by the schema itself, or `undefined`
+ * when the schema gives none a repository can use. "The server sets status to
+ * open" is written as a read-only field with a default, and every repository
+ * fills it the same.
+ *
+ * It is `statedDefault`, and one case more: null, for a field that holds null
+ * and is in every record (`.nullable().default(null).readonly()`, the usual way
+ * to write "the server's, and empty until something happens"). A table states
+ * that default by saying nothing, since a nullable column is null until
+ * written; a repository that builds the record itself has to write the null.
+ * Only where every record has the field: where one may lack it, null and left
+ * out are the same blank, and the repositories store that blank left out.
+ *
+ * Optional only, for the reason the input validator's defaults are: a default
+ * on a field the schema calls required would quietly overrule "required".
+ */
+const defaultFor = (entry: ManagedField): DefaultedField["value"] | undefined => {
+  const field = entry.field;
+
+  return entry.role !== "other" || !field.optional
+    ? undefined
+    : (statedDefault(field) ??
+        (field.nullable && field.defaultValue === null && requiredInRecord(field)
+          ? null
+          : undefined));
+};
+
+const filledByDefault = (entry: ManagedField): boolean => defaultFor(entry) !== undefined;
+
+/**
+ * A server-owned field every record must have and nothing the generator can
+ * write will fill: it is not the key, not a timestamp, and has no default that
+ * can be stated. Only the app knows its value.
+ */
+const filledByApp = (entry: ManagedField): boolean =>
+  entry.role === "other" && requiredInRecord(entry.field) && !filledByDefault(entry);
+
+/**
+ * A read-only field that every record must have, and that is neither the key
+ * nor a timestamp, has to come from somewhere, and the schema does not say
+ * where (a status the server computes, an owner taken from the session).
+ * Saying so here is what turns a confusing missing-property type error in
+ * generated code into a sentence.
+ */
+const unfilled = (managed: readonly ManagedField[]): readonly Diagnostic[] =>
+  managed.filter(filledByApp).map((entry) => ({
+    severity: "warning" as const,
+    code: "resource/managed-unfilled" as const,
+    message: entry.field.optional
+      ? // Optional to the validator and still in every record: the validator
+        // fills it, with something a table column cannot be told to fill it with.
+        `"${entry.name}" is read-only and in every record, but the schema states no default for it that a table can hold: a text, a number, a boolean, an enum value, or null where the field allows it. The generated repository takes it from a function you supply.`
+      : `"${entry.name}" is read-only and required, but nothing in the schema says where its value comes from. The generated repository takes it from a function you supply.`,
+    path: entry.field.path,
+  }));
+
+/**
+ * `readOnly` is honored where a record's own fields are listed. Deeper down
+ * (`customer.id` inside an order) it would mean carving a field out of a
+ * nested input type and re-attaching it on the way back, which is a relational
+ * decision the schema has not made. The field stays writable and the run says so.
+ */
+const nestedReadOnly = (fields: readonly FieldNode[]): readonly Diagnostic[] =>
+  flattenFields(fields)
+    .filter((field) => field.readOnly === true && field.path.length > 1)
+    .map((field) => ({
+      severity: "warning" as const,
+      code: "resource/read-only-nested" as const,
+      message: `"${field.path.join(".")}" is read-only inside a nested value. Only a record's own fields are kept from clients, so this one is accepted in requests.`,
+      path: field.path,
+    }));
+
+/**
+ * A name the generated modules already use for something else (see
+ * `RESERVED_NAMES`). An error and not a warning: the output would not compile,
+ * or would compile and mean something else.
+ */
+const reservedName = (name: string): readonly Diagnostic[] =>
+  isReservedName(name)
+    ? [
+        {
+          severity: "error",
+          code: "resource/name-reserved",
+          message: `A resource cannot be called "${name}": the generated modules already use that name for something else, and a record type of the same name would stop them compiling or change what they mean. Choose another with --name (or "name" in a project's config).`,
+        },
+      ]
+    : [];
+
+/**
+ * A schema with no properties cannot be a resource, and that is not a matter
+ * of taste: what was generated for one did not compile. A record's type is the
+ * validator's output with the added key beside it, the validator's output for
+ * no properties is "an object with no property at all" (Zod types it
+ * `Record<string, never>`), and nothing that has an `id` is one of those.
+ *
+ * Refused rather than special-cased. The record's type could be written out
+ * as the key alone, but then it is no longer read off the validator, and that
+ * reading is the one thing that keeps a record and its validator from
+ * drifting apart. It would also be wrong for an authored schema: a
+ * `z.looseObject({})` has no fields here either, and its records are not a
+ * key alone. A schema whose one property *is* its key needs no such case. It
+ * generates, compiles and runs, so the message points there.
+ */
+const noFields = (form: FormIR): readonly Diagnostic[] =>
+  form.fields.length > 0
+    ? []
+    : [
+        {
+          severity: "error",
+          code: "resource/no-fields",
+          message: `The schema for "${form.name}" has no properties, and a resource needs at least one property of its own. Without one a record would be a key the schema never mentions and nothing else: nothing to send to create it, nothing to replace, and a table with no column for anything a client said. Add a property to the schema. If a record really is its key and nothing more, declare the key as that property: an "id", or a field named with --key (or "key" in a project's config).`,
+        },
+      ];
+
+/**
+ * A plural that gives no URL segment. A resource's folder and its path are
+ * the plural's words, and `slugOf` builds them from the letters a to z and
+ * the digits alone. A plural with none of those has no words, so both came
+ * out empty: the files were written straight into the directory every
+ * resource's folder is created in, and the routes were mounted at "/". Only a
+ * plural that was asked for can be one; a derived one is the name with an
+ * ending.
+ *
+ * This used to be narrower: "no letter and no digit of any alphabet". A
+ * plural all of whose letters are outside a to z (`顧客`) was let through,
+ * because a table is named by it in its own letters and what its folder and
+ * path should be was left an open question. It was not open in what was
+ * generated: the folder and the path were empty, exactly as for `!!!`, and
+ * that is the failure this exists to stop. So such a plural is refused too,
+ * and told what it needs. Nothing is taken from the table's name by it: a
+ * plural with both (`顧客 Customers`) names a folder and a path by its ASCII
+ * words and a table by every letter it has.
+ *
+ * The refusal goes when a folder and a path can be made of any alphabet. That
+ * is a decision about file systems, Rust module names and URLs that has not
+ * been made, and an empty name is not a way to make it.
+ */
+const unusablePlural = (plural: string): readonly Diagnostic[] =>
+  slugOf(plural) !== ""
+    ? []
+    : [
+        {
+          severity: "error",
+          code: "resource/plural-unusable",
+          message: /[\p{L}\p{N}]/u.test(plural)
+            ? `The plural ${JSON.stringify(plural)} has no letter from a to z and no digit in it, and those are what the resource's folder and its path are made of: both would be empty. Give one that has with --plural (or "plural" in a project's config). It can keep its own letters beside them, and the table is still named by all of it.`
+            : `The plural ${JSON.stringify(plural)} has no letter and no digit in it, so there is nothing to name the resource's folder, its path or its table by. Give one that has with --plural (or "plural" in a project's config), such as People.`,
+        },
+      ];
+
+/**
+ * The options a field's own value is chosen from: an enum's, or those of the
+ * items of a list of them. A subset of the shapes on purpose: an object's and
+ * a union's fields are fields in their own right, and `flattenFields` hands
+ * each of them here itself.
+ */
+const optionsOf = (shape: FieldShape): readonly (string | number)[] =>
+  shape.kind === "enum"
+    ? shape.options.map((option) => option.value)
+    : shape.kind === "array"
+      ? optionsOf(shape.of)
+      : [];
+
+/**
+ * An option no record could ever hold: text with a character no storage takes
+ * (see `UNSTORABLE_TEXT`).
+ *
+ * An error and not a warning, because what would be generated is not a
+ * service with one rule fewer. A table checks an enum's column against its
+ * options written out, and Postgres refuses the whole `create table` for the
+ * U+0000 in one of them. Leaving the option out of the check would get a
+ * table made and still leave a validator that offers a choice its own handler
+ * then refuses, in a description of the API that lists it. The schema says a
+ * record may hold this value and nothing can make that true, so it is the
+ * schema that has to change.
+ *
+ * Asked of every field at any depth: the handlers refuse such text wherever
+ * in a body it is.
+ */
+const unstorableOptions = (fields: readonly FieldNode[]): readonly Diagnostic[] =>
+  flattenFields(fields).flatMap((field) =>
+    optionsOf(field.shape)
+      .filter(unstorable)
+      .map((option) => ({
+        severity: "error" as const,
+        code: "resource/option-unstorable" as const,
+        message: `"${field.path.join(".")}" lists the option ${JSON.stringify(option)}, which holds a character no storage takes (U+0000, or half of a surrogate pair). No record could hold it: every generated handler refuses a request that sends it, and a table's check for the field cannot be written at all. Take the character out of the option, or the option out of the schema.`,
+        path: field.path,
+      })),
+  );
+
+/**
+ * A plural that was asked for with a character nobody can see in it.
+ *
+ * The plural names the table in every letter it has, marks included
+ * (`tableName` in `@formationjs/db-postgres`), so such a character would be
+ * in a table's name, in every statement that reads it. Refused by the
+ * function a schema's own names are refused by, here and not only where a
+ * flag is read, because this is the one place every way of asking for a
+ * plural comes through. A derived plural is the schema's name with an
+ * ending, and that name was asked about where the schema was read.
+ */
+const hiddenInPlural = (plural: string | undefined): readonly Diagnostic[] =>
+  plural === undefined
+    ? []
+    : hiddenCharacters(plural, {
+        place: `The plural "${legible(plural)}"`,
+        code: "schema/hidden-character",
+      });
+
+/** The same warning a property's name gets, for a plural that was asked for: it names a table. */
+const pluralForm = (plural: string | undefined): readonly Diagnostic[] =>
+  plural === undefined
+    ? []
+    : notNormalized(plural, `The plural "${legible(plural)}"`, [], undefined);
+
+export const resourceFromForm = (
+  form: FormIR,
+  options: ResourceOptions = {},
+): Outcome<Resource> => {
+  const lookup = resolveKey(form.fields, options.key);
+  const empty = noFields(form);
+  const plural = options.plural ?? pluralName(form.name);
+  const hidden = hiddenInPlural(options.plural);
+
+  // Before the rest, and alone: what else there is to say about this plural
+  // (that it names no folder, say) would be said of text that has to be
+  // retyped first.
+  if (hidden.length > 0) return failed(hidden);
+
+  // All of them are checked before any is reported, so a schema with a
+  // reserved name and an unusable key says so once rather than once per
+  // attempt. Except that with no fields there is no key to have looked for:
+  // "no top-level field sku" is then the same fact said worse, and is left out.
+  const refused = [
+    ...reservedName(form.name),
+    ...empty,
+    ...unusablePlural(plural),
+    ...(lookup.kind === "problem" && empty.length === 0 ? [lookup.problem] : []),
+    ...unstorableOptions(form.fields),
+  ];
+
+  if (lookup.kind === "problem" || refused.length > 0) return failed(refused);
+
+  const key = lookup.key;
+  const managed = managedOf(form.fields, key);
+
+  return ok(
+    {
+      name: form.name,
+      plural,
+      slug: slugOf(plural),
+      ...(form.description === undefined ? {} : { description: form.description }),
+      ...(form.examples === undefined ? {} : { examples: form.examples }),
+      key,
+      fields: form.fields,
+      managed,
+      // Emitted in the canonical order whatever order they were asked for in,
+      // so `--operations create,list` and `list,create` are one output.
+      operations: operations.filter((operation) =>
+        (options.operations ?? operations).includes(operation),
+      ),
+    },
+    [
+      ...pluralForm(options.plural),
+      ...unfilled(managed),
+      ...ignoredDefaults(form.fields),
+      ...nestedReadOnly(form.fields),
+    ],
+  );
+};
+
+/** The fields a client sends on create and update: everything the server does not own. */
+export const inputFields = (resource: Resource): readonly FieldNode[] =>
+  resource.fields.filter(
+    (field) => !resource.managed.some((entry) => entry.name === nameOf(field)),
+  );
+
+/** The managed fields with a given role. At most one for `key`; any number otherwise. */
+export const managedWith = (resource: Resource, role: ManagedRole): readonly ManagedField[] =>
+  resource.managed.filter((entry) => entry.role === role);
+
+/**
+ * The server-owned fields a create fills from the default the schema states,
+ * each with the value it is filled with. Every repository fills them, and with
+ * this value (a table by its column's default, which is the same one), so a
+ * record does not gain or lose a field depending on where it was stored.
+ */
+export const defaultedFields = (resource: Resource): readonly DefaultedField[] =>
+  resource.managed.flatMap((entry) => {
+    const value = defaultFor(entry);
+
+    return value === undefined ? [] : [{ name: entry.name, value }];
+  });
+
+/**
+ * The server-owned fields only the app can fill, which a repository therefore
+ * asks its caller for (see `resource/managed-unfilled`).
+ */
+export const suppliedFields = (resource: Resource): readonly ManagedField[] =>
+  resource.managed.filter(filledByApp);
+
+export const supports = (resource: Resource, operation: Operation): boolean =>
+  resource.operations.includes(operation);
+
+/**
+ * What a query parameter that narrows a list is read as. Three kinds, because
+ * these are the three for which "equal" means the same thing to a JavaScript
+ * map, a Rust map and a Postgres column, with no rule of its own to write down.
+ */
+export type FilterKind = "text" | "boolean" | "integer";
+
+export type FilterField = Readonly<{ name: string; kind: FilterKind }>;
+
+/**
+ * The two parameters a list already reads. A field with one of these names
+ * cannot be asked for by it, and is not a filter rather than being renamed:
+ * `?limit=5` means five records on every list, whatever the schema holds.
+ */
+export const PAGING_PARAMETERS: readonly string[] = ["limit", "offset"];
+
+/**
+ * The parameter that says what a list is in order of: `?sort=total`, or
+ * `?sort=-total` for the largest first.
+ *
+ * One parameter and a sign, and not a second parameter for the direction:
+ * every name a list reads for itself is a name a field can no longer be
+ * narrowed by, and `order` is a far likelier field than `sort`.
+ */
+export const SORT_PARAMETER = "sort";
+
+/** What comes before a field's name in `sort` to ask for it from the top down. */
+export const SORT_DESCENDING = "-";
+
+/**
+ * What comes after a field's name in the two parameters that narrow a list to
+ * a range of it: `?total.from=10&total.to=20` is the records whose `total` is
+ * at least 10 and at most 20. Each may be given without the other, and both
+ * ends are in the range.
+ *
+ * A suffix on the field's own name, and not one parameter that holds both
+ * ends (`total=10..20`): the bare name is already taken, by the filter that
+ * asks for exactly one value, and a separator inside a value is one more
+ * thing a date-time's own text could be mistaken for. A dot and not a bracket
+ * (`total[from]`), which three web frameworks read three ways before a
+ * handler sees it.
+ */
+export const RANGE_FROM = ".from";
+export const RANGE_TO = ".to";
+
+/**
+ * Every parameter a list reads for itself. A field with one of these names is
+ * not a filter, for the reason `PAGING_PARAMETERS` gives. They are not all
+ * read alike: a paging parameter that makes no sense falls back to its
+ * default, and a `sort` that makes none is refused, because a list in an
+ * order nobody asked for looks like an answer.
+ */
+export const LIST_PARAMETERS: readonly string[] = [...PAGING_PARAMETERS, SORT_PARAMETER];
+
+/**
+ * What a list answers a parameter it cannot read. Declared here once, because
+ * every generator answers in these words, in whatever language it writes: a
+ * client that shows one of them to a person should not meet two spellings.
+ *
+ * The last three are what an end of a range is told. A whole number at an end
+ * of one is read as a filter reads it, and is told `integer`.
+ */
+export const FILTER_MESSAGES = {
+  unknown: "Not something this list can be narrowed by",
+  repeated: "Given more than once",
+  unstorable: "Holds a character that cannot be stored",
+  boolean: "Must be true or false",
+  integer: "Must be a whole number",
+  number: "Must be a number",
+  day: "Must be a day, as YYYY-MM-DD",
+  instant: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
+} as const;
+
+/** What a list answers a `sort` it cannot go by, in every language alike. */
+export const SORT_MESSAGES = {
+  unknown: "Not something this list can be sorted by",
+} as const;
+
+const filterKind = (shape: FieldShape): FilterKind | undefined => {
+  // No `default` arm: a new kind of field has to say whether a list can be
+  // narrowed by it.
+  switch (shape.kind) {
+    case "string":
+      // A uuid is held in a `uuid` column, which compares the number and not
+      // the spelling. Equal there is not equal in a map, so it is left out
+      // until it has a rule of its own.
+      //
+      // A secret is left out for what asking would do. `?pin=1234` puts the
+      // secret in an address, which is what proxies and access logs keep,
+      // and the answer says whether anybody holds that one: a list that can
+      // be narrowed by a secret is a way to guess them, one request each.
+      return shape.format === "uuid" || shape.format === "password" ? undefined : "text";
+    case "boolean":
+      return "boolean";
+    case "number":
+      // A fraction equal to another is a question about rounding.
+      return shape.integer ? "integer" : undefined;
+    case "enum":
+      return shape.options.every((option) => typeof option.value === "string") ? "text" : undefined;
+    case "date":
+      // What is asked of a date is a range, which is not this: see
+      // `rangeFields`.
+      return undefined;
+    case "file":
+    case "array":
+    case "object":
+    case "union":
+    case "unsupported":
+      return undefined;
+  }
+};
+
+/**
+ * The fields a list can be narrowed by, each to the records that hold exactly
+ * the value asked for: the client's own top-level fields that are text, true
+ * or false, or a whole number. In schema order.
+ *
+ * Every repository and every description of the API reads this one list, so a
+ * parameter the description offers is one each repository answers, alike.
+ * Server-owned fields are left out for now: a key the server mints has an
+ * address of its own, and a stamp is a date, which is asked for by a range
+ * (`rangeFields`) and not by a value. A key the client mints is one of
+ * the client's fields, and narrows a list like any other. A resource with no
+ * list has nothing to narrow, and that is answered here so that no caller has
+ * to remember to ask.
+ */
+export const filterFields = (resource: Resource): readonly FilterField[] =>
+  supports(resource, "list")
+    ? inputFields(resource).flatMap((field) => {
+        const kind = filterKind(field.shape);
+        const name = nameOf(field);
+
+        return kind === undefined || LIST_PARAMETERS.includes(name) ? [] : [{ name, kind }];
+      })
+    : [];
+
+/**
+ * Whether a date is a point in time, and so is stored with its time of day.
+ *
+ * One that says so (`time`) is. So is every date the app holds as a `Date`,
+ * whatever `time` says: a `Date` is an instant by construction, and for a Zod
+ * `z.date()` the `time` flag is false only because it is also what picks the
+ * form control, and a `z.date()` field draws a date picker. Reading `time`
+ * alone put such a field in a `date` column, where the hours a client sent
+ * were dropped without a word and the in-memory repository kept them.
+ *
+ * The one rule for everything that depends on which a date is: the column's
+ * type, the default that stamps it, the statement that stamps it again on
+ * update, and how two of them are put in order. Places that each asked `time`
+ * themselves could, and did, agree on the wrong answer; asking here, they
+ * cannot disagree at all.
+ */
+export const isInstant = (shape: Extract<FieldShape, { kind: "date" }>): boolean =>
+  shape.time || shape.encoding === "date-object";
+
+/**
+ * How two values of a field are put in order. A kind for each rule that has
+ * to be the same rule in a JavaScript array, a Rust one and a Postgres
+ * `order by`, and each of the three has to be told it:
+ *
+ * - `text`: by code point. Not as JavaScript compares strings (by UTF-16
+ *   unit, which puts an emoji before U+FFEE), and not by any language's
+ *   alphabet, which a database and a process each pick for themselves.
+ * - `uuid`: by its bytes, which is the order of its lower-case spelling.
+ * - `number`: by value, whole or not. 0 and -0 are the same value.
+ * - `boolean`: false before true.
+ * - `date`: a day, by the calendar.
+ * - `instant`: a point in time, to the millisecond, which is as fine as a
+ *   record shows one. A column keeps it finer than that.
+ */
+export type SortKind = "text" | "uuid" | "number" | "boolean" | "date" | "instant";
+
+export type SortField = Readonly<{
+  name: string;
+  kind: SortKind;
+  /**
+   * Whether a record may hold nothing here: the field left out, or null. Such
+   * records come after every record that holds a value, in both directions:
+   * whoever asks for the latest first is not asking for the undated.
+   */
+  blank: boolean;
+}>;
+
+const sortKind = (shape: FieldShape): SortKind | undefined => {
+  // No `default` arm: a new kind of field has to say whether it has an order.
+  switch (shape.kind) {
+    case "string":
+      // A secret has an order, and a list is not put in it. A list a caller
+      // may sort by a secret tells them where theirs falls among everybody
+      // else's, one record at a time, whether or not it shows them the
+      // secret. It is left out of what a list is narrowed by for the same
+      // kind of reason (`filterKind`).
+      return shape.format === "password" ? undefined : shape.format === "uuid" ? "uuid" : "text";
+    case "number":
+      return "number";
+    case "boolean":
+      return "boolean";
+    case "enum": {
+      // By the value and not by where the schema lists the option: the order
+      // of the options is the order of a menu, and nothing stores it. One
+      // that mixes text and numbers has no single order.
+      const kinds = [...new Set(shape.options.map((option) => typeof option.value))];
+
+      return kinds.length !== 1 ? undefined : kinds[0] === "string" ? "text" : "number";
+    }
+    case "date":
+      return isInstant(shape) ? "instant" : "date";
+    case "file":
+    case "array":
+    case "object":
+    case "union":
+    case "unsupported":
+      return undefined;
+  }
+};
+
+const KEY_SORT_KINDS: Readonly<Record<KeyType, SortKind>> = {
+  uuid: "uuid",
+  integer: "number",
+  string: "text",
+};
+
+/**
+ * The fields a list can be put in order of: every top-level field whose
+ * values have an order, the key first where the schema has none of its own,
+ * then in schema order.
+ *
+ * Unlike `filterFields` this includes what the server owns, since the newest
+ * first is the order most often asked for. Like it, every repository, every
+ * handler and every description reads this one list, so a field the
+ * description offers is one each of them puts in the same order.
+ *
+ * Whatever is asked, records that are equal in it come in the order of their
+ * keys, smallest first in both directions. A key is unique, so the order is
+ * total, and a list read a page at a time neither repeats nor skips.
+ *
+ * `sort=-x` is x from the top wherever a list is sorted by x. So a field
+ * called `-x` is left out where a field called `x` could be meant, and only
+ * there: with no `x`, `sort=-x` is the field of that name from the bottom,
+ * and `sort=--x` the same from the top. Whoever reads a `sort` therefore
+ * looks for it as it is spelled and then without the sign, and at most one of
+ * the two finds a field.
+ *
+ * "Could be meant" is by what is offered and not by what the schema has. With
+ * `x`, `-x` and `--x`, the second gives way to the first, and the third then
+ * gives way to nothing: `sort=--x` has one reading left. So the shortest name
+ * is settled first, and each longer one against those already kept.
+ *
+ * Leaving out every such name would have been simpler to say, and left a
+ * list whose only field with an order is a key called `-id` with nothing to
+ * sort by: an empty union in one language and an empty enum in the other.
+ * By this rule a list always has something. The key always has an order, and
+ * if it is left out it is for a field with a shorter name, which is kept or
+ * left out for a shorter one still.
+ */
+export const sortFields = (resource: Resource): readonly SortField[] => {
+  const ordered: readonly SortField[] = supports(resource, "list")
+    ? [
+        ...(resource.key.origin === "added"
+          ? [{ name: resource.key.name, kind: KEY_SORT_KINDS[resource.key.type], blank: false }]
+          : []),
+        ...resource.fields.flatMap((field): readonly SortField[] => {
+          const name = nameOf(field);
+          const isKey = name === resource.key.name;
+          const kind = isKey ? KEY_SORT_KINDS[resource.key.type] : sortKind(field.shape);
+
+          return kind === undefined
+            ? []
+            : [{ name, kind, blank: !isKey && (!requiredInRecord(field) || holdsNull(field)) }];
+        }),
+      ]
+    : [];
+  const offered = ordered
+    .map(({ name }) => name)
+    .toSorted((a, b) => a.length - b.length)
+    .reduce<readonly string[]>(
+      (kept, name) =>
+        name.startsWith(SORT_DESCENDING) && kept.includes(name.slice(SORT_DESCENDING.length))
+          ? kept
+          : [...kept, name],
+      [],
+    );
+
+  return ordered.filter(({ name }) => offered.includes(name));
+};
+
+/**
+ * What an end of a range is read as, and how a record is held to it. A kind
+ * for each rule that has to be the same rule in a JavaScript array, a Rust
+ * one and a Postgres `where`:
+ *
+ * - `integer`: a whole number, read as a filter reads one.
+ * - `number`: a number that may have a fraction, by value. 0 and -0 are the
+ *   same value.
+ * - `date`: a day, by the calendar.
+ * - `instant`: a point in time, to the millisecond, which is as fine as a
+ *   record shows one and as a sort compares one.
+ */
+export type RangeKind = "integer" | "number" | "date" | "instant";
+
+export type RangeField = Readonly<{
+  /** The field a record is held to. */
+  name: string;
+  kind: RangeKind;
+  /** The parameter that holds the least a record may hold: `total.from`. */
+  from: string;
+  /** The parameter that holds the most: `total.to`. */
+  to: string;
+}>;
+
+const rangeKind = (shape: FieldShape): RangeKind | undefined => {
+  // No `default` arm: a new kind of field has to say whether a list can be
+  // narrowed to a range of it.
+  switch (shape.kind) {
+    case "number":
+      return shape.integer ? "integer" : "number";
+    case "date":
+      return isInstant(shape) ? "instant" : "date";
+    case "string":
+      // Text has an order and no range here. "From b to d" is a question
+      // about a collation, which a sort settles with one rule (by code
+      // point) and nobody asks of a list in those words. It is also where a
+      // secret would be, so there is no secret to leave out.
+      return undefined;
+    case "enum":
+      // A choice is asked for by name. One among numbers has an order
+      // (`sortKind`) and still no range: its values are the few the schema
+      // lists, and a range of a few is a filter with more words.
+      return undefined;
+    case "boolean":
+    case "file":
+    case "array":
+    case "object":
+    case "union":
+    case "unsupported":
+      return undefined;
+  }
+};
+
+/**
+ * The fields a list can be narrowed to a range of, each with the two
+ * parameters that ask: every top-level field that is a whole number, a number
+ * with a fraction, a day or a point in time. In schema order.
+ *
+ * Like `sortFields`, and unlike `filterFields`, this includes what the server
+ * owns: "made since Monday" is the range most often asked for, and the stamp
+ * it is asked of is the server's. Like both, every repository, every handler
+ * and every description reads this one list, so a range the description
+ * offers is one each of them answers, alike.
+ *
+ * Both ends are in the range. A record that holds nothing in the field is in
+ * no range, whichever end was given: nothing is at least or at most a blank,
+ * to a database or to anybody. A range whose least is above its most is not
+ * an error. No value is both, so it is the range nothing is in.
+ *
+ * A parameter's name has to mean one thing. A schema may hold a property
+ * called `total.from`, and where a list is narrowed by it, `?total.from=5` is
+ * already the records that hold exactly 5 there. So a field has no range
+ * where either of its two parameters is a name the list already reads: a
+ * filter's (`filterFields`) or one of the list's own (`LIST_PARAMETERS`). The
+ * older meaning stands and the range gives way, both ends of it: half a
+ * range, with a least and no way to ask for a most, would be a surprise of
+ * its own. Two ranges cannot ask for one name. Each is its field's name and a
+ * suffix, and two fields have two names.
+ *
+ * A field named for a parameter the list reads for itself has no range, as
+ * it has no filter: `limit.from` beside a `limit` that means something else
+ * is a name nobody could be expected to read right.
+ */
+export const rangeFields = (resource: Resource): readonly RangeField[] => {
+  const taken = [...LIST_PARAMETERS, ...filterFields(resource).map(({ name }) => name)];
+
+  return supports(resource, "list")
+    ? resource.fields.flatMap((field): readonly RangeField[] => {
+        const kind = rangeKind(field.shape);
+        const name = nameOf(field);
+        const from = `${name}${RANGE_FROM}`;
+        const to = `${name}${RANGE_TO}`;
+
+        return kind === undefined ||
+          LIST_PARAMETERS.includes(name) ||
+          taken.includes(from) ||
+          taken.includes(to)
+          ? []
+          : [{ name, kind, from, to }];
+      })
+    : [];
+};
+
+/**
+ * Whether anything narrows a resource's list: a value a field holds
+ * (`filterFields`) or a range of one (`rangeFields`). What every emitter
+ * asks before it declares what a list is narrowed to, reads that out of a
+ * query or writes a `where`: a list that only a range narrows is narrowed.
+ */
+export const narrowsList = (resource: Resource): boolean =>
+  filterFields(resource).length > 0 || rangeFields(resource).length > 0;
+
+/** A field's own name: the last segment of its path. */
+export const fieldName = nameOf;

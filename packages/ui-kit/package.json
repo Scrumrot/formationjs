@@ -1,0 +1,45 @@
+{
+  "name": "@formationjs/ui-kit",
+  "version": "0.0.0",
+  "description": "What every UI adapter emits alike: the bound controls' names, props and use sites.",
+  "keywords": [
+    "code-generation",
+    "formation",
+    "generator",
+    "ui"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/ui-kit"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

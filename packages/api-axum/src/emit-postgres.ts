@@ -1,0 +1,603 @@
+import type { MappedColumn } from "@formationjs/db-postgres";
+import {
+  holdsJsonNull,
+  ident,
+  isKey,
+  listOrder,
+  listWhere,
+  mappedColumns,
+  narrowingParameters,
+  recordExpression,
+  sortOrders,
+  stampExpression,
+  tableName,
+} from "@formationjs/db-postgres";
+import type { Operation, Resource } from "@formationjs/resource";
+import { fieldName, filterFields, inputFields, rangeFields, supports } from "@formationjs/resource";
+
+import type { ModelPlan } from "./emit-model.js";
+import { readsBody } from "./emit-model.js";
+import { addressesOne, conflicts } from "./emit-handlers.js";
+import type { RustNames } from "./names.js";
+import { sortVariants } from "./names.js";
+import { docLines, firstOf, isUnseen, rustString } from "./rust.js";
+
+/**
+ * The Postgres module: the repository trait, implemented on the table
+ * `table.sql` creates, with sqlx.
+ *
+ * There is very little Rust in it, on purpose. A record crosses between a
+ * table and a struct in two directions, and both crossings are made in SQL.
+ *
+ * - **Out of the table**, a statement selects one JSON document per row,
+ *   built with the expressions the TypeScript repository selects with
+ *   (`recordExpression` in `@formationjs/db-postgres`): a date as the text a
+ *   record holds it as, a number as a number. The struct is read from that
+ *   document by the same `serde` attributes that write it to a response, so
+ *   what Postgres hands back is, by construction, the body a client is sent.
+ * - **Into the table**, the input is bound once, as the JSON it serializes
+ *   to, and the statement takes each column's value out of it with the cast
+ *   that column's type asks for.
+ *
+ * The alternative is a typed bind and a typed decode per column, which is
+ * what sqlx's own macros do. It would mean a second mapping from the schema
+ * to Rust types (uuid, timestamps, arrays, each behind a feature flag) beside
+ * the one the model already is, and a second place for a date to be spelled.
+ * Here Postgres does the conversions, and it is the same Postgres, doing the
+ * same conversions, whichever language asked.
+ *
+ * sqlx takes a statement as a `&'static str` and refuses one built at run
+ * time, so every statement is written out whole. A list has one for its own
+ * order and one for each order it can be asked for, and the one that runs is
+ * picked from those by a `match`. They differ only in what follows
+ * `order by`, so the rest is written once, in a macro that joins it to an
+ * order where the program is compiled: the statements are as fixed as if
+ * each had been written out, and the long part cannot differ between two.
+ *
+ * What follows `order by` is not decided here. It is `sortOrders` in
+ * `@formationjs/db-postgres`, the clause the TypeScript repository runs, so a
+ * rule about order (which collation, where the blanks go, what breaks a tie)
+ * has one place to be right or wrong in.
+ */
+
+/** The module's name, and its file's, beside the others in a resource's folder. */
+export const POSTGRES_MODULE = "postgres";
+
+const literal = (text: string): string => `'${text.replace(/'/g, "''")}'`;
+
+/**
+ * SQL as a Rust raw string, with as many `#` as it takes for nothing inside
+ * to end it. SQL is full of double quotes, and escaping each would leave a
+ * statement nobody could read or paste into a console.
+ */
+const rawString = (sql: string): string => {
+  const longest = Math.max(
+    0,
+    ...[...sql.matchAll(/"(#*)/g)].map((match) => (match[1] ?? "").length),
+  );
+  const hashes = "#".repeat(longest + 1);
+
+  return `r${hashes}"${sql}"${hashes}`;
+};
+
+/**
+ * Whether a statement holds a character that cannot stand in Rust source as
+ * itself. A statement is the generator's own words and a schema's names, and
+ * a name is whatever JSON allows: a carriage return, which a raw string may
+ * not hold alone and silently drops before a newline; a character that
+ * changes the direction of the text, which Rust refuses in any literal; half
+ * a surrogate pair, which no Rust text holds. And the reason the last two are
+ * refused holds for whatever else cannot be seen. So: any control, format or
+ * separator character but the space and the newline a statement is laid out
+ * with, which is the line `rustString` and the description's text draw
+ * (`jsonText` in `emit-openapi.ts`).
+ */
+const holdsUnseen = (sql: string): boolean =>
+  [...sql].some((character) => character !== "\n" && isUnseen(character));
+
+/**
+ * A statement as the literal that holds it. Raw wherever raw can hold it,
+ * which is every schema anybody means to write. A raw string has no escapes,
+ * so a statement it cannot hold is written as an ordinary one, with every
+ * such character spelled out. That statement is one long line nobody would
+ * paste anywhere, and it is the same statement: the alternative is a module
+ * that does not compile, for a name the table itself was made with.
+ */
+const sqlLiteral = (sql: string): string => (holdsUnseen(sql) ? rustString(sql) : rawString(sql));
+
+/** `jsonb_build_object` takes a hundred arguments: fifty properties. */
+const PROPERTIES_PER_OBJECT = 50;
+
+/**
+ * A row as the JSON a record is: each property under the name it has on the
+ * wire, one to a line. More than fifty properties are several objects joined
+ * into one.
+ */
+const recordJson = (columns: readonly MappedColumn[]): string =>
+  Array.from({ length: Math.ceil(columns.length / PROPERTIES_PER_OBJECT) }, (_, index) =>
+    columns.slice(index * PROPERTIES_PER_OBJECT, (index + 1) * PROPERTIES_PER_OBJECT),
+  )
+    .map((some) =>
+      [
+        "jsonb_build_object(",
+        ...some.map(
+          (mapped, index) =>
+            `  ${literal(mapped.column.field)}, ${recordExpression(mapped)}${index === some.length - 1 ? "" : ","}`,
+        ),
+        ")",
+      ].join("\n"),
+    )
+    .join(" || ");
+
+/**
+ * A column's value, taken out of the input bound as JSON at a position.
+ *
+ * Text comes out of JSON as text and is cast to the column's type, which is
+ * how a number keeps every digit and a date-time is read by Postgres itself.
+ * A list is unpacked in the order it was sent. A document is stored as the
+ * JSON it is, and its blank is SQL's: null in a column that may be empty is
+ * the column left empty, except where the schema gives the value no type and
+ * requires it, so that null is a value like any other.
+ */
+const sentValue = (mapped: MappedColumn, position: number): string => {
+  const sent = `$${position}`;
+  const property = literal(mapped.column.field);
+
+  // No `default` arm: a new way of storing a value has to say here how it is
+  // taken out of a body, or fail to compile.
+  switch (mapped.column.storage) {
+    case "scalar":
+      return `(${sent}->>${property})::${mapped.column.type}`;
+    case "array":
+      return `case when jsonb_typeof(${sent}->${property}) = 'array' then array(select "item" from jsonb_array_elements_text(${sent}->${property}) with ordinality as "items"("item", "at") order by "at")::${mapped.column.type} end`;
+    case "document":
+      return holdsJsonNull(mapped)
+        ? `${sent}->${property}`
+        : `nullif(${sent}->${property}, 'null'::jsonb)`;
+  }
+};
+
+/** The key as a statement's first parameter. Text is what is bound, so a uuid column is told so. */
+const keyParameter = (resource: Resource): string =>
+  resource.key.type === "uuid" ? "$1::uuid" : "$1";
+
+type Statements = Readonly<{
+  /**
+   * The list's statement but for what follows `order by`: what comes before
+   * an order, and what comes after it.
+   */
+  listed: Readonly<{ before: string; after: string }>;
+  /** What follows `order by` where no order was asked for. */
+  listOrder: string;
+  /**
+   * What follows it for each order that can be asked for: every sortable
+   * field, both ways. Typed as what `sortOrders` returns, whose own type the
+   * package does not export.
+   */
+  sorted: ReturnType<typeof sortOrders>;
+  count: string;
+  read: string;
+  create: string;
+  /** Whether the create takes anything from the input. Where a client sends nothing, it does not. */
+  createBinds: boolean;
+  /** Absent where a replace has nothing to set, and is then a read. */
+  update: string | undefined;
+  /** Whether the update takes anything from the input, or only stamps the record. */
+  updateBinds: boolean;
+  remove: string;
+}>;
+
+const statementsFor = (resource: Resource): Statements => {
+  const columns = mappedColumns(resource);
+  const table = ident(tableName(resource));
+  const record = recordJson(columns);
+  const keyColumn = ident(columns.find((mapped) => isKey(resource, mapped))?.column.name ?? "id");
+  const key = keyParameter(resource);
+  const writable = inputFields(resource).map(fieldName);
+  const written = columns.filter((mapped) => writable.includes(mapped.column.field));
+  const replaced = written.filter((mapped) => !isKey(resource, mapped));
+  const assignments = [
+    ...replaced.map((mapped) => `${ident(mapped.column.name)} = ${sentValue(mapped, 2)}`),
+    ...columns
+      .filter((mapped) => mapped.role === "updated-at")
+      .map((mapped) => `${ident(mapped.column.name)} = ${stampExpression(mapped)}`),
+  ];
+  const fromRow = (statement: readonly string[]): string =>
+    [
+      `with "row" as (`,
+      ...statement.map((line) => `  ${line}`),
+      ")",
+      `select ${record}`,
+      `from "row"`,
+    ].join("\n");
+
+  return {
+    listed: {
+      before: `select ${record}\nfrom ${table}${listWhere(resource, columns).replace(/^ /, "\n")}\norder by `,
+      // What narrows the list comes first, so that the statement that counts
+      // takes the same parameters under the same numbers.
+      after: `\nlimit $${narrowingParameters(resource) + 1} offset $${narrowingParameters(resource) + 2}`,
+    },
+    listOrder: listOrder(resource, columns),
+    sorted: sortOrders(resource, columns),
+    count: `select count(*) from ${table}${listWhere(resource, columns)}`,
+    read: `select ${record}\nfrom ${table}\nwhere ${keyColumn} = ${key}`,
+    create: fromRow([
+      ...(written.length === 0
+        ? [`insert into ${table} default values`]
+        : [
+            `insert into ${table} (${written.map((mapped) => ident(mapped.column.name)).join(", ")})`,
+            "values (",
+            ...written.map(
+              (mapped, index) =>
+                `  ${sentValue(mapped, 1)}${index === written.length - 1 ? "" : ","}`,
+            ),
+            ")",
+          ]),
+      ...(resource.key.mintedBy === "client" ? [`on conflict (${keyColumn}) do nothing`] : []),
+      "returning *",
+    ]),
+    createBinds: written.length > 0,
+    updateBinds: replaced.length > 0,
+    update:
+      assignments.length === 0
+        ? undefined
+        : fromRow([
+            `update ${table}`,
+            "set",
+            ...assignments.map(
+              (assignment, index) =>
+                `  ${assignment}${index === assignments.length - 1 ? "" : ","}`,
+            ),
+            `where ${keyColumn} = ${key}`,
+            "returning *",
+          ]),
+    remove: `delete from ${table} where ${keyColumn} = ${key} returning 1`,
+  };
+};
+
+const constant = (name: string, sql: string): readonly string[] => [
+  `const ${name}: &str = ${sqlLiteral(sql)};`,
+  "",
+];
+
+/**
+ * The statements a list runs, and the function that picks one.
+ *
+ * The arms of that function are every sortable field both ways, and Rust
+ * holds them to it: a field added to the repository's enum with no arm here
+ * does not compile. Each arm is a literal, so no statement can be reached
+ * that is not one of these, whatever a request says.
+ *
+ * The orders are written into the arms and not each into a constant of its
+ * own. A constant would need a name, two fields can fold to one name
+ * (`x` descending beside a field called `xDescending`), and nothing would
+ * read the names but the arms.
+ */
+const listing = (
+  resource: Resource,
+  names: RustNames,
+  statements: Statements,
+): readonly string[] => [
+  "// A list's statement, whole but for what follows `order by`. A statement has to",
+  "// be a `&'static str`, so each order a list can be in is joined to the rest",
+  "// where the program is compiled. That takes a macro: `concat!` joins literals,",
+  "// and a constant that holds one is not one.",
+  // Indented here: rustfmt leaves what a macro is defined as the way it finds
+  // it. The statement's own lines are SQL inside a raw string, and stay at
+  // the margin like every other statement's.
+  //
+  // Each piece is the literal that can hold it (`sqlLiteral`): a property's
+  // name is in the first, and `concat!` joins a raw string to an ordinary one
+  // as readily as two of a kind.
+  "macro_rules! listed {",
+  "    ($order:literal) => {",
+  "        concat!(",
+  `            ${sqlLiteral(statements.listed.before)},`,
+  "            $order,",
+  `            ${sqlLiteral(statements.listed.after)}`,
+  "        )",
+  "    };",
+  "}",
+  "",
+  "// The list in its own order, which is the one it is in when none is asked for.",
+  `const LIST: &str = listed!(${sqlLiteral(statements.listOrder)});`,
+  "",
+  ...constant("COUNT", statements.count),
+  "/// The statement a list runs: its own, or the one for the order that was asked",
+  "/// for. Each order it can be asked for is here, smallest first and then largest",
+  "/// first: see the repository's sort type for the rules. Every one is a whole",
+  "/// statement, made where the program is compiled, so that the statement that",
+  "/// runs is picked from these and never put together from what a request said.",
+  `fn listing(sort: Option<${names.sort}>) -> &'static str {`,
+  `let Some(${names.sort} { by, descending }) = sort else {`,
+  "return LIST;",
+  "};",
+  "",
+  "match (by, descending) {",
+  ...sortVariants(resource).flatMap(({ name, variant }) =>
+    statements.sorted
+      .filter((entry) => entry.name === name)
+      .map(
+        (entry) =>
+          `(${names.sortBy}::${variant}, ${String(entry.descending)}) => listed!(${sqlLiteral(entry.order)}),`,
+      ),
+  ),
+  "}",
+  "}",
+  "",
+];
+
+const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
+
+export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPlan): string => {
+  const statements = statementsFor(resource);
+  const error = names.storageError;
+  const record = `Json<${names.record}>`;
+  const reads =
+    supports(resource, "read") || (supports(resource, "update") && statements.update === undefined);
+  // A key is bound as what it is in Rust: text, or a whole number.
+  const key = resource.key.type === "integer" ? "key" : "&key";
+  const writes = readsBody(resource);
+  // A statement is bound exactly the parameters it names: Postgres refuses one
+  // too many. Where nothing of the input is written, it is not bound, and the
+  // method says it does not read it.
+  const createBinds = supports(resource, "create") && statements.createBinds;
+  const updateBinds =
+    supports(resource, "update") && statements.update !== undefined && statements.updateBinds;
+  const boundInput = (binds: boolean): readonly string[] => (binds ? [".bind(Json(&input))"] : []);
+  const taken = (binds: boolean): string => (binds ? "input" : "_input");
+
+  // Text is bound as the `&str` it is read through; the rest are `Copy`. The
+  // filters first and then the two ends of each range, its least before its
+  // most: the order `listWhere` numbers their parameters in.
+  const narrowing = [
+    ...filterFields(resource).map(({ name, kind }) => {
+      const field = plan.input.find((entry) => entry.name === name)?.ident ?? name;
+
+      return kind === "text"
+        ? `.bind(query.filter.${field}.as_deref())`
+        : `.bind(query.filter.${field})`;
+    }),
+    ...rangeFields(resource).flatMap(({ name, kind }) => {
+      const field = plan.record.find((entry) => entry.name === name)?.ident ?? name;
+      // A day and a point in time are bound as the text they are held as, and
+      // the statement casts each to its column's type.
+      const read = kind === "date" || kind === "instant" ? ".as_deref()" : "";
+
+      return ["from", "to"].map((end) => `.bind(query.ranges.${field}.${end}${read})`);
+    }),
+  ];
+
+  const methods: Readonly<Record<Operation, readonly string[]>> = {
+    list: [
+      `async fn list(&self, query: ${names.listQuery}) -> Result<${names.page}, ${error}> {`,
+      ...(narrowing.length === 0
+        ? []
+        : [
+            ...(rangeFields(resource).length === 0
+              ? ["// One value for each filter, and none where the list is not narrowed by it:"]
+              : [
+                  "// One value for each filter and each end of a range, and none where the list",
+                  "// is not narrowed by it:",
+                ]),
+            "// the statement is the same text whatever was asked.",
+          ]),
+      `let items: Vec<${record}> = sqlx::query_scalar(listing(query.sort))`,
+      ...narrowing,
+      ".bind(i64::try_from(query.limit).unwrap_or(i64::MAX))",
+      ".bind(i64::try_from(query.offset).unwrap_or(i64::MAX))",
+      ".fetch_all(&self.pool)",
+      ".await?;",
+      ...(narrowing.length === 0
+        ? ["let total: i64 = sqlx::query_scalar(COUNT).fetch_one(&self.pool).await?;"]
+        : [
+            "let total: i64 = sqlx::query_scalar(COUNT)",
+            ...narrowing,
+            ".fetch_one(&self.pool)",
+            ".await?;",
+          ]),
+      "",
+      `Ok(${names.page} {`,
+      "items: items.into_iter().map(|Json(record)| record).collect(),",
+      "total: usize::try_from(total).unwrap_or_default(),",
+      "})",
+      "}",
+      "",
+    ],
+    read: [
+      `async fn read(&self, key: ${names.key}) -> Result<Option<${names.record}>, ${error}> {`,
+      `let row: Option<${record}> = sqlx::query_scalar(READ)`,
+      `.bind(${key})`,
+      ".fetch_optional(&self.pool)",
+      ".await?;",
+      "",
+      "Ok(row.map(|Json(record)| record))",
+      "}",
+      "",
+    ],
+    create: conflicts(resource)
+      ? [
+          `async fn create(&self, ${taken(createBinds)}: ${names.input}) -> Result<${names.created}, ${error}> {`,
+          "// A key that is already taken inserts nothing, and so returns no row.",
+          `let row: Option<${record}> = sqlx::query_scalar(CREATE)`,
+          ...boundInput(createBinds),
+          ".fetch_optional(&self.pool)",
+          ".await?;",
+          "",
+          "Ok(match row {",
+          `Some(Json(record)) => ${names.created}::Created(record),`,
+          `None => ${names.created}::Conflict,`,
+          "})",
+          "}",
+          "",
+        ]
+      : [
+          `async fn create(&self, ${taken(createBinds)}: ${names.input}) -> Result<${names.created}, ${error}> {`,
+          `let Json(record): ${record} = sqlx::query_scalar(CREATE)`,
+          ...boundInput(createBinds),
+          ".fetch_one(&self.pool)",
+          ".await?;",
+          "",
+          `Ok(${names.created}::Created(record))`,
+          "}",
+          "",
+        ],
+    update:
+      statements.update === undefined
+        ? [
+            "// A replace has nothing to set: every field is the server's. So it",
+            "// answers with the record as it is, or with nothing where there is none.",
+            `async fn update(&self, key: ${names.key}, _input: ${names.input}) -> Result<Option<${names.record}>, ${error}> {`,
+            `let row: Option<${record}> = sqlx::query_scalar(READ)`,
+            `.bind(${key})`,
+            ".fetch_optional(&self.pool)",
+            ".await?;",
+            "",
+            "Ok(row.map(|Json(record)| record))",
+            "}",
+            "",
+            "// And a revise has nothing to write over, so nothing can come between:",
+            "// `change` is still asked, because what it refuses is still refused.",
+            `async fn revise<E: Send, F: Fn(&${names.record}) -> Result<${names.input}, E> + Send>(&self, key: ${names.key}, change: F) -> Result<${names.revised}<E>, ${error}> {`,
+            `let row: Option<${record}> = sqlx::query_scalar(READ)`,
+            `.bind(${key})`,
+            ".fetch_optional(&self.pool)",
+            ".await?;",
+            "let Some(Json(current)) = row else {",
+            `return Ok(${names.revised}::Missing);`,
+            "};",
+            "",
+            "Ok(match change(&current) {",
+            `Ok(_) => ${names.revised}::Revised(current),`,
+            `Err(refusal) => ${names.revised}::Refused(refusal),`,
+            "})",
+            "}",
+            "",
+          ]
+        : [
+            `async fn update(&self, key: ${names.key}, ${taken(updateBinds)}: ${names.input}) -> Result<Option<${names.record}>, ${error}> {`,
+            `let row: Option<${record}> = sqlx::query_scalar(UPDATE)`,
+            `.bind(${key})`,
+            ...boundInput(updateBinds),
+            ".fetch_optional(&self.pool)",
+            ".await?;",
+            "",
+            "Ok(row.map(|Json(record)| record))",
+            "}",
+            "",
+            `async fn revise<E: Send, F: Fn(&${names.record}) -> Result<${names.input}, E> + Send>(&self, key: ${names.key}, change: F) -> Result<${names.revised}<E>, ${error}> {`,
+            "// One transaction, and the row locked in it from the read to the write: what",
+            "// `change` is shown is what is written over. A revise of the same record",
+            "// that arrives meanwhile waits here, and is shown what this one wrote.",
+            "let mut transaction = self.pool.begin().await?;",
+            `let row: Option<${record}> = sqlx::query_scalar(HELD)`,
+            `.bind(${key})`,
+            ".fetch_optional(&mut *transaction)",
+            ".await?;",
+            "let Some(Json(current)) = row else {",
+            `return Ok(${names.revised}::Missing);`,
+            "};",
+            `let ${taken(updateBinds)} = match change(&current) {`,
+            "Ok(input) => input,",
+            `Err(refusal) => return Ok(${names.revised}::Refused(refusal)),`,
+            "};",
+            `let row: Option<${record}> = sqlx::query_scalar(UPDATE)`,
+            `.bind(${key})`,
+            ...boundInput(updateBinds),
+            ".fetch_optional(&mut *transaction)",
+            ".await?;",
+            "",
+            "transaction.commit().await?;",
+            `Ok(row.map_or(${names.revised}::Missing, |Json(record)| ${names.revised}::Revised(record)))`,
+            "}",
+            "",
+          ],
+    delete: [
+      `async fn remove(&self, key: ${names.key}) -> Result<bool, ${error}> {`,
+      "let removed: Option<i32> = sqlx::query_scalar(REMOVE)",
+      `.bind(${key})`,
+      ".fetch_optional(&self.pool)",
+      ".await?;",
+      "",
+      "Ok(removed.is_some())",
+      "}",
+      "",
+    ],
+  };
+  const returnsRecord = resource.operations.some((operation) => operation !== "delete");
+
+  return [
+    "use sqlx::PgPool;",
+    ...(returnsRecord || createBinds || updateBinds ? ["use sqlx::types::Json;"] : []),
+    "",
+    // Only what the operations there are name: Rust reports an import nothing uses.
+    `use super::model::{${[
+      ...(returnsRecord ? [names.record] : []),
+      ...(writes ? [names.input] : []),
+      ...(addressesOne(resource) ? [names.key] : []),
+    ].join(", ")}};`,
+    `use super::repository::{${[
+      ...(supports(resource, "create") ? [names.created] : []),
+      ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
+      names.repository,
+      ...(supports(resource, "update") ? [names.revised] : []),
+      ...(supports(resource, "list") ? [names.sort, names.sortBy] : []),
+      names.storageError,
+    ].join(", ")}};`,
+    "",
+    "// Every statement reads a row as one JSON document, built in SQL with the name",
+    "// each property has on the wire, and takes what it writes out of the input",
+    "// bound as JSON. So what a column holds becomes what a record says, and back,",
+    "// in one place: these statements.",
+    "",
+    ...(supports(resource, "list") ? listing(resource, names, statements) : []),
+    ...(reads ? constant("READ", statements.read) : []),
+    ...(supports(resource, "create") ? constant("CREATE", statements.create) : []),
+    ...(supports(resource, "update") && statements.update !== undefined
+      ? [
+          ...constant("UPDATE", statements.update),
+          // The row as a revise reads it: locked until its transaction ends.
+          ...constant("HELD", `${statements.read}\nfor update`),
+        ]
+      : []),
+    ...(supports(resource, "delete") ? constant("REMOVE", statements.remove) : []),
+    // The plural is whatever `--plural` was given: somebody else's prose,
+    // which crosses into a comment the way a description does.
+    ...docLines(
+      `${capitalized(pluralNoun(resource))} in Postgres, in the table \`table.sql\` creates.`,
+    ),
+    "///",
+    `/// It is handed a pool and keeps nothing else: ${article(names.noun)} ${names.noun} is whatever the table says`,
+    "/// it is. An error from any method is the database's, passed on as it came.",
+    "#[derive(Debug, Clone)]",
+    `pub struct ${names.postgresRepository} {`,
+    "pool: PgPool,",
+    "}",
+    "",
+    `impl ${names.postgresRepository} {`,
+    "pub fn new(pool: PgPool) -> Self {",
+    "Self { pool }",
+    "}",
+    "}",
+    "",
+    `impl ${names.repository} for ${names.postgresRepository} {`,
+    ...resource.operations.flatMap((operation) => methods[operation]),
+    "}",
+    "",
+  ].join("\n");
+};
+
+// By code point, as every capital here is made: see `capitalized` in `rust.ts`.
+const capitalized = (text: string): string => {
+  const first = firstOf(text);
+
+  return first.toUpperCase() + text.slice(first.length);
+};
+
+/** The resource's plural as words in prose: `purchase orders`. */
+const pluralNoun = (resource: Resource): string =>
+  resource.plural
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase();

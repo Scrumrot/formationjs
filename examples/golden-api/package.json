@@ -1,0 +1,33 @@
+{
+  "name": "@formationjs/example-golden-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Golden project for the server side: generated routes run against Hono and Express, generated tables run in Postgres.",
+  "scripts": {
+    "generate": "node ./generate.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "fastify": "^5.12.8",
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.16",
+    "@formationjs/cli": "workspace:*",
+    "@formationjs/mcp": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@seriousme/openapi-schema-validator": "^2.12.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "ajv": "^8.17.0",
+    "ajv-formats": "^3.0.0",
+    "pg": "^8.23.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

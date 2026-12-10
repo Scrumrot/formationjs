@@ -1,0 +1,6 @@
+# The toolchain the golden output is built and formatted with. Pinned, so
+# that the committed files are what one known rustfmt wrote: a newer one that
+# lays a line out differently would otherwise read as generator drift.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

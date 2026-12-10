@@ -1,0 +1,51 @@
+# Who the servers believe, on a cluster of your own: yours to say.
+#
+# The server does not start until it is told whose tokens to believe
+# (`src/auth.ts`), and nothing made up can stand in for that: it fetches the
+# provider's keys, so there has to be a provider. So this file makes nothing
+# as it is written, and applied as it is the servers stop as they start,
+# saying which setting they lack.
+#
+# Take the `#` off what is at the end of this file and say which provider:
+# one `#` from each line. What is then still behind one is offered and not
+# set, and says what it is for.
+# The overlay's `namespace` puts the ConfigMap where the server looks, and
+# ../base/identity.yaml says what each key is and has the policy that lets
+# the server out to the provider, which is the other thing to fill in.
+#
+# The servers read these when they start. After a change here, the apply
+# changes the ConfigMap and no pod: `kubectl rollout restart
+# deployment/{{slug}} --namespace {{slug}}` starts them again.
+#
+# apiVersion: v1
+# kind: ConfigMap
+# metadata:
+#   name: "{{slug}}-identity"
+# data:
+#   OIDC_ISSUER: https://sso.example.com/realms/app
+#   OIDC_AUDIENCE: "{{slug}}"
+#   OIDC_JWKS_URL: https://sso.example.com/realms/app/protocol/openid-connect/certs
+#   # For development only, and a second `#` to take off: a provider with no
+#   # certificate, run on this cluster or beside it, whose keys come over
+#   # http://. The host of that OIDC_JWKS_URL, said again exactly as the
+#   # address writes it, port included. Whoever is on the network between
+#   # can then answer with keys of their own: README.md, Who is calling.
+#   # OIDC_JWKS_UNENCRYPTED: keycloak.sso.svc:8080
+#   # For a provider whose certificate your organisation's own authority
+#   # signed, and a second `#` to take off: from the OIDC_CA_FILE line
+#   # and every line after it, and from no line before it. The ConfigMap
+#   # there is the file this names, and the authority's certificate goes
+#   # in it, in place of the three dots.
+#   # ../base/identity.yaml says which certificate, and what a server says
+#   # when it cannot read one.
+#   # OIDC_CA_FILE: /etc/identity-ca/ca.pem
+# # ---
+# # apiVersion: v1
+# # kind: ConfigMap
+# # metadata:
+# #   name: "{{slug}}-identity-ca"
+# # data:
+# #   ca.pem: |
+# #     -----BEGIN CERTIFICATE-----
+# #     ...
+# #     -----END CERTIFICATE-----

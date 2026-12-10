@@ -1,0 +1,1342 @@
+import { ZOD_DATE } from "@formationjs/core";
+import ts from "typescript";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { ListPageCall, ListPageFilterRules, ListPageStateInput } from "./list-page.js";
+import { emitListPageState } from "./list-page.js";
+
+/**
+ * A list page's hook, as text. That the hook *works* is the golden project's
+ * to say: it renders the page under every target stack and presses its
+ * buttons. What is pinned here is what varies with the resource, which no one
+ * rendering can show: a page is written to match what its client can do, so
+ * there are as many of it as there are resources that lack something.
+ */
+
+const FAILURES = ["unreachable", "unexpected"];
+
+const call = (name: string, done: string, others: readonly string[] = []): ListPageCall => ({
+  name,
+  done,
+  others: [...others, ...FAILURES],
+});
+
+const everything: ListPageStateInput["client"]["calls"] = {
+  list: call("list", "ok"),
+  create: call("create", "created", ["invalid", "too_large"]),
+  update: call("update", "replaced", ["invalid", "too_large", "not_found"]),
+  delete: call("remove", "removed", ["not_found"]),
+};
+
+const form: NonNullable<ListPageStateInput["form"]> = {
+  from: "./VisitForm",
+  hook: "useVisitForm",
+  valuesFrom: "visitValuesFrom",
+  dataType: "VisitData",
+};
+
+const input = (
+  calls: ListPageStateInput["client"]["calls"] = everything,
+  extra: Partial<Omit<ListPageStateInput, "client">> = { form },
+): ListPageStateInput => ({
+  name: "Visit",
+  noun: "visit",
+  key: "id",
+  client: { from: "./client", type: "VisitClient", record: "VisitWire", calls },
+  ...extra,
+});
+
+const written = (
+  calls?: ListPageStateInput["client"]["calls"],
+  extra?: Partial<Omit<ListPageStateInput, "client">>,
+): string => emitListPageState(input(calls, extra)).file.content;
+
+/**
+ * How the routes read what is typed to narrow a list and what they say of
+ * what they cannot read, as a page is handed them. In words of this file's
+ * own, and in patterns spelled otherwise than the routes' (the same whole
+ * numbers by another spelling, and a number with no exponent): what is pinned
+ * here is that the hook is written with what it was handed, and states none
+ * of it itself. That a page is handed the routes' own is pinned where it is
+ * handed them, with the resource.
+ */
+const rules: ListPageFilterRules = {
+  whole: "^-?[0-9]+$",
+  decimal: "^-?\\d+(?:\\.\\d+)?$",
+  said: {
+    integer: "whole, say the routes",
+    number: "a number, say the routes",
+    day: "a day, say the routes",
+  },
+};
+
+/** A field of each kind a list is narrowed by, one of them with a name that is not a name. */
+const filter: NonNullable<ListPageStateInput["filter"]> = {
+  type: "VisitFilter",
+  from: "./repository",
+  fields: [
+    { name: "ward", kind: "text" },
+    { name: "urgent", kind: "boolean" },
+    { name: "bed-number", kind: "integer" },
+  ],
+  rules,
+};
+
+/** The same with nothing that takes a number: nothing a control can hold wrongly. */
+const worded: NonNullable<ListPageStateInput["filter"]> = {
+  ...filter,
+  fields: filter.fields.filter((field) => field.kind !== "integer"),
+};
+
+/** What the client's list is put in order by: the type its `sort` takes, declared where the filter's is. */
+const sort: NonNullable<ListPageStateInput["sort"]> = { type: "VisitSort", from: "./repository" };
+
+/** One line of the hook, whatever it was wrapped onto. */
+const flat = (source: string): string => source.replace(/\s+/g, " ");
+
+/** What the compiler makes of the text as a file on its own: its syntax, not its types. */
+const syntaxErrors = (source: string): readonly string[] =>
+  (
+    ts.transpileModule(source, {
+      reportDiagnostics: true,
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    }).diagnostics ?? []
+  ).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+
+describe("a list page's state", () => {
+  it("is one module, named for its hook, and says what the markup may bind to", () => {
+    const state = emitListPageState(input());
+
+    expect(state.file.path).toBe("useVisitListPage.ts");
+    expect(state.binding).toEqual({
+      module: "useVisitListPage",
+      hook: "useVisitListPage",
+      mayType: "VisitListPageMay",
+      can: { create: true, edit: true, remove: true },
+      filters: [],
+      ranges: [],
+      sorts: false,
+      details: false,
+    });
+  });
+
+  it("imports the client's types and, from the form's folder, what drives the form", () => {
+    const source = written();
+
+    expect(source).toContain('import type { VisitClient, VisitWire } from "./client";');
+    expect(source).toContain(
+      'import { type VisitData, visitValuesFrom, useVisitForm } from "./VisitForm";',
+    );
+  });
+
+  it("asks the client for a page of the size and at the offset it was told", () => {
+    expect(flat(written())).toContain("client.list({ limit: pageSize, offset: asked.offset })");
+  });
+
+  it("drops the answer to a question since replaced, whatever replaced it", () => {
+    const source = flat(written());
+
+    // Not by comparing what was asked: a different page size is a different
+    // question about the same offset, and a comparison would let both in.
+    expect(source).toContain("const question = new AbortController();");
+    expect(source).toContain("question.signal.aborted ? undefined : setView(");
+    expect(source).toContain("return () => question.abort(); }, [client, pageSize, asked]);");
+  });
+
+  it("opens the form blank for a new record and on the record for an old one", () => {
+    const source = flat(written());
+
+    expect(source).toContain(
+      "form.reset(); change({ editing: { open: true, record: undefined } });",
+    );
+    expect(source).toContain(
+      "form.reset(visitValuesFrom(record)); change({ editing: { open: true, record } });",
+    );
+  });
+
+  it("creates where the form was opened on nothing, and replaces where it was opened on a record", () => {
+    expect(flat(written())).toContain(
+      "record === undefined ? await client.create(data) : await client.update(record.id, data);",
+    );
+  });
+
+  it("hands the routes' issues to the form, and anything else to the form as its own error", () => {
+    expect(flat(written())).toContain(
+      'return reply.kind === "invalid" ? reply.issues : [{ path: "", message: SAID[reply.kind] }];',
+    );
+  });
+
+  it("loads the list again after a removal, whether it was done or refused", () => {
+    const source = flat(written());
+
+    expect(source).toContain("void client.remove(record.id).then((reply) =>");
+    expect(source).toContain('problem: reply.kind === "removed" ? undefined : SAID[reply.kind],');
+  });
+
+  it("leaves a button out, by handing back nothing, for someone who may not press it", () => {
+    const source = written();
+
+    expect(source).toContain("create: may.create === false ? undefined : create,");
+    expect(source).toContain("edit: may.edit === false ? undefined : edit,");
+    expect(source).toContain("remove: may.remove === false ? undefined : remove,");
+  });
+});
+
+describe("a list page that narrows its list", () => {
+  const narrowing = flat(written(everything, { form, filter }));
+
+  it("says which fields it holds a control's text for, in the order it was given them", () => {
+    expect(emitListPageState(input(everything, { form, filter })).binding.filters).toEqual([
+      "ward",
+      "urgent",
+      "bed-number",
+    ]);
+  });
+
+  it("asks the client for the list as it was last asked for, and not as a control now stands", () => {
+    expect(narrowing).toContain(
+      "client.list({ limit: pageSize, offset: asked.offset, filter: filterOf(asked.narrowed) })",
+    );
+    // What a control holds is the page's own, until it is asked for.
+    expect(narrowing).toContain(
+      "setView((held) => ({ ...held, narrowing: { ...held.narrowing, [name]: value } }));",
+    );
+  });
+
+  it("reads what a control holds as what the routes compare with: text, true or false, a number", () => {
+    expect(narrowing).toContain("ward: (held) => ({ ward: held }),");
+    expect(narrowing).toContain('urgent: (held) => ({ urgent: held === "true" }),');
+    expect(narrowing).toContain('"bed-number": (held) => ({ "bed-number": Number(held) }),');
+    // A control that holds nothing narrows nothing: it is not sent as "".
+    expect(narrowing).toContain(
+      'narrowing[name] === "" ? filter : { ...filter, ...READ[name](narrowing[name]) }',
+    );
+  });
+
+  it("types what it asks for by the client's own filter, from wherever that is declared", () => {
+    expect(narrowing).toContain('import type { VisitFilter } from "./repository";');
+    expect(narrowing).toContain("const filterOf = (narrowing: Narrowing): VisitFilter =>");
+
+    // One statement where the client's own module is where it is.
+    expect(written(everything, { form, filter: { ...filter, from: "./client" } })).toContain(
+      'import type { VisitClient, VisitWire, VisitFilter } from "./client";',
+    );
+  });
+
+  it("starts the list again when it is narrowed, and stays narrowed when a page is fetched again", () => {
+    expect(narrowing).toContain("asked: { offset: 0, narrowed },");
+    expect(narrowing).toContain("asked: { ...shown(held), offset },");
+    // After a save, after a removal, and on "Load again": the same question,
+    // asked again.
+    expect(narrowing.split("asked: { ...held.asked },")).toHaveLength(4);
+  });
+
+  it("goes on from the list in view after a load that failed, and loads again what did not arrive", () => {
+    // What the rows answer is kept beside what was asked, and the two part
+    // ways only when an answer does not arrive.
+    expect(narrowing).toContain("answered: Asked | undefined;");
+    expect(narrowing).toContain("total: reply.page.total, answered: asked,");
+    // A failed load keeps the rows and what they answer: it sets neither.
+    expect(narrowing).toContain("? { ...held, loading: false, problem: SAID[reply.kind] }");
+    // Another page is a page of the list in view, and not a later page of one
+    // whose first page never came.
+    expect(narrowing).toMatch(
+      /const shown = \(view: View\): Asked =>\s*view\.loading \? view\.asked : \(?view\.answered \?\? view\.asked\)?;/,
+    );
+    expect(narrowing).toContain(
+      "reload: (): void => setView((held) => ({ ...held, asked: { ...held.asked }, loading: true, problem: undefined, })),",
+    );
+    // A page that neither narrows nor sorts keeps it too: its pages are
+    // turned the same way.
+    expect(written(everything, { form })).toContain("asked: { ...shown(held), offset },");
+  });
+
+  it("asks for what was typed without the space around it", () => {
+    expect(narrowing).toContain("const narrowed = trimmed(held.narrowing);");
+    expect(narrowing).toContain("({ ...held, [name]: narrowing[name].trim() })");
+  });
+
+  it("keeps the browser from sending the controls' form anywhere", () => {
+    expect(narrowing).toContain(
+      "const narrow = (event?: Readonly<{ preventDefault: () => void }>): void => { event?.preventDefault();",
+    );
+  });
+
+  it("says what is wrong with a number beside its control, and asks nothing while it is", () => {
+    expect(narrowing).toContain('const NUMBERS: readonly Narrowed[] = ["bed-number"];');
+    expect(narrowing).toContain('error: wrongIn(view.narrowing, "bed-number"),');
+    expect(narrowing).toContain(
+      "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? held : {",
+    );
+    // Only a number has anything to say: the others have no `error` at all.
+    expect(narrowing.split("error: wrongIn(")).toHaveLength(2);
+  });
+
+  it("holds a number to the pattern it was handed and refuses it in the words it was handed, and states neither", () => {
+    expect(narrowing).toContain(
+      `(/${rules.whole}/.test(held) && Number.isSafeInteger(Number(held))) ? undefined : ${JSON.stringify(rules.said.integer)};`,
+    );
+    // The routes' own, which this was not handed: were either here, it would
+    // be this module's own copy of a rule that is theirs.
+    expect(narrowing).not.toContain("\\d+$/");
+    expect(narrowing).not.toContain("Must be a whole number");
+  });
+
+  it("has nothing to say about numbers where no control takes one", () => {
+    const source = written(everything, { form, filter: worded });
+
+    expect(source).not.toContain("wrongIn");
+    expect(source).not.toContain("NUMBERS");
+    expect(source).not.toContain(rules.said.integer);
+    expect(source).not.toContain(rules.whole);
+  });
+
+  it("offers a way back to the whole list only while there is something to clear", () => {
+    expect(narrowing).toContain(
+      'showAll: NARROWED.some((name) => view.narrowing[name] !== "" || asked.narrowed[name] !== "") ? showAll : undefined,',
+    );
+  });
+
+  it("has nothing about narrowing where the list cannot be narrowed", () => {
+    const sources = [written(), written(everything, { form, filter: { ...filter, fields: [] } })];
+
+    expect(sources.map((source) => /narrow|NARROWED|filter/i.test(source))).toEqual([false, false]);
+    expect(
+      emitListPageState(input(everything, { filter: { ...filter, fields: [] } })).binding.filters,
+    ).toEqual([]);
+  });
+});
+
+/** A range of each kind there is, one of them of a field whose name is not a name. */
+const ranges: NonNullable<NonNullable<ListPageStateInput["filter"]>["ranges"]> = [
+  { name: "stay", kind: "integer", from: "stay.from", to: "stay.to" },
+  { name: "weight", kind: "number", from: "weight.from", to: "weight.to" },
+  { name: "discharge-on", kind: "date", from: "discharge-on.from", to: "discharge-on.to" },
+  { name: "admittedAt", kind: "instant", from: "admittedAt.from", to: "admittedAt.to" },
+];
+
+const only = (
+  ...kinds: readonly string[]
+): NonNullable<NonNullable<ListPageStateInput["filter"]>["ranges"]> =>
+  ranges.filter((range) => kinds.includes(range.kind));
+
+/** What narrows a list, as a client's filter holds it: a value under each name. */
+type Sent = Readonly<Record<string, string | number | boolean>>;
+
+/** What the hook's module declares for reading its controls, as far as these tests call it. */
+type Reading = Readonly<{
+  NARROWED: readonly string[];
+  UNNARROWED: Readonly<Record<string, string>>;
+  filterOf: (narrowing: Readonly<Record<string, string>>) => Sent;
+  trimmed: (narrowing: Readonly<Record<string, string>>) => Readonly<Record<string, string>>;
+  wrongIn: (narrowing: Readonly<Record<string, string>>, name: string) => string | undefined;
+  /** Declared only where a point in time is among what the list is narrowed to a range of. */
+  instantOf: ((day: string, end: "from" | "to") => string | undefined) | undefined;
+}>;
+
+/**
+ * Everything the hook's module declares before the hook, lifted out of its
+ * text and run. What a control's text comes to is decided there, by functions
+ * of values, so it can be asked here what they answer without a page being
+ * drawn round them: which is the only place a time zone can be chosen.
+ */
+const readingIn = (source: string): Reading => {
+  const [before = ""] = source.split(/^export const use/m);
+  const script = ts.transpileModule(
+    // What it imports is types, and React for the hook that was left behind.
+    before.replace(/^import .*$/gm, "").replace(/^export /gm, ""),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+  ).outputText;
+
+  return new Function(
+    `${script}\nreturn { NARROWED, UNNARROWED, filterOf, trimmed, wrongIn, instantOf: typeof instantOf === "undefined" ? undefined : instantOf };`,
+  )() as Reading;
+};
+
+describe("a list page that narrows its list to a range", () => {
+  const filtered = { ...filter, ranges };
+  const source = written(everything, { form, filter: filtered });
+  const ranging = flat(source);
+  const reading = readingIn(source);
+  /** What is asked for, for what some of the controls hold and the rest do not. */
+  const sent = (held: Readonly<Record<string, string>>): Sent =>
+    reading.filterOf({ ...reading.UNNARROWED, ...held });
+  const wrong = (name: string, held: string): string | undefined =>
+    reading.wrongIn({ ...reading.UNNARROWED, [name]: held }, name);
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("says which ranges it holds two controls' text for, by the names it was handed", () => {
+    const state = emitListPageState(input(everything, { form, filter: filtered }));
+
+    expect(state.binding.ranges).toEqual(ranges);
+    // The fields it is narrowed by are still those and no more.
+    expect(state.binding.filters).toEqual(["ward", "urgent", "bed-number"]);
+  });
+
+  it("holds the ends where it holds the fields: one list of controls, the fields first", () => {
+    expect(reading.NARROWED).toEqual([
+      "ward",
+      "urgent",
+      "bed-number",
+      "stay.from",
+      "stay.to",
+      "weight.from",
+      "weight.to",
+      "discharge-on.from",
+      "discharge-on.to",
+      "admittedAt.from",
+      "admittedAt.to",
+    ]);
+    expect(Object.values(reading.UNNARROWED)).toEqual(reading.NARROWED.map(() => ""));
+    // Nothing of its own beside that: no second state, and no second way to ask.
+    expect(ranging.split("useState").length - 1).toBe(2);
+    expect(ranging).toContain(
+      "client.list({ limit: pageSize, offset: asked.offset, filter: filterOf(asked.narrowed) })",
+    );
+  });
+
+  it("hands out a handle for each end, under the end's own name, with what is wrong with it", () => {
+    expect(ranging).toContain(
+      '"stay.from": { value: view.narrowing["stay.from"], setValue: (value: string): void => hold("stay.from", value), error: wrongIn(view.narrowing, "stay.from"), },',
+    );
+    expect(ranging).toContain(
+      '"discharge-on.to": { value: view.narrowing["discharge-on.to"], setValue: (value: string): void => hold("discharge-on.to", value), error: wrongIn(view.narrowing, "discharge-on.to"), },',
+    );
+    // Every end can be held wrongly, and so can the one field that takes a number.
+    expect(ranging.split("error: wrongIn(")).toHaveLength(1 + 8 + 1);
+  });
+
+  it("sends an end that holds something, and leaves out one that holds nothing", () => {
+    expect(sent({})).toEqual({});
+    expect(sent({ "stay.from": "2" })).toEqual({ "stay.from": 2 });
+    expect(sent({ "stay.to": "9" })).toEqual({ "stay.to": 9 });
+    expect(sent({ "stay.from": "2", "stay.to": "9" })).toEqual({ "stay.from": 2, "stay.to": 9 });
+  });
+
+  it("reads a number at an end as a number, whole or not", () => {
+    expect(sent({ "stay.from": "-3", "weight.from": "0.5", "weight.to": "72.25" })).toEqual({
+      "stay.from": -3,
+      "weight.from": 0.5,
+      "weight.to": 72.25,
+    });
+  });
+
+  it("sends a day as the control holds it", () => {
+    expect(sent({ "discharge-on.from": "2026-03-04", "discharge-on.to": "2026-03-10" })).toEqual({
+      "discharge-on.from": "2026-03-04",
+      "discharge-on.to": "2026-03-10",
+    });
+  });
+
+  it("says so beside a date control that holds what is no day, in the words for a day", () => {
+    // A year a browser's control lets run past four digits, a day no calendar
+    // has, and what is typed where a browser drew a plain box for it.
+    const held = [
+      "20255-03-04",
+      "10000-01-01",
+      "+002026-03-04",
+      "2026-02-30",
+      "2026-3-4",
+      "yesterday",
+      "2026-03-04T05:06",
+    ];
+
+    expect(held.map((text) => wrong("discharge-on.from", text))).toEqual(
+      held.map(() => rules.said.day),
+    );
+    expect(held.map((text) => wrong("discharge-on.to", text))).toEqual(
+      held.map(() => rules.said.day),
+    );
+    // A point in time is picked as a day, and held to being one the same way.
+    expect(held.map((text) => wrong("admittedAt.from", text))).toEqual(
+      held.map(() => rules.said.day),
+    );
+    expect(held.map((text) => wrong("admittedAt.to", text))).toEqual(
+      held.map(() => rules.said.day),
+    );
+    // An empty one holds nothing wrongly, and a day is a day.
+    expect(
+      ["", "   ", "2026-03-04", " 2026-03-04 "].map((text) => wrong("admittedAt.to", text)),
+    ).toEqual([undefined, undefined, undefined, undefined]);
+    expect(ranging).toContain("const DAY: Rule = { holds: isDay, says:");
+  });
+
+  it("asks nothing while a date control holds what is no day, as while a number is wrong", () => {
+    // The one check every control is put to before anything is asked, with
+    // the date controls among what it is put to.
+    expect(ranging).toContain(
+      "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? held : {",
+    );
+    expect(
+      ["discharge-on.from", "discharge-on.to", "admittedAt.from", "admittedAt.to"].map((name) =>
+        source.includes(`\n  ${JSON.stringify(name)}: DAY,\n`),
+      ),
+    ).toEqual([true, true, true, true]);
+  });
+
+  it("reads a date control that holds what is no day as nothing, were one ever read", () => {
+    // Nothing that is no day is asked for (`wrongIn`), so this is not how a
+    // page behaves. It is that the reading answers for any text it is typed
+    // to take, and never with half a filter.
+    const held = ["yesterday", "2026-02-30", "2026-3-4", "20000-01-01", "2026-03-04T05:06"];
+
+    expect(held.map((text) => sent({ "discharge-on.from": text, "admittedAt.to": text }))).toEqual(
+      held.map(() => ({})),
+    );
+  });
+
+  it("holds a control to no rule that is not its own, whatever its field is called", () => {
+    // Every object answers for `constructor` and `toString`, with something
+    // that is no rule. A field can be called either.
+    const named = readingIn(
+      written(everything, {
+        filter: {
+          ...filter,
+          fields: [
+            { name: "constructor", kind: "text" },
+            { name: "toString", kind: "text" },
+            { name: "valueOf", kind: "integer" },
+          ],
+          ranges: only("date"),
+        },
+      }),
+    );
+    const told = (name: string, held: string): string | undefined =>
+      named.wrongIn({ ...named.UNNARROWED, [name]: held }, name);
+
+    expect(told("constructor", "anything")).toBeUndefined();
+    expect(told("toString", "anything")).toBeUndefined();
+    expect(told("valueOf", "anything")).toBe(rules.said.integer);
+    expect(told("valueOf", "7")).toBeUndefined();
+  });
+
+  it("sends the ranges with the fields, each under its own name", () => {
+    expect(
+      sent({
+        ward: "East",
+        urgent: "false",
+        "bed-number": "7",
+        "stay.to": "3",
+        "weight.from": "50",
+      }),
+    ).toEqual({ ward: "East", urgent: false, "bed-number": 7, "stay.to": 3, "weight.from": 50 });
+  });
+
+  it("asks for a least above its most as it stands: it is the range nothing is in, and no mistake", () => {
+    const upsideDown: Readonly<Record<string, string>> = {
+      "stay.from": "9",
+      "stay.to": "2",
+      "discharge-on.from": "2026-03-10",
+      "discharge-on.to": "2026-03-04",
+    };
+
+    expect(reading.NARROWED.map((name) => wrong(name, upsideDown[name] ?? ""))).toEqual(
+      reading.NARROWED.map(() => undefined),
+    );
+    expect(sent(upsideDown)).toEqual({
+      "stay.from": 9,
+      "stay.to": 2,
+      "discharge-on.from": "2026-03-10",
+      "discharge-on.to": "2026-03-04",
+    });
+  });
+
+  it("holds a whole number at an end to the rule a field's own is held to, in the words it was handed", () => {
+    const refused = ["1.5", "seven", "1e3", "0x10", "9007199254740993", "--1", "+1"];
+
+    expect(
+      ["0", "7", "-7", "007", "9007199254740991"].map((text) => wrong("stay.to", text)),
+    ).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect(refused.map((text) => wrong("stay.from", text))).toEqual(
+      refused.map(() => rules.said.integer),
+    );
+    // The field that takes a whole number is told the same thing the same way.
+    expect(refused.map((text) => wrong("bed-number", text))).toEqual(
+      refused.map(() => rules.said.integer),
+    );
+    expect(ranging).toContain(
+      `holds: (held) => /${rules.whole}/.test(held) && Number.isSafeInteger(Number(held)),`,
+    );
+    // The pattern and the words it was handed, and no others: neither of the
+    // routes' own, which it was not handed here, is anywhere in the file.
+    expect(ranging).toContain(`says: ${JSON.stringify(rules.said.integer)},`);
+    expect(ranging).not.toContain("\\d+$/");
+    expect(ranging).not.toContain("Must be a whole number");
+  });
+
+  it("holds a number with a fraction to the pattern it was handed, and to being a finite number", () => {
+    expect(ranging).toContain(`/${rules.decimal}/.test(held) && Number.isFinite(Number(held)),`);
+    expect(["0", "-0.5", "72.25", "007.50"].map((text) => wrong("weight.from", text))).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(
+      [".5", "5.", "1,5", "heavy", "Infinity", "NaN"].map((text) => wrong("weight.to", text)),
+    ).toEqual(Array.from({ length: 6 }, () => rules.said.number));
+
+    // With the routes' own pattern, which takes an exponent: what it takes
+    // may still be past what a number is, and that is no number to ask for.
+    const routes = readingIn(
+      written(everything, {
+        filter: {
+          ...filter,
+          rules: { ...rules, decimal: "^-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$" },
+          ranges: only("number"),
+        },
+      }),
+    );
+    const told = (text: string): string | undefined =>
+      routes.wrongIn({ ...routes.UNNARROWED, "weight.to": text }, "weight.to");
+
+    expect(["1e3", "1E-3", "1e+21"].map(told)).toEqual([undefined, undefined, undefined]);
+    expect(told("1e999")).toBe(rules.said.number);
+    expect(routes.filterOf({ ...routes.UNNARROWED, "weight.to": "1e3" })).toEqual({
+      "weight.to": 1000,
+    });
+  });
+
+  it("refuses a day in the year 0000, which the routes refuse, in the words for a day", () => {
+    expect(wrong("discharge-on.from", "0000-06-01")).toBe(rules.said.day);
+    // A point in time is picked as a day, so it is a day it is told to be.
+    expect(wrong("admittedAt.to", "0000-06-01")).toBe(rules.said.day);
+    expect(wrong("discharge-on.from", "0001-01-01")).toBeUndefined();
+    expect(wrong("admittedAt.from", "9999-12-31")).toBeUndefined();
+    // And asked for neither, were it ever to get that far.
+    expect(sent({ "discharge-on.from": "0000-06-01", "admittedAt.to": "0000-06-01" })).toEqual({});
+  });
+
+  it("reads a day by the pattern a record's own days are validated by", () => {
+    expect(source).toContain(`const ISO_DAY = /${ZOD_DATE}/;`);
+  });
+
+  it("checks what a control holds without the space around it, as it is asked for", () => {
+    expect(wrong("stay.from", " 7 ")).toBeUndefined();
+    expect(reading.trimmed({ ...reading.UNNARROWED, "stay.from": " 7 " })["stay.from"]).toBe("7");
+  });
+
+  it("asks nothing while any control holds something that cannot be asked for", () => {
+    expect(ranging).toContain(
+      "return NARROWED.some((name) => wrongIn(narrowed, name) !== undefined) ? held : {",
+    );
+    expect(ranging).toContain(
+      "Nothing is asked while a control holds something that cannot be asked * for. The control says so itself.",
+    );
+  });
+
+  it("asks for the ranges with the rest: from the list's start, and from page to page after", () => {
+    expect(ranging).toContain("asked: { offset: 0, narrowed },");
+    expect(ranging).toContain("asked: { ...shown(held), offset },");
+    // After a save, after a removal, and on "Load again": the same question.
+    expect(ranging.split("asked: { ...held.asked },")).toHaveLength(4);
+  });
+
+  it("keeps the ranges when the order changes, and the order when the ranges do", () => {
+    const sorted = flat(written(everything, { form, filter: filtered, sort }));
+
+    expect(sorted).toContain("asked: { ...shown(held), offset: 0, sorted:");
+    expect(sorted).toContain("asked: { ...shown(held), offset: 0, narrowed },");
+  });
+
+  it("empties the ends with the fields, and offers that while any control holds something", () => {
+    expect(ranging).toContain("narrowing: UNNARROWED, asked: { offset: 0, narrowed: UNNARROWED },");
+    expect(ranging).toContain(
+      'showAll: NARROWED.some((name) => view.narrowing[name] !== "" || asked.narrowed[name] !== "") ? showAll : undefined,',
+    );
+    expect(ranging).toContain('narrowed: NARROWED.some((name) => asked.narrowed[name] !== ""),');
+  });
+
+  it("narrows a list by ranges alone, where no field has a control", () => {
+    const alone = written(everything, { form, filter: { ...filter, fields: [], ranges } });
+    const state = emitListPageState(
+      input(everything, { form, filter: { ...filter, fields: [], ranges } }),
+    );
+
+    expect(state.binding.filters).toEqual([]);
+    expect(state.binding.ranges).toEqual(ranges);
+    expect(readingIn(alone).NARROWED).toEqual(ranges.flatMap(({ from, to }) => [from, to]));
+    expect(flat(alone)).toContain("filter: filterOf(asked.narrowed)");
+  });
+
+  it("takes the names of the ends as they are handed over, and builds none", () => {
+    // Called what the routes call them, which is theirs to decide: nothing
+    // here is put together from the field's name, and a name is any text.
+    const named = written(everything, {
+      filter: {
+        ...filter,
+        fields: [],
+        ranges: [{ name: 'said "so"', kind: "integer", from: "at least", to: 'no more "than"' }],
+      },
+    });
+    const odd = readingIn(named);
+
+    expect(syntaxErrors(named)).toEqual([]);
+    expect(odd.NARROWED).toEqual(["at least", 'no more "than"']);
+    expect(odd.filterOf({ ...odd.UNNARROWED, "at least": "2", 'no more "than"': "9" })).toEqual({
+      "at least": 2,
+      'no more "than"': 9,
+    });
+    expect(named).not.toContain(".from");
+    expect(named).not.toContain('.to"');
+    expect(flat(named)).toContain(
+      '"no more \\"than\\"": { value: view.narrowing["no more \\"than\\""], setValue: (value: string): void => hold("no more \\"than\\"", value),',
+    );
+  });
+
+  it("is written with what its ranges read and no more, so nothing is declared and not read", () => {
+    const sources = {
+      numbers: written(everything, { filter: { ...worded, ranges: only("integer", "number") } }),
+      whole: written(everything, { filter: { ...worded, ranges: only("integer") } }),
+      days: written(everything, { filter: { ...worded, ranges: only("date") } }),
+      instants: written(everything, { filter: { ...worded, ranges: only("instant") } }),
+    };
+    const declared = (text: string): readonly string[] =>
+      [
+        "WHOLE",
+        "DECIMAL",
+        "DAY",
+        "ISO_DAY",
+        "isDay",
+        "instantOf",
+        "FIRST_INSTANT",
+        "LAST_INSTANT",
+      ].filter((name) => new RegExp(`^const ${name}\\b`, "m").test(text));
+
+    expect(declared(sources.numbers)).toEqual(["WHOLE", "DECIMAL"]);
+    expect(declared(sources.whole)).toEqual(["WHOLE"]);
+    expect(declared(sources.days)).toEqual(["DAY", "ISO_DAY", "isDay"]);
+    expect(declared(sources.instants)).toEqual([
+      "DAY",
+      "ISO_DAY",
+      "isDay",
+      "instantOf",
+      "FIRST_INSTANT",
+      "LAST_INSTANT",
+    ]);
+    // And every one of them is read somewhere other than where it is declared:
+    // named a second time in the code, with the comments taken off, which
+    // name them too. What holds this for every page there is, and not for
+    // these four, is the examples' typecheck, where a local nothing reads
+    // does not compile (`noUnusedLocals`).
+    const code = (text: string): string =>
+      ts.transpileModule(text, {
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.ESNext,
+          removeComments: true,
+        },
+      }).outputText;
+
+    expect(Object.values(sources).map((text) => /\/\*|^\s*\/\//m.test(code(text)))).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(
+      Object.values(sources).flatMap((text) =>
+        declared(text).filter((name) => code(text).split(new RegExp(`\\b${name}\\b`)).length < 3),
+      ),
+    ).toEqual([]);
+  });
+
+  it("is the file it was where there is no range: nothing about one, and a number checked as before", () => {
+    const plain = written(everything, { form, filter });
+    const empty = written(everything, { form, filter: { ...filter, ranges: [] } });
+
+    expect(empty).toBe(plain);
+    expect(plain).not.toMatch(/RULES|Rule\b|ISO_DAY|isDay|instantOf|INSTANT|DECIMAL|\.from|\.to\b/);
+    expect(plain).toContain('const NUMBERS: readonly Narrowed[] = ["bed-number"];');
+    expect(emitListPageState(input(everything, { form, filter })).binding.ranges).toEqual([]);
+    // And with nothing to narrow by at all, nothing about narrowing at all.
+    expect(
+      /narrow|NARROWED|filter/i.test(
+        written(everything, { form, filter: { ...filter, fields: [], ranges: [] } }),
+      ),
+    ).toBe(false);
+  });
+
+  describe("a day picked for a point in time", () => {
+    const instantOf = reading.instantOf ?? ((): string => "(no instantOf was written)");
+    /** Both ends of a day, in a zone of the test's choosing. */
+    const dayIn = (
+      zone: string,
+      day: string,
+    ): readonly [string | undefined, string | undefined] => {
+      vi.stubEnv("TZ", zone);
+
+      return [instantOf(day, "from"), instantOf(day, "to")];
+    };
+    /** When an end is, counted: for one that has to be a millisecond from another. */
+    const at = (instant: string | undefined): number => Date.parse(instant ?? "no instant");
+    /** The offset of a zone on a day, in minutes: asked so that a zone that did not take is seen. */
+    const offsetIn = (zone: string, year: number, month: number, day: number): number => {
+      vi.stubEnv("TZ", zone);
+
+      return new Date(year, month - 1, day, 12).getTimezoneOffset();
+    };
+
+    it("is the day's first millisecond and its last, where a day is a day of UTC", () => {
+      expect(dayIn("UTC", "2026-03-04")).toEqual([
+        "2026-03-04T00:00:00.000Z",
+        "2026-03-04T23:59:59.999Z",
+      ]);
+    });
+
+    it("is the day of whoever is looking, which starts and ends at other hours of UTC", () => {
+      // The zones took: the minutes New York is behind in winter and in
+      // summer, and Kolkata ahead. Two, so that a machine that is in one of
+      // them does not pass for having been told.
+      expect([
+        offsetIn("America/New_York", 2026, 1, 15),
+        offsetIn("America/New_York", 2026, 7, 15),
+        offsetIn("Asia/Kolkata", 2026, 1, 15),
+      ]).toEqual([300, 240, -330]);
+      expect(dayIn("America/New_York", "2026-01-15")).toEqual([
+        "2026-01-15T05:00:00.000Z",
+        "2026-01-16T04:59:59.999Z",
+      ]);
+      // East of Greenwich a day starts on UTC's day before.
+      expect(dayIn("Asia/Kolkata", "2026-01-15")).toEqual([
+        "2026-01-14T18:30:00.000Z",
+        "2026-01-15T18:29:59.999Z",
+      ]);
+    });
+
+    it("takes in the whole of a day that clocks made an hour shorter, and of one they made longer", () => {
+      // Twenty-three hours: clocks went forward at two in the morning.
+      expect(dayIn("America/New_York", "2026-03-08")).toEqual([
+        "2026-03-08T05:00:00.000Z",
+        "2026-03-09T03:59:59.999Z",
+      ]);
+      // Twenty-five: they went back at two.
+      expect(dayIn("America/New_York", "2026-11-01")).toEqual([
+        "2026-11-01T04:00:00.000Z",
+        "2026-11-02T04:59:59.999Z",
+      ]);
+      // Neither end of a range overlaps its neighbour's, and none leaves a gap.
+      expect(at(dayIn("America/New_York", "2026-03-09")[0])).toBe(
+        at(dayIn("America/New_York", "2026-03-08")[1]) + 1,
+      );
+      expect(at(dayIn("America/New_York", "2026-11-02")[0])).toBe(
+        at(dayIn("America/New_York", "2026-11-01")[1]) + 1,
+      );
+    });
+
+    it("ends a day at its last millisecond where clocks go back at midnight, and its last hour comes twice", () => {
+      // Santiago, the first Saturday of April: at midnight it is eleven again.
+      // The day's own 23:59:59.999 names the first of the two, an hour early.
+      expect(dayIn("America/Santiago", "2025-04-05")).toEqual([
+        "2025-04-05T03:00:00.000Z",
+        "2025-04-06T03:59:59.999Z",
+      ]);
+      expect(dayIn("America/Santiago", "2025-04-06")[0]).toBe("2025-04-06T04:00:00.000Z");
+    });
+
+    it("starts a day where clocks landed, where they went forward over its midnight", () => {
+      // Santiago, the first Sunday of September: midnight is one in the morning.
+      expect(dayIn("America/Santiago", "2025-09-07")).toEqual([
+        "2025-09-07T04:00:00.000Z",
+        "2025-09-08T02:59:59.999Z",
+      ]);
+      expect(dayIn("America/Santiago", "2025-09-06")[1]).toBe("2025-09-07T03:59:59.999Z");
+    });
+
+    it("crosses a year's end with the day, in both directions", () => {
+      expect(dayIn("America/New_York", "2026-12-31")).toEqual([
+        "2026-12-31T05:00:00.000Z",
+        "2027-01-01T04:59:59.999Z",
+      ]);
+      expect(dayIn("Asia/Kolkata", "2027-01-01")).toEqual([
+        "2026-12-31T18:30:00.000Z",
+        "2027-01-01T18:29:59.999Z",
+      ]);
+      expect(dayIn("UTC", "2026-12-31")[1]).toBe("2026-12-31T23:59:59.999Z");
+      expect(dayIn("UTC", "2027-01-01")[0]).toBe("2027-01-01T00:00:00.000Z");
+    });
+
+    it("counts the twenty-ninth of February, and the day after it", () => {
+      expect(dayIn("UTC", "2028-02-29")).toEqual([
+        "2028-02-29T00:00:00.000Z",
+        "2028-02-29T23:59:59.999Z",
+      ]);
+      expect(dayIn("UTC", "2028-02-28")[1]).toBe("2028-02-28T23:59:59.999Z");
+      expect(dayIn("UTC", "2027-02-28")[1]).toBe("2027-02-28T23:59:59.999Z");
+    });
+
+    it("stays within the years a record can hold, at the last day there is and the first", () => {
+      // West of Greenwich the last day of 9999 ends in the year after, which
+      // the routes do not read: it ends where the last record could be.
+      expect(dayIn("America/New_York", "9999-12-31")).toEqual([
+        "9999-12-31T05:00:00.000Z",
+        "9999-12-31T23:59:59.999Z",
+      ]);
+      // East of it that day ends inside the year, and is not moved.
+      expect(dayIn("Asia/Kolkata", "9999-12-31")[1]).toBe("9999-12-31T18:29:59.999Z");
+      expect(dayIn("UTC", "9999-12-31")[1]).toBe("9999-12-31T23:59:59.999Z");
+      // And the first day of year 1 starts in the year 0000 east of
+      // Greenwich, which the routes refuse: it starts where the first could be.
+      expect(dayIn("UTC", "0001-01-01")).toEqual([
+        "0001-01-01T00:00:00.000Z",
+        "0001-01-01T23:59:59.999Z",
+      ]);
+      expect(dayIn("Etc/GMT-14", "0001-01-01")).toEqual([
+        "0001-01-01T00:00:00.000Z",
+        "0001-01-01T09:59:59.999Z",
+      ]);
+      // A year of two digits is that year, and not one of the 1900s.
+      expect(dayIn("UTC", "0099-06-01")[0]).toBe("0099-06-01T00:00:00.000Z");
+    });
+
+    it("answers, in whatever zone this is run in, with the midnights the clock here has", () => {
+      // By another road than the hook takes: the parts of a date, and not its text.
+      const days = [
+        [2026, 1, 1],
+        [2026, 3, 8],
+        [2026, 3, 29],
+        [2026, 6, 30],
+        [2026, 10, 25],
+        [2026, 11, 1],
+        [2026, 12, 31],
+      ] as const;
+      const text = (year: number, month: number, day: number): string =>
+        `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+      expect(
+        days.map(([year, month, day]) => [
+          instantOf(text(year, month, day), "from"),
+          instantOf(text(year, month, day), "to"),
+        ]),
+      ).toEqual(
+        days.map(([year, month, day]) => [
+          new Date(year, month - 1, day).toISOString(),
+          new Date(new Date(year, month - 1, day + 1).getTime() - 1).toISOString(),
+        ]),
+      );
+    });
+
+    it("is what a control's day is sent as: the start of it for the least, the end for the most", () => {
+      vi.stubEnv("TZ", "America/New_York");
+
+      expect(sent({ "admittedAt.from": "2026-03-08", "admittedAt.to": "2026-03-08" })).toEqual({
+        "admittedAt.from": "2026-03-08T05:00:00.000Z",
+        "admittedAt.to": "2026-03-09T03:59:59.999Z",
+      });
+      // One end without the other.
+      expect(sent({ "admittedAt.to": "2026-11-01" })).toEqual({
+        "admittedAt.to": "2026-11-02T04:59:59.999Z",
+      });
+    });
+
+    it("answers for whatever text it is handed, with no instant for what is no day, and never throws", () => {
+      // Nothing reaches it unchecked from the page. It is a function in a
+      // file somebody will edit, and is right on its own.
+      const none = [
+        "",
+        "garbage",
+        "2026-3-4",
+        "20255-03-04",
+        "+002026-03-04",
+        "2026-03-04T05:06",
+        // No calendar has it: not the second of March.
+        "2030-02-30",
+        // ISO text spells it and the routes refuse it.
+        "0000-06-01",
+      ];
+
+      expect(none.map((text) => [instantOf(text, "from"), instantOf(text, "to")])).toEqual(
+        none.map(() => [undefined, undefined]),
+      );
+      // In a zone that is not this machine's as well: it is not the clock
+      // that decides what a day is.
+      expect(none.map((text) => dayIn("Asia/Kolkata", text))).toEqual(
+        none.map(() => [undefined, undefined]),
+      );
+    });
+
+    it("has no branch nothing takes: each of its two limits is met by a day there is", () => {
+      // The first day there is starts in the year before it, east of
+      // Greenwich, and the last ends in the year after, west of it. Those
+      // are the two an end is kept from, and each is tried above. Here, that
+      // nothing else in it waits on something that cannot happen.
+      const from = source.indexOf("const instantOf");
+
+      expect(from).toBeGreaterThan(0);
+      expect(source.slice(from, source.indexOf("\n};\n", from))).not.toContain("isNaN");
+      expect(dayIn("Etc/GMT-14", "0001-01-01")[0]).toBe("0001-01-01T00:00:00.000Z");
+      expect(dayIn("Etc/GMT+12", "9999-12-31")[1]).toBe("9999-12-31T23:59:59.999Z");
+    });
+
+    it("says in the file why a day, and why the day of whoever is looking", () => {
+      expect(ranging).toContain("A day, and not a time of day:");
+      expect(ranging).toContain("The day of whoever is looking, and not UTC's.");
+    });
+
+    it("says in the file which changes of the clock it does not follow to the hour", () => {
+      expect(ranging).toContain("Where clocks go back at midnight exactly,");
+      expect(ranging).toContain(
+        "Not covered: clocks that go back over midnight from just after it,",
+      );
+      // The example, however the comment's lines came to break around it.
+      expect(ranging.replace(/\s+\*\s+/g, " ")).toContain(
+        "St. John's and Goose Bay went back that way, from a minute past midnight,",
+      );
+    });
+
+    it("takes the first of two midnights where clocks go back over it from a minute past, as the file says", () => {
+      // St. John's, the last Sunday of October 2006: at a minute past
+      // midnight it was a minute past eleven on Saturday again. The Saturday
+      // ends at the first of its two 23:59:59.999, an hour before the last,
+      // and the Sunday starts a millisecond later: the hour between is the
+      // Sunday's, and nothing is in both or in neither.
+      expect(offsetIn("America/St_Johns", 2006, 10, 28)).toBe(150);
+      expect(dayIn("America/St_Johns", "2006-10-28")[1]).toBe("2006-10-29T02:29:59.999Z");
+      expect(dayIn("America/St_Johns", "2006-10-29")[0]).toBe("2006-10-29T02:30:00.000Z");
+    });
+  });
+});
+
+/** What an order is, as far as the function that turns one into the next has to know. */
+type Sorted = Readonly<{ by: string; descending?: boolean }> | undefined;
+
+/**
+ * The function the hook turns one order into the next with, lifted out of
+ * the hook's own text and run. It is the whole of what a press of a heading
+ * decides, and it is a function of two values, so it can be asked here what
+ * it answers without a page being drawn round it.
+ */
+const sortedAfterIn = (source: string): ((sorted: Sorted, by: string) => Sorted) => {
+  const [declared = ""] = /^const sortedAfter = [\s\S]*?;\n$/m.exec(source) ?? [];
+  const script = ts.transpileModule(declared, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText;
+
+  return new Function(`${script}\nreturn sortedAfter;`)() as (sorted: Sorted, by: string) => Sorted;
+};
+
+describe("a list page that puts its list in order", () => {
+  const sorting = flat(written(everything, { form, sort }));
+  const both = flat(written(everything, { form, filter, sort }));
+
+  it("says that it holds an order, for the markup that hands the table one", () => {
+    expect(emitListPageState(input(everything, { form, sort })).binding.sorts).toBe(true);
+    expect(emitListPageState(input()).binding.sorts).toBe(false);
+  });
+
+  it("types the order by the client's own sort, from wherever that is declared", () => {
+    expect(sorting).toContain('import type { VisitSort } from "./repository";');
+    expect(sorting).toContain(
+      "type Asked = Readonly<{ offset: number; sorted: VisitSort | undefined }>;",
+    );
+    expect(sorting).toContain('const sortBy = (by: VisitSort["by"]): void =>');
+
+    // One statement for a module, whatever is taken from it: the filter's
+    // module where that is where it is, and the client's own where it is there.
+    expect(both).toContain('import type { VisitFilter, VisitSort } from "./repository";');
+    expect(written(everything, { form, sort: { ...sort, from: "./client" } })).toContain(
+      'import type { VisitClient, VisitWire, VisitSort } from "./client";',
+    );
+  });
+
+  it("starts in the list's own order, and sends no sort until there is one", () => {
+    expect(sorting).toContain("asked: { offset: 0, sorted: undefined },");
+    // Left out, and not sent as `undefined`: the client takes a sort or no `sort`.
+    expect(sorting).toContain(
+      "client.list({ limit: pageSize, offset: asked.offset, ...(asked.sorted === undefined ? {} : { sort: asked.sorted }) })",
+    );
+    expect(both).toContain(
+      "client.list({ limit: pageSize, offset: asked.offset, filter: filterOf(asked.narrowed), ...(asked.sorted === undefined ? {} : { sort: asked.sorted }) })",
+    );
+  });
+
+  it("goes round three on one heading: from the smallest, from the largest, and the list's own order", () => {
+    const sortedAfter = sortedAfterIn(written(everything, { form, sort }));
+
+    expect(sortedAfter(undefined, "ward")).toEqual({ by: "ward" });
+    expect(sortedAfter({ by: "ward" }, "ward")).toEqual({ by: "ward", descending: true });
+    // Nothing is asked for, which is what the list's own order is: no `sort`.
+    expect(sortedAfter({ by: "ward", descending: true }, "ward")).toBeUndefined();
+    // Said outright, from the smallest is still from the smallest.
+    expect(sortedAfter({ by: "ward", descending: false }, "ward")).toEqual({
+      by: "ward",
+      descending: true,
+    });
+  });
+
+  it("starts from the smallest on another heading, whichever way the list was in order", () => {
+    const sortedAfter = sortedAfterIn(written(everything, { form, sort }));
+
+    expect(sortedAfter({ by: "ward" }, "urgent")).toEqual({ by: "urgent" });
+    expect(sortedAfter({ by: "ward", descending: true }, "urgent")).toEqual({ by: "urgent" });
+  });
+
+  it("writes no field's name, so there is none it could write wrongly", () => {
+    const source = written(everything, { form, sort });
+    const sortedAfter = sortedAfterIn(source);
+
+    // A heading hands over its own name, and a name is whatever the schema
+    // called the field: nothing here reads it as anything but a value.
+    expect(sortedAfter(undefined, "bed-number")).toEqual({ by: "bed-number" });
+    expect(sortedAfter({ by: 'said "so"' }, 'said "so"')).toEqual({
+      by: 'said "so"',
+      descending: true,
+    });
+    expect(sortedAfter({ by: "na\u00efve", descending: true }, "na\u00efve")).toBeUndefined();
+    expect(source).not.toMatch(/sorted\.by\s*[!=]==\s*"/);
+  });
+
+  it("goes back to the list's start when the order changes, as when it is narrowed", () => {
+    expect(sorting).toContain(
+      "asked: { ...shown(held), offset: 0, sorted: sortedAfter(shown(held).sorted, by) }, loading: true, problem: undefined,",
+    );
+  });
+
+  it("stays in that order from page to page, after a save, and after a removal", () => {
+    expect(sorting).toContain("asked: { ...shown(held), offset },");
+    // The same question, asked again: what it was in order of is part of it.
+    expect(sorting.split("asked: { ...held.asked },")).toHaveLength(4);
+    // And on the step back from a page that was emptied.
+    expect(sorting).toContain(
+      "asked: { ...held.asked, offset: lastOffset(reply.page.total, pageSize) },",
+    );
+  });
+
+  it("stays in that order when the list is narrowed, and when it is shown whole again", () => {
+    expect(both).toContain("asked: { ...shown(held), offset: 0, narrowed },");
+    expect(both).toContain("asked: { ...shown(held), offset: 0, narrowed: UNNARROWED },");
+    // Neither makes its question from nothing, which would drop the order.
+    // The one that is made from nothing is the one the page starts with.
+    expect(both.split("asked: { offset: 0, narrowed")).toHaveLength(2);
+    expect(both).toContain("asked: { offset: 0, narrowed: UNNARROWED, sorted: undefined },");
+  });
+
+  it("stays narrowed when the order changes", () => {
+    // The order is put into the question the page is showing, with the rest of it.
+    expect(both).toContain("asked: { ...shown(held), offset: 0, sorted:");
+  });
+
+  it("hands out what the list was asked for in order of, and the one thing a heading calls", () => {
+    // As the page shows the list, which after a load that failed is as the
+    // rows in view are and not as the list was last asked for.
+    expect(sorting).toContain("sort: shown(view).sorted, sortBy,");
+  });
+
+  it("keeps the order nowhere but the page's own state, which is where the narrowing is kept", () => {
+    const source = written(everything, { form, filter, sort });
+
+    // Neither the address nor anything a browser stores: a page that kept
+    // one of the two there and not the other would come back half as it was.
+    expect(source).not.toMatch(/location|history|URLSearchParams|localStorage|sessionStorage/);
+  });
+
+  it("has nothing about an order where the list is not put in one", () => {
+    const sources = [written(), written(everything, { form, filter, details: true })];
+
+    expect(sources.map((source) => /sort/i.test(source))).toEqual([false, false]);
+  });
+
+  it("leaves a list that is only narrowed asking as it always did", () => {
+    const narrowing = flat(written(everything, { form, filter }));
+
+    expect(narrowing).toContain("asked: { offset: 0, narrowed },");
+    expect(narrowing).toContain("asked: { offset: 0, narrowed: UNNARROWED },");
+  });
+});
+
+describe("a list page that holds one record up to be read", () => {
+  const viewing = flat(written(everything, { form, details: true }));
+
+  it("says that it can, for the markup that draws the dialog", () => {
+    expect(emitListPageState(input(everything, { form, details: true })).binding.details).toBe(
+      true,
+    );
+  });
+
+  it("opens the row it is handed, and fetches nothing for it", () => {
+    expect(viewing).toContain(
+      "const show = (record: VisitWire): void => change({ viewing: { open: true, record } });",
+    );
+    expect(viewing).toContain("view: show,");
+    expect(viewing).not.toContain("client.read");
+  });
+
+  it("puts the record away when the form is opened from it", () => {
+    expect(viewing).toContain(
+      "editing: { open: true, record }, viewing: { ...held.viewing, open: false }, }));",
+    );
+  });
+
+  it("offers the form from the record only to someone who may edit, and only while one is in view", () => {
+    expect(viewing).toContain(
+      "editViewed: may.edit === false || viewed === undefined ? undefined : (): void => edit(viewed),",
+    );
+  });
+
+  it("offers no way to the form where the resource cannot be changed", () => {
+    const source = written(
+      { list: everything.list, create: everything.create },
+      { form, details: true },
+    );
+
+    expect(source).toContain("view: show,");
+    expect(source).not.toContain("editViewed");
+    expect(source).not.toContain("viewed");
+  });
+
+  it("has nothing about it where no component for one record was written", () => {
+    expect(written()).not.toContain("viewing");
+    expect(written()).toContain("change({ editing: { open: true, record } });");
+  });
+});
+
+describe("what a list page has a sentence for", () => {
+  it("is every reply its calls can end in, once each, and no other", () => {
+    expect(written()).toContain(
+      'type Refused = "not_found" | "too_large" | "unreachable" | "unexpected";',
+    );
+  });
+
+  it("leaves a save that was not valid to the form, which shows it field by field", () => {
+    const source = written();
+
+    expect(source).not.toContain("invalid:");
+    expect(source).not.toContain('| "invalid"');
+  });
+
+  it("has one for a list that was told its question was not valid, which no form shows", () => {
+    const source = written({ ...everything, list: call("list", "ok", ["invalid"]) });
+
+    expect(source).toContain('type Refused = "invalid" | "not_found"');
+    expect(source).toContain('invalid: "The server did not take what this page asked it for.",');
+  });
+
+  it("has them for routes that ask who is calling, and only for those", () => {
+    const guarded = written({
+      list: call("list", "ok", ["unauthenticated"]),
+      create: call("create", "created", ["unauthenticated", "forbidden", "invalid"]),
+    });
+
+    expect(guarded).toContain('type Refused = "unauthenticated" | "forbidden" | "unreachable"');
+    expect(guarded).toContain("You are not signed in, or your sign-in has run out.");
+    expect(guarded).toContain("You are not permitted to do that.");
+    expect(written()).not.toContain("signed in");
+    expect(written()).not.toContain("permitted");
+  });
+
+  it("does not say what anyone signs in with", () => {
+    const guarded = written({ list: call("list", "ok", ["unauthenticated", "forbidden"]) });
+
+    // The same page is written for a project that reads a certificate and for
+    // one that takes a token, and neither is every project.
+    expect(guarded).not.toMatch(/password|token|certificate|card/i);
+  });
+
+  it("names the record in the ones that are about a record", () => {
+    const source = written(
+      { ...everything, create: call("create", "created", ["invalid", "conflict"]) },
+      { form, noun: "purchase order" },
+    );
+
+    expect(source).toContain("That purchase order is not there any more.");
+    expect(source).toContain("That purchase order is already there: another one has its key.");
+  });
+
+  it("still says something for a kind of reply nobody wrote a sentence for", () => {
+    const source = written({ list: call("list", "ok", ["rate_limited"]) });
+
+    expect(source).toContain('"unreachable" | "unexpected" | "rate_limited"');
+    expect(source).toContain('rate_limited: "The request ended with \\"rate_limited\\".",');
+  });
+});
+
+describe("a list page for a resource that cannot do everything", () => {
+  it("creates and does not edit where there is no update", () => {
+    const state = emitListPageState(input({ list: everything.list, create: everything.create }));
+    const source = flat(state.file.content);
+
+    expect(state.binding.can).toEqual({ create: true, edit: false, remove: false });
+    expect(source).toContain("const reply = await client.create(data);");
+    expect(source).toContain('if (reply.kind === "created") {');
+    expect(source).not.toContain("visitValuesFrom");
+    expect(source).not.toContain("client.update");
+    expect(source).not.toContain("confirmRemove");
+    expect(source).toContain("Readonly<{ create?: boolean; }>");
+  });
+
+  it("edits and does not create where there is no create, and tells the compiler a record is there", () => {
+    const state = emitListPageState(input({ list: everything.list, update: everything.update }));
+    const source = flat(state.file.content);
+
+    expect(state.binding.can).toEqual({ create: false, edit: true, remove: false });
+    expect(source).toContain("if (record === undefined) return undefined;");
+    expect(source).toContain("const reply = await client.update(record.id, data);");
+    expect(source).not.toContain("client.create");
+    expect(source).not.toContain("form.reset();");
+  });
+
+  it("neither creates nor edits with no form to do it in, whatever the client can do", () => {
+    const state = emitListPageState(input(everything, {}));
+    const source = state.file.content;
+
+    expect(state.binding.can).toEqual({ create: false, edit: false, remove: true });
+    expect(source).not.toContain("VisitForm");
+    expect(source).not.toContain("editing");
+    expect(source).not.toContain("const save");
+    // Nothing it does can be told it sent too much, having sent nothing.
+    expect(source).toContain('type Refused = "not_found" | "unreachable" | "unexpected";');
+    expect(flat(source)).toContain("Readonly<{ remove?: boolean; }>");
+  });
+
+  it("is told nothing about who may where there is no button to withhold", () => {
+    const state = emitListPageState(input({ list: everything.list }, {}));
+    const source = state.file.content;
+
+    expect(state.binding).toEqual({
+      module: "useVisitListPage",
+      hook: "useVisitListPage",
+      can: { create: false, edit: false, remove: false },
+      filters: [],
+      ranges: [],
+      sorts: false,
+      details: false,
+    });
+    expect(source).not.toContain("may");
+    expect(source).toContain("({ client, pageSize }: VisitListPageOptions)");
+  });
+
+  it("reaches a key that is not a name the long way", () => {
+    const source = flat(written(everything, { form, key: "visit-id" }));
+
+    expect(source).toContain('client.update(record["visit-id"], data)');
+    expect(source).toContain('client.remove(record["visit-id"])');
+  });
+
+  it("is a file the compiler can read, in every one of those shapes", () => {
+    const shapes: readonly string[] = [
+      written(),
+      written({ list: everything.list, create: everything.create }),
+      written({ list: everything.list, update: everything.update }),
+      written(everything, {}),
+      written({ list: everything.list }, {}),
+      written({ list: call("list", "ok", ["unauthenticated", "forbidden", "invalid"]) }, {}),
+      written(everything, { form, filter, details: true }),
+      written(everything, { form, filter: worded }),
+      written({ list: everything.list }, { filter, details: true }),
+      written({ list: everything.list, create: everything.create }, { form, details: true }),
+      written(everything, { form, sort }),
+      written(everything, { form, filter, sort, details: true }),
+      written({ list: everything.list }, { sort }),
+      written({ list: everything.list }, { filter: worded, sort }),
+      written(everything, { form, filter: { ...filter, ranges }, sort, details: true }),
+      written({ list: everything.list }, { filter: { ...filter, fields: [], ranges } }),
+      written({ list: everything.list }, { filter: { ...worded, ranges: only("integer") } }),
+      written({ list: everything.list }, { filter: { ...worded, ranges: only("date") }, sort }),
+    ];
+
+    expect(shapes.map(syntaxErrors)).toEqual(shapes.map(() => []));
+  });
+});

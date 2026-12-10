@@ -1,0 +1,46 @@
+{
+  "name": "@formationjs/resource",
+  "version": "0.0.0",
+  "description": "The Resource IR: a schema read as a stored entity with a key, server-owned fields and operations.",
+  "keywords": [
+    "code-generation",
+    "crud",
+    "formation",
+    "generator",
+    "ir"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/resource"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

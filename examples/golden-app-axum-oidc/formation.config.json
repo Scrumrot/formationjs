@@ -1,0 +1,22 @@
+{
+  "server": {
+    "api": "axum",
+    "db": "postgres",
+    "auth": "oidc",
+    "out": "src/resources",
+    "app": "src/app.rs",
+    "migrations": "migrations",
+    "openapi": "/openapi.json",
+    "logs": "tracing",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "schemas/task.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    }
+  ]
+}

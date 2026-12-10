@@ -1,0 +1,269 @@
+import type { FieldNode, FormIR } from "@formationjs/core";
+import { describe, expect, it } from "vitest";
+
+import { tanstackFormAdapter } from "./index.js";
+
+const field = (
+  path: readonly string[],
+  shape: FieldNode["shape"],
+  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "defaultValue">> = {},
+): FieldNode => ({
+  path,
+  label: path[path.length - 1] ?? "",
+  optional: false,
+  nullable: false,
+  ...extra,
+  shape,
+});
+
+const adapt = (fields: readonly FieldNode[]) => {
+  const form: FormIR = { name: "Sample", fields, diagnostics: [] };
+
+  return tanstackFormAdapter({ form, schemaModule: "schema", schemaExport: "sampleSchema" });
+};
+
+// Whitespace is Prettier's job downstream, so assertions ignore it.
+const moduleFor = (fields: readonly FieldNode[]): string =>
+  (adapt(fields).files[0]?.content ?? "").replace(/\s+/g, " ");
+
+const kitchenSink = [
+  field(["name"], { kind: "string" }),
+  field(["nickname"], { kind: "string" }, { optional: true }),
+  field(["age"], { kind: "number", integer: true }),
+  field(["score"], { kind: "number", integer: false }, { optional: true, nullable: true }),
+  field(["role"], { kind: "enum", options: [{ value: "admin", label: "Admin" }] }),
+  field(["agree"], { kind: "boolean" }),
+  field(["born"], { kind: "date", time: false, encoding: "date-object" }),
+  field(["tags"], { kind: "array", of: { kind: "string" } }),
+  field(["pay"], {
+    kind: "union",
+    discriminator: "kind",
+    variants: [
+      {
+        kind: "object",
+        fields: [
+          field(["pay", "kind"], { kind: "enum", options: [{ value: "card", label: "Card" }] }),
+          field(["pay", "pan"], { kind: "string" }),
+        ],
+      },
+      {
+        kind: "object",
+        fields: [
+          field(["pay", "kind"], { kind: "enum", options: [{ value: "bank", label: "Bank" }] }),
+          field(["pay", "iban"], { kind: "string" }),
+        ],
+      },
+    ],
+  }),
+];
+
+describe("the form", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("is created outside React, so the hooks need no provider", () => {
+    expect(source).toContain("export const sampleForm = new FormApi({");
+    expect(source).toContain("defaultValues: sampleInitialValues,");
+    // `useForm` is named in the comments, as what this replaces; never imported.
+    expect(source).not.toMatch(/import \{[^}]*\buseForm\b/);
+    expect(source).not.toContain("FormProvider");
+  });
+
+  it("is validated by the schema itself, registered once", () => {
+    // Working values are looser than the schema's input; this cast is the one
+    // place the two are reconciled.
+    expect(source).toContain(
+      "onChange: sampleSchema as unknown as StandardSchemaV1<SampleValues>,",
+    );
+    // A second copy under another cause would keep its own, stale verdict.
+    expect(source).not.toMatch(/onBlur: sampleSchema|onSubmit: sampleSchema/);
+  });
+
+  it("hands the schema's parsed output to the caller, not the raw values", () => {
+    expect(source).toContain(
+      "onSubmit: async ({ value, meta }) => meta.onValid(sampleSchema.parse(value)),",
+    );
+    expect(source).toContain("void sampleForm.handleSubmit({");
+    expect(source).toContain("onValid: async (data) => {");
+  });
+
+  it("files what a submit was answered with under the library's cause for a server", () => {
+    expect(source).toContain("const placed = placedIssues(await onValid(data));");
+    // By the library's own name for the path, a row's index in brackets.
+    expect(source).toContain("untyped.setFieldMeta(nameOf(path), (meta) => ({");
+    expect(source).toContain("errorMap: { ...meta?.errorMap, onServer: message },");
+    // The mark that has the library release it when the form next changes.
+    expect(source).toContain('errorSourceMap: { ...meta?.errorSourceMap, onServer: "form" },');
+    expect(source).toContain(
+      'if (placed[""] !== undefined) untyped.setErrorMap({ onServer: placed[""] });',
+    );
+  });
+
+  it("releases what the server said before it submits again", () => {
+    // TanStack Form refuses to submit a form it counts invalid, and a server's
+    // error left standing counts. The release has to come before the submit.
+    const release = source.indexOf("untyped.setErrorMap({ onServer: undefined });");
+
+    expect(release).toBeGreaterThan(-1);
+    expect(release).toBeLessThan(source.indexOf("void sampleForm.handleSubmit({"));
+  });
+
+  it("is what the binding advertises as the form's public handle", () => {
+    const { binding } = adapt(kitchenSink);
+
+    expect(binding.module).toBe("form");
+    expect(binding.publicValues).toEqual([
+      "sampleForm",
+      "useSampleForm",
+      "sampleInitialValues",
+      "sampleValuesFrom",
+    ]);
+  });
+});
+
+describe("paths", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("stay the contract's at the interface, not TanStack Form's bracketed names", () => {
+    expect(source).toContain(
+      "export const useSampleText = (path: SampleTextPath): FieldHandle<string>",
+    );
+    expect(source).toContain("| `tags.${number}`");
+    expect(source).not.toContain("tags[${number}]");
+  });
+
+  it("are translated where the form is addressed", () => {
+    expect(source).toContain(
+      'const nameOf = (path: string): string => path.replace(/\\.(\\d+)(?=\\.|$)/g, "[$1]");',
+    );
+    expect(source).toContain("useField({ form: untyped, name: nameOf(path) })");
+  });
+
+  it("translate a row inside a row, and leave a plain path alone", () => {
+    // The emitted function itself, run on real paths.
+    const pattern = /\.(\d+)(?=\.|$)/g;
+    const nameOf = (path: string): string => path.replace(pattern, "[$1]");
+
+    expect(nameOf("contacts.0.emails.12")).toBe("contacts[0].emails[12]");
+    expect(nameOf("tags.3")).toBe("tags[3]");
+    expect(nameOf("address.street")).toBe("address.street");
+    // A digit inside a key is not a row.
+    expect(nameOf("line1.v2")).toBe("line1.v2");
+  });
+});
+
+describe("errors", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("wait until the field is left or a submit is tried, but not a server error", () => {
+    expect(source).toContain(
+      "messageOf(meta?.errorMap?.onServer) ?? (meta?.isBlurred === true || state.submissionAttempts > 0 ? messageOf(meta?.errorMap?.onChange) : undefined)",
+    );
+  });
+
+  it("are asked for when a field is left, since only a change validates by itself", () => {
+    expect(source).toContain('field.handleBlur(); // The schema is registered under "change"');
+    expect(source).toContain('void untyped.validate("change");');
+  });
+
+  it("clear to the generator's blanks, TanStack Form having none of its own", () => {
+    expect(source).toContain(
+      "const emptyValues: Dict<null | undefined> = { nickname: undefined, score: null, };",
+    );
+    expect(source).toContain('change(text === "" ? emptyOf(path, "") : text)');
+  });
+});
+
+describe("the list hook", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("uses the form's own array operations, which move a row's state with it", () => {
+    expect(source).toContain("rows.pushFieldValue(name, blankRows[patternOf(path)]);");
+    expect(source).toContain("void rows.removeFieldValue(name, index);");
+    expect(source).toContain('const blankRows: Dict<unknown> = { tags: "", };');
+  });
+
+  it("subscribes to the row count only", () => {
+    expect(source).toContain("return Array.isArray(rows) ? rows.length : 0;");
+  });
+});
+
+describe("the variant hook", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("watches only the tag", () => {
+    expect(source).toContain(
+      "const tag: unknown = useStore(untyped.store, () => untyped.getFieldValue(nameOf(tagPath)));",
+    );
+  });
+
+  it("replaces the whole union with the chosen branch's blank", () => {
+    expect(source).toContain("untyped.setFieldValue( name,");
+    expect(source).toContain(
+      'blanks: { card: { kind: "card", pan: "" }, bank: { kind: "bank", iban: "" } }',
+    );
+  });
+
+  it("shows the union's own error only while no branch is chosen", () => {
+    expect(source).toContain("error: chosen ? tagError : (unionError ?? tagError),");
+  });
+});
+
+describe("the form hook", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("reads a form-level error from where the schema's pathless issues are filed", () => {
+    expect(source).toContain('?.[""]');
+    expect(source).toContain("messageOf(state.errorMap.onServer) ??");
+  });
+
+  it("announces the form while its component is mounted", () => {
+    expect(source).toContain("useEffect(() => sampleForm.mount(), []);");
+  });
+});
+
+describe("a form that uses little", () => {
+  const source = moduleFor([field(["agree"], { kind: "boolean" })]);
+
+  it("imports only what it calls, so it compiles under noUnusedLocals", () => {
+    expect(source).toContain(
+      'import { type AnyFormApi, FormApi, type StandardSchemaV1, useField, useStore, } from "@tanstack/react-form";',
+    );
+    expect(source).toContain('import { useEffect } from "react";');
+    expect(source).not.toContain("useState");
+  });
+
+  it("emits no tables, no lookups and no array operations", () => {
+    expect(source).not.toMatch(
+      /Dict<|patternOf|emptyOf|blankRows|const unions|pushFieldValue|const rows/,
+    );
+  });
+});
+
+describe("a form with no controls at all", () => {
+  const source = moduleFor([field(["meta"], { kind: "unsupported", reason: "no shape" })]);
+
+  it("still exports a form and its handle", () => {
+    expect(source).toContain("export const sampleForm = new FormApi({");
+    expect(source).toContain("export const useSampleForm = (): FormHandle =>");
+    expect(source).not.toContain("useField");
+  });
+
+  it("shows as the form's own whatever a server says, having no field to show it at", () => {
+    expect(source).toContain("const SHOWN_AT: readonly string[] = [];");
+  });
+
+  it("says how to reach the field it could not bind", () => {
+    expect(source).toContain(
+      "reach them with `sampleForm.getFieldValue` and `sampleForm.setFieldValue`",
+    );
+  });
+});
+
+describe("opening the form on a record", () => {
+  const source = moduleFor(kitchenSink);
+
+  it("is always told what to go back to, so a bare reset() is a blank form again", () => {
+    // Handed values, TanStack Form keeps them as its new defaults.
+    expect(source).toContain("reset: (values = sampleInitialValues) => sampleForm.reset(values),");
+  });
+});

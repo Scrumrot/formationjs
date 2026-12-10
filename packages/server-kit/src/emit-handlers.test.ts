@@ -1,0 +1,1471 @@
+import type { FieldNode, FieldShape } from "@formationjs/core";
+import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
+import type { Audited, ResourceOptions } from "@formationjs/resource";
+import { resourceFromForm } from "@formationjs/resource";
+import { describe, expect, it } from "vitest";
+
+import type { Guard, ServerKitOutput } from "./adapters.js";
+import { MAX_BODY_BYTES, WHOLE_PATTERN } from "./emit-handlers.js";
+import { emitServerKit } from "./emit-server-kit.js";
+import { serverNames } from "./names.js";
+
+// The branches of the handlers module the golden project's resources do not
+// reach. That the handlers *answer correctly* is asserted there, through
+// every API adapter's routes (examples/golden-api).
+
+const field = (
+  name: string,
+  shape: FieldShape,
+  extra: Partial<Pick<FieldNode, "optional" | "readOnly">> = {},
+): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
+
+const text: FieldShape = { kind: "string" };
+const uuid: FieldShape = { kind: "string", format: "uuid" };
+const whole: FieldShape = { kind: "number", integer: true };
+const instant: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+const price: FieldShape = { kind: "number", integer: false };
+// A list of text: a field no list is narrowed by, to a value or to a range.
+const lines: FieldShape = { kind: "array", of: text };
+
+const emit = (fields: readonly FieldNode[], options: ResourceOptions = {}): ServerKitOutput => {
+  const outcome = resourceFromForm({ name: "Order", fields, diagnostics: [] }, options);
+
+  if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+  return emitServerKit({
+    resource: outcome.value,
+    schemaModule: "schema",
+    schemaExport: "orderSchema",
+    schemaOrigin: "generated",
+  });
+};
+
+const handlers = (fields: readonly FieldNode[], options: ResourceOptions = {}): string =>
+  emit(fields, options).files.find((file) => file.path === "handlers.ts")?.content ?? "";
+
+describe("the operations decide what is emitted", () => {
+  it("emits a handler per operation and nothing for the rest", () => {
+    const readOnly = handlers([field("total", text)], { operations: ["list", "read"] });
+
+    expect(readOnly).toContain("list: async (url) => {");
+    expect(readOnly).toContain("read: async (raw) => {");
+    expect(readOnly).not.toContain("create: async");
+    expect(readOnly).not.toContain("update: async");
+    expect(readOnly).not.toContain("remove: async");
+  });
+
+  it("imports the validator only where a body is read", () => {
+    const readOnly = handlers([field("total", text)], { operations: ["list", "read"] });
+
+    expect(readOnly).not.toContain('from "zod"');
+    expect(readOnly).not.toContain("orderInputSchema");
+    expect(readOnly).not.toContain("MALFORMED");
+  });
+
+  it("narrows the problem type to the failures that can happen", () => {
+    const listOnly = handlers([field("total", text)], { operations: ["list"] });
+    const noCreate = handlers([field("total", text)], { operations: ["read", "update"] });
+
+    // A list fails one way of its own: a query it cannot read.
+    expect(listOnly).toContain(
+      'export type OrderProblem =\n  | Readonly<{ error: "invalid"; issues: readonly OrderIssue[] }>\n;',
+    );
+    expect(listOnly).not.toContain("malformed");
+    expect(noCreate).not.toContain("\n  never\n");
+    expect(noCreate).toContain('Readonly<{ error: "not_found" }>');
+    // A revise can find its record written to each time it was about to write.
+    expect(noCreate).toContain('Readonly<{ error: "conflict" }>');
+    expect(handlers([field("total", text)], { operations: ["read", "delete"] })).not.toContain(
+      "conflict",
+    );
+  });
+});
+
+describe("the answer type", () => {
+  // A binding compares `answer.status` with 201 and 204. In the project the
+  // code lands in, comparing with a status the type does not have is a compile
+  // error, so the type has to say exactly what the operations can answer.
+  it("has one variant per kind of answer when every operation is there", () => {
+    const all = handlers([field("total", text)]);
+
+    expect(all).toContain("| Readonly<{ status: 200; body: Order | OrderPage }>");
+    expect(all).toContain("| Readonly<{ status: 201; body: Order; location: string }>");
+    expect(all).toContain(
+      "| Readonly<{ status: 400 | 404 | 408 | 409 | 413 | 422; body: OrderProblem }>",
+    );
+    expect(all).toContain("| Readonly<{ status: 204 }>");
+  });
+
+  it("declares only the answers its operations can give", () => {
+    const listOnly = handlers([field("total", text)], { operations: ["list"] });
+    const readOnly = handlers([field("total", text)], { operations: ["read"] });
+    const createOnly = handlers([field("total", text)], { operations: ["create"] });
+    const deleteOnly = handlers([field("total", text)], { operations: ["delete"] });
+
+    expect(listOnly).toContain(
+      "export type OrderAnswer =\n  | Readonly<{ status: 200; body: OrderPage }>\n  | Readonly<{ status: 422; body: OrderProblem }>\n;",
+    );
+    expect(readOnly).toContain("| Readonly<{ status: 200; body: Order }>");
+    expect(readOnly).toContain("| Readonly<{ status: 404; body: OrderProblem }>");
+    expect(readOnly).not.toContain("status: 201");
+    expect(readOnly).not.toContain("status: 204");
+    expect(createOnly).not.toContain("status: 200");
+    expect(createOnly).toContain(
+      "| Readonly<{ status: 400 | 408 | 409 | 413 | 422; body: OrderProblem }>",
+    );
+    expect(deleteOnly).not.toContain("status: 200");
+    expect(deleteOnly).toContain("| Readonly<{ status: 404; body: OrderProblem }>");
+  });
+
+  it("imports only the types those answers name", () => {
+    const listOnly = handlers([field("total", text)], { operations: ["list"] });
+    const deleteOnly = handlers([field("total", text)], { operations: ["delete"] });
+
+    const unnarrowed = handlers([field("total", lines)], { operations: ["list"] });
+    const ranged = handlers([field("total", price)], { operations: ["list"] });
+
+    expect(listOnly).toContain(
+      'import type { OrderFilter, OrderPage, OrderSort, OrderRepository } from "./repository";',
+    );
+    // Where no field narrows the list, there is no filter to name.
+    expect(unnarrowed).toContain(
+      'import type { OrderPage, OrderSort, OrderRepository } from "./repository";',
+    );
+    // A list that only a range narrows has a filter to name too.
+    expect(ranged).toContain(
+      'import type { OrderFilter, OrderPage, OrderSort, OrderRepository } from "./repository";',
+    );
+    expect(listOnly).not.toContain('from "./model"');
+    // A delete answers with no record, but still reads a key out of the URL.
+    expect(deleteOnly).toContain('import type { OrderKey } from "./model";');
+  });
+});
+
+describe("a list's query", () => {
+  const listed = (fields: readonly FieldNode[]): string =>
+    handlers(fields, { operations: ["list"] });
+
+  it("is read from the URL by the handlers, and by no framework", () => {
+    const source = listed([field("total", text)]);
+
+    expect(source).toContain("list: (url: string) => Promise<OrderAnswer>;");
+    expect(source).toContain("const query = new URLSearchParams(queryOf(url));");
+    // Given twice, a paging parameter still means its first value.
+    expect(source).toContain('wholeNumber(query.get("limit"), DEFAULT_LIMIT)');
+    expect(source).toContain('offset: wholeNumber(query.get("offset"), 0),');
+  });
+
+  it("reads each kind of filter from text in its own way", () => {
+    const source = listed([
+      field("status", text),
+      field("gift", { kind: "boolean" }),
+      field("quantity", whole),
+      field("order-ref", text),
+    ]);
+
+    expect(source).toContain('["status", (raw) => ({ filter: { status: raw } })],');
+    expect(source).toContain(
+      '(raw) => raw === "true" || raw === "false" ? { filter: { gift: raw === "true" } } : { message: "Must be true or false" }',
+    );
+    expect(source).toContain(
+      '(raw) => WHOLE.test(raw) && Number.isSafeInteger(Number(raw)) ? { filter: { quantity: Number(raw) } } : { message: "Must be a whole number" }',
+    );
+    // A name that is no identifier is quoted where it is a property.
+    expect(source).toContain('["order-ref", (raw) => ({ filter: { "order-ref": raw } })],');
+    expect(source).toContain("const WHOLE = /^-?\\d+$/;");
+    // Written from the pattern as it is exported, which is what a page that
+    // asks these routes holds its own controls to: one statement of it.
+    expect(source).toContain(`const WHOLE = /${WHOLE_PATTERN}/;`);
+    // Looked up in a map: `?constructor=` is not a filter because an object has one.
+    expect(source).toContain("const FILTERS: ReadonlyMap<");
+  });
+
+  it("declares the pattern for a whole number only where one is read", () => {
+    expect(listed([field("status", text)])).not.toContain("WHOLE");
+  });
+
+  it("refuses every parameter but the ones the list reads for itself, where nothing narrows it", () => {
+    const source = listed([field("total", lines)]);
+
+    expect(source).toContain("const unread = unanswerable(query);");
+    expect(source).toContain(
+      '.map((name) => ({ path: name, message: "Not something this list can be narrowed by" }));',
+    );
+    expect(source).toContain(
+      '.filter((name) => name !== "limit" && name !== "offset" && name !== "sort")',
+    );
+    expect(source).not.toContain("FILTERS");
+    expect(source).not.toContain("OrderFilter");
+    expect(source).not.toContain("filter,");
+  });
+
+  it("refuses before the repository is asked, and hands it the filter with the page", () => {
+    const source = listed([field("total", text)]);
+    const at = (text: string): number => source.indexOf(text);
+
+    expect(at("const { filter, issues: unread } = narrowed(query);")).toBeGreaterThan(-1);
+    expect(at("if (issues.length > 0) return rejected(issues);")).toBeLessThan(
+      at("await repository.list({"),
+    );
+    expect(source).toContain("filter,\n");
+  });
+
+  it("reads what order was asked for, against the fields the list can be sorted by", () => {
+    const source = listed([
+      field("status", text),
+      field("lines", { kind: "array", of: text }),
+      field("order-ref", text),
+    ]);
+
+    expect(source).toContain(
+      'const SORTS: readonly OrderSort["by"][] = ["id", "status", "order-ref"];',
+    );
+    expect(source).toContain('const values = query.getAll("sort");');
+    // As spelled first: a field's own name may start with the sign.
+    expect(source).toContain("const upward = SORTS.find((name) => name === value);");
+    expect(source).toContain(
+      [
+        'const downward = value.startsWith("-")',
+        "  ? SORTS.find((name) => name === value.slice(1))",
+        "  : undefined;",
+      ].join("\n"),
+    );
+    expect(source).toContain("{ sort: { by, descending: upward === undefined }, issues: [] }");
+    // Found among the list's own names and nowhere else: `?sort=constructor`
+    // is one more name that is not there.
+    expect(source).toContain("const by = upward ?? downward;");
+    expect(source).toContain('? { issues: [{ path: "sort", message: "Given more than once" }] }');
+    expect(source).toContain(
+      '? { issues: [{ path: "sort", message: "Not something this list can be sorted by" }] }',
+    );
+  });
+
+  it("says what is wrong with the order after the rest, and hands an order over only if asked", () => {
+    const source = listed([field("total", text)]);
+    const at = (text: string): number => source.indexOf(text);
+
+    expect(at("const { sort, issues: unsorted } = sortOf(query);")).toBeGreaterThan(-1);
+    expect(at("const issues = [...unread, ...unsorted];")).toBeGreaterThan(-1);
+    expect(at("const issues = [...unread, ...unsorted];")).toBeLessThan(
+      at("if (issues.length > 0) return rejected(issues);"),
+    );
+    // A list with no `sort` is told nothing about order: it has its own.
+    expect(source).toContain("...(sort === undefined ? {} : { sort }),");
+  });
+
+  it("reads an order for a list nothing narrows too", () => {
+    const source = listed([field("total", lines), field("customer", uuid)]);
+
+    expect(source).toContain("const unread = unanswerable(query);");
+    expect(source).toContain('const SORTS: readonly OrderSort["by"][] = ["id", "customer"];');
+    expect(source).toContain("const { sort, issues: unsorted } = sortOf(query);");
+  });
+
+  it("is not read at all where there is no list", () => {
+    const source = handlers([field("total", text), field("price", price)], {
+      operations: ["read", "create"],
+    });
+
+    expect(source).not.toContain("URLSearchParams");
+    expect(source).not.toContain("queryOf");
+    expect(source).not.toContain("FILTERS");
+    expect(source).not.toContain("DECIMAL_NUMBER");
+  });
+});
+
+describe("the two ends of a range in a list's query", () => {
+  const listed = (fields: readonly FieldNode[]): string =>
+    handlers(fields, { operations: ["list"] });
+
+  it("reads each end under its own parameter, as the field's own kind of value", () => {
+    const source = listed([
+      field("quantity", whole),
+      field("price", price),
+      field("dueOn", day),
+      field("placedAt", instant),
+    ]);
+
+    // A whole number, as the filter two lines above it reads one.
+    expect(source).toContain(
+      '["quantity", (raw) => WHOLE.test(raw) && Number.isSafeInteger(Number(raw)) ? { filter: { quantity: Number(raw) } } : { message: "Must be a whole number" }],',
+    );
+    expect(source).toContain(
+      '["quantity.from", (raw) => WHOLE.test(raw) && Number.isSafeInteger(Number(raw)) ? { filter: { "quantity.from": Number(raw) } } : { message: "Must be a whole number" }],',
+    );
+    expect(source).toContain(
+      '["quantity.to", (raw) => WHOLE.test(raw) && Number.isSafeInteger(Number(raw)) ? { filter: { "quantity.to": Number(raw) } } : { message: "Must be a whole number" }],',
+    );
+    expect(source).toContain(
+      '["price.from", (raw) => DECIMAL_NUMBER.test(raw) && Number.isFinite(Number(raw)) ? { filter: { "price.from": Number(raw) } } : { message: "Must be a number" }],',
+    );
+    expect(source).toContain(
+      '["dueOn.to", (raw) => dated(ISO_DAY, raw) ? { filter: { "dueOn.to": raw } } : { message: "Must be a day, as YYYY-MM-DD" }],',
+    );
+    expect(source).toContain(
+      '["placedAt.from", (raw) => dated(ISO_INSTANT, raw) ? { filter: { "placedAt.from": toTheMillisecond(raw) } } : { message: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z" }],',
+    );
+    // In the one map a filter is looked up in, so that one given twice, one
+    // that holds U+0000 and one this list does not have are refused the way a
+    // filter's are, by the same lines.
+    expect(source.split("const FILTERS: ReadonlyMap<").length).toBe(2);
+    expect(source).toContain("const reader = FILTERS.get(name);");
+  });
+
+  it("puts the least before the most, after the filters, in schema order", () => {
+    const source = listed([field("price", price), field("status", text), field("dueOn", day)]);
+
+    expect([...source.matchAll(/^\[("[^"]+"), \(raw\) =>/gm)].map((match) => match[1])).toEqual([
+      '"status"',
+      '"price.from"',
+      '"price.to"',
+      '"dueOn.from"',
+      '"dueOn.to"',
+    ]);
+  });
+
+  it("takes a number as a query spells one, and nothing a double cannot hold", () => {
+    const source = listed([field("price", price)]);
+    const pattern = /^const DECIMAL_NUMBER = \/(.*)\/;$/m.exec(source)?.[1] ?? "";
+    const decimal = new RegExp(pattern);
+    const read = (raw: string): boolean => decimal.test(raw) && Number.isFinite(Number(raw));
+
+    expect(pattern).toBe("^-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$");
+    expect(["0", "-0", "9.5", "-12.25", "1e3", "1E-3", "1e+21", "007"].filter(read)).toEqual([
+      "0",
+      "-0",
+      "9.5",
+      "-12.25",
+      "1e3",
+      "1E-3",
+      "1e+21",
+      "007",
+    ]);
+    // What `Number` alone would take, or a double would overflow on.
+    expect(
+      [
+        "",
+        " ",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+        "1e999",
+        "0x10",
+        ".5",
+        "5.",
+        "+5",
+        " 5",
+        "5 ",
+        "1,5",
+      ].filter(read),
+    ).toEqual([]);
+  });
+
+  it("takes a day a calendar has and a time in UTC, by the patterns a record's own are held to", () => {
+    const source = listed([field("dueOn", day), field("placedAt", instant)]);
+    const sourceOf = (name: string): string =>
+      new RegExp(`^const ${name} = /(.*)/;$`, "m").exec(source)?.[1] ?? "";
+    const dated =
+      (name: string) =>
+      (raw: string): boolean =>
+        new RegExp(sourceOf(name)).test(raw) && !raw.startsWith("0000-");
+
+    expect(sourceOf("ISO_DAY")).toBe(ZOD_DATE);
+    expect(sourceOf("ISO_INSTANT")).toBe(ZOD_DATE_TIME);
+    expect(
+      [
+        "2030-01-21",
+        "2028-02-29",
+        "2030-02-30",
+        "2030-1-21",
+        "0000-01-01",
+        "",
+        "21/01/2030",
+      ].filter(dated("ISO_DAY")),
+    ).toEqual(["2030-01-21", "2028-02-29"]);
+    expect(
+      [
+        "2030-01-21T09:30:00Z",
+        "2030-01-21T09:30:00.5Z",
+        "2030-01-21T09:30:00.123456Z",
+        "2030-01-21T09:30:00+01:00",
+        "2030-01-21T09:30:00",
+        "2030-01-21T09:30Z",
+        "2030-01-21",
+        "0000-01-01T00:00:00Z",
+        "",
+      ].filter(dated("ISO_INSTANT")),
+    ).toEqual(["2030-01-21T09:30:00Z", "2030-01-21T09:30:00.5Z", "2030-01-21T09:30:00.123456Z"]);
+    // The year no calendar a database keeps has: refused here, where a
+    // database asked about it would answer with an error.
+    expect(source).toContain('pattern.test(raw) && !raw.startsWith("0000-");');
+  });
+
+  it("reads an end of a range of points in time as a record's own is stored", () => {
+    const source = listed([field("placedAt", instant)]);
+
+    expect(source).toContain(
+      [
+        'const micros = Math.round(Number(`0.${raw.slice(20, -1) || "0"}`) * 1_000_000);',
+        "const rounded = new Date(",
+        "  Date.parse(`${raw.slice(0, 19)}Z`) + Math.floor(micros / 1000),",
+        ");",
+        'const spelled = Number.isNaN(rounded.getTime()) ? "" : rounded.toISOString();',
+        "",
+        "return spelled.length === 24 ? spelled : `${raw.slice(0, 19)}.999Z`;",
+      ].join("\n"),
+    );
+
+    // Those lines written out again, to run them. It is a copy, and the
+    // expectation above is all that holds it to what is emitted.
+    const toTheMillisecond = (raw: string): string => {
+      const micros = Math.round(Number(`0.${raw.slice(20, -1) || "0"}`) * 1_000_000);
+      const rounded = new Date(Date.parse(`${raw.slice(0, 19)}Z`) + Math.floor(micros / 1000));
+      const spelled = Number.isNaN(rounded.getTime()) ? "" : rounded.toISOString();
+
+      return spelled.length === 24 ? spelled : `${raw.slice(0, 19)}.999Z`;
+    };
+
+    expect(toTheMillisecond("2030-01-21T09:30:00Z")).toBe("2030-01-21T09:30:00.000Z");
+    expect(toTheMillisecond("2030-01-21T09:30:00.5Z")).toBe("2030-01-21T09:30:00.500Z");
+    // Past the third digit is no part of an end, until it rounds into one.
+    expect(toTheMillisecond("2030-01-21T09:30:00.1239Z")).toBe("2030-01-21T09:30:00.123Z");
+    expect(toTheMillisecond("2030-01-21T09:30:00.123456789012Z")).toBe("2030-01-21T09:30:00.123Z");
+    // Rounded to the microsecond first, as what a record holds is: the end a
+    // record sent as this text is found by.
+    expect(toTheMillisecond("2030-01-21T09:30:00.1239995Z")).toBe("2030-01-21T09:30:00.124Z");
+    // Half a microsecond that a double holds as a little less, which is how a
+    // database rounds it too.
+    expect(toTheMillisecond("2030-01-21T09:30:00.1259995Z")).toBe("2030-01-21T09:30:00.125Z");
+    // Into the next second, and the next year.
+    expect(toTheMillisecond("2030-12-31T23:59:59.9999996Z")).toBe("2031-01-01T00:00:00.000Z");
+    // Out of the last year a spelling has, it stays in it.
+    expect(toTheMillisecond("9999-12-31T23:59:59.9999996Z")).toBe("9999-12-31T23:59:59.999Z");
+    expect(toTheMillisecond("0001-01-01T00:00:00Z")).toBe("0001-01-01T00:00:00.000Z");
+  });
+
+  it("declares what reads an end for the kinds this list has, and for no others", () => {
+    const wholes = listed([field("quantity", whole)]);
+    const days = listed([field("dueOn", day)]);
+    const fractions = listed([field("price", price)]);
+
+    expect(wholes).toContain("const WHOLE = ");
+    expect(wholes).not.toContain("DECIMAL_NUMBER");
+    expect(wholes).not.toContain("const dated");
+    expect(days).toContain("const ISO_DAY = ");
+    expect(days).toContain("const dated = ");
+    expect(days).not.toContain("ISO_INSTANT");
+    expect(days).not.toContain("toTheMillisecond");
+    expect(days).not.toContain("WHOLE");
+    expect(fractions).toContain("const DECIMAL_NUMBER = ");
+    expect(fractions).not.toContain("WHOLE");
+    expect(fractions).not.toContain("const dated");
+  });
+
+  it("is read for a list only a range narrows, and handed over as its filter", () => {
+    const source = listed([field("price", price)]);
+
+    expect(source).toContain("const { filter, issues: unread } = narrowed(query);");
+    expect(source).toContain("filter,\n");
+    expect(source).not.toContain("unanswerable");
+    expect(source).toContain(
+      " * Each parameter in `FILTERS` is an end of a range: one that ends `.from` or `.to`",
+    );
+  });
+
+  it("has no parameter for a field with no range, so one sent is a name the list does not have", () => {
+    const source = listed([field("status", text), field("price", price)]);
+
+    expect(source).not.toContain('"status.from"');
+    expect(source).not.toContain('"status.to"');
+    // The one refusal for every name that is not in the map.
+    expect(source).toContain('{ message: "Not something this list can be narrowed by" }');
+  });
+
+  it("gives way to a filter that already has the name", () => {
+    const source = listed([field("total", whole), field("total.from", text)]);
+
+    expect(source).toContain('["total.from", (raw) => ({ filter: { "total.from": raw } })],');
+    expect(source.split('["total.from", ').length).toBe(2);
+    expect(source).not.toContain('"total.to"');
+  });
+});
+
+describe("the key decides how a URL is read", () => {
+  it("answers 404 for a text key no text column holds, before storage is asked", () => {
+    // This case used to pin the opposite: a text key "taken as it comes, with
+    // nothing to check". A key with U+0000 in it then reached the query, and a
+    // database answers that with an encoding error, which was a 500.
+    const source = handlers([field("slug", text)], { key: "slug" });
+
+    expect(source).toContain("const keyOf = (raw: string): OrderKey | undefined =>");
+    expect(source).toContain('raw.includes("\\u0000") ? undefined : raw;');
+    expect(source).toContain("read: async (raw) => {");
+    expect(source).toContain("remove: async (raw) => {");
+    expect(source).toContain('import type { Order, OrderKey } from "./model";');
+    // Written as an escape. A real U+0000 in a source file is its own problem.
+    expect(source).not.toContain("\u0000");
+  });
+
+  it("answers 404 for text that cannot be a uuid before storage is asked", () => {
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain("const keyOf = (raw: string): OrderKey | undefined =>");
+    expect(source).toContain("if (id === undefined) return NOT_FOUND;");
+  });
+
+  it("reads a uuid in lower case, the one spelling a database compares and returns", () => {
+    // As sent, an upper-cased key was a miss in a map and a hit in a uuid column.
+    expect(handlers([field("total", text)])).toContain(
+      "UUID.test(raw) ? raw.toLowerCase() : undefined;",
+    );
+  });
+
+  it("reads a numbered key as a whole number and nothing looser", () => {
+    const source = handlers([field("id", whole, { readOnly: true })]);
+
+    expect(source).toContain("const parsed = /^\\d+$/.test(raw) ? Number(raw) : Number.NaN;");
+  });
+
+  it("says a create can answer 409 only where the client mints the key", () => {
+    // What the API's description says, too. A key the server mints is never
+    // found taken, and a comment that promised a 409 there promised an answer
+    // nothing gives.
+    const minted = handlers([field("total", text)]);
+    const sent = handlers([field("slug", text)], { key: "slug" });
+
+    expect(minted).toContain("create   201 with the record and its location, or 422 with issues");
+    expect(minted).not.toContain("its location, 422 with issues, or 409");
+    expect(sent).toContain(
+      "create   201 with the record and its location, 422 with issues, or 409",
+    );
+    // A revise can come to one whoever mints the key.
+    expect(minted).toContain("422 with issues, 404, or 409");
+  });
+
+  it("writes a client-minted key into the body from the URL before validating a replace", () => {
+    const source = handlers([field("slug", text)], { key: "slug" });
+
+    expect(source).toContain("isRecord(body) ? { ...body, slug: id } : body,");
+    expect(source).toContain("encodeURIComponent(String(result.record.slug))");
+  });
+
+  it("does not rewrite the body for a key the server mints", () => {
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain("const parsed = await orderInputSchema.safeParseAsync(body);");
+    expect(source).not.toContain("...body, id");
+  });
+});
+
+const before = (source: string, first: string, second: string): boolean =>
+  source.indexOf(first) !== -1 && source.indexOf(first) < source.indexOf(second);
+
+describe("a body a binding could not hand over", () => {
+  // One binding had a limit and answered past it with its framework's own
+  // page; the other had none and parsed thirty megabytes. What a body over the
+  // limit is answered with is an answer like any other, so it is decided here.
+  it("is answered from a marker the binding passes in the body's place, as a 413", () => {
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain('export const TOO_LARGE = Symbol("too_large");');
+    expect(source).toContain(
+      'const OVER_LIMIT: OrderAnswer = { status: 413, body: { error: "too_large" } };',
+    );
+    expect(source).toContain('| Readonly<{ error: "too_large" }>');
+    // On create and on replace, and before the body is looked at as JSON: a
+    // marker is not a body the validator has anything to say about.
+    // A revise as well: three operations read a body.
+    expect(source.match(/if \(body === TOO_LARGE\) return OVER_LIMIT;/g)).toHaveLength(3);
+    expect(before(source, "body === TOO_LARGE", "body === MALFORMED")).toBe(true);
+  });
+
+  // A body the request ran out of time before reading. Whoever sent it was
+  // answered 408 by whatever keeps the time, and the record of who changed
+  // what said the body was malformed (or, in Rust, too large): two accounts of
+  // one request. The answer made here goes nowhere but onto that record.
+  it("is answered from a marker for a body that was cut off by time, as a 408", () => {
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain('export const TIMED_OUT = Symbol("timed_out");');
+    expect(source).toContain(
+      'const OUT_OF_TIME: OrderAnswer = { status: 408, body: { error: "timed_out" } };',
+    );
+    expect(source).toContain('| Readonly<{ error: "timed_out" }>');
+    // Wherever a body is read, and first: nothing else is known of a body
+    // that was not read.
+    expect(source.match(/if \(body === TIMED_OUT\) return OUT_OF_TIME;/g)).toHaveLength(3);
+    expect(before(source, "body === TIMED_OUT", "body === TOO_LARGE")).toBe(true);
+  });
+
+  it("states the limit once, for every binding to read a body up to", () => {
+    const source = handlers([field("total", text)]);
+
+    // 100 kB, where Express's own parser already drew the line.
+    expect(MAX_BODY_BYTES).toBe(102_400);
+    expect(source).toContain(`export const MAX_BODY_BYTES = ${MAX_BODY_BYTES};`);
+  });
+
+  it("looks at the key first on a replace: text that cannot be a key names no record", () => {
+    const source = handlers([field("total", text)], { operations: ["update"] });
+
+    expect(before(source, "if (id === undefined) return NOT_FOUND;", "body === TOO_LARGE")).toBe(
+      true,
+    );
+  });
+
+  it("declares none of it where no operation reads a body", () => {
+    const readOnly = handlers([field("total", text)], { operations: ["list", "read", "delete"] });
+
+    // Declared and never used would not compile under `noUnusedLocals`, and a
+    // status no handler answers with would let a binding compare against it.
+    expect(readOnly).not.toContain("TOO_LARGE");
+    expect(readOnly).not.toContain("MAX_BODY_BYTES");
+    expect(readOnly).not.toContain("too_large");
+    expect(readOnly).not.toContain("413");
+    expect(readOnly).not.toContain("TIMED_OUT");
+    expect(readOnly).not.toContain("408");
+  });
+});
+
+describe("what storage cannot hold is refused before a repository is asked", () => {
+  it("checks a validated body on create and on replace, and never without one", () => {
+    const all = handlers([field("total", text)]);
+    const readOnly = handlers([field("total", text)], { operations: ["list", "read", "delete"] });
+
+    // And on a revise, which hands its refusal to the repository to hand back.
+    expect(all.match(/const refused = unstorable\(parsed\.data\);/g)).toHaveLength(3);
+    expect(all.match(/if \(refused\.length > 0\) return rejected\(refused\);/g)).toHaveLength(2);
+    expect(all).toContain('? { kind: "refuse", refusal: rejected(refused) }');
+    expect(before(all, "unstorable(parsed.data)", "await repository.create(parsed.data)")).toBe(
+      true,
+    );
+    expect(
+      before(all, "repository.create(parsed.data)", "repository.update(id, parsed.data)"),
+    ).toBe(true);
+    // No body is read, so there is nothing to walk and nothing to declare:
+    // an unused helper is a compile error where this code lands.
+    expect(readOnly).not.toContain("unstorable");
+    expect(readOnly).not.toContain("MAX_DEPTH");
+    // What refuses is still declared: a list refuses a query it cannot read.
+    expect(readOnly.match(/const rejected = /g)).toHaveLength(1);
+    expect(all.match(/const rejected = /g)).toHaveLength(1);
+    expect(handlers([field("total", text)], { operations: ["read", "delete"] })).not.toContain(
+      "rejected",
+    );
+  });
+
+  it("walks by counting levels, with nothing that calls itself", () => {
+    const source = handlers([field("total", text)]);
+    const walk = source.slice(
+      source.indexOf("const unstorable ="),
+      // Where the handlers begin: they call it, and nothing before them may.
+      source.indexOf("const answering ="),
+    );
+
+    expect(source).toContain("const MAX_DEPTH = 64;");
+    expect(source).toContain("Array.from({ length: MAX_DEPTH }).reduce<");
+    // A recursive walk overflows the stack on the very body it has to refuse.
+    expect(walk.match(/unstorable\(/g)).toBeNull();
+    expect(source.match(/contents\(/g)).toBeNull();
+    // U+0000, and half a surrogate pair: written as escapes, not as the characters.
+    expect(source).toContain("const UNSTORABLE_TEXT = /\\u0000|\\p{Cs}/u;");
+  });
+
+  it("refuses year 0000 in a field a table holds as a date, and only where there is one", () => {
+    const dated = handlers([
+      field("placedAt", instant),
+      field("due-by", day, { optional: true }),
+      // The server's own stamp is never read from a body.
+      field("createdAt", instant, { readOnly: true }),
+      // A `Date` object is not text with a year to spell.
+      field("heldAt", { kind: "date", time: false, encoding: "date-object", coerce: true }),
+    ]);
+    const undated = handlers([field("total", text)]);
+
+    expect(dated).toContain('{ path: "placedAt", value: input.placedAt },');
+    expect(dated).toContain('{ path: "due-by", value: input["due-by"] },');
+    expect(dated).not.toContain('path: "createdAt"');
+    expect(dated).not.toContain('path: "heldAt"');
+    expect(dated).toContain(
+      "const refused = [...unstorable(parsed.data), ...undatable(parsed.data)];",
+    );
+    expect(dated).toContain('import type { Order, OrderInput, OrderKey } from "./model";');
+    expect(undated).not.toContain("undatable");
+    expect(undated).not.toContain("OrderInput");
+  });
+
+  it("refuses a text key no URL can end in, on create alone", () => {
+    const source = handlers([field("slug", text)], { key: "slug" });
+
+    expect(source).toContain('key === "" || key === "." || key === ".."');
+    expect(source).toContain('? [{ path: "slug", message: "Cannot be the last part of a URL" }]');
+    expect(source).toContain(
+      "const refused = [...unaddressable(parsed.data.slug), ...unstorable(parsed.data)];",
+    );
+    // A replace takes its key from the URL, which addressed something.
+    expect(source.match(/unaddressable\(parsed/g)).toHaveLength(1);
+  });
+
+  it("refuses a negative number as a key, which the URL reader would never read back", () => {
+    const source = handlers([field("order-no", whole)], { key: "order-no" });
+
+    expect(source).toContain("const unaddressable = (key: number): readonly OrderIssue[] =>");
+    expect(source).toContain('key < 0 ? [{ path: "order-no", message: "Must not be negative" }]');
+    expect(source).toContain('...unaddressable(parsed.data["order-no"]),');
+  });
+
+  it("has no key to check where the server mints it, a client's uuid is one, or nothing is created", () => {
+    const minted = handlers([field("id", whole, { readOnly: true })]);
+    const clientUuid = handlers([field("id", uuid)]);
+    const neverCreated = handlers([field("slug", text)], {
+      key: "slug",
+      operations: ["read", "update"],
+    });
+
+    expect(minted).not.toContain("unaddressable");
+    expect(clientUuid).not.toContain("unaddressable");
+    // Declared and never called would not compile under `noUnusedLocals`.
+    expect(neverCreated).not.toContain("unaddressable");
+    expect(neverCreated).toContain("const refused = unstorable(parsed.data);");
+  });
+});
+
+describe("what the folder's index re-exports", () => {
+  it("is the factory and the types, and not the marker a binding passes for a bad body", () => {
+    const { binding } = emit([field("total", text)]);
+
+    expect(binding.handlersModule).toBe("handlers");
+    expect(binding.publicValues["handlers"]).toEqual(["createOrderHandlers"]);
+    expect(binding.publicTypes["handlers"]).toEqual([
+      "OrderIssue",
+      "OrderProblem",
+      "OrderAnswer",
+      // How a request arrived, which whatever calls a handler hands it.
+      "Arrived",
+      "AuditEntry",
+      "Audit",
+      "OrderHandlers",
+    ]);
+  });
+
+  it("leaves out the issue type when no operation can refuse a request", () => {
+    const { binding } = emit([field("total", text)], { operations: ["read", "delete"] });
+
+    expect(
+      emit([field("total", text)], { operations: ["list"] }).binding.publicTypes["handlers"],
+    ).toContain("OrderIssue");
+    expect(binding.publicTypes["handlers"]).toEqual([
+      "OrderProblem",
+      "OrderAnswer",
+      // It deletes, and so has something to put on record.
+      "Arrived",
+      "AuditEntry",
+      "Audit",
+      "OrderHandlers",
+    ]);
+  });
+
+  it("names the routes factory itself, so every API adapter exports the same one", () => {
+    expect(emit([field("total", text)]).binding.names.routesFactory).toBe("createOrderRoutes");
+  });
+
+  it("names the route parameter a key is read from after the resource, never `id`", () => {
+    const purchase = resourceFromForm(
+      { name: "PurchaseOrder", fields: [field("total", text)], diagnostics: [] },
+      {},
+    );
+
+    // Every binding and the description spell this one name. `id` is what a
+    // parent route calls its own parameter, and Hono hands a route both.
+    expect(emit([field("total", text)]).binding.names.keyParameter).toBe("orderKey");
+    expect(purchase.kind === "ok" ? serverNames(purchase.value).keyParameter : "").toBe(
+      "purchaseOrderKey",
+    );
+  });
+});
+
+describe("a revise", () => {
+  it("validates the record's own fields with the body's put in their place", () => {
+    const source = handlers([
+      field("total", text),
+      field("createdAt", instant, { readOnly: true }),
+    ]);
+
+    // The key the schema does not declare, and the stamp, are not a body's to set.
+    expect(source).toContain('const OWNED: readonly string[] = ["id","createdAt"];');
+    expect(source).toContain(
+      "...Object.entries(current).filter(([name]) => !OWNED.includes(name)),",
+    );
+    expect(source).toContain("...Object.entries(body),");
+    expect(source).toContain(").filter(([, value]) => value !== null),");
+    expect(source).toContain("isRecord(body) ? revisedBy(current, body) : body,");
+  });
+
+  it("keeps null where every record has the field and null is one of its values", () => {
+    const nullable: FieldNode = { ...field("room", text), nullable: true };
+    const blank: FieldNode = { ...field("note", text, { optional: true }), nullable: true };
+    const source = handlers([nullable, blank]);
+
+    // `room` is required and may be null: null is what was asked for. `note`
+    // may be left out, so null is its blank and it is left out.
+    expect(source).toContain('.filter(([name, value]) => value !== null || name === "room"),');
+  });
+
+  it("writes the key from the URL over whatever a body names, where a client mints it", () => {
+    const source = handlers([field("slug", text), field("total", text)], { key: "slug" });
+
+    expect(source).toContain("isRecord(body) ? { ...revisedBy(current, body), slug: id } : body,");
+    // Nothing is the server's here, so nothing is taken out of the record.
+    expect(source).not.toContain("OWNED");
+    expect(source).toContain("...Object.entries(current),");
+  });
+
+  it("is decided by the repository's answer, with no way for one to go unanswered", () => {
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain(
+      "revise: (id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
+    expect(source).toContain("const revision = await repository.revise(id, async (current) => {");
+    expect(source).toContain(
+      ['case "missing":', "return NOT_FOUND;", 'case "contended":', "return CONTENDED;"].join("\n"),
+    );
+    expect(source).toContain(
+      'const CONTENDED: OrderAnswer = { status: 409, body: { error: "conflict" } };',
+    );
+    expect(source).toContain(
+      "| Readonly<{ status: 400 | 404 | 408 | 409 | 413 | 422; body: OrderProblem }>",
+    );
+  });
+
+  it("is not there without an update", () => {
+    const source = handlers([field("total", text)], { operations: ["list", "read", "create"] });
+
+    expect(source).not.toContain("revise");
+    expect(source).not.toContain("revisedBy");
+    expect(source).not.toContain("CONTENDED");
+    expect(source).not.toContain("isRecord");
+  });
+});
+
+describe("who may", () => {
+  // That a guarded resource *refuses* the right callers is asserted where the
+  // handlers run: a created project's own tests, through every framework's
+  // routes. Here it is what is emitted, and that nothing is where no rule is.
+
+  const guardedKit = (guard: Guard, options: ResourceOptions = {}): ServerKitOutput => {
+    const outcome = resourceFromForm(
+      { name: "Order", fields: [field("total", text)], diagnostics: [] },
+      options,
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return emitServerKit({
+      resource: outcome.value,
+      schemaModule: "schema",
+      schemaExport: "orderSchema",
+      schemaOrigin: "generated",
+      guard,
+    });
+  };
+  const handlersOf = (kit: ServerKitOutput): string =>
+    kit.files.find((file) => file.path === "handlers.ts")?.content ?? "";
+  const signedIn = { kind: "signed-in" } as const;
+  const anyone = { kind: "anyone" } as const;
+  const maintainers = { kind: "roles", roles: ["maintainer"] } as const;
+  const everyOperation = (grant: Guard["access"]["list"]): Guard["access"] => ({
+    list: grant,
+    read: grant,
+    create: grant,
+    update: grant,
+    delete: grant,
+  });
+
+  it("emits the module a project with no rules gets, to the character, when every rule is open", () => {
+    const open = guardedKit({ access: everyOperation(anyone), challenge: "Bearer" });
+
+    expect(handlersOf(open)).toBe(handlers([field("total", text)]));
+    expect(open.binding.guard).toBeUndefined();
+  });
+
+  it("puts the caller first in every handler, and asks whether they may before anything else", () => {
+    const emitted = handlersOf(
+      guardedKit({
+        access: { ...everyOperation(signedIn), delete: maintainers },
+        challenge: "Bearer",
+      }),
+    );
+
+    expect(emitted).toContain("list: (caller: Caller, url: string) => Promise<OrderAnswer>;");
+    // And how the request arrived last, where the operation is put on record.
+    expect(emitted).toContain(
+      "revise: (caller: Caller, id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
+    expect(emitted).toContain("create: async (caller, sent) => {");
+    // Before the body is read at all, and not only before it is looked at: a
+    // caller who may not is told so with what they sent still on the wire. A
+    // handler is handed a way of reading the body, and the first call of it
+    // in the module is the create's, after the create has asked.
+    expect(emitted.indexOf("const denied = refusal(caller, MAY.create);")).toBeLessThan(
+      emitted.indexOf("const body = await sent();"),
+    );
+    expect(emitted.indexOf("const body = await sent();")).toBeLessThan(
+      emitted.indexOf("if (body === TOO_LARGE) return OVER_LIMIT;"),
+    );
+    // Every operation that takes a body asks first, and a replace and a revise
+    // also know their key could be one, before any of the three reads it.
+    expect(
+      emitted
+        .split("const body = await sent();")
+        .slice(0, -1)
+        .map((ahead) => ahead.slice(ahead.lastIndexOf("async (caller, ")))
+        .map((ahead) => [
+          ahead.includes("if (denied !== undefined) return denied;"),
+          ahead.includes("if (id === undefined) return NOT_FOUND;"),
+        ]),
+    ).toEqual([
+      [true, false],
+      [true, true],
+      [true, true],
+    ]);
+    // A revise is an update, to whoever wrote the rules.
+    expect(emitted.split("refusal(caller, MAY.update)")).toHaveLength(3);
+    expect(emitted).toContain("refusal(caller, MAY.delete)");
+  });
+
+  it("writes the rules out as a table, in the config's own words", () => {
+    const emitted = handlersOf(
+      guardedKit({
+        access: {
+          list: anyone,
+          read: signedIn,
+          create: maintainers,
+          update: maintainers,
+          delete: { kind: "roles", roles: ["admin", "owner"] },
+        },
+        challenge: "Bearer",
+      }),
+    );
+
+    expect(emitted).toContain('list: "anyone",');
+    expect(emitted).toContain('read: "signed-in",');
+    expect(emitted).toContain('create: ["maintainer"],');
+    expect(emitted).toContain('delete: ["admin", "owner"],');
+    expect(emitted).toContain('challenge: "Bearer",');
+  });
+
+  it("declares a 403 only where some operation asks for a role", () => {
+    const withoutRoles = handlersOf(
+      guardedKit({ access: everyOperation(signedIn), challenge: "Bearer" }),
+    );
+    const withRoles = handlersOf(
+      guardedKit({
+        access: { ...everyOperation(signedIn), delete: maintainers },
+        challenge: "Bearer",
+      }),
+    );
+
+    expect(withoutRoles).toContain('Readonly<{ error: "unauthenticated" }>');
+    expect(withoutRoles).not.toContain("forbidden");
+    expect(withoutRoles).not.toContain("403");
+    expect(withRoles).toContain('Readonly<{ error: "forbidden" }>');
+    expect(withRoles).toContain("status: 400 | 403 | 404");
+  });
+
+  it("gives a 401 a challenge of its own to carry, which the other problems do not", () => {
+    const emitted = handlersOf(
+      guardedKit({ access: everyOperation(signedIn), challenge: "Bearer" }),
+    );
+
+    expect(emitted).toContain("| Readonly<{ status: 401; body: OrderProblem; challenge: string }>");
+  });
+
+  it("exports the two types an app's `identify` is written against, and tells the adapters", () => {
+    const kit = guardedKit({ access: everyOperation(signedIn), challenge: "Bearer" });
+
+    expect(kit.binding.publicTypes["handlers"]).toEqual(
+      expect.arrayContaining(["Caller", "Identify"]),
+    );
+    expect(kit.binding.guard?.challenge).toBe("Bearer");
+    expect(emit([field("total", text)]).binding.publicTypes["handlers"]).not.toContain("Caller");
+  });
+
+  it("shuts an operation its rules leave out, to everybody, and does not open it", () => {
+    // The commands never hand over rules with a gap: they stop at one. This
+    // is what whoever calls the emitter with one gets, and it used to be an
+    // open route in a resource that otherwise asked who was calling.
+    const kit = guardedKit({ access: { list: signedIn, read: signedIn }, challenge: "Bearer" });
+    const emitted = handlersOf(kit);
+
+    expect(emitted).toContain('read: "signed-in",');
+    expect(emitted).toContain("create: [],");
+    expect(emitted).toContain("update: [],");
+    expect(emitted).toContain("delete: [],");
+    expect(emitted).not.toContain('"anyone",');
+    // Shut means 403 to a caller who is known, so the answer is declared.
+    expect(emitted).toContain('Readonly<{ error: "forbidden" }>');
+    expect(kit.binding.guard?.access.delete).toEqual({ kind: "roles", roles: [] });
+  });
+
+  it("asks of a resource whose only stated rules are open ones, because the rest are shut", () => {
+    const kit = guardedKit({ access: { list: anyone }, challenge: "Bearer" });
+
+    expect(kit.binding.guard).toBeDefined();
+    expect(handlersOf(kit)).toContain("refusal(caller, MAY.create)");
+  });
+
+  it("asks only about the operations the resource has", () => {
+    const emitted = handlersOf(
+      guardedKit(
+        { access: { list: signedIn, read: signedIn }, challenge: "Bearer" },
+        { operations: ["list", "read"] },
+      ),
+    );
+
+    expect(emitted).not.toContain("create:");
+    expect(emitted).toContain("refusal(caller, MAY.read)");
+  });
+
+  it("puts who tried on record, where the resource asks who is calling", () => {
+    const emitted = handlersOf(
+      guardedKit({ access: everyOperation(signedIn), challenge: "Bearer" }),
+    );
+
+    // Required in the entry, and not optional: a guarded resource's write
+    // with nobody named against it does not compile.
+    expect(emitted).toContain("  caller: Caller;\n  /**\n   * What the attempt was answered with.");
+    expect(emitted).toContain(
+      'recorded("create", caller, undefined, arrived, handlers.create(caller, sent, arrived))',
+    );
+    expect(emitted).toContain(
+      'recorded("remove", caller, raw, arrived, handlers.remove(caller, raw, arrived))',
+    );
+  });
+});
+
+describe("what is put on record", () => {
+  it("is every attempt to change a record, and nothing of a read", () => {
+    const all = handlers([field("total", text)]);
+
+    expect(all).toContain(
+      "export const createOrderHandlers = (repository: OrderRepository, audit?: Audit): OrderHandlers => {",
+    );
+    expect(all).toContain('operation: "create" | "update" | "revise" | "remove";');
+    expect(all).toContain(
+      'create: (sent, arrived) => recorded("create", undefined, arrived, handlers.create(sent, arrived)),',
+    );
+    expect(all).toContain(
+      'update: (raw, sent, arrived) => recorded("update", raw, arrived, handlers.update(raw, sent, arrived)),',
+    );
+    expect(all).toContain(
+      'revise: (raw, sent, arrived) => recorded("revise", raw, arrived, handlers.revise(raw, sent, arrived)),',
+    );
+    expect(all).toContain(
+      'remove: (raw, arrived) => recorded("remove", raw, arrived, handlers.remove(raw, arrived)),',
+    );
+    expect(all).not.toContain('recorded("list"');
+    expect(all).not.toContain('recorded("read"');
+    // Nobody is asked who they are, so nobody is named: no handler takes a
+    // caller, and no entry has one. (The word itself is in the module: what a
+    // request's headers said is the caller's word, and a comment says so.)
+    expect(all).not.toContain("Caller");
+    expect(all).not.toContain("(caller");
+    expect(all).not.toContain("caller,\n");
+  });
+
+  it("goes around the handlers, whose own text is what it was", () => {
+    const all = handlers([field("total", text)]);
+
+    // What an operation means is one object, the same whether or not anything
+    // is listening. An entry is read off what it answered.
+    expect(all).toContain("const answering = (repository: OrderRepository): OrderHandlers => ({");
+    expect(all).toContain("const handlers = answering(repository);");
+    expect(all).toContain("if (audit === undefined) return handlers;");
+    expect(all).toContain("answer.status,\n),\n);");
+    // And off what it failed with, when it did not answer at all.
+    expect(all).toContain("await audit(entry(key, 500));");
+    expect(all).toContain("throw failure;");
+  });
+
+  it("reads the key of a created record off the answer, only where records are created", () => {
+    const creating = handlers([field("total", text)], { operations: ["read", "create"] });
+    const deleting = handlers([field("total", text)], { operations: ["read", "delete"] });
+
+    expect(creating).toContain('operation: "create";');
+    expect(creating).toContain(
+      "answer.status === 201 ? decodeURIComponent(answer.location) : key,",
+    );
+    expect(deleting).toContain('operation: "remove";');
+    // No answer of its handlers is a 201: comparing with one would not compile.
+    expect(deleting).not.toContain("answer.status === 201");
+  });
+
+  it("is nothing at all for a resource that changes nothing", () => {
+    const readOnly = handlers([field("total", text)], { operations: ["list", "read"] });
+
+    expect(readOnly).not.toContain("Audit");
+    expect(readOnly).not.toContain("answering");
+    expect(readOnly).toContain(
+      "export const createOrderHandlers = (repository: OrderRepository): OrderHandlers => ({",
+    );
+    expect(
+      emit([field("total", text)], { operations: ["list", "read"] }).binding.publicTypes[
+        "handlers"
+      ],
+    ).not.toContain("Audit");
+  });
+});
+
+// The same, in a project that says reads are kept too (`"audit":
+// "reads-and-writes"` under `"server"`). What is said above is what a project
+// gets that leaves the setting out, and that must stay so to the character:
+// a project regenerated by a newer formation has not asked for anything.
+describe("what is put on record where the project keeps reads too", () => {
+  const kit = (
+    audited: Audited | undefined,
+    options: ResourceOptions = {},
+    guard?: Guard,
+  ): ServerKitOutput => {
+    const outcome = resourceFromForm(
+      { name: "Order", fields: [field("total", text)], diagnostics: [] },
+      options,
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return emitServerKit({
+      resource: outcome.value,
+      schemaModule: "schema",
+      schemaExport: "orderSchema",
+      schemaOrigin: "generated",
+      ...(guard === undefined ? {} : { guard }),
+      ...(audited === undefined ? {} : { audited }),
+    });
+  };
+  const handlersOf = (output: ServerKitOutput): string =>
+    output.files.find((file) => file.path === "handlers.ts")?.content ?? "";
+  const signedIn = { kind: "signed-in" } as const;
+  const asking: Guard = {
+    access: {
+      list: signedIn,
+      read: signedIn,
+      create: signedIn,
+      update: signedIn,
+      delete: signedIn,
+    },
+    challenge: "Bearer",
+  };
+  /** Every set of operations a case below is about, with and without a caller. */
+  const SHAPES: readonly ResourceOptions[] = [
+    {},
+    { operations: ["list", "read"] },
+    { operations: ["read", "create"] },
+    { operations: ["list", "delete"] },
+    { operations: ["create"] },
+  ];
+
+  it("is every read beside every attempt to change a record", () => {
+    const all = handlersOf(kit("reads-and-writes"));
+
+    expect(all).toContain(
+      'operation: "list" | "read" | "create" | "update" | "revise" | "remove";',
+    );
+    // A list names no record. A read names the one its address did.
+    expect(all).toContain(
+      'list: (url, arrived) => recorded("list", undefined, arrived, handlers.list(url, arrived)),',
+    );
+    expect(all).toContain(
+      'read: (raw, arrived) => recorded("read", raw, arrived, handlers.read(raw, arrived)),',
+    );
+    // The writes are put on record as they were.
+    expect(all).toContain(
+      'create: (sent, arrived) => recorded("create", undefined, arrived, handlers.create(sent, arrived)),',
+    );
+    expect(all).toContain(
+      'remove: (raw, arrived) => recorded("remove", raw, arrived, handlers.remove(raw, arrived)),',
+    );
+    // Read off the answer, like any other: a refused read is on record as refused.
+    expect(all).toContain("answer.status,");
+  });
+
+  it("says who asked, where the resource asks who is calling", () => {
+    const all = handlersOf(kit("reads-and-writes", {}, asking));
+
+    expect(all).toContain(
+      'list: (caller, url, arrived) => recorded("list", caller, undefined, arrived, handlers.list(caller, url, arrived)),',
+    );
+    expect(all).toContain(
+      'read: (caller, raw, arrived) => recorded("read", caller, raw, arrived, handlers.read(caller, raw, arrived)),',
+    );
+    expect(all).toContain("  /** Who asked, as the app identified them. */\n  caller: Caller;");
+  });
+
+  it("is on record for a resource that changes nothing, which then takes somewhere to put it", () => {
+    const readOnly = kit("reads-and-writes", { operations: ["list", "read"] });
+    const emitted = handlersOf(readOnly);
+
+    expect(emitted).toContain(
+      "export const createOrderHandlers = (repository: OrderRepository, audit?: Audit): OrderHandlers => {",
+    );
+    expect(emitted).toContain('operation: "list" | "read";');
+    expect(emitted).toContain(
+      'list: (url, arrived) => recorded("list", undefined, arrived, handlers.list(url, arrived)),',
+    );
+    // No answer of its handlers is a 201: comparing with one would not compile.
+    expect(emitted).not.toContain("answer.status === 201");
+    expect(readOnly.binding.publicTypes["handlers"]).toContain("Audit");
+  });
+
+  it("puts on record only the reads a resource has", () => {
+    const emitted = handlersOf(kit("reads-and-writes", { operations: ["read", "create"] }));
+
+    expect(emitted).toContain('operation: "read" | "create";');
+    expect(emitted).not.toContain('recorded("list"');
+  });
+
+  it("says in the module that reads are kept, and not that they are not", () => {
+    const emitted = handlersOf(kit("reads-and-writes"));
+
+    expect(emitted).toContain("What is put on record of one request about an order");
+    expect(emitted).not.toContain("attempt to change an order");
+    // And the module that keeps none says the other thing, as it always did.
+    expect(handlersOf(kit(undefined))).toContain("attempt to change an order");
+  });
+
+  it("says of the one function that puts things on record what it puts there", () => {
+    const kept = handlersOf(kit("reads-and-writes"));
+    const leftOut = handlersOf(kit(undefined));
+
+    // Over a function that records a read, "an attempt" reads as the changes alone.
+    expect(kept).toContain(
+      "Puts a request on record, one that only reads as much as an attempt to",
+    );
+    expect(kept).not.toContain("Puts an attempt on record");
+    expect(kept).toContain("A request that failed here, and not for anything that was sent");
+    expect(kept).not.toContain("An attempt that failed here");
+    expect(leftOut).toContain("Puts an attempt on record");
+    expect(leftOut).toContain("An attempt that failed here, and not for anything that was sent");
+  });
+
+  it.each(SHAPES)(
+    "writes what it always wrote where the setting is left out, or says writes: %j",
+    (options) => {
+      [undefined, asking].forEach((guard) => {
+        const leftOut = kit(undefined, options, guard);
+
+        const written = kit("writes", options, guard);
+        const { audited: _audited, ...binding } = written.binding;
+
+        // Every file, to the character. And everything a web framework's
+        // adapter is handed, but the setting itself, which it is handed as
+        // it was given.
+        expect(written.files).toEqual(leftOut.files);
+        expect(binding).toEqual(leftOut.binding);
+        expect(handlersOf(leftOut)).not.toContain('recorded("list"');
+        expect(handlersOf(leftOut)).not.toContain('recorded("read"');
+      });
+    },
+  );
+
+  it.each(SHAPES)("changes nothing but the handlers and what they export: %j", (options) => {
+    const leftOut = kit(undefined, options);
+    const kept = kit("reads-and-writes", options);
+    const others = (output: ServerKitOutput): ServerKitOutput["files"] =>
+      output.files.filter((file) => file.path !== "handlers.ts" && file.path !== "index.ts");
+
+    expect(others(kept)).toEqual(others(leftOut));
+  });
+});
+
+// How a request arrived (`emit-arrival.ts`): which request it was and where it
+// came from, handed to a handler by whatever binds it to a web framework, and
+// written into the entry. What `arrivalOf` keeps of a request's headers is
+// tested where it is run (`emit-arrival.test.ts`). What is tested here is the
+// seam: which handlers take one, and what an entry is made of.
+describe("how a request arrived, in what is put on record", () => {
+  const kit = (
+    audited: Audited | undefined,
+    options: ResourceOptions = {},
+    guard?: Guard,
+  ): ServerKitOutput => {
+    const outcome = resourceFromForm(
+      { name: "Order", fields: [field("total", text)], diagnostics: [] },
+      options,
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return emitServerKit({
+      resource: outcome.value,
+      schemaModule: "schema",
+      schemaExport: "orderSchema",
+      schemaOrigin: "generated",
+      ...(guard === undefined ? {} : { guard }),
+      ...(audited === undefined ? {} : { audited }),
+    });
+  };
+  const handlersOf = (output: ServerKitOutput): string =>
+    output.files.find((file) => file.path === "handlers.ts")?.content ?? "";
+  const signedIn = { kind: "signed-in" } as const;
+  const asking: Guard = {
+    access: {
+      list: signedIn,
+      read: signedIn,
+      create: signedIn,
+      update: signedIn,
+      delete: signedIn,
+    },
+    challenge: "Bearer",
+  };
+  /** The text of the function that makes an entry, in a handlers module. */
+  const entryOf = (source: string): string =>
+    source.slice(
+      source.indexOf("const entry = ("),
+      source.indexOf("});", source.indexOf("const entry = (")),
+    );
+
+  it("is taken last by each handler that is put on record, and by no other", () => {
+    const writes = handlersOf(kit(undefined));
+    const reads = handlersOf(kit("reads-and-writes"));
+
+    // A project that keeps its writes: a read is not put on record, and its
+    // handler is the handler it was. One written by hand against it compiles
+    // as it stands.
+    expect(writes).toContain("list: (url: string) => Promise<OrderAnswer>;");
+    expect(writes).toContain("read: (id: string) => Promise<OrderAnswer>;");
+    expect(writes).toContain(
+      "create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
+    expect(writes).toContain(
+      "update: (id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
+    expect(writes).toContain("remove: (id: string, arrived: Arrived) => Promise<OrderAnswer>;");
+    // And one that keeps its reads too.
+    expect(reads).toContain("list: (url: string, arrived: Arrived) => Promise<OrderAnswer>;");
+    expect(reads).toContain("read: (id: string, arrived: Arrived) => Promise<OrderAnswer>;");
+  });
+
+  it("comes after the caller and everything else, where the resource asks who is calling", () => {
+    expect(handlersOf(kit(undefined, {}, asking))).toContain(
+      "remove: (caller: Caller, id: string, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
+  });
+
+  it("is declared with the entry it goes into, and exported with it", () => {
+    const recording = kit(undefined);
+    const source = handlersOf(recording);
+
+    expect(source.split("export type Arrived = Readonly<{").length).toBe(2);
+    expect(source.indexOf("export type Arrived = ")).toBeLessThan(
+      source.indexOf("export type AuditEntry = "),
+    );
+    // An entry is what it was, and how the request arrived.
+    expect(source).toContain("}> & Arrived;");
+    expect(recording.binding.publicTypes["handlers"]).toContain("Arrived");
+  });
+
+  it("is nothing at all in a resource with nothing to put on record", () => {
+    const readOnly = kit(undefined, { operations: ["list", "read"] });
+
+    expect(handlersOf(readOnly)).not.toContain("Arrived");
+    expect(handlersOf(readOnly)).not.toContain("arrived");
+    expect(readOnly.binding.publicTypes["handlers"]).not.toContain("Arrived");
+  });
+
+  // One order, which is the order the Rust output declares an entry's fields
+  // in: a line is then the same line whichever service wrote it, and the two
+  // are held to that where both are run (the golden Rust example's spec).
+  it("goes into an entry after everything else, in the one order every entry is written in", () => {
+    const parts = [
+      'resource: "orders",',
+      "operation,",
+      "...(which === undefined ? {} : { key: which }),",
+      "caller,",
+      "status,",
+      "...(returned === undefined ? {} : { returned }),",
+      "...arrived,",
+    ];
+    const written = entryOf(handlersOf(kit("reads-and-writes", {}, asking)));
+    const places = parts.map((part) => written.indexOf(part));
+
+    expect(places.filter((place) => place === -1)).toEqual([]);
+    expect([...places].sort((left, right) => left - right)).toEqual(places);
+  });
+
+  it("is in the entry of a request that failed as much as of one that was answered", () => {
+    const source = handlersOf(kit(undefined));
+
+    // One function makes both, so neither can leave out what the other has.
+    expect(source).toContain("await audit(entry(key, 500));");
+    expect(source.split("...arrived,").length).toBe(2);
+  });
+
+  it("has a created record's key where a key is, and not after who created it", () => {
+    const source = handlersOf(kit(undefined, {}, asking));
+
+    expect(source).toContain("answer.status === 201 ? decodeURIComponent(answer.location) : key,");
+    expect(entryOf(source).indexOf("{ key: which }")).toBeLessThan(
+      entryOf(source).indexOf("caller,"),
+    );
+  });
+});
+
+// How many records a list handed over: the one thing an entry says of what a
+// read was answered with. Only where lists are put on record at all.
+describe("how many records a list handed over, in what is put on record", () => {
+  const handlersOf = (audited: Audited | undefined, options: ResourceOptions = {}): string => {
+    const outcome = resourceFromForm(
+      { name: "Order", fields: [field("total", text)], diagnostics: [] },
+      options,
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return (
+      emitServerKit({
+        resource: outcome.value,
+        schemaModule: "schema",
+        schemaExport: "orderSchema",
+        schemaOrigin: "generated",
+        ...(audited === undefined ? {} : { audited }),
+      }).files.find((file) => file.path === "handlers.ts")?.content ?? ""
+    );
+  };
+
+  it("is read off the page a list was answered with, and off nothing else", () => {
+    const source = handlersOf("reads-and-writes");
+
+    expect(source).toContain("  returned?: number;");
+    expect(source).toContain(
+      'operation === "list" && answer.status === 200 ? (answer.body as OrderPage).items.length : undefined,',
+    );
+  });
+
+  it("is not in a project that keeps no reads, which puts no list on record", () => {
+    const source = handlersOf(undefined);
+
+    expect(source).not.toContain("returned");
+    expect(source).not.toContain("OrderPage).items.length");
+  });
+
+  it("is not in a resource with no list, though its reads are kept", () => {
+    const source = handlersOf("reads-and-writes", { operations: ["read", "create"] });
+
+    expect(source).toContain('recorded("read"');
+    expect(source).not.toContain("returned");
+  });
+
+  it("says nothing of what a list was asked for: a filter's value is a record's value", () => {
+    const source = handlersOf("reads-and-writes");
+    const entry = source.slice(
+      source.indexOf("const entry = ("),
+      source.indexOf("const answer = await attempt"),
+    );
+
+    // The URL is the handler's, and an entry is made without it.
+    expect(entry).not.toContain("url");
+    expect(entry).not.toContain("query");
+  });
+});

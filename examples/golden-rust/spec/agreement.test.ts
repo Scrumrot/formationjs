@@ -1,0 +1,2400 @@
+import { writeFileSync } from "node:fs";
+
+import { afterAll, describe, expect, it } from "vitest";
+
+import {
+  bookExample,
+  createBookRoutes,
+  createMemoryBookRepository,
+} from "../../golden-api/src/generated/books";
+import {
+  createDeviceRoutes,
+  createMemoryDeviceRepository,
+  deviceExample,
+} from "../../golden-api/src/generated/devices";
+import {
+  createMemoryOrderRepository,
+  createOrderRoutes,
+  orderExample,
+} from "../../golden-api/src/generated/orders";
+import {
+  createMemoryProductRepository,
+  createProductRoutes,
+  productExample,
+} from "../../golden-api/src/generated/products";
+import {
+  createMemorySeatRepository,
+  createSeatRoutes,
+  seatExample,
+} from "../../golden-api/src/generated/seats";
+import {
+  createMemoryTagRepository,
+  createTagRoutes,
+  tagExample,
+} from "../../golden-api/src/generated/tags";
+import {
+  createMemoryOddityRepository,
+  createOddityRoutes,
+  oddityExample,
+} from "../typescript/oddities";
+import { createMemoryTokenRepository, createTokenRoutes, tokenExample } from "../typescript/tokens";
+import { createMemoryVisitRepository, createVisitRoutes, visitExample } from "../typescript/visits";
+import type { Answer, Ask } from "./serving";
+import {
+  DATABASE_URL,
+  dropSchemas,
+  inHono,
+  inMemory,
+  inPostgres,
+  isBuilt,
+  rustService,
+  send,
+} from "./serving";
+
+// The same schema, generated twice: once as a TypeScript service, once as a
+// Rust one. This spec asks both the same things, several thousand of them,
+// and holds the Rust service to the TypeScript one's answer: the status, the
+// address a created record is said to live at, and the body down to the
+// wording of each issue.
+//
+// The TypeScript side is the reference because it has a validator library
+// behind it, and has its own spec (examples/golden-api) saying what it should
+// answer. The Rust side restates every rule in generated code, and this is
+// what checks the restatement. It does so without knowing what a rule is:
+//
+// - Every value of a resource's example is replaced, one at a time, by each of
+//   a set of values chosen to sit on the edges validators disagree about (a
+//   whole number written as a fraction, text one emoji long, the 30th of
+//   February), on a create and again on a replace.
+// - A record is taken through a life (created twice, listed in pages, read
+//   under another spelling of its key, replaced, deleted, created again) and
+//   the two transcripts are compared, with what each server made up for
+//   itself numbered in the order it first appeared.
+// - Bodies are sent that are no record at all, down to bytes that are not text.
+//
+// Where the two do differ, the difference is at the end of this file, by
+// name, with what each side says. That list is the whole of it: anything else
+// is a failure here.
+//
+// All of it is asked of the Rust service twice: keeping its records in
+// memory, and keeping them in a Postgres server, through the repository and
+// the table generated for one. The TypeScript side stays in memory both
+// times. Its own spec already holds its two repositories to each other, so
+// what is new here is the Rust statements: whether a cast, a `to_char` and a
+// column's blank mean what the in-memory repository means.
+
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+/** Stands where a body has nothing at all: the property left out, not null. */
+const ABSENT = Symbol("absent");
+
+// Two characters that the two ways of comparing text put in opposite orders.
+// By code point the first comes after the second. By the units JavaScript
+// holds text in it comes before, because it is held as a pair that starts at
+// U+D83D. A list that is in the order of some text is in the first of those,
+// which is the one a database's "C" collation and a Rust `str` have.
+const EMOJI = String.fromCodePoint(0x1f600);
+const HALFWIDTH = String.fromCodePoint(0xffee);
+
+/**
+ * Stands where a body says `-0`. It cannot be the number itself:
+ * `JSON.stringify` writes minus zero as `0`, so a body made that way never
+ * sends one. `sentAs` writes it in.
+ */
+const MINUS_ZERO = "(minus zero)";
+
+type Agreed = Readonly<{
+  slug: string;
+  /** The TypeScript service: the generated Hono routes over an empty in-memory repository. */
+  typescript: () => Ask;
+  example: Readonly<{ create: unknown; replace: unknown }>;
+  /** The record's fields each server fills for itself, with values of its own: a key it mints, the moments it stamps. */
+  made: readonly string[];
+  /** The field a record is addressed by. */
+  key: string;
+  /** A second key, where the client mints it: a second record needs one. */
+  another?: Json;
+  /** A key no record is stored under. */
+  missing: string;
+  /** Bodies for what the example has no value at, each the example with something put in. */
+  extra?: readonly Readonly<Record<string, Json>>[];
+  /**
+   * Records to put in order beside the example's own: each is the example
+   * with these put in, or taken out. They are chosen for where two orders
+   * part: text that a code point and a UTF-16 unit order differently, a uuid
+   * in capitals, 0 beside -0, two instants inside one millisecond, a number
+   * that text would put elsewhere. Each field also has a record that holds
+   * nothing in it wherever the schema lets one, and two that hold the same.
+   */
+  ordered: readonly Readonly<Record<string, Json | typeof ABSENT>>[];
+}>;
+
+const RESOURCES: readonly Agreed[] = [
+  {
+    slug: "orders",
+    typescript: () => inHono("/orders", createOrderRoutes(createMemoryOrderRepository())),
+    example: orderExample,
+    made: ["id"],
+    key: "id",
+    missing: "00000000-0000-4000-8000-000000000000",
+    extra: [
+      { metadata: null },
+      { metadata: { a: "b" } },
+      { metadata: [1, null, { c: [] }] },
+      { metadata: "a\u0000b" },
+      { metadata: { "a\u0000": 1 } },
+      { unknown: "left out", customer: { name: "A", email: "a@b.co", also: "left out" } },
+    ],
+    ordered: [
+      {
+        currency: "GBP",
+        priority: 1,
+        // This and the next are one millisecond, and a database holds both
+        // to the microsecond.
+        placedAt: "2030-01-18T09:30:00.1231Z",
+        deliverBy: null,
+        express: true,
+        discount: ABSENT,
+        notes: EMOJI,
+        // A capital, which comes before every small letter.
+        reference: "First reference",
+      },
+      {
+        currency: "USD",
+        priority: ABSENT,
+        placedAt: "2030-01-18T09:30:00.1234Z",
+        deliverBy: "2030-01-02",
+        express: true,
+        discount: 97,
+        notes: HALFWIDTH,
+        reference: ABSENT,
+      },
+      // The example's own again in everything but these, for the ties.
+      { placedAt: "2030-01-18T09:30:00.122Z", notes: ABSENT },
+    ],
+  },
+  {
+    slug: "products",
+    typescript: () => inHono("/products", createProductRoutes(createMemoryProductRepository())),
+    example: productExample,
+    made: ["createdAt", "updatedAt"],
+    key: "sku",
+    another: "ZZ-9",
+    missing: "NOWHERE",
+    extra: [{ createdAt: "2001-01-01T00:00:00.000Z", updatedAt: 5 }],
+    ordered: [
+      { sku: "ZZ-9", name: EMOJI, price: 0, stock: ABSENT, status: "draft", releasedOn: null },
+      // The same price as the one before, and the key that comes first.
+      { sku: "AB-0", name: HALFWIDTH, price: MINUS_ZERO, status: "retired" },
+      { sku: "ABC-1", price: 0.5, releasedOn: ABSENT },
+    ],
+  },
+  {
+    slug: "books",
+    typescript: () => inHono("/books", createBookRoutes(createMemoryBookRepository())),
+    example: bookExample,
+    // Numbered by the server, and so the same numbers on both: nothing to tell apart.
+    made: [],
+    key: "id",
+    missing: "999999",
+    extra: [{ id: 77 }, { shelf: { aisle: "A", position: null } }],
+    ordered: [
+      { title: EMOJI, isbn: "0000000000000", pages: null },
+      { title: HALFWIDTH, pages: ABSENT },
+      { pages: 10 },
+    ],
+  },
+  {
+    slug: "devices",
+    typescript: () => inHono("/devices", createDeviceRoutes(createMemoryDeviceRepository())),
+    example: deviceExample,
+    made: [],
+    key: "id",
+    // With letters in it, which the example's own key has none of: a uuid in
+    // capitals is the same uuid, and one that is all digits cannot show it.
+    another: "abcdef12-3333-4333-8333-00000000000f",
+    missing: "00000000-0000-4000-8000-000000000000",
+    extra: [{ reading: null }, { reading: 0 }, { reading: "" }, { reading: [[[]]] }],
+    ordered: [
+      {
+        id: "abcdef12-3333-4333-8333-00000000000f",
+        name: EMOJI,
+        frequency: 868000000,
+        interval: 15,
+        // In capitals: as the text it was sent as it would come before every
+        // uuid in small letters, and as the uuid it is it comes last.
+        pairedWith: "FFFFFFFF-1111-4111-8111-000000000006",
+        seenAt: "2030-01-21T09:30:00.0004Z",
+      },
+      {
+        id: "ABCDEF12-3333-4333-8333-00000000000E",
+        name: HALFWIDTH,
+        frequency: ABSENT,
+        pairedWith: "aaaaaaaa-1111-4111-8111-000000000006",
+        seenAt: ABSENT,
+      },
+      { id: "00000000-3333-4333-8333-00000000000d", seenAt: "2030-01-21T09:30:00.0001Z" },
+    ],
+  },
+  {
+    slug: "seats",
+    typescript: () => inHono("/seats", createSeatRoutes(createMemorySeatRepository())),
+    example: seatExample,
+    made: [],
+    key: "number",
+    another: 7,
+    missing: "999999",
+    // Keys that are numbers, and that text would order otherwise: 10 before 7.
+    ordered: [
+      { number: 7, label: EMOJI },
+      { number: 3, label: HALFWIDTH },
+      { number: 10, label: ABSENT },
+      { number: 2 },
+    ],
+  },
+  {
+    slug: "tags",
+    typescript: () => inHono("/tags", createTagRoutes(createMemoryTagRepository())),
+    example: tagExample,
+    made: [],
+    key: "slug",
+    // A capital, so that it comes before the first by code point and after it
+    // in a dictionary: a list of text keys is in the first of those orders.
+    another: "Zulu tag/with a slash",
+    missing: "nowhere",
+    // The two characters as keys too: what breaks a tie is the order of the
+    // keys, and that is by code point as well.
+    ordered: [
+      { slug: "Zulu tag/with a slash", 名前: EMOJI, display_name: ABSENT },
+      { slug: EMOJI, 名前: HALFWIDTH, displayName: ABSENT },
+      { slug: HALFWIDTH, 名前: ABSENT },
+    ],
+  },
+  {
+    slug: "oddities",
+    typescript: () => inHono("/oddities", createOddityRoutes(createMemoryOddityRepository())),
+    example: oddityExample,
+    made: ["id", "createdOn", "modifiedAt"],
+    key: "id",
+    missing: "00000000-0000-4000-8000-000000000000",
+    extra: [
+      { fields: { self: true, any: null } },
+      { fields: { self: true, any: { deep: [null] } } },
+      { fields: { self: true, crate: null, when: "2030-01-21T09:30:00.123456Z" } },
+      { status: "seen", audit: "mine", id: "11111111-1111-4111-8111-000000000001" },
+    ],
+    ordered: [
+      {
+        type: "done",
+        path: EMOJI,
+        value: -7,
+        pair: ABSENT,
+        ratio: 0.5,
+        level: 0.5,
+        maybe: null,
+        flag: true,
+        mode: "slow",
+        retries: null,
+        label: HALFWIDTH,
+        weight: 0,
+        active: false,
+        "-rank": 5,
+        // A field of the record, named as the least of a range of `value` is
+        // asked for. This record holds 9 in it and -7 in `value`, so a list
+        // asked for `value.from=3` that had this record on it would be one
+        // narrowed by the field, and not to the range.
+        "value.from": 9,
+      },
+      {
+        type: "in_progress",
+        path: HALFWIDTH,
+        value: ABSENT,
+        pair: EMOJI,
+        maybe: "FFFFFFFF-1111-4111-8111-000000000012",
+        retries: 10,
+        label: EMOJI,
+        weight: MINUS_ZERO,
+        "-rank": ABSENT,
+      },
+      // What is left out here the schema has a default for: no blank, and a
+      // tie with the example where the default is the example's own value.
+      {
+        maybe: "aaaaaaaa-1111-4111-8111-000000000012",
+        retries: ABSENT,
+        label: ABSENT,
+        weight: ABSENT,
+        "-rank": -1,
+      },
+    ],
+  },
+  // The least a schema can say. Neither has a value a client sends, so there
+  // is nothing to replace with a stand-in, and what is asked of them is the
+  // life: a create that inserts no value, and a replace that sets nothing but
+  // the moment it happened, or nothing at all.
+  {
+    slug: "visits",
+    typescript: () => inHono("/visits", createVisitRoutes(createMemoryVisitRepository())),
+    example: visitExample,
+    made: ["createdAt", "updatedAt"],
+    key: "id",
+    missing: "999999",
+    extra: [{ id: 5, createdAt: "2001-01-01T00:00:00.000Z" }, { anything: "at all" }],
+    // Nothing a client sends: four records, told apart by what the server made.
+    ordered: [{}, {}, {}],
+  },
+  {
+    slug: "tokens",
+    typescript: () => inHono("/tokens", createTokenRoutes(createMemoryTokenRepository())),
+    example: tokenExample,
+    made: ["id"],
+    key: "id",
+    missing: "00000000-0000-4000-8000-000000000000",
+    extra: [{ id: "11111111-1111-4111-8111-000000000001" }],
+    ordered: [{}, {}, {}],
+  },
+];
+
+/** Where the Rust service keeps what it is sent: always in memory, and in Postgres where a server is named. */
+const STORAGES = [inMemory, ...(DATABASE_URL === undefined ? [] : [inPostgres(DATABASE_URL)])];
+
+type Path = readonly (string | number)[];
+
+/** Every place in a value where another value could stand: each property and each item, at any depth. */
+const placesIn = (value: Json, at: Path = []): readonly Path[] =>
+  Array.isArray(value)
+    ? value.flatMap((item: Json, index) => [[...at, index], ...placesIn(item, [...at, index])])
+    : typeof value === "object" && value !== null
+      ? Object.entries(value).flatMap(([key, item]) => [
+          [...at, key],
+          ...placesIn(item, [...at, key]),
+        ])
+      : [];
+
+/** The value with what is at one place replaced, or left out altogether. */
+const withAt = (value: Json, [head, ...rest]: Path, put: Json | typeof ABSENT): Json => {
+  if (head === undefined) return put === ABSENT ? null : put;
+
+  if (Array.isArray(value)) {
+    return value.flatMap((item: Json, index) =>
+      index !== head
+        ? [item]
+        : rest.length === 0 && put === ABSENT
+          ? []
+          : [withAt(item, rest, put)],
+    );
+  }
+
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).flatMap(([key, item]) =>
+        key !== head
+          ? [[key, item]]
+          : rest.length === 0 && put === ABSENT
+            ? []
+            : [[key, withAt(item, rest, put)]],
+      ),
+    );
+  }
+
+  return value;
+};
+
+/**
+ * What each value of an example is replaced by. Chosen for the edges: where
+ * a kind of value begins and ends, and where two readings of one rule part.
+ */
+const STAND_INS: readonly (Json | typeof ABSENT)[] = [
+  ABSENT,
+  null,
+  true,
+  false,
+  0,
+  -0,
+  1,
+  -1,
+  2,
+  3,
+  4,
+  5,
+  9,
+  10,
+  0.5,
+  1.5,
+  2.5,
+  0.25,
+  0.75,
+  1e-7,
+  0.30000000000000004,
+  99.5,
+  100,
+  100.5,
+  100000,
+  100001,
+  868000000,
+  2400000000,
+  2 ** 53 - 1,
+  2 ** 53,
+  -(2 ** 53),
+  1e21,
+  "",
+  " ",
+  "a",
+  "b",
+  "ab",
+  "abc",
+  "abcde",
+  "abcdef",
+  "ABC",
+  "ABC-1",
+  "abc-1",
+  "x".repeat(32),
+  "x".repeat(33),
+  "x".repeat(120),
+  "x".repeat(121),
+  "x".repeat(1000),
+  "x".repeat(1001),
+  "\u{1F600}",
+  "a\u{1F600}",
+  "\u{1F600}\u{1F600}",
+  "\u{1F600}".repeat(5),
+  "\u{1F600}".repeat(6),
+  "é",
+  "é",
+  "٣",
+  "a\u0000b",
+  "USD",
+  "usd",
+  "draft",
+  "fast",
+  "auto",
+  "in-progress",
+  "in_progress",
+  "1",
+  "true",
+  "null",
+  "a@b.co",
+  "a@b",
+  ".a@b.co",
+  "a..b@c.de",
+  "A_'+-.x@x-y.z.com",
+  "ü@b.co",
+  "http://x",
+  " http://x ",
+  "http://x/a\tb",
+  "x",
+  "a:b",
+  "//x",
+  "http://",
+  "http://1.2.3.4.5",
+  "﻿http://x",
+  "http://x\u0085",
+  "2026-02-28",
+  "2026-02-29",
+  "2024-02-29",
+  "2026-2-1",
+  "0000-01-01",
+  "2026-11-27T22:30:00Z",
+  "2026-11-27T22:30:00.5Z",
+  "2026-11-27T22:30:00.1239995Z",
+  "2026-12-31T23:59:59.9999996Z",
+  "2026-11-27T22:30:00.123456789123Z",
+  "2026-11-27T22:30:00+01:00",
+  "2026-11-27T22:30:00",
+  "2026-11-27T22:30Z",
+  "2026-11-27t22:30:00z",
+  "2026-02-30T00:00:00Z",
+  "0000-01-01T00:00:00Z",
+  "11111111-1111-4111-8111-000000000001",
+  "ABCDEF12-1111-4111-8111-000000000001",
+  "11111111-1111-9111-8111-000000000001",
+  "00000000-0000-0000-0000-000000000000",
+  "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+  "not-a-uuid",
+  "9780441172719",
+  "978044117271",
+  ".",
+  "..",
+  "a/b",
+  "50%",
+  [],
+  [1],
+  ["a"],
+  ["a", "b", "a", "b"],
+  ["a", "b", "c", "d", "e", "f"],
+  // Too many, and none of them right: a list over its limit is told that and
+  // nothing about its items.
+  [1, 2, 3, 4, 5, 6],
+  [[]],
+  [[-1]],
+  [{}],
+  {},
+  { a: 1 },
+  { "a\u0000": 1 },
+  { a: { b: [null, { c: "d" }] } },
+];
+
+/**
+ * Where the schema's validator says more than once that a value is of the
+ * wrong type. Zod holds anything with a length to a length rule, so an array
+ * sent where text of at least three characters belongs is told it is not
+ * text, and then told it is too short. The Rust reader says the first and
+ * stops: nothing more is true of a value that is not the kind of thing the
+ * rule is about. The first of the differences this file ends with pins what
+ * each says; everywhere else the second sentence is taken out before the two
+ * are compared, from either side.
+ */
+const saidOnce = (answer: Answer): Answer => {
+  const body = answer.body as
+    | Readonly<{ error?: unknown; issues?: readonly Readonly<{ path: string; message: string }>[] }>
+    | undefined;
+
+  if (body?.error !== "invalid" || body.issues === undefined) return answer;
+
+  const issues = body.issues;
+  const mistyped = (path: string, before: number): boolean =>
+    issues
+      .slice(0, before)
+      .some((issue) => issue.path === path && issue.message.startsWith("Invalid input: expected"));
+
+  return {
+    ...answer,
+    body: { ...body, issues: issues.filter((issue, index) => !mistyped(issue.path, index)) },
+  };
+};
+
+const keyOf = (answer: Answer, key: string): string =>
+  encodeURIComponent(String((answer.body as Readonly<Record<string, unknown>> | undefined)?.[key]));
+
+/** The records a reply carries: the one it is, or the ones on its page. */
+const recordsIn = (answer: Answer): readonly Readonly<Record<string, unknown>>[] => {
+  const body = answer.body as Readonly<Record<string, unknown>> | undefined;
+
+  return body === undefined || typeof body !== "object" || "error" in body
+    ? []
+    : Array.isArray(body["items"])
+      ? (body["items"] as readonly Readonly<Record<string, unknown>>[])
+      : [body];
+};
+
+/**
+ * A value as text that two equal values share: an object's properties in the
+ * order of their names. Which property a server writes first is not something
+ * a client can depend on, and the two write a record's key at opposite ends.
+ */
+const spelled = (value: unknown): string =>
+  JSON.stringify(value, (_key, held: unknown) =>
+    typeof held === "object" && held !== null && !Array.isArray(held)
+      ? Object.fromEntries(Object.entries(held).sort(([left], [right]) => (left < right ? -1 : 1)))
+      : held,
+  );
+
+/**
+ * A run of replies as text, with what the server made up for itself (a key it
+ * minted, a moment it stamped) written as the order it first appeared in:
+ * "(made 1)", "(made 2)". Two servers mint different keys at different
+ * moments, and still have to mean the same record by the first one, give the
+ * second record another, and leave a record's first stamp alone when it is
+ * replaced. Numbered this way, all of that is in the text that is compared.
+ */
+const told = (answers: readonly Answer[], made: readonly string[]): string => {
+  const values = [
+    ...new Set(
+      answers.flatMap((answer) =>
+        recordsIn(answer).flatMap((record) =>
+          made.flatMap((field) => (typeof record[field] === "string" ? [record[field]] : [])),
+        ),
+      ),
+    ),
+  ];
+
+  // The longest first: a day a record was stamped with is also the start of
+  // every instant stamped that day, and has to be written in after them.
+  return values
+    .map((value, index) => ({ value, name: `(made ${index + 1})` }))
+    .sort((left, right) => right.value.length - left.value.length)
+    .reduce<string>(
+      (text, { value, name }) => text.split(value).join(name),
+      spelled(answers.map(saidOnce)),
+    );
+};
+
+/**
+ * A page as how many records it holds and how many there are, where which
+ * record comes first is not the two servers' to agree on: a list is in key
+ * order, and a key each server made up at random orders its own way.
+ */
+const counted = (answer: Answer): Answer => {
+  const body = answer.body as Readonly<{ items?: readonly unknown[]; total?: unknown }> | undefined;
+
+  return Array.isArray(body?.items)
+    ? { ...answer, body: { items: body.items.length, total: body.total } }
+    : answer;
+};
+
+/**
+ * Every name a list's query is tried with: each property of a record, whether
+ * a list reads it or not, and then names no schema has. Which of a record's
+ * properties a list is narrowed by, and which it is put in order of, is one
+ * of the things the two services have to agree on.
+ */
+const namesTried = (record: Readonly<Record<string, Json>>, key: string): readonly string[] => [
+  ...new Set([
+    ...Object.keys(record),
+    key,
+    "createdAt",
+    "colour",
+    "",
+    "constructor",
+    "__proto__",
+    "a[b]",
+    "Limit",
+    "limit ",
+  ]),
+];
+
+/** A record with some of its properties replaced, and the ones marked absent taken out. */
+const putIn = (
+  record: Readonly<Record<string, Json>>,
+  put: Readonly<Record<string, Json | typeof ABSENT>>,
+): Readonly<Record<string, Json>> =>
+  Object.fromEntries(
+    Object.entries({ ...record, ...put }).flatMap(([name, value]) =>
+      value === ABSENT ? [] : [[name, value]],
+    ),
+  );
+
+/** A body as the text that is sent, with `-0` written where it was asked for. */
+const sentAs = (body: Json): string =>
+  JSON.stringify(body).split(JSON.stringify(MINUS_ZERO)).join("-0");
+
+/**
+ * Two keys, smallest first: numbers by value, and text by code point. Not by
+ * `<`, which compares text a UTF-16 unit at a time and so puts an emoji before
+ * a character it comes after. A uuid is compared as the text a record shows
+ * it as, which is in lower case.
+ */
+const byKey = (left: unknown, right: unknown): number => {
+  if (typeof left === "number" && typeof right === "number") return left - right;
+
+  const [a, b] = [Array.from(String(left)), Array.from(String(right))];
+  const at = a.findIndex((character, index) => character !== b[index]);
+
+  return at === -1
+    ? a.length - b.length
+    : b[at] === undefined
+      ? 1
+      : (a[at]?.codePointAt(0) ?? 0) - (b[at]?.codePointAt(0) ?? 0);
+};
+
+/** Which way a run of keys goes, where it goes one way throughout. */
+const direction = (keys: readonly unknown[]): "ascending" | "descending" | "neither" => {
+  const steps = keys.slice(1).map((key, index) => byKey(keys[index], key));
+
+  return steps.every((step) => step < 0)
+    ? "ascending"
+    : steps.every((step) => step > 0)
+      ? "descending"
+      : "neither";
+};
+
+/** A reply that never was, for a step asked about before it was taken. */
+const NOTHING: Answer = { status: 0, location: null, body: undefined };
+
+/** One body sent to both, and what each said to it when they did not say the same. */
+type Difference = Readonly<{ sent: unknown; typescript: string; rust: string }>;
+
+const reported = (slug: string, name: string, differences: readonly Difference[]): void => {
+  // Thousands of bodies, and a failure that prints two of them in full is one
+  // nobody reads. With AGREEMENT_REPORT set, every difference is written out.
+  if (process.env["AGREEMENT_REPORT"] !== undefined) {
+    writeFileSync(
+      `${process.env["AGREEMENT_REPORT"]}.${slug}.${name}.json`,
+      JSON.stringify(differences, null, 1),
+    );
+  }
+};
+
+/** A few milliseconds, so that two stamps a story means to be different are. */
+const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 4));
+
+const bodiesFor = ({ example, extra = [] }: Agreed): readonly Json[] => {
+  const created = example.create as Json;
+
+  return [
+    ...placesIn(created).flatMap((place) =>
+      STAND_INS.map((standIn) => withAt(created, place, standIn)),
+    ),
+    ...extra.map((put) => ({ ...(created as Readonly<Record<string, Json>>), ...put })),
+  ];
+};
+
+describe("the Rust service answers as the TypeScript one does", () => {
+  it("is built: `cargo build` made the service this spec asks", () => {
+    // Said as a failure and not as a skip: a run that asked nothing of the
+    // Rust service must not read as one that found it in agreement.
+    expect(isBuilt()).toBe(true);
+  });
+
+  it("is asked on a Postgres server too, wherever CI is", () => {
+    // A run with no server named asks the in-memory repository alone, which
+    // is right on a laptop and would be a silent hole on CI.
+    if (process.env["CI"] !== undefined) expect(DATABASE_URL).toBeDefined();
+  });
+
+  afterAll(() => (DATABASE_URL === undefined ? undefined : dropSchemas(DATABASE_URL)));
+
+  describe.each(STORAGES)("$name", (storage) => {
+    describe.each(RESOURCES)("$slug", (resource) => {
+      const { slug, typescript, example, made, key, another, missing, ordered } = resource;
+
+      it("to a create, with each value of the example replaced by each stand-in", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const bodies = bodiesFor(resource);
+
+        // One at a time and in order: a create that succeeds is deleted from
+        // both before the next, so that a key a client mints is free again.
+        const differences = await bodies.reduce<Promise<readonly Difference[]>>(
+          async (previous, body) => {
+            const found = await previous;
+            const text = JSON.stringify(body);
+            const [fromTs, fromRust] = await Promise.all([
+              send(ts, "POST", `/${slug}`, text),
+              send(rust, "POST", `/${slug}`, text),
+            ]);
+
+            if (fromTs.status === 201) await send(ts, "DELETE", `/${slug}/${keyOf(fromTs, key)}`);
+            if (fromRust.status === 201)
+              await send(rust, "DELETE", `/${slug}/${keyOf(fromRust, key)}`);
+
+            const expected = told([fromTs], made);
+            const actual = told([fromRust], made);
+
+            return expected === actual
+              ? found
+              : [...found, { sent: body, typescript: expected, rust: actual }];
+          },
+          Promise.resolve([]),
+        );
+
+        reported(slug, "create", differences);
+        expect(bodies.length).toBeGreaterThan(0);
+        expect(differences).toEqual([]);
+      });
+
+      it("to a replace, with each value of the example replaced by each stand-in", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const bodies = bodiesFor(resource);
+        const [inTs, inRust] = await Promise.all([
+          send(ts, "POST", `/${slug}`, JSON.stringify(example.create)),
+          send(rust, "POST", `/${slug}`, JSON.stringify(example.create)),
+        ]);
+
+        expect([inTs.status, inRust.status]).toEqual([201, 201]);
+
+        const differences = await bodies.reduce<Promise<readonly Difference[]>>(
+          async (previous, body) => {
+            const found = await previous;
+            const text = JSON.stringify(body);
+            const [fromTs, fromRust] = await Promise.all([
+              send(ts, "PUT", `/${slug}/${keyOf(inTs, key)}`, text),
+              send(rust, "PUT", `/${slug}/${keyOf(inRust, key)}`, text),
+            ]);
+            // The record as it was created is in the text too, so that a
+            // stamp a replace should have kept is the same "(made n)" it was.
+            const expected = told([inTs, fromTs], made);
+            const actual = told([inRust, fromRust], made);
+
+            return expected === actual
+              ? found
+              : [...found, { sent: body, typescript: expected, rust: actual }];
+          },
+          Promise.resolve([]),
+        );
+
+        reported(slug, "replace", differences);
+        expect(differences).toEqual([]);
+      });
+
+      it("to a body that is not a record, not JSON, or not text", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const record = JSON.stringify(example.create);
+        const bodies: readonly (string | Uint8Array<ArrayBuffer>)[] = [
+          "null",
+          "[]",
+          "5",
+          '"text"',
+          "true",
+          "{}",
+          "",
+          " ",
+          "{",
+          '{"a":1,}',
+          "nul",
+          "{'a': 1}",
+          `${record} trailing`,
+          `\n\t ${record} \r\n`,
+          // A byte order mark is not part of the text it marks.
+          `﻿${record}`,
+          // The same key twice: the last one counts.
+          `{"a":1,${record.slice(1, -1)},"a":2}`,
+          // Bytes that are not UTF-8, outside any text and inside some.
+          new Uint8Array([0xff, 0xfe, 0x7b, 0x7d]),
+          new Uint8Array([
+            ...new TextEncoder().encode('{"a":"'),
+            0xc3,
+            0x28,
+            ...new TextEncoder().encode('"}'),
+          ]),
+        ];
+
+        const answers = await bodies.reduce<Promise<readonly Difference[]>>(
+          async (previous, body) => {
+            const found = await previous;
+            const [fromTs, fromRust] = await Promise.all([
+              send(ts, "POST", `/${slug}`, body),
+              send(rust, "POST", `/${slug}`, body),
+            ]);
+
+            if (fromTs.status === 201) await send(ts, "DELETE", `/${slug}/${keyOf(fromTs, key)}`);
+            if (fromRust.status === 201)
+              await send(rust, "DELETE", `/${slug}/${keyOf(fromRust, key)}`);
+
+            return [
+              ...found,
+              {
+                sent: typeof body === "string" ? body.slice(0, 40) : [...body],
+                typescript: told([fromTs], made),
+                rust: told([fromRust], made),
+              },
+            ];
+          },
+          Promise.resolve([]),
+        );
+
+        expect(answers.map((answer) => [answer.sent, answer.rust])).toEqual(
+          answers.map((answer) => [answer.sent, answer.typescript]),
+        );
+      });
+
+      it("through a record's whole life, and at every address that is not one", async () => {
+        const second = {
+          ...(example.replace as Readonly<Record<string, Json>>),
+          ...(another === undefined ? {} : { [key]: another }),
+        };
+        const contradicting = {
+          ...(example.create as Readonly<Record<string, Json>>),
+          [key]: another ?? "11111111-1111-4111-8111-00000000000f",
+        };
+
+        type Step = Readonly<{
+          name: string;
+          ask: (ask: Ask, earlier: Readonly<Record<string, Answer>>) => Promise<Answer>;
+        }>;
+
+        const first = (earlier: Readonly<Record<string, Answer>>): string =>
+          keyOf(earlier["create"] ?? NOTHING, key);
+        const at =
+          (path: string, method = "GET", body?: unknown): Step["ask"] =>
+          (ask) =>
+            send(
+              ask,
+              method,
+              `/${slug}${path}`,
+              body === undefined ? undefined : JSON.stringify(body),
+            );
+
+        const revised =
+          (body: unknown): Step["ask"] =>
+          (ask, earlier) =>
+            send(ask, "PATCH", `/${slug}/${first(earlier)}`, JSON.stringify(body));
+
+        const steps: readonly Step[] = [
+          { name: "a list of nothing", ask: at("") },
+          { name: "create", ask: at("", "POST", example.create) },
+          // A conflict where the client mints the key, a second record where the server does.
+          { name: "the same body again", ask: at("", "POST", example.create) },
+          { name: "another record", ask: at("", "POST", second) },
+          { name: "a list", ask: at("") },
+          { name: "a first page of one", ask: at("?limit=1") },
+          { name: "a second page of one", ask: at("?limit=1&offset=1") },
+          { name: "a page past the end", ask: at("?offset=9") },
+          { name: "read", ask: (ask, earlier) => send(ask, "GET", `/${slug}/${first(earlier)}`) },
+          {
+            name: "read under its key in capitals",
+            ask: (ask, earlier) => send(ask, "GET", `/${slug}/${first(earlier).toUpperCase()}`),
+          },
+          // The second record, where a client minted its key: a uuid is one
+          // key in any case, and text is not.
+          ...(another === undefined
+            ? []
+            : [
+                {
+                  name: "read the other under its key in capitals",
+                  ask: at(`/${encodeURIComponent(String(another)).toUpperCase()}`),
+                },
+                {
+                  name: "delete the other under its key in capitals",
+                  ask: at(`/${encodeURIComponent(String(another)).toUpperCase()}`, "DELETE"),
+                },
+              ]),
+          {
+            name: "replace",
+            ask: (ask, earlier) =>
+              send(ask, "PUT", `/${slug}/${first(earlier)}`, JSON.stringify(example.replace)),
+          },
+          {
+            name: "read once replaced",
+            ask: (ask, earlier) => send(ask, "GET", `/${slug}/${first(earlier)}`),
+          },
+          {
+            name: "replace with a body that names another key",
+            ask: (ask, earlier) =>
+              send(ask, "PUT", `/${slug}/${first(earlier)}`, JSON.stringify(contradicting)),
+          },
+          // A revise: with nothing, with each field alone, with each field
+          // blanked, with every field, and with what is no object at all. Which
+          // fields null blanks, which it is a value in, and which cannot be
+          // without, is decided field by field, so every field is asked.
+          { name: "revise with nothing", ask: revised({}) },
+          ...Object.entries(example.create as Readonly<Record<string, Json>>).flatMap(
+            ([name, value]) => [
+              { name: `revise ${name}`, ask: revised({ [name]: value }) },
+              { name: `blank ${name}`, ask: revised({ [name]: null }) },
+              {
+                name: `read once ${name} is blanked`,
+                ask: (ask: Ask, earlier: Readonly<Record<string, Answer>>) =>
+                  send(ask, "GET", `/${slug}/${first(earlier)}`),
+              },
+              { name: `revise ${name} back`, ask: revised({ [name]: value }) },
+            ],
+          ),
+          { name: "revise with every field", ask: revised(example.create) },
+          { name: "revise with a body that names another key", ask: revised(contradicting) },
+          {
+            name: "revise what the server owns, and what the schema does not name",
+            ask: revised({
+              id: "00000000-0000-4000-8000-000000000009",
+              createdAt: "2001-01-01T00:00:00.000Z",
+              updatedAt: null,
+              colour: "red",
+            }),
+          },
+          ...["[]", '"text"', "5", "null", "true", "{ not json", ""].map((text) => ({
+            name: `revise with ${text === "" ? "no body" : text}`,
+            ask: (ask: Ask, earlier: Readonly<Record<string, Answer>>) =>
+              send(ask, "PATCH", `/${slug}/${first(earlier)}`, text),
+          })),
+          {
+            name: "read once revised",
+            ask: (ask, earlier) => send(ask, "GET", `/${slug}/${first(earlier)}`),
+          },
+          { name: "revise what is not there", ask: at(`/${missing}`, "PATCH", {}) },
+          { name: "replace what is not there", ask: at(`/${missing}`, "PUT", example.replace) },
+          { name: "read what is not there", ask: at(`/${missing}`) },
+          { name: "delete what is not there", ask: at(`/${missing}`, "DELETE") },
+          {
+            name: "delete",
+            ask: (ask, earlier) => send(ask, "DELETE", `/${slug}/${first(earlier)}`),
+          },
+          {
+            name: "delete again",
+            ask: (ask, earlier) => send(ask, "DELETE", `/${slug}/${first(earlier)}`),
+          },
+          {
+            name: "read once deleted",
+            ask: (ask, earlier) => send(ask, "GET", `/${slug}/${first(earlier)}`),
+          },
+          // A key a client mints is free again. One the server numbers is never handed out twice.
+          { name: "create once deleted", ask: at("", "POST", example.create) },
+          { name: "a list at the end", ask: at("") },
+          // Addresses that name no record, each in a way of its own.
+          ...[
+            "%zz",
+            "%",
+            "%00",
+            "a%2Fb",
+            "-1",
+            "1.0",
+            "0x1",
+            "00001",
+            "1e0",
+            "9007199254740993",
+            "%F0%9F%98%80",
+            "%C3%28",
+            "+",
+            "a%20b",
+            "a+b",
+          ].flatMap((address) => [
+            { name: `read ${address}`, ask: at(`/${address}`) },
+            { name: `delete ${address}`, ask: at(`/${address}`, "DELETE") },
+            { name: `replace ${address}`, ask: at(`/${address}`, "PUT", example.replace) },
+            { name: `revise ${address}`, ask: at(`/${address}`, "PATCH", example.replace) },
+          ]),
+        ];
+
+        const lived = async (
+          ask: Ask,
+        ): Promise<readonly Readonly<{ step: string; answer: Answer }>[]> =>
+          (
+            await steps.reduce<
+              Promise<
+                Readonly<{
+                  earlier: Readonly<Record<string, Answer>>;
+                  all: readonly Readonly<{ step: string; answer: Answer }>[];
+                }>
+              >
+            >(
+              async (previous, step) => {
+                const { earlier, all } = await previous;
+
+                await aMoment();
+
+                const answer = await step.ask(ask, earlier);
+
+                return {
+                  earlier: { ...earlier, [step.name]: answer },
+                  all: [...all, { step: step.name, answer }],
+                };
+              },
+              Promise.resolve({ earlier: {}, all: [] }),
+            )
+          ).all;
+
+        const random = made.includes(key);
+        const [livedInTs, livedInRust] = await Promise.all([
+          lived(typescript()),
+          lived(await storage.service()),
+        ]);
+        const comparable = (life: Awaited<ReturnType<typeof lived>>): typeof life =>
+          random ? life.map((entry) => ({ ...entry, answer: counted(entry.answer) })) : life;
+        const [inTs, inRust] = [comparable(livedInTs), comparable(livedInRust)];
+        // What a page was counted instead of compared for: that each server
+        // lists by key, in its own keys' order.
+        const keysListed = (life: Awaited<ReturnType<typeof lived>>): readonly string[] =>
+          recordsIn(life.find((entry) => entry.step === "a list")?.answer ?? NOTHING).map(
+            (record) => String(record[key]),
+          );
+
+        if (random) {
+          expect(keysListed(livedInRust)).toHaveLength(3);
+          expect(keysListed(livedInRust)).toEqual([...keysListed(livedInRust)].sort());
+          expect(keysListed(livedInTs)).toEqual([...keysListed(livedInTs)].sort());
+        }
+
+        // One reply per line, each under the name of its step, so that a
+        // difference is reported as the step it is in.
+        const lines = (life: Awaited<ReturnType<typeof lived>>): readonly string[] =>
+          (
+            JSON.parse(
+              told(
+                life.map((entry) => entry.answer),
+                made,
+              ),
+            ) as readonly unknown[]
+          ).map((answer, index) => `${life[index]?.step ?? ""}: ${spelled(answer)}`);
+
+        expect(lines(inRust)).toEqual(lines(inTs));
+        // The life was lived: a transcript of refusals alike would agree too.
+        expect(inTs.find((entry) => entry.step === "create")?.answer.status).toBe(201);
+        expect(inTs.find((entry) => entry.step === "replace")?.answer.status).toBe(200);
+        expect(inTs.find((entry) => entry.step === "revise with nothing")?.answer.status).toBe(200);
+        expect(inTs.find((entry) => entry.step === "revise with every field")?.answer.status).toBe(
+          200,
+        );
+        expect(inTs.find((entry) => entry.step === "revise with []")?.answer.status).toBe(422);
+        expect(inTs.find((entry) => entry.step === "revise what is not there")?.answer.status).toBe(
+          404,
+        );
+        expect(inTs.find((entry) => entry.step === "delete")?.answer.status).toBe(204);
+      });
+
+      it("to a list asked for with every spelling of a number", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const numbers = [
+          "",
+          "0",
+          "1",
+          "2",
+          "3",
+          "200",
+          "201",
+          "abc",
+          "1e0",
+          "2e0",
+          "0x2",
+          "0X2",
+          "0b10",
+          "0o2",
+          "0x",
+          "0x-2",
+          "%202%20",
+          "2.0",
+          "2.5",
+          "-1",
+          "-0",
+          "%2B2",
+          ".2e1",
+          "2.",
+          "Infinity",
+          "NaN",
+          "9007199254740993",
+          "1_0",
+          "٣",
+        ];
+        const one = { ...(example.create as Readonly<Record<string, Json>>) };
+        const two = { ...one, ...(another === undefined ? {} : { [key]: another }) };
+
+        // Two records in each, so that a limit or an offset read differently is
+        // a different page.
+        await [one, two].reduce<Promise<void>>(async (previous, body) => {
+          await previous;
+          await send(ts, "POST", `/${slug}`, JSON.stringify(body));
+          await send(rust, "POST", `/${slug}`, JSON.stringify(body));
+        }, Promise.resolve());
+
+        const shape = async (ask: Ask, query: string): Promise<unknown> => {
+          const answer = await send(ask, "GET", `/${slug}?${query}`);
+          const page = answer.body as Readonly<{ items: readonly unknown[]; total: number }>;
+
+          return { status: answer.status, items: page.items.length, total: page.total };
+        };
+        const queries = numbers.flatMap((number) => [
+          `limit=${number}`,
+          `offset=${number}`,
+          `limit=${number}&limit=1`,
+          `offset=${number}&offset=1`,
+        ]);
+        const answers = await Promise.all(
+          queries.map(async (query) => ({
+            query,
+            typescript: await shape(ts, query),
+            rust: await shape(rust, query),
+          })),
+        );
+
+        expect(answers.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+          answers.map(({ query, typescript: answer }) => ({ query, answer })),
+        );
+      });
+
+      it("to a list narrowed by each of its fields, and by what it does not have", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const one = { ...(example.create as Readonly<Record<string, Json>>) };
+        const two = { ...one, ...(another === undefined ? {} : { [key]: another }) };
+
+        await [one, two].reduce<Promise<void>>(async (previous, body) => {
+          await previous;
+          await send(ts, "POST", `/${slug}`, JSON.stringify(body));
+          await send(rust, "POST", `/${slug}`, JSON.stringify(body));
+        }, Promise.resolve());
+
+        // Every property of the example is tried as a parameter, whether a
+        // list is narrowed by it or not: which of them are filters is one of
+        // the things the two have to agree on. Then names no schema has.
+        const names = namesTried(one, key);
+        const own = (name: string): readonly string[] => {
+          const value = one[name];
+
+          return typeof value === "string" ||
+            typeof value === "number" ||
+            typeof value === "boolean"
+            ? [String(value)]
+            : [];
+        };
+        // Every way a query can spell a value, a wrong value, or nothing.
+        const values = [
+          "",
+          "true",
+          "false",
+          "TRUE",
+          "0",
+          "-0",
+          "1",
+          "007",
+          "-7",
+          "+7",
+          " 7",
+          "7.0",
+          "7e0",
+          "0x7",
+          "٧",
+          "9007199254740991",
+          "9007199254740992",
+          "-9007199254740991",
+          "-9007199254740992",
+          "99999999999999999999",
+          "x",
+          "a\u0000b",
+          "a b+c&d=e",
+          "é",
+          "\ud83d\ude00",
+        ];
+        const pair = (name: string, value: string): string =>
+          `${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
+        const queries = [
+          ...names.flatMap((name) =>
+            [...new Set([...own(name), ...values])].map((value) => pair(name, value)),
+          ),
+          // Given twice, alike and not. `sort` too, which narrows nothing and
+          // is one parameter all the same.
+          ...[...names, "sort"].flatMap((name) => [
+            `${pair(name, "a")}&${pair(name, "a")}`,
+            `${pair(name, "true")}&${pair(name, "false")}`,
+          ]),
+          // Two of the record's own fields at once, as it holds them and not.
+          ...names.flatMap((name) =>
+            names.flatMap((other) =>
+              name < other && own(name).length > 0 && own(other).length > 0
+                ? [
+                    `${pair(name, own(name)[0] ?? "")}&${pair(other, own(other)[0] ?? "")}`,
+                    `${pair(name, own(name)[0] ?? "")}&${pair(other, "x")}`,
+                  ]
+                : [],
+            ),
+          ),
+          // Several things wrong at once, among the two that page.
+          "limit=1&colour=red&offset=1&shape=round&colour=blue",
+          // And a query as text, where a parser has room to differ.
+          "x",
+          "x&y",
+          "&&",
+          "=",
+          "x=1=2",
+          "x=a+b",
+          "x=%",
+          "x=%zz",
+          "x=%FF",
+          "%FF=1",
+          "x=%E0%A4",
+          "%00=1",
+          "x=%00",
+        ];
+        const shape = async (ask: Ask, query: string): Promise<unknown> => {
+          const answer = await send(ask, "GET", `/${slug}?${query}`);
+          const page = answer.body as Readonly<{ items: readonly unknown[]; total: number }>;
+
+          return answer.status === 200
+            ? { status: 200, items: page.items.length, total: page.total }
+            : saidOf(answer);
+        };
+        // A few at a time: several hundred requests at once is a test of the
+        // machine, not of the two services.
+        const batches = Array.from({ length: Math.ceil(queries.length / 25) }, (_, index) =>
+          queries.slice(index * 25, index * 25 + 25),
+        );
+        const answers = await batches.reduce<
+          Promise<readonly Readonly<{ query: string; typescript: unknown; rust: unknown }>[]>
+        >(
+          async (previous, batch) => [
+            ...(await previous),
+            ...(await Promise.all(
+              batch.map(async (query) => ({
+                query,
+                typescript: await shape(ts, query),
+                rust: await shape(rust, query),
+              })),
+            )),
+          ],
+          Promise.resolve([]),
+        );
+        const narrowedTo = (query: string): unknown =>
+          answers.find((answer) => answer.query === query)?.typescript;
+
+        expect(answers.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+          answers.map(({ query, typescript: answer }) => ({ query, answer })),
+        );
+        // Something was asked: two services that refused everything, or passed
+        // everything over, would agree as well.
+        expect(narrowedTo("colour=x")).toBe(
+          '422 {"error":"invalid","issues":[{"path":"colour","message":"Not something this list can be narrowed by"}]}',
+        );
+        expect(narrowedTo("limit=1&colour=red&offset=1&shape=round&colour=blue")).toBe(
+          '422 {"error":"invalid","issues":[{"path":"colour","message":"Not something this list can be narrowed by"},{"path":"shape","message":"Not something this list can be narrowed by"}]}',
+        );
+
+        if (slug === "products") {
+          expect(narrowedTo("sku=ABC")).toEqual({ status: 200, items: 1, total: 1 });
+          expect(narrowedTo(pair("name", own("name")[0] ?? ""))).toEqual({
+            status: 200,
+            items: 2,
+            total: 2,
+          });
+          expect(narrowedTo("name=x")).toEqual({ status: 200, items: 0, total: 0 });
+          expect(narrowedTo("stock=x")).toBe(
+            '422 {"error":"invalid","issues":[{"path":"stock","message":"Must be a whole number"}]}',
+          );
+          expect(narrowedTo("name=a&name=a")).toBe(
+            '422 {"error":"invalid","issues":[{"path":"name","message":"Given more than once"}]}',
+          );
+        }
+      });
+
+      it("to a list in the order of each of its fields, both ways, and of what it does not have", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const first = example.create as Readonly<Record<string, Json>>;
+        const bodies = [first, ...ordered.map((put) => putIn(first, put))];
+
+        // One at a time and a moment apart, so that the moments a server
+        // stamps are in the order the records were made in, on both.
+        const stored = await bodies.reduce<
+          Promise<readonly Readonly<{ typescript: Answer; rust: Answer }>[]>
+        >(async (previous, body) => {
+          const before = await previous;
+
+          await aMoment();
+
+          return [
+            ...before,
+            {
+              typescript: await send(ts, "POST", `/${slug}`, sentAs(body)),
+              rust: await send(rust, "POST", `/${slug}`, sentAs(body)),
+            },
+          ];
+        }, Promise.resolve([]));
+
+        // Every one of them, by both: a body that was refused is a record
+        // the orders below were never asked about.
+        expect(stored.map((answer) => [answer.typescript.status, answer.rust.status])).toEqual(
+          bodies.map(() => [201, 201]),
+        );
+
+        // A key a server mints is that server's own, so a record is told from
+        // another by when it was made: each service's keys, in that order.
+        const keysOf = (answers: readonly Answer[]): readonly string[] =>
+          answers.map((answer) => spelled(recordsIn(answer)[0]?.[key]));
+        const mintsKey = made.includes(key);
+
+        type Row = Readonly<Record<string, unknown>>;
+        type Ordered = Readonly<{
+          status: 200;
+          items: number;
+          total: unknown;
+          order: readonly number[] | string;
+          ties: boolean;
+          keys: string;
+          paged: boolean;
+        }>;
+
+        /**
+         * A list as what there is to agree on in its order. `name` is the
+         * field it was asked to be in order of, and `mine` the keys this
+         * service gave the records, in the order they were made in.
+         */
+        const orderOf = async (
+          ask: Ask,
+          mine: readonly string[],
+          query: string,
+          name: string,
+        ): Promise<Ordered | string> => {
+          const whole = await send(ask, "GET", `/${slug}?${query}`);
+
+          if (whole.status !== 200) return saidOf(whole);
+
+          const items = recordsIn(whole);
+          const cut = recordsIn(await send(ask, "GET", `/${slug}?${query}&limit=2&offset=1`));
+          const keys = (records: readonly Row[]): readonly unknown[] =>
+            records.map((record) => record[key]);
+          // The records that hold the same in the field, or nothing, as one
+          // run each: what a record shows is what it was compared by.
+          const runs = items.reduce<readonly (readonly Row[])[]>((before, item) => {
+            const last = before.at(-1);
+
+            return last !== undefined &&
+              spelled(last[0]?.[name] ?? null) === spelled(item[name] ?? null)
+              ? [...before.slice(0, -1), [...last, item]]
+              : [...before, [item]];
+          }, []);
+
+          return {
+            status: 200,
+            items: items.length,
+            total: (whole.body as Readonly<{ total: unknown }>).total,
+            // Which record came where, each as the place it was made in. The
+            // ones in a run are written in the order they were made in, since
+            // what orders them is their keys, and where a server minted those
+            // the two have different ones: `ties` is each service held to its
+            // own. In order of minted keys there is nothing to compare at all
+            // but the direction, which is `keys`.
+            order:
+              mintsKey && name === key
+                ? "its own keys'"
+                : runs.flatMap((run) =>
+                    [...run.map((record) => mine.indexOf(spelled(record[key])))].sort(
+                      (left, right) => left - right,
+                    ),
+                  ),
+            // Smallest key first within a run, whichever way the list goes.
+            ties: runs.every((run) => direction(keys(run)) === "ascending"),
+            keys: name === key ? direction(keys(items)) : "not asked",
+            // A page is a cut of this same order, and not an order of its own.
+            paged: spelled(keys(cut)) === spelled(keys(items).slice(1, 3)),
+          };
+        };
+
+        const names = [...new Set([...namesTried(first, key), ...made, "sort", "Sort", "-"])];
+        const addressed = encodeURIComponent(key);
+        const queries: readonly Readonly<{ query: string; name: string }>[] = [
+          // Each name both ways, whether a list can be put in order of it or
+          // not: which of them it can is one of the things to agree on.
+          ...names.flatMap((name) => [
+            { query: `sort=${encodeURIComponent(name)}`, name },
+            { query: `sort=${encodeURIComponent(`-${name}`)}`, name },
+          ]),
+          // And among other things a query says, and says wrongly.
+          ...[
+            `sort=${addressed}&sort=${addressed}`,
+            `sort=${addressed}&sort=nothing`,
+            "sort=nothing&sort=nothing",
+            "colour=red&sort=nothing",
+            "sort=nothing&colour=red&shape=round",
+            `sort=${addressed}&colour=red`,
+            `SORT=${addressed}`,
+            `sort=%2D${addressed}`,
+            `sort=+${addressed}`,
+            `sort=${addressed}%20`,
+            `sort=${addressed}&x`,
+          ].map((query) => ({ query, name: key })),
+        ];
+        const answers = await queries.reduce<
+          Promise<
+            readonly Readonly<{
+              query: string;
+              typescript: Ordered | string;
+              rust: Ordered | string;
+            }>[]
+          >
+        >(
+          async (previous, { query, name }) => [
+            ...(await previous),
+            {
+              query,
+              typescript: await orderOf(
+                ts,
+                keysOf(stored.map((answer) => answer.typescript)),
+                query,
+                name,
+              ),
+              rust: await orderOf(rust, keysOf(stored.map((answer) => answer.rust)), query, name),
+            },
+          ],
+          Promise.resolve([]),
+        );
+        const saidTo = (query: string): Ordered | string | undefined =>
+          answers.find((answer) => answer.query === query)?.typescript;
+
+        expect(answers.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+          answers.map(({ query, typescript: answer }) => ({ query, answer })),
+        );
+        // What each is held to on its own, and so both: every record is on
+        // the list, a tie is in key order, and a page is a cut of the list.
+        expect(
+          answers.filter(
+            ({ typescript: answer }) =>
+              typeof answer !== "string" &&
+              !(answer.items === bodies.length && answer.ties && answer.paged),
+          ),
+        ).toEqual([]);
+
+        // Something was asked, and answered the right way round: two services
+        // that refused every order, or agreed on a wrong one, would pass the
+        // comparison above as well.
+        const unsortable = '{"path":"sort","message":"Not something this list can be sorted by"}';
+        const unnarrowable = (name: string): string =>
+          `{"path":"${name}","message":"Not something this list can be narrowed by"}`;
+
+        expect(saidTo("sort=colour")).toBe(`422 {"error":"invalid","issues":[${unsortable}]}`);
+        expect(saidTo("sort=")).toBe(`422 {"error":"invalid","issues":[${unsortable}]}`);
+        expect(saidTo("sort=Sort")).toBe(`422 {"error":"invalid","issues":[${unsortable}]}`);
+        // What is wrong with the filters first, wherever `sort` stood.
+        expect(saidTo("sort=nothing&colour=red&shape=round")).toBe(
+          `422 {"error":"invalid","issues":[${unnarrowable("colour")},${unnarrowable("shape")},${unsortable}]}`,
+        );
+        // Given twice is said before what it was given as.
+        expect(saidTo("sort=nothing&sort=nothing")).toBe(
+          '422 {"error":"invalid","issues":[{"path":"sort","message":"Given more than once"}]}',
+        );
+        expect(saidTo(`sort=${addressed}`)).toMatchObject({
+          total: bodies.length,
+          keys: "ascending",
+        });
+        expect(saidTo(`sort=-${addressed}`)).toMatchObject({ keys: "descending" });
+        expect(saidTo(`sort=%2D${addressed}`)).toMatchObject({ keys: "descending" });
+
+        // The orders the records above were chosen for, each record as the
+        // place it has in `ordered`, after the example's own at 0.
+        const chosen: Readonly<Record<string, Readonly<Record<string, readonly number[]>>>> = {
+          orders: {
+            // By code point, and nothing last both ways.
+            "sort=notes": [0, 2, 1, 3],
+            "sort=-notes": [1, 2, 0, 3],
+            // Two in one millisecond are one instant.
+            "sort=placedAt": [0, 3, 1, 2],
+            "sort=-placedAt": [1, 2, 3, 0],
+            "sort=discount": [0, 3, 2, 1],
+            "sort=-discount": [2, 0, 3, 1],
+            "sort=deliverBy": [2, 0, 3, 1],
+            "sort=express": [0, 3, 1, 2],
+            "sort=-express": [1, 2, 0, 3],
+            "sort=reference": [1, 0, 3, 2],
+          },
+          products: {
+            // 0 and -0 are one price.
+            "sort=price": [1, 2, 3, 0],
+            "sort=-price": [0, 3, 1, 2],
+            "sort=name": [0, 3, 2, 1],
+            "sort=sku": [2, 0, 3, 1],
+            "sort=-releasedOn": [0, 2, 1, 3],
+            "sort=createdAt": [0, 1, 2, 3],
+            "sort=-updatedAt": [3, 2, 1, 0],
+          },
+          books: { "sort=title": [0, 3, 2, 1], "sort=-pages": [3, 0, 1, 2] },
+          // A uuid in capitals is ordered as the uuid it is.
+          devices: {
+            "sort=pairedWith": [0, 3, 2, 1],
+            "sort=id": [3, 0, 2, 1],
+            "sort=seenAt": [0, 1, 3, 2],
+          },
+          // By value: 10 after 7, where text would put it before 2.
+          seats: { "sort=number": [0, 4, 2, 1, 3], "sort=-label": [1, 2, 0, 4, 3] },
+          tags: {
+            "sort=slug": [1, 0, 3, 2],
+            "sort=-slug": [2, 3, 0, 1],
+            "sort=displayName": [0, 1, 3, 2],
+          },
+          oddities: {
+            "sort=weight": [1, 2, 3, 0],
+            "sort=maybe": [0, 3, 2, 1],
+            "sort=path": [0, 3, 2, 1],
+            "sort=-retries": [2, 0, 3, 1],
+            "sort=flag": [0, 2, 3, 1],
+            "sort=modifiedAt": [0, 1, 2, 3],
+            "sort=createdOn": [0, 1, 2, 3],
+            // A field named with the sign that asks for the largest first. No
+            // field is called `rank`, so `-rank` is this one from the smallest
+            // and `--rank` from the largest, the one that has none last both ways.
+            "sort=-rank": [3, 0, 1, 2],
+            "sort=--rank": [1, 0, 3, 2],
+          },
+          visits: { "sort=-createdAt": [3, 2, 1, 0], "sort=-id": [3, 2, 1, 0] },
+        };
+        const pinned = Object.entries(chosen[slug] ?? {});
+
+        expect(
+          pinned.map(([query]) => {
+            const answer = saidTo(query);
+
+            return [query, typeof answer === "object" ? answer.order : answer];
+          }),
+        ).toEqual(pinned);
+      });
+
+      it("to a list narrowed to a range of each of its fields, at either end, and of what has none", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const first = example.create as Readonly<Record<string, Json>>;
+        // The records the orders above were chosen for: a blank in each field
+        // that can have one, two that hold the same, 0 beside -0, and two
+        // instants a column keeps apart inside one millisecond.
+        const bodies = [first, ...ordered.map((put) => putIn(first, put))];
+
+        // One at a time and a moment apart, so that the moments a server
+        // stamps are in the order the records were made in, on both, and no
+        // two of them are one millisecond.
+        const stored = await bodies.reduce<
+          Promise<readonly Readonly<{ typescript: Answer; rust: Answer }>[]>
+        >(async (previous, body) => {
+          const before = await previous;
+
+          await aMoment();
+
+          return [
+            ...before,
+            {
+              typescript: await send(ts, "POST", `/${slug}`, sentAs(body)),
+              rust: await send(rust, "POST", `/${slug}`, sentAs(body)),
+            },
+          ];
+        }, Promise.resolve([]));
+
+        expect(stored.map((answer) => [answer.typescript.status, answer.rust.status])).toEqual(
+          bodies.map(() => [201, 201]),
+        );
+
+        type Row = Readonly<Record<string, unknown>>;
+        /** A side's own records, in the order they were made in: its keys and its stamps. */
+        type Side = Readonly<{ ask: Ask; mine: readonly Row[] }>;
+
+        const sides: Readonly<{ typescript: Side; rust: Side }> = {
+          typescript: {
+            ask: ts,
+            mine: stored.map((answer) => recordsIn(answer.typescript)[0] ?? {}),
+          },
+          rust: { ask: rust, mine: stored.map((answer) => recordsIn(answer.rust)[0] ?? {}) },
+        };
+
+        /**
+         * A narrowed list as what there is to agree on: which records are on
+         * it, each as the place it was made in, since a key a server mints is
+         * that server's own; and how many it says there are.
+         *
+         * Of a page, how many are on it and not which. A list no order was
+         * asked of is in the order of its keys where nothing stamps it, and a
+         * key a server mints is a random one: the second record of a page of
+         * one is whichever each service's own keys put there, and two
+         * services that agree in everything were asked for two records.
+         */
+        const heldBy = async (
+          { ask, mine }: Side,
+          query: string,
+          page: boolean,
+        ): Promise<unknown> => {
+          const answer = await send(ask, "GET", `/${slug}?${query}`);
+          const keys = mine.map((record) => spelled(record[key]));
+          const found = recordsIn(answer);
+
+          return answer.status === 200
+            ? {
+                status: 200,
+                records: page
+                  ? found.length
+                  : [...found.map((record) => keys.indexOf(spelled(record[key])))].sort(
+                      (left, right) => left - right,
+                    ),
+                total: (answer.body as Readonly<{ total: unknown }>).total,
+              }
+            : saidOf(answer);
+        };
+
+        const pair = (name: string, value: string): string =>
+          `${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
+        // The record's own fields, with the ones only a server writes, and a
+        // field named as an end of a range is. Every one is tried with every
+        // spelling, whether it has a range or not: which of them do is one of
+        // the things to agree on.
+        const fields = [...new Set([...Object.keys(first), key, ...made, "value.from"])];
+        const others = namesTried(first, key).filter((name) => !fields.includes(name));
+        /** What the records hold in a field, as a query would spell each: the ends that part them. */
+        const held = (name: string): readonly string[] => [
+          ...new Set(
+            bodies.flatMap((body) => {
+              const value = (body as Readonly<Record<string, Json>>)[name];
+
+              return value === MINUS_ZERO
+                ? ["-0"]
+                : typeof value === "string" || typeof value === "number"
+                  ? [String(value)]
+                  : [];
+            }),
+          ),
+        ];
+        // Every way a query can spell an end of a range, for each kind of
+        // field that has one, and what is an end of none.
+        const spellings = [
+          "",
+          // A whole number, and a fraction: with a sign, with noughts, with an
+          // exponent, past what either can hold, and in no notation a query has.
+          "0",
+          "-0",
+          "1",
+          "007",
+          "-7",
+          "+7",
+          " 7",
+          "7 ",
+          "7.0",
+          "7e0",
+          "0.5",
+          "-0.5",
+          ".5",
+          "5.",
+          "1e2",
+          "1E+2",
+          "1e-2",
+          "1e",
+          "e1",
+          "0.1e1",
+          "1e308",
+          "1e999",
+          "-1e999",
+          "1e-400",
+          "0.30000000000000004",
+          "NaN",
+          "Infinity",
+          "-Infinity",
+          "inf",
+          "0x7",
+          "1_000",
+          "1,5",
+          "٧",
+          "9007199254740991",
+          "9007199254740992",
+          "-9007199254740991",
+          "9007199254740993.5",
+          "99999999999999999999",
+          // A day: one a calendar has, one it has not, and the first and the
+          // last that four digits can spell.
+          "2030-01-02",
+          "2030-01-19",
+          "2030-01-20",
+          "2028-02-29",
+          "2030-02-29",
+          "2030-02-30",
+          "2030-1-2",
+          "20300102",
+          "0000-01-01",
+          "0001-01-01",
+          "9999-12-31",
+          "10000-01-01",
+          // A point in time: to the second, to the millisecond, finer than a
+          // record shows, in another zone, and spelled as no record is.
+          "2030-01-18T09:30:00Z",
+          "2030-01-18T09:30:00.000Z",
+          "2030-01-18T09:30:00.1Z",
+          "2030-01-18T09:30:00.12Z",
+          "2030-01-18T09:30:00.122Z",
+          "2030-01-18T09:30:00.123Z",
+          "2030-01-18T09:30:00.1239Z",
+          "2030-01-18T09:30:00.1239999Z",
+          "2030-01-18T09:30:00.123456789012Z",
+          "2030-01-18T09:30:00.124Z",
+          "2030-01-21T09:30:00.0001Z",
+          "2030-01-21T09:30:00.0004Z",
+          "2030-01-18T09:30:00+00:00",
+          "2030-01-18T11:30:00+02:00",
+          "2030-01-18T09:30:00",
+          "2030-01-18T09:30:00z",
+          "2030-01-18t09:30:00Z",
+          "2030-01-18T09:30Z",
+          "2030-01-18 09:30:00Z",
+          "2030-01-18T24:00:00Z",
+          "2030-01-18T23:59:60Z",
+          "2030-02-30T09:30:00Z",
+          "0000-01-01T00:00:00Z",
+          "0001-01-01T00:00:00Z",
+          "9999-12-31T23:59:59.999Z",
+          "9999-12-31T23:59:59.9999Z",
+          "1900000000000",
+          // And what is none of them.
+          "x",
+          "true",
+          "null",
+          "a\u0000b",
+          "é",
+        ];
+        // The other end is read by the same reader, so it is asked what parts
+        // a list the other way: an end of each kind, and what is none.
+        const mosts = [
+          "",
+          "0",
+          "-0",
+          "1",
+          "0.5",
+          "1e2",
+          "9007199254740991",
+          "2030-01-02",
+          "2030-01-19",
+          "0001-01-01",
+          "2030-01-18T09:30:00Z",
+          "2030-01-18T09:30:00.122Z",
+          "2030-01-18T09:30:00.123Z",
+          "2030-01-18T09:30:00.1239Z",
+          "9999-12-31T23:59:59.9999Z",
+          "x",
+        ];
+
+        /** One thing to ask both: as it is compared, and as each is asked it. */
+        type Asked = Readonly<{
+          said: string;
+          of: (mine: readonly Row[]) => string;
+          /** Whether it asks for a page of the list in the list's own order: see `heldBy`. */
+          page: boolean;
+        }>;
+
+        const same = (query: string): Asked => ({ said: query, of: () => query, page: false });
+        const paged = (query: string): Asked => ({ ...same(query), page: true });
+        const queries: readonly Asked[] = [
+          ...fields.flatMap((name) => [
+            ...[...new Set([...held(name), ...spellings])].map((value) =>
+              same(pair(`${name}.from`, value)),
+            ),
+            ...[...new Set([...held(name), ...mosts])].map((value) =>
+              same(pair(`${name}.to`, value)),
+            ),
+            // Both ends, each value a record holds as the least and as the
+            // most: the range of one value, and the least above the most.
+            ...held(name).flatMap((least) =>
+              held(name).map((most) =>
+                same(`${pair(`${name}.from`, least)}&${pair(`${name}.to`, most)}`),
+              ),
+            ),
+            // A page of what was found, and what was found put in an order.
+            ...held(name)
+              .slice(0, 1)
+              .flatMap((least) => [
+                paged(`${pair(`${name}.from`, least)}&limit=1&offset=1`),
+                same(`${pair(`${name}.from`, least)}&sort=${encodeURIComponent(`-${key}`)}`),
+                // Beside the value itself, where the field is a filter too.
+                same(`${pair(name, least)}&${pair(`${name}.to`, least)}`),
+              ]),
+            // An end given twice, alike and not, and one end beside the other's refusal.
+            same(`${pair(`${name}.from`, "1")}&${pair(`${name}.from`, "1")}`),
+            same(`${pair(`${name}.to`, "1")}&${pair(`${name}.to`, "2")}`),
+            same(`${pair(`${name}.to`, "x")}&${pair(`${name}.from`, "x")}`),
+            // The two suffixes are the whole of it, as they are spelled.
+            ...[
+              ".From",
+              ".FROM",
+              ".from.to",
+              ".from.from",
+              ".",
+              ".min",
+              "[from]",
+              ".from ",
+              "..from",
+            ].map((suffix) => same(pair(`${name}${suffix}`, "1"))),
+            // What each server wrote there itself, which is that server's own:
+            // each is asked for everything since its own second record, and
+            // everything up to it.
+            ...(made.includes(name)
+              ? [".from", ".to"].map((suffix) => ({
+                  said: `${name}${suffix}=(its own second)`,
+                  of: (mine: readonly Row[]): string =>
+                    pair(`${name}${suffix}`, String(mine[1]?.[name])),
+                  page: false,
+                }))
+              : []),
+          ]),
+          ...others.flatMap((name) =>
+            [".from", ".to"].flatMap((suffix) =>
+              ["1", "x"].map((value) => same(pair(`${name}${suffix}`, value))),
+            ),
+          ),
+          // The parameters a list reads for itself have no range of their own.
+          ...[
+            "limit.from=1",
+            "offset.to=1",
+            "sort.from=1",
+            ".from=1",
+            ".to=1",
+            "from=1",
+            "to=1",
+          ].map(same),
+          // Several things wrong at once, among the ones that page and sort.
+          same(
+            `colour.from=red&limit=1&${pair(`${key}.to`, "x")}&sort=nothing&colour.from=blue&shape.to=1`,
+          ),
+        ];
+        // A few at a time: several thousand requests at once is a test of the
+        // machine, not of the two services.
+        const batches = Array.from({ length: Math.ceil(queries.length / 25) }, (_, index) =>
+          queries.slice(index * 25, index * 25 + 25),
+        );
+        const answers = await batches.reduce<
+          Promise<readonly Readonly<{ query: string; typescript: unknown; rust: unknown }>[]>
+        >(
+          async (previous, batch) => [
+            ...(await previous),
+            ...(await Promise.all(
+              batch.map(async ({ said, of, page }) => ({
+                query: said,
+                typescript: await heldBy(sides.typescript, of(sides.typescript.mine), page),
+                rust: await heldBy(sides.rust, of(sides.rust.mine), page),
+              })),
+            )),
+          ],
+          Promise.resolve([]),
+        );
+        const saidTo = (query: string): unknown =>
+          answers.find((answer) => answer.query === query)?.typescript;
+
+        expect(answers.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+          answers.map(({ query, typescript: answer }) => ({ query, answer })),
+        );
+
+        // Something was asked, and answered the right way round: two services
+        // that refused every range, or passed every one over, would agree too.
+        const unnarrowable = (name: string): string =>
+          `422 {"error":"invalid","issues":[{"path":"${name}","message":"Not something this list can be narrowed by"}]}`;
+        const unreadable = (name: string, message: string): string =>
+          `422 {"error":"invalid","issues":[{"path":"${name}","message":"${message}"}]}`;
+        const everything = bodies.map((_, index) => index);
+
+        expect(saidTo("colour.from=1")).toBe(unnarrowable("colour.from"));
+        expect(saidTo("limit.from=1")).toBe(unnarrowable("limit.from"));
+        expect(saidTo(".from=1")).toBe(unnarrowable(".from"));
+
+        // The ranges the records above were chosen for, each record as the
+        // place it has in `ordered`, after the example's own at 0.
+        const chosen: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+          orders: {
+            // The one with no discount is in no range of them, at either end.
+            "discount.from=0": { status: 200, records: [0, 2, 3], total: 3 },
+            "discount.to=1e2": { status: 200, records: [0, 2, 3], total: 3 },
+            "discount.from=3.5&discount.to=3.5": { status: 200, records: [0, 3], total: 2 },
+            "discount.from=97&discount.to=3.5": { status: 200, records: [], total: 0 },
+            "discount.from=x": unreadable("discount.from", "Must be a number"),
+            "discount.from=1e999": unreadable("discount.from", "Must be a number"),
+            "discount.from=.5": unreadable("discount.from", "Must be a number"),
+            // A choice among a few numbers is asked for by name, and has no range.
+            "priority.from=1": unnarrowable("priority.from"),
+            // The one with no day is in no range of them.
+            "deliverBy.from=0001-01-01": { status: 200, records: [0, 2, 3], total: 3 },
+            "deliverBy.to=2030-01-02": { status: 200, records: [2], total: 1 },
+            "deliverBy.from=2030-02-30": unreadable(
+              "deliverBy.from",
+              "Must be a day, as YYYY-MM-DD",
+            ),
+            "deliverBy.from=0000-01-01": unreadable(
+              "deliverBy.from",
+              "Must be a day, as YYYY-MM-DD",
+            ),
+            // Two in one millisecond are one instant, whatever a column keeps
+            // of them, and digits past the third are no part of an end.
+            [`placedAt.from=${encodeURIComponent("2030-01-18T09:30:00.123Z")}`]: {
+              status: 200,
+              records: [1, 2],
+              total: 2,
+            },
+            [`placedAt.to=${encodeURIComponent("2030-01-18T09:30:00.123Z")}`]: {
+              status: 200,
+              records: everything,
+              total: 4,
+            },
+            [`placedAt.to=${encodeURIComponent("2030-01-18T09:30:00.1239Z")}`]: {
+              status: 200,
+              records: everything,
+              total: 4,
+            },
+            [`placedAt.to=${encodeURIComponent("2030-01-18T09:30:00.122Z")}`]: {
+              status: 200,
+              records: [0, 3],
+              total: 2,
+            },
+            [`placedAt.from=${encodeURIComponent("2030-01-18T09:30:00+00:00")}`]: unreadable(
+              "placedAt.from",
+              "Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
+            ),
+            // Text has an order and no range.
+            "notes.from=1": unnarrowable("notes.from"),
+            "currency.to=1": unnarrowable("currency.to"),
+            "discount.from=1&discount.from=1":
+              '422 {"error":"invalid","issues":[{"path":"discount.from","message":"Given more than once"}]}',
+          },
+          products: {
+            // 0 and -0 are one price, at either end and spelled either way.
+            "price.to=0": { status: 200, records: [1, 2], total: 2 },
+            "price.to=-0": { status: 200, records: [1, 2], total: 2 },
+            "price.from=0.5": { status: 200, records: [0, 3], total: 2 },
+            // What the server stamped, by each server's own stamps.
+            "createdAt.from=(its own second)": { status: 200, records: [1, 2, 3], total: 3 },
+            "updatedAt.to=(its own second)": { status: 200, records: [0, 1], total: 2 },
+            "name.from=1": unnarrowable("name.from"),
+          },
+          // By value: 10 is above 7, where text would put it below 2.
+          seats: {
+            "number.from=7": { status: 200, records: [1, 3], total: 2 },
+            "number.to=7": { status: 200, records: [0, 1, 2, 4], total: 4 },
+          },
+          oddities: {
+            // A range of `value`, beside a record that has a field of the name.
+            "value.from=3": { status: 200, records: [0, 3], total: 2 },
+            "value.from=3&value.to=3": { status: 200, records: [0, 3], total: 2 },
+            "value.from.from=1": unnarrowable("value.from.from"),
+            // One that may be null and is: in no range.
+            "retries.to=9007199254740991": { status: 200, records: [0, 2, 3], total: 3 },
+            // A field named with a sign has a range like any other.
+            "-rank.from=2": { status: 200, records: [0, 1], total: 2 },
+            "-rank.from=0.5": unreadable("-rank.from", "Must be a whole number"),
+            "weight.to=0": { status: 200, records: [1, 2], total: 2 },
+            // Stamped by the server, the day and the moment.
+            "modifiedAt.from=(its own second)": { status: 200, records: [1, 2, 3], total: 3 },
+            "createdOn.from=0001-01-01": { status: 200, records: everything, total: 4 },
+            "createdOn.to=0001-01-01": { status: 200, records: [], total: 0 },
+          },
+          visits: {
+            "createdAt.to=(its own second)": { status: 200, records: [0, 1], total: 2 },
+            "updatedAt.from=(its own second)": { status: 200, records: [1, 2, 3], total: 3 },
+          },
+          // Nothing in a token is a number or a date.
+          tokens: { "id.from=1": unnarrowable("id.from") },
+        };
+        const pinned = Object.entries(chosen[slug] ?? {});
+
+        expect(pinned.map(([query]) => [query, saidTo(query)])).toEqual(pinned);
+      });
+    });
+  });
+});
+
+describe.each(STORAGES)("revises of one record at the same moment, $name", (storage) => {
+  const products = RESOURCES.find((resource) => resource.slug === "products");
+
+  if (products === undefined) throw new Error("the fixtures are missing");
+
+  afterAll(() => (DATABASE_URL === undefined ? undefined : dropSchemas(DATABASE_URL)));
+
+  it("are applied by the Rust service one after the other, losing none", async () => {
+    const rust = await storage.service();
+    const created = await send(rust, "POST", "/products", JSON.stringify(products.example.create));
+    const at = `/products/${keyOf(created, "sku")}`;
+
+    expect(created.status).toBe(201);
+
+    // Four requests at once, each naming another field. Read and then written
+    // with nothing to hold the record between, each would write back the other
+    // three as it found them. Twenty rounds, because a race that is lost one
+    // time in ten is won nine, and one round would mostly pass.
+    const rounds = await Array.from({ length: 20 }, (_, round) => round).reduce<
+      Promise<readonly Readonly<{ statuses: readonly number[]; held: unknown; sent: unknown }>[]>
+    >(async (previous, round) => {
+      const all = await previous;
+      const sent = {
+        name: `name ${round}`,
+        stock: round,
+        status: round % 2 === 0 ? "live" : "retired",
+        tags: [`round ${round}`],
+      };
+      const answers = await Promise.all(
+        Object.entries(sent).map(([field, value]) =>
+          send(rust, "PATCH", at, JSON.stringify({ [field]: value })),
+        ),
+      );
+      const record = (await send(rust, "GET", at)).body as Readonly<Record<string, Json>>;
+
+      return [
+        ...all,
+        {
+          statuses: answers.map((answer) => answer.status),
+          held: {
+            name: record["name"],
+            stock: record["stock"],
+            status: record["status"],
+            tags: record["tags"],
+          },
+          sent,
+        },
+      ];
+    }, Promise.resolve([]));
+
+    expect(rounds.map((round) => round.statuses)).toEqual(rounds.map(() => [200, 200, 200, 200]));
+    expect(rounds.map((round) => round.held)).toEqual(rounds.map((round) => round.sent));
+  });
+});
+
+describe("a body at the edge of what is taken", () => {
+  const orders = RESOURCES.find((resource) => resource.slug === "orders");
+  const devices = RESOURCES.find((resource) => resource.slug === "devices");
+
+  if (orders === undefined || devices === undefined) throw new Error("the fixtures are missing");
+
+  /** A valid order padded with spaces, which JSON allows anywhere, to an exact size. */
+  const orderOf = (bytes: number): string => {
+    const body = JSON.stringify(orders.example.create);
+
+    return `${body}${" ".repeat(bytes - Buffer.byteLength(body))}`;
+  };
+
+  it("is taken at 102400 bytes and refused at 102401, in the same words", async () => {
+    const rust = await rustService();
+    const ts = orders.typescript();
+    const sizes = [102_399, 102_400, 102_401, 500_000];
+    const answers = await Promise.all(
+      sizes.map(async (size) => ({
+        size,
+        typescript: saidOf(await send(ts, "POST", "/orders", orderOf(size))),
+        rust: saidOf(await send(rust, "POST", "/orders", orderOf(size))),
+      })),
+    );
+
+    expect(answers.map((answer) => answer.rust)).toEqual(
+      answers.map((answer) => answer.typescript),
+    );
+    expect(answers.map((answer) => answer.rust)).toEqual([
+      "201",
+      "201",
+      '413 {"error":"too_large"}',
+      '413 {"error":"too_large"}',
+    ]);
+  });
+
+  /** A device whose reading is a list nested to a depth, the record itself being the first level. */
+  const deviceNestedTo = (depth: number): string =>
+    JSON.stringify(devices.example.create).replace(
+      /"reading":\{[^}]*\}/,
+      `"reading":${"[".repeat(depth - 1)}${"]".repeat(depth - 1)}`,
+    );
+
+  it("is taken 64 levels deep and refused at 65, at the same path", async () => {
+    const depths = [2, 63, 64, 65, 66, 100, 120];
+    const answers = await depths.reduce<
+      Promise<readonly Readonly<{ depth: number; typescript: string; rust: string }>[]>
+    >(async (previous, depth) => {
+      const found = await previous;
+      // A service of its own each, since each depth that is taken is stored.
+      const [fromTs, fromRust] = await Promise.all([
+        send(devices.typescript(), "POST", "/devices", deviceNestedTo(depth)),
+        send(await rustService(), "POST", "/devices", deviceNestedTo(depth)),
+      ]);
+
+      return [
+        ...found,
+        {
+          depth,
+          typescript: `${fromTs.status} ${JSON.stringify((fromTs.body as Readonly<{ issues?: unknown }>).issues)}`,
+          rust: `${fromRust.status} ${JSON.stringify((fromRust.body as Readonly<{ issues?: unknown }>).issues)}`,
+        },
+      ];
+    }, Promise.resolve([]));
+
+    expect(answers.map(({ depth, rust }) => [depth, rust])).toEqual(
+      answers.map(({ depth, typescript }) => [depth, typescript]),
+    );
+    expect(answers.map((answer) => answer.rust.slice(0, 3))).toEqual([
+      "201",
+      "201",
+      "201",
+      "422",
+      "422",
+      "422",
+      "422",
+    ]);
+  });
+});
+
+/** A reply as its status and, when it refuses, what it says. */
+const saidOf = (answer: Answer): string =>
+  answer.status < 300 ? String(answer.status) : `${answer.status} ${JSON.stringify(answer.body)}`;
+
+describe("where the Rust service differs, by name", () => {
+  // Each of these is a request both services refuse or both accept, in
+  // different words or at a different step. None is a body one stores and the
+  // other does not. They are pinned from both sides, so that a change on
+  // either is a failing case here and a line to take out of this list.
+  const orders = RESOURCES.find((resource) => resource.slug === "orders");
+
+  if (orders === undefined) throw new Error("the fixtures are missing");
+
+  const order = orders.example.create as Readonly<Record<string, Json>>;
+  const both = async (
+    body: string,
+    method = "POST",
+    path = "/orders",
+  ): Promise<Readonly<{ typescript: string; rust: string }>> => ({
+    typescript: saidOf(await send(orders.typescript(), method, path, body)),
+    rust: saidOf(await send(await rustService(), method, path, body)),
+  });
+
+  it("a value of the wrong type that has a length: Zod says so twice, Rust once", async () => {
+    expect(await both(JSON.stringify({ ...order, lines: "" }))).toEqual({
+      typescript:
+        '422 {"error":"invalid","issues":[{"path":"lines","message":"Invalid input: expected array, received string"},{"path":"lines","message":"Add at least 1 item"}]}',
+      rust: '422 {"error":"invalid","issues":[{"path":"lines","message":"Invalid input: expected array, received string"}]}',
+    });
+  });
+
+  it("half a surrogate pair, escaped: unstorable text to one, not JSON to the other", async () => {
+    // JavaScript holds half a pair in a string, so the body parses and the
+    // value is refused where it stands. A Rust string cannot hold one, so the
+    // body does not parse at all. Neither stores it.
+    expect(await both(JSON.stringify({ ...order, notes: "a\ud800b" }))).toEqual({
+      typescript:
+        '422 {"error":"invalid","issues":[{"path":"notes","message":"Holds a character that cannot be stored"}]}',
+      rust: '400 {"error":"malformed"}',
+    });
+  });
+
+  it("a number too large for a double: not a number to one, not JSON to the other", async () => {
+    const body = JSON.stringify({ ...order, discount: 1 }).replace(
+      '"discount":1',
+      '"discount":1e400',
+    );
+
+    expect(await both(body)).toEqual({
+      typescript:
+        '422 {"error":"invalid","issues":[{"path":"discount","message":"Enter a number"}]}',
+      rust: '400 {"error":"malformed"}',
+    });
+  });
+
+  it("nesting past what the JSON reader itself takes: too deep to one, not JSON to the other", async () => {
+    // Both refuse at 65 levels, in the same words (see above). Past 128 the
+    // Rust reader gives up before the generated check is asked.
+    const body = JSON.stringify({ ...order, metadata: 0 }).replace(
+      '"metadata":0',
+      `"metadata":${"[".repeat(200)}${"]".repeat(200)}`,
+    );
+    const said = await both(body);
+
+    expect(said.typescript.slice(0, 40)).toBe('422 {"error":"invalid","issues":[{"path"');
+    expect(said.typescript).toContain("Nested more than 64 levels deep");
+    expect(said.rust).toBe('400 {"error":"malformed"}');
+  });
+
+  it("an instant that rounds up into the year 10000: respelled by one, left as sent by the other", async () => {
+    const [fromTs, fromRust] = await Promise.all([
+      send(
+        orders.typescript(),
+        "POST",
+        "/orders",
+        JSON.stringify({ ...order, placedAt: "9999-12-31T23:59:59.9999996Z" }),
+      ),
+      send(
+        await rustService(),
+        "POST",
+        "/orders",
+        JSON.stringify({ ...order, placedAt: "9999-12-31T23:59:59.9999996Z" }),
+      ),
+    ]);
+
+    expect([fromTs.status, fromRust.status]).toEqual([201, 201]);
+    expect((fromTs.body as Readonly<{ placedAt: string }>).placedAt).toBe(
+      "+010000-01-01T00:00:00.000Z",
+    );
+    expect((fromRust.body as Readonly<{ placedAt: string }>).placedAt).toBe(
+      "9999-12-31T23:59:59.9999996Z",
+    );
+  });
+
+  it("and such an instant is put in the same place in a list by both, spelled as each has it", async () => {
+    // The one place a difference in what is held could have become a
+    // difference in order. As the text Rust keeps, the instant would come
+    // before the last millisecond of the year it rounds out of, and two of
+    // them would be in the order of digits nobody can see. Both put it after
+    // every other instant, and two of them in the order of their keys.
+    const sent = [
+      "9999-12-31T23:59:59.9999996Z",
+      "9999-12-31T23:59:59.999Z",
+      "9999-12-31T23:59:59.9999999Z",
+      "2030-01-18T09:30:00.000Z",
+    ];
+    const listed = async (ask: Ask): Promise<unknown> => {
+      const made = await sent.reduce<Promise<readonly Answer[]>>(
+        async (previous, placedAt) => [
+          ...(await previous),
+          await send(ask, "POST", "/orders", JSON.stringify({ ...order, placedAt })),
+        ],
+        Promise.resolve([]),
+      );
+      const keys = made.map((answer) => (answer.body as Readonly<{ id: string }>).id);
+      // The two that round up are told apart by nothing but their keys, and
+      // a server mints those: named here for which of the two it made smaller.
+      const [smaller, larger] = byKey(keys[0], keys[2]) < 0 ? [0, 2] : [2, 0];
+      const named = (place: number): string =>
+        place === smaller
+          ? "rounded up, the smaller key"
+          : place === larger
+            ? "rounded up, the larger key"
+            : (sent[place] ?? "not one of these");
+      const places = async (query: string): Promise<readonly string[]> =>
+        (
+          (await send(ask, "GET", `/orders?${query}`)).body as Readonly<{
+            items: readonly Readonly<{ id: string }>[];
+          }>
+        ).items.map((item) => named(keys.indexOf(item.id)));
+
+      return {
+        made: made.map((answer) => answer.status),
+        ascending: await places("sort=placedAt"),
+        descending: await places("sort=-placedAt"),
+      };
+    };
+    const agreed = {
+      made: [201, 201, 201, 201],
+      ascending: [
+        "2030-01-18T09:30:00.000Z",
+        "9999-12-31T23:59:59.999Z",
+        "rounded up, the smaller key",
+        "rounded up, the larger key",
+      ],
+      descending: [
+        "rounded up, the smaller key",
+        "rounded up, the larger key",
+        "9999-12-31T23:59:59.999Z",
+        "2030-01-18T09:30:00.000Z",
+      ],
+    };
+
+    expect(await listed(orders.typescript())).toEqual(agreed);
+    expect(await listed(await rustService())).toEqual(agreed);
+  });
+
+  it("an address no route is for: each framework's own 404, in its own words or none", async () => {
+    // The collection's address with a slash after it, and one segment too
+    // many. No handler is asked, so neither answers in the handlers' JSON.
+    const answers = await Promise.all(
+      ["/orders/", "/orders/a/b"].map(async (path) => ({
+        typescript: saidOf(await send(orders.typescript(), "GET", path)),
+        rust: saidOf(await send(await rustService(), "GET", path)),
+      })),
+    );
+
+    expect(answers).toEqual([
+      { typescript: '404 "404 Not Found"', rust: "404 undefined" },
+      { typescript: '404 "404 Not Found"', rust: "404 undefined" },
+    ]);
+  });
+
+  it("a point in time is in the range written with the text it was sent as, however that rounds", async () => {
+    // What a record holds is rounded to the microsecond and then cut to the
+    // millisecond, and an end of a range is read the same way. Each of these
+    // is held one millisecond from where its first three digits are, or not,
+    // by a rule only a database states: it rounds through a double.
+    const sent = [
+      { placedAt: "2030-01-18T09:30:00.1239995Z", held: "2030-01-18T09:30:00.124Z" },
+      // Half a microsecond that a double holds as a little less.
+      { placedAt: "2030-01-18T09:30:00.1259995Z", held: "2030-01-18T09:30:00.125Z" },
+      // Into the next second.
+      { placedAt: "2030-01-18T09:30:00.9999996Z", held: "2030-01-18T09:30:01.000Z" },
+    ];
+    const found = async (ask: Ask): Promise<unknown> => {
+      const made = await sent.reduce<Promise<readonly number[]>>(
+        async (previous, { placedAt }) => [
+          ...(await previous),
+          (await send(ask, "POST", "/orders", JSON.stringify({ ...order, placedAt }))).status,
+        ],
+        Promise.resolve([]),
+      );
+      const within = async (text: string): Promise<readonly string[]> => {
+        const end = encodeURIComponent(text);
+
+        return (
+          (await send(ask, "GET", `/orders?placedAt.from=${end}&placedAt.to=${end}`))
+            .body as Readonly<{ items: readonly Readonly<{ placedAt: string }>[] }>
+        ).items.map((item) => item.placedAt);
+      };
+
+      return {
+        made,
+        // Asked for as it was sent, and as it is shown: one record each time.
+        asSent: await Promise.all(sent.map(({ placedAt }) => within(placedAt))),
+        asHeld: await Promise.all(sent.map(({ held }) => within(held))),
+      };
+    };
+    const agreed = {
+      made: [201, 201, 201],
+      asSent: sent.map(({ held }) => [held]),
+      asHeld: sent.map(({ held }) => [held]),
+    };
+
+    expect(await found(orders.typescript())).toEqual(agreed);
+    expect(await found(await rustService())).toEqual(agreed);
+  });
+
+  it("a method a path has no route for: no such route to Hono, not allowed to axum", async () => {
+    // What a framework settles before any handler is asked, like the
+    // differences between the three TypeScript frameworks the golden API pins.
+    const [fromTs, fromRust] = await Promise.all([
+      orders.typescript()("/orders", { method: "PATCH" }),
+      (await rustService())("/orders", { method: "PATCH" }),
+    ]);
+
+    expect([fromTs.status, fromRust.status]).toEqual([404, 405]);
+    expect(fromRust.headers.get("allow")).toBe("GET,HEAD,POST");
+  });
+});

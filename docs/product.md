@@ -1,0 +1,1522 @@
+# formation: the product plan
+
+[`plan.md`](./plan.md) is the design of the form compiler. This document is the layer above
+it: what formation is for once forms are one generator among several.
+
+**Decided 2026-11-27.** Formation is the home for whole-project generation: a front-end
+app, its backend services and the infrastructure they run on, set up from configurable
+templates and kept consistent by generators. The `generators-for-ai` repository, which
+aimed at the same thing from the agent side, becomes a donor rather than a second product
+(section 8 says what moves and what does not).
+
+---
+
+## 1. What the product is
+
+One description of the data, every layer derived from it.
+
+A project has a small number of things that are _decided_ (which framework, which
+database, how it deploys, what the entities are) and a large amount of code that _follows_
+from those decisions (forms, tables, validators, routes, clients, tables, manifests). Today
+that second part is written by hand or by a model, once per layer, and the layers drift:
+the form allows what the API rejects, the API accepts what the table refuses.
+
+Formation generates the part that follows. It has three surfaces, and they share one
+engine:
+
+1. **Generate into an existing app.** `formation generate` writes a form.
+   `formation resource` writes an entity's server side. Each run adds a folder to a project
+   that already exists.
+2. **Create a project.** `formation create` writes the skeleton those folders live in, then
+   runs the same generators for each entity. `formation sync` keeps it in step afterwards.
+3. **Be callable by an agent.** Every command describes itself as data and reports its
+   results as data, so a coding agent can spend a few hundred tokens on a spec instead of
+   tens of thousands on the code.
+
+## 2. Two kinds of content, kept apart
+
+A project template and a code generator are different products, and conflating them is how
+scaffolding tools rot.
+
+|                     | The skeleton                                    | The derived content                                   |
+| ------------------- | ----------------------------------------------- | ----------------------------------------------------- |
+| What it is          | repo layout, toolchain, app shell, server entry | forms, tables, routes, repositories, clients, tables  |
+| Where it comes from | a template, chosen once                         | a schema, read every time                             |
+| How often it runs   | once, at creation                               | whenever an entity is added or its schema changes     |
+| Who owns the result | the user, immediately and completely            | the user, with regeneration while a file is untouched |
+| How it is verified  | the created project installs, builds and starts | the output compiles and its behavior is tested        |
+
+The ownership rule is the one the form compiler already has (`plan.md` §8): every write is
+recorded by content hash, a file nobody touched is regenerated silently, and a file someone
+edited blocks the run unless forced. That rule now covers every generated file, SQL
+included. It is decided in one module (`packages/cli/src/write.ts`) and carried out by one
+more (`packages/cli/src/deliver.ts`) for every command but the terminal rendering of
+`formation generate`, which still holds its own copy of the writing steps (P2, in section
+9). A project run takes the rule one step further: a file the config no longer produces is
+removed when nobody edited it, and left in place with a warning when somebody did.
+
+A template may contain nothing derivable. If a file in a template could have been produced
+from a schema, it belongs to a generator, where it is tested once and stays correct for
+every template that uses it.
+
+A template is configurable by layers, never by conditionals inside a file. On disk it is a
+`base/` and one folder per choice of each option it leaves open (`api/hono/`,
+`api/express/`); a project is the base with the chosen folders laid over it, file replacing
+file, with `package.json` the one file that is merged. A template's few variables (the
+project's name, the CLI's version range, the framework's label) are substituted as text,
+with one exception: into a `.json` file a value is written as the content of a JSON string.
+So a placeholder in a template's `.json` file has to sit inside a string, and no value can
+break the file or add a key of its own. Everywhere else (the README, a `.ts` file) the
+value goes in as it is. Two rules follow, and they are what keep configurable templates
+from becoming the combinatorial mess they usually are:
+
+- **A layer holds only what the choice forces.** The Express layer of the service template
+  is one file that puts the app on a port, and two dependencies. The entry point, the
+  migration runner and the tests are written once, against that file's two functions.
+  When a second choice would copy a file, the file is first split along the line the
+  choice runs on.
+- **Every choice offered is a golden project.** A layer no created project is checked
+  through is a layer nothing checks, so adding a choice means adding its golden app.
+
+## 3. The IR ladder
+
+Each level adds what the level below could not know, and nothing is described twice.
+
+| IR             | Adds                                                       | Status             |
+| -------------- | ---------------------------------------------------------- | ------------------ |
+| **FormIR**     | fields: types, constraints, messages, labels               | built (`core`)     |
+| **Resource**   | which field is the key, which fields the server owns, CRUD | built (`resource`) |
+| **Deployment** | services, their configuration, the datastores they need    | not started        |
+
+A Resource does not copy FormIR's fields into a second model. It holds the same
+`FieldNode`s and adds three facts beside them. So "optional" means one thing in the form,
+the validator, the route and the column, because all four read one node.
+
+Two consequences worth stating:
+
+- **FormIR is misnamed now.** It is the field model for everything, not just forms. The
+  rename is deliberately not done yet: it would touch every package while the form lane
+  has work in flight. It is a mechanical change to make at a quiet moment.
+- **A field can be server-owned.** `readOnly` (JSON Schema's keyword, and what a Zod
+  `.readonly()` exports as) is carried on `FieldNode`. A resource leaves such fields out of
+  what a client may send. A form generated straight from a schema still draws a control for
+  them, because a form alone cannot tell an input from a record; the fan-out in section 9
+  is what hands the form the input shape instead (`formation resource --state --ui`).
+
+## 4. The seams
+
+The form compiler's central idea is a fixed contract for the _generated_ code, so that N
+state libraries and M UI kits cost N + M adapters. The same idea is applied wherever two
+independent choices meet.
+
+| Seam                | Between                                    | The contract                                                 | Status |
+| ------------------- | ------------------------------------------ | ------------------------------------------------------------ | ------ |
+| state / UI          | a state library and a UI kit               | field, list, variant and form hooks (`plan.md` §6)           | built  |
+| API / storage       | an API framework and a database            | the repository type (`server-kit`)                           | built  |
+| meaning / framework | what an operation answers and what listens | the handlers module (`server-kit`)                           | built  |
+| client / server     | a caller and the routes it calls           | the client: the server's own types, and replies to switch on | built  |
+| service / platform  | a service and where it runs                | the Deployment IR                                            | open   |
+| language / language | one service and the same one in another    | the wire: what a client is answered, body for body           | built  |
+
+The repository contract is the new one. Generated routes call a repository _type_; a
+database adapter's job is to implement it; an in-memory implementation is generated beside
+the type so routes run and are tested before any database is chosen. One route spec is run
+against every implementation, and it is the definition of the contract: where two
+implementations could honestly differ (a field that may be absent _or_ null, which a
+database stores as a single NULL), the contract picks one answer and the spec pins it.
+
+The handlers module is what keeps the API axis honest. What each operation answers (the
+status, the body, how a key is read out of a URL) is emitted once by the kit as functions
+from a request's parts to an answer, with no web framework in them. An API adapter emits a
+binding: it hands a request's parts to a handler and turns the answer into its framework's
+response. It chooses no status, so whatever a handler is asked, two adapters answer alike,
+and adding a framework is one emitter (200 lines for Hono, 308 for Express, 281 for
+Fastify). What a binding does have to get right is reading a request: a body up to the size the handlers declare
+(100 kB) and no further, so that a body over it, one that is not JSON and a key that cannot
+be decoded all reach a handler as values and are answered in its words, not the framework's.
+What frameworks can still differ in is what each settles before a handler is asked.
+Express inflates a compressed body and decodes by the charset a request declares, refusing
+one it does not know, where Hono and Fastify read the bytes as UTF-8 and look at neither
+header; Express answers `OPTIONS` itself, where the other two have no such route; and
+Fastify decodes a path before it looks for a route, so a key that cannot be decoded is
+its own to answer unless the instance was made to rewrite the path first, which the app
+module generated for a project does. The golden project pins those in a spec named for
+them, so the list is one someone can read. The third adapter (Fastify) was the test of the
+seam: the routes spec was run against it as generated, before anything was adjusted. Of
+346 cases across the three frameworks, the six that failed were these differences and
+nothing else. The extraction was
+made when the second adapter (Express) was about to repeat the first, which is the rule
+`state-kit` and `ui-kit` were made by.
+
+The last seam in the table is the one a second language made necessary. Within
+TypeScript, two frameworks agree because they share the handlers. A Rust service shares no
+code with a TypeScript one, so nothing shared can keep them in step, and the contract has
+to be what a client can observe: the status, the address of a created record, the body,
+down to the path and the wording of each issue. The Rust target (`api-axum`) generates
+the whole of a resource itself (the types, a reader that restates the schema's rules, the
+repository trait, handlers and routes) and is held to that contract by comparison. The
+golden project generates both services from one schema and asks them the same things:
+every value of each example replaced by each of 124 values chosen for the edges where
+validators part, on a create and on a replace; a record's life as a transcript; bodies
+that are not JSON at all. About 18,000 bodies, and the answers are compared as text. The
+first run of that comparison is the argument for it. It found that the generated Zod
+counts a text's length in code points where the Rust had been written to count UTF-16
+units, that axum hands over a path parameter already decoded, and three mistakes in the
+emitter the six ordinary schemas never reached. None was visible in a test written by
+hand, because each was a thing its author believed.
+
+What is left after it is a short list, pinned from both sides in the same file. A body
+JavaScript can parse and Rust cannot (half a surrogate pair, a number past a double,
+nesting past the JSON reader's own limit) is refused by both, as invalid by one and as
+not JSON by the other. Zod tells a value of the wrong type that it is also too short,
+where it has a length; Rust says the first and stops. And a path with no route is each
+framework's own 404.
+
+Run on a Postgres server, the same comparison found something that was not about Rust. A
+uuid in a field that is not the key came back in lower case from a `uuid` column and in
+the case it was sent from the in-memory repository, in TypeScript as in Rust: two
+repositories behind one contract, giving one record two spellings. Both in-memory
+repositories now hold a uuid as the number it is, and the golden API pins it on each.
+
+The API's description of itself is derived the same way, and for the same reason: a
+description is only worth having if it cannot fall behind what it describes. It has two
+halves. What a body looks like is the validator's business, so the generated `openapi.ts`
+restates no schema; it asks the validators the routes run for their JSON Schema, when the
+document is asked for. What the routes are (which paths, which statuses) is the handlers'
+business, and that half is emitted by the kit from the same questions the handlers module
+asks of the resource. OpenAPI 3.1 is the target because it describes a body with JSON
+Schema itself, which is what a validator exports; under 3.0 every schema would need
+translating, and a translation is one more thing to be wrong. The limit is JSON Schema's
+own: a refinement or a transform in an authored Zod schema has no word there, so it is
+enforced by the server and not described, and the document can allow a body the server
+answers 422. A Rust service has no validator to ask when it runs, so the same question
+is asked when it is generated, of the validator a TypeScript service would have had, and
+the answer is written into the module. The golden project validates the document against
+the specification's schema, then validates the server's real answers against the document.
+
+The client / server seam is a generated client that imports only types, and imports them
+from the server's own modules, so the two sides share declarations rather than agree about
+them. One type it derives instead: a record as it travels, with each `Date` as the ISO text
+JSON carries it as, because that is what a caller receives. A validation failure arrives as
+issues at each failing value's dotted path
+(`lines.0.sku`), which is the spelling the generated forms bind fields by. A generated form
+takes those issues as they are: `onSubmit` may answer with them, and the form puts each
+beside the field at its path, under any of the state libraries. `formation resource` writes
+that form too, for the resource's input, beside the client. What is still written by hand
+is the three lines between them: an `onSubmit` that calls the client and returns its
+issues.
+
+## 5. The stack registry
+
+The registry (`plan.md` §5) is the single list of what exists, and both halves of a stack
+are in it: frameworks, state libraries, UI kits and schema libraries on one side; API
+frameworks and databases on the other. The rules are unchanged:
+
+- `planned` is a status, not an absence. `--db sqlite` answers "on the roadmap", an
+  unknown id answers "unknown".
+- An entry is `available` only when an adapter exists, and a test fails if the registry and
+  the adapter maps disagree in either direction.
+- Axes joined by a contract need no compatibility table. Every available API framework
+  works with every available database, by construction.
+- A framework carries its language (`axum` is Rust; the others are TypeScript), so there
+  is no `--language` flag and no way to ask for a combination that cannot exist. What a
+  language does not have yet (for Rust: a client) is refused by name when it is asked
+  for beside a framework of that language.
+
+## 6. Verification
+
+"Output always compiles" is the product's promise, and it is only worth making when
+something checks it. Each kind of output has a checker that is the real consumer of that
+output, not a parser:
+
+| Output          | Checked by                                                          |
+| --------------- | ------------------------------------------------------------------- |
+| TypeScript      | `tsc` under the strictest common settings, against real packages    |
+| React forms     | rendered and driven in a DOM, per UI major                          |
+| Hono routes     | driven through Hono's own request handling, in process              |
+| Express routes  | the same spec, over HTTP on a local port                            |
+| Fastify routes  | the same spec again, over HTTP on a local port                      |
+| Rust (axum)     | clippy with warnings denied, for every subset of the operations     |
+| Rust service    | its answers compared with the TypeScript service's, body by body    |
+| Postgres tables | executed in Postgres (PGlite), then inserted into                   |
+| Postgres SQL    | every example written through node-postgres to a Postgres server    |
+| Dockerfile      | built, run alone, asked, inspected, stopped                         |
+| compose         | brought up, written through, taken down and brought up again        |
+| Kubernetes      | deployed on a cluster (k3s), written through, every pod replaced    |
+| Network policy  | on that cluster: a way in taken away, a stranger left unanswered    |
+| A deploy        | a second version with a migration, asked from outside throughout    |
+| Going back      | the first version again over the second, on the migrated tables     |
+| A machine lost  | both servers evicted: the second refused until the first is back    |
+| Terraform       | formatted, valid, its own tests against providers that make nothing |
+| AWS overlay     | deployed on a cluster, with a stand-in for what Terraform makes     |
+| The whole app   | all of the above, and its front asked under compose and on k3s      |
+| AWS, for real   | `pnpm prove:aws`, by a person signed in: applied, asked, destroyed  |
+
+Two rules follow, and they are not negotiable in review:
+
+1. **Nothing is offered that is not golden.** A stack, a template or a generator is listed
+   as available only when a golden project generates it, typechecks it and runs it in CI.
+2. **Cross-layer agreement is tested, not assumed.** The server golden project inserts a
+   record _the API accepted_ into _the table the same schema produced_. Generating both
+   from one description is the claim; that test is the evidence.
+
+A golden project is evidence about the schemas it holds. What the design claims of
+_every_ schema is held separately, in [`laws/`](../laws), against schemas made at random
+from fixed seeds: that reading one never drops a field and never throws, that generating
+is a function, that each choice (UI kit, state library, API framework) changes the files
+that are its own and no others, that every reader of a resource's description names the
+same fields, and that a run after a run changes nothing. The seams of §4 are claims of
+that kind, and a seam nothing tests is a seam until somebody reaches round it. The laws
+are about the generator. What is generated is still run only for the golden schemas, and
+laws over that (a record through its form and back, three repositories giving one answer)
+are the gap here.
+
+## 7. What exists
+
+After the branch that adds this document:
+
+| Package            | Role                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `core`             | FormIR, ComponentIR, the state/UI contract, diagnostics                                                    |
+| `registry`         | both halves of the stack, with `planned` and `available`                                                   |
+| `ingest-*`         | Zod, JSON Schema, OpenAPI in                                                                               |
+| `schema-zod`       | a Zod validator for inputs that had none                                                                   |
+| `state-*`          | zustand, formstand, react-hook-form (TanStack Form on the form lane's branch)                              |
+| `ui-*`             | MUI 7 and 9 (shadcn/ui on the form lane's branch)                                                          |
+| `resource`         | the Resource IR and its derivation from FormIR                                                             |
+| `server-kit`       | the model module, the repository contract, the in-memory repository, the handlers every API adapter binds  |
+| `api-hono`         | Hono bound to a resource's handlers, and the app that mounts a project                                     |
+| `api-express`      | Express 5 bound to the same handlers, and the app that mounts a project                                    |
+| `api-fastify`      | Fastify 5 bound to the same handlers, as a plugin, and the app that mounts a project                       |
+| `api-axum`         | a resource as a Rust module for axum 0.8: types, a reader that restates the rules, trait, handlers, routes |
+| `db-postgres`      | a table for a resource, and the repository contract implemented on it                                      |
+| `client-fetch`     | a typed fetch client for a resource's routes                                                               |
+| `cli`              | `generate`, `resource`, `create`, `sync`, `add`, `describe`, `wizard`; delivery and the ownership manifest |
+| `project`          | the project config file, and the templates a project starts from                                           |
+| `mcp`              | the generators as MCP tools                                                                                |
+| `create-formation` | `formation create` under the name `npm create` looks for                                                   |
+
+```bash
+formation resource ./schemas/order.json --api hono --db postgres --client fetch --openapi
+```
+
+```
+src/server/orders/
+  schema.ts       the Zod validator: re-exported for a Zod input, generated for a document
+  model.ts        the input validator, and the record, input and key types
+  repository.ts   the repository type, and an in-memory implementation of it
+  handlers.ts     what each operation answers, with no web framework in it
+  routes.ts       Hono, Express or Fastify, bound to those handlers
+  table.sql       the Postgres table
+  repository.postgres.ts   the same repository type, implemented on that table
+  client.ts       a typed fetch client for the routes
+  openapi.ts      the routes described, as part of an OpenAPI 3.1 document (--openapi)
+  example.ts      two request bodies the input validator accepts: what a test writes with
+  index.ts        the folder's public API
+```
+
+`example.ts` is what lets generated code be tried and not only compiled. It holds a body to
+create a record and a body to replace it with, both made from the schema: a text within its
+lengths, a number within its bounds, one of an enum's options, text written to match a
+pattern. Two fields of one kind are given two values, so that a value stored under the
+wrong field comes back visibly wrong. A created project's tests walk every resource's
+example through create, read, list, replace and delete, in memory and on Postgres, so a
+resource is written to by the project's tests from the run that adds it.
+
+Where the rules do not say what a valid value is, the schema can: an example it states is
+used as written, checked first against the rules the IR does carry. `examples` on a
+property or on the schema itself in a document (`example` in OpenAPI 3.0),
+`.meta({ examples: [...] })` in Zod. When a required field has no type, is a `Date` no
+JSON body carries, or has a pattern nothing here can write text for, no example is
+generated and the run says which field stopped it (`resource/example-missing`). The same
+is said when an authored Zod schema, asked about the example made for it, refuses it: it
+has a rule only its code states. It is not
+generated for a resource without the `create` operation either: there would be no record to
+try the rest on.
+
+The record type takes the resource's bare name, so one Zod export is renamed on its way
+in: a schema exported under exactly that name (`export const User = z.object(...)`) is
+re-exported from `schema.ts`, and from the folder's index, as `userSchema`.
+
+`formation suggest` is the one command that asks a service anything: TypeSafe's Jev, for
+what a schema's names mean that its keywords do not say. It is kept apart from the rest. It
+prints flags and keywords and writes nothing, no generator reads what it says, and a test
+reads every package's source and holds that the one module it asks through is the only one
+that names `fetch` or imports anything that opens a connection. What is
+possible is asked of the generators, what a name means is asked of the model, and what
+follows from an answer is decided by a table in code (`packages/cli/src/suggest-questions.ts`,
+which also holds every word that is sent).
+
+## 8. What comes from generators-for-ai
+
+That repository reached milestone M7 in July 2026 with a different centre of gravity:
+agents first, forms as a proof of concept. Its ideas divide cleanly.
+
+**Adopted (milestone P5, done).** These are what make a generator usable by an agent. They
+were rebuilt here on this codebase's own run and registry rather than copied across:
+
+- a machine-readable manifest per generator (inputs, options, outputs, degradations)
+- `--json` structured results, whose `problem` field separates bad usage from bad input
+  (the exit code does not: every failed run exits 1)
+- an MCP server exposing each generator as a tool that writes the files and returns their
+  paths and sizes, and their content only on request
+- skills that teach an agent when to reach for a generator instead of writing code
+
+**Superseded here.** Built again on this codebase's IRs rather than ported, because the
+port would have brought a second field model with it:
+
+- the DataModel IR: FormIR plus Resource cover it, with constraints and messages it lacked
+- `sql-migrations`: `db-postgres`, which carries bounds, lengths and enum checks into the
+  table and says which rules it could not carry
+- the JSON Schema input adapter: `ingest-json-schema`
+
+**Left where it is.** Its port of formstand-cli's form emitters stays in that repository.
+The formstand-specific generator remains formstand-cli; in formation, formstand is one
+`--state` among several.
+
+One of its stated non-goals is reversed by this plan: it declared itself "not a scaffolding
+tool". The reasoning behind that non-goal is kept as section 2's rule instead. Templates
+are allowed, and may contain nothing derivable.
+
+## 9. Milestones
+
+Each one ends with something a golden project checks.
+
+- **P1. A resource's server side.** ✔ The Resource IR, the repository contract, Hono
+  routes, a Postgres table, `formation resource`, and `examples/golden-api`. Express
+  followed as a second API adapter, which is when what an operation answers moved out of
+  the Hono adapter into handlers both bind. Fastify is the third, and needed nothing moved.
+- **P2. Postgres behind the contract.** ✔ A repository implementation for Postgres, emitted
+  by `db-postgres` from the same column map the table is emitted from. The route spec that
+  passes against the in-memory repository passes unchanged against Postgres, and the
+  generated code imports no driver: it is typechecked against node-postgres and PGlite.
+  Still open from this milestone: moving `generate.ts` onto the shared ingest and delivery
+  modules, which waits for the form lane's branch to land.
+- **P3. The fan-out.** ✔ `--client fetch` writes a typed client beside the routes, tested
+  against them in the golden project. A generated form shows a server's issues beside its
+  fields: "apply these issues" is in the state contract as what `onSubmit` may answer with,
+  implemented by every state adapter. `formation resource` with `--state` and `--ui` also
+  writes the form for the resource's _input_ shape, checked by the routes' own input
+  validator; the form pipeline takes a field model as well as a file for that
+  (`formFrom`). The golden forms project generates a resource with its form under every
+  target stack, submits the form through the generated client to the generated routes, and
+  sees the routes' own message beside the right field. The same form edits: it is opened on
+  a record the client returned (`reset(orderValuesFrom(record))`) and what it submits goes
+  to `update`, and the golden project does that under every stack and reads back a record
+  with one field changed and no other. Both things this milestone left open are closed under P4:
+  a project's config asks for forms (`web`), and the page that joins form and client is
+  generated.
+- **P4. A second kind of component.** ✔ for a table. `formation resource --list table`
+  writes `<Name>ListTable.tsx` from the same ComponentIR, the same UI adapters and the same
+  printer as a form. The question this milestone was there to answer, whether ComponentIR
+  is general or only form-shaped, is answered: the model needed nothing added. What was
+  added is one more thing asked of a UI adapter (`table`, beside `form`, `list` and
+  `section`), an assembler beside the form's (`assembleListTable`), and one printer fix (a
+  property that is not an identifier is reached with brackets). The table is typed by the
+  client's record and not the model's, since a date is text by the time a page has it. The
+  golden forms project renders one under every target stack from what the generated client
+  listed. `--list page` writes the page around it: `<Name>ListPage.tsx`, which is markup and one
+  call, and `use<Name>ListPage.ts`, a hook that loads a page of the list at a time, opens
+  the resource's form on nothing or on a row's record, saves through the client, asks
+  before a removal, and has one sentence for every reply the client can give that is not
+  the one a call was made for. It narrows the list with a control for each field the
+  routes narrow by that someone would type or pick (so not prose, and not a date, which
+  wants a range), and with two controls, a least and a most, for each field the routes
+  narrow to a range of, but for the key: a number typed and held to the routes' own rule
+  and words (the CLI hands the hook the patterns and the messages from where the routes
+  have them, for a field's own whole number as for an end of a range, so they are stated
+  once and the hook's emitter states none), a day picked from the browser's own date input
+  and refused beside its control where what it holds is no day the routes read,
+  and a point in time picked as a day of whoever is looking, sent as that day's first or
+  last millisecond. The ends are held where the fields are, under the routes' own names
+  for the parameters, so there is one narrowing and one way to ask for it:
+  asked for on Apply and not as they change. It puts the list in order from the table's
+  headings: the heading of a column whose field the routes sort by is a button (MUI's
+  `TableSortLabel`; under shadcn its `Button` with an arrow that is a character, so
+  nothing is added to install), which asks for the list from the smallest, then from the
+  largest, then in its own order again, from the list's start each time, and whose cell
+  says which in `aria-sort`. The hook holds the order beside what the list is narrowed to
+  and sends it with every list call; it names no field, since a heading hands it one typed
+  by the client's own sort. A table with no such column is written as it was, and its page
+  holds no order. And it
+  opens a row in `<Name>Details.tsx`, a third kind of component: one record, each name
+  beside its value, with the groups and lists a table has no column for. The table and the
+  record read a value through one function, so the two cannot write it differently. Where
+  the resource can be read one at a time there is a second page, `<Name>DetailsPage.tsx`
+  with its own hook, which is handed a key as text and asks for that record: the page an
+  address leads to. It imports no router. Whatever routes the app hands it the key and a
+  link back, and hands the list's page an `onView` that goes there; the whole-app template
+  does both from the generated `pages.tsx`, at `/<resource>/<key>`, and shows it to
+  whoever the resource's `read` rule lets through. The list's page is the first generated component made of other generated
+  components, and the first that does something no caller hands it. Two things were added
+  to make it: a client adapter now says what each of its methods can answer (so a page is
+  written with a sentence for each and for no other, and a client that gains a reply stops
+  the page compiling), and a form takes an `onCancel`. The page is written to match what
+  its resource can do, so there are several of it; the golden project renders the fullest
+  under every target stack, against the generated routes, and compiles four reduced ones.
+  Still open: a range of a point in time to the hour or the minute (the routes and the
+  client take one to the millisecond, and the page draws days), an order or a narrowing that outlives the page (both are the hook's own state,
+  and neither is in the address) and a card view. A project asks for all of this in one place: a `web`
+  section in `formation.config.json` (`ui`, `state`, `list`, and `app` for a module that
+  lists every page with whom it is shown to; beside a service in Rust, `out` for the
+  folder it is all written under), which `sync` and `add`
+  apply to every resource, each getting what its operations give it a use for. It is one
+  section for the project and not a key per resource, because what it holds is the app's
+  choice of libraries. In a project the page is written knowing the resource's access
+  rules, which a single `formation resource` run cannot be told, so this is the first
+  place a generated page has a sentence for a caller the routes refuse. Still open here: a
+  template whose project can compile what the section writes (React, the UI library, JSX),
+  which is the whole-app template.
+- **P5. The agent surface.** ✔ `formation describe` (the CLI as JSON, read off the program
+  and the registry), `--json` on the five commands that generate (one document on stdout
+  and nothing else there, for a command line the parser refuses too; stderr carries
+  whatever a schema module prints), `@formationjs/mcp` (six tools over stdio, results that
+  list files without their text, and every path a run reads, runs or writes confined to
+  the directory the server was started in, the paths a project's config names included),
+  and `skills/formation`. Done ahead of P3 and P4 because it does not wait on the form
+  lane, and because it is the half of the goal nothing else serves. The golden project
+  starts both built binaries as subprocesses.
+- **P6. A whole project.** ✔ for a service. `formation.config.json` names a project's
+  resources and stack; `formation sync` regenerates all of them and `src/app.ts`, the
+  module that mounts them, in one delivery; `formation add` puts a resource in the config
+  and syncs; `formation create` writes a project from a template. The `service` template is
+  an HTTP API on Hono, Express or Fastify (`--api`, a template option: see section 2) and Postgres
+  that runs on an embedded Postgres with nothing installed. `examples/golden-app`,
+  `examples/golden-app-express`, `examples/golden-app-fastify` and
+  `examples/golden-app-oidc` (the `--auth` option: see section 10) are its committed output,
+  one per choice: CI recreates
+  each, typechecks it, tests it on memory and on Postgres, bundles it and talks to the
+  running bundle over HTTP, across a restart. The project's own tests write as well as
+  read: they take each resource's generated example through every operation it has. CI
+  also breaks the generated storage seven ways a generator could (a delete that deletes
+  nothing, two values stored in each other's columns) and checks that those tests fail. A
+  schema change is written as a numbered migration. The created service applies each migration as one transaction (which a file
+  with its own `BEGIN` or `COMMIT`, or a statement that cannot run inside one, would
+  break), sets up a database that has no tables at all, and will not start over pending
+  migrations on any other, a database with tables and no record of migrations included.
+  The `create-formation` package exists, so `npm create formation` works once the packages
+  are published. The `fullstack` template is the service with a Vite and React app laid
+  over it (a template may now stand on another: it is read as the lower one's files with
+  its own on top), mounting the generated module that lists every resource's page.
+  Created with `--auth oidc`, its app signs somebody in at an OpenID Connect provider
+  (code flow with PKCE, the token in memory only) and learns the viewer's roles from the
+  service's own `/whoami`, so a page and its buttons follow the service's rules and not a
+  second reading of a token; a provider to develop against is started with `npm run dev`.
+  Its app is deployed from the project's one image, started a third way: a front on
+  Node's own modules that serves the built app, hands `/api` to the service, sends a
+  Content-Security-Policy with no `unsafe-inline`, and tells the app its settings as the
+  page is served, so the image is built once and deployed anywhere. It is in the compose
+  file and in the Kubernetes base, under the server's own restrictions.
+  Still open there: renewing a sign-in without leaving the page. A way in from outside
+  the cluster is there for AWS (P7), and elsewhere is the project's to add. A sign-in by client
+  certificate with no provider in between is there (`--auth client-certificate`), and has
+  not been run behind a real proxy. It can be held to who issued the certificate
+  (`CLIENT_CERT_ISSUER_HEADER` and `CLIENT_CERT_ISSUERS`, both or neither), since a proxy
+  whose bundle holds more than one authority lets any of them write anybody's subject;
+  on AWS, Terraform requires the list (`client_issuers`) with the bundle. That has not
+  been applied to AWS. In every project that asks who is calling, a header that says so
+  and arrives twice names nobody, as does one in a request of a hundred header lines or
+  more (Node drops lines past a count without saying so) and one with a byte that is not
+  plain text, read the same in TypeScript and in Rust. A service that checks tokens does
+  not start when told to fetch the provider's keys over plain `http://` from another
+  machine, unless a development provider's host is named again for it
+  (`OIDC_JWKS_UNENCRYPTED`). What serves
+  the app hands `/api` on with the request's header lines as they arrived, a repeat as a
+  repeat, and refuses a request with 94 or more (`431`), so the service behind the app
+  rules on what the app was sent: at most 99 lines, under its hundred. It no longer
+  carries the headers a request's `Connection` names, and sends one `X-Forwarded-For`
+  and one `X-Forwarded-Proto`, which nothing generated decides anything from. And it
+  hands on a header only when the header is on a list, where it once handed on every
+  one it did not take off (an outside review's finding, under NIST SC-7): what says
+  what a body is, what a deployment adds in `API_FORWARD_HEADERS`, and what says who is
+  calling, which is `authorization` in a project that checks tokens and, in one that
+  goes by a certificate, the headers the service's own settings name, read from the
+  same settings. A header nobody named stops at what serves the app, and so does every
+  header that says who is calling where it was told of none.
+- **P7. Deployment.** Begun, from the end that needs no decision. A created service has a
+  `Dockerfile` (three stages; what runs is the bundle, what it imports and the
+  migrations, as an unprivileged user, with a health check), a `compose.yaml` (that image
+  beside a Postgres server, with migrations applied by a service of their own before the
+  API starts) and a CI workflow for GitHub (install from the lock file, typecheck, test,
+  build, list every installed package as a CycloneDX SBOM kept with the run, build the
+  image). Every image a project starts from is a build argument (`NODE_IMAGE`,
+  `RUST_IMAGE`, `RUNTIME_IMAGE`, and `POSTGRES_IMAGE` under compose), for a place that
+  may not pull from Docker Hub. The three a Dockerfile starts from are each named by tag
+  and digest, so a project is built on the image that was looked at; a build argument
+  names a hardened image from an approved registry in their place, by its digest there,
+  and no such image is named or tried here. `pnpm check:images` asks whether each digest
+  is still the one its tag names, weekly on CI and not of every pull request, and the
+  unit tests hold that no template names an image it is built on by tag alone. The
+  Postgres beside a project is still named by its tag: it is in a compose file, a local
+  overlay and a workflow, none of them deployed, and the clean-room journeys hand a
+  cluster the image by that tag. They are template files: written once, the project's own, the
+  same for every choice of `--api`. The clean-room check builds the image from the
+  project's own Dockerfile, runs it alone, then brings the project up with its own
+  compose file and takes every resource's example through the API on a real Postgres,
+  across a `down` and an `up`. That is also the first time the generated SQL meets a
+  Postgres server and not the embedded one.
+
+  Then a cluster. A created project has `deploy/kubernetes`: a kustomize base (two
+  servers behind a Service, the migrations as a Job, pods that are not root and cannot
+  write to their own disk) and an overlay for a cluster on one machine, with a Postgres.
+  The base also shuts the project's pods in: a default-deny NetworkPolicy picked by the
+  project's label, and one policy for each thing a pod needs (DNS, the database, the
+  identity provider, the app to the server), written beside what needs it. A cluster
+  takes a policy whether or not anything enforces it, so the journeys ask
+  (`shutIn`, in `scripts/rollout.mjs`): the servers answer from outside only while a
+  policy lets that in, and the database leaves a pod that is nothing of the project's
+  unanswered. On EKS the overlay turns enforcement on. That part is read from AWS's
+  documentation and has not been run.
+  Kubernetes came before any one cloud for a reason that is about checking and not about
+  taste: it is the one target that can be stood up whole in CI. The clean-room journeys
+  start k3s in a container, deploy with the four lines the project's own file gives, write
+  through the Service, replace every pod including the database's, and read back what was
+  written. They also deploy a second version over the first (a field added to a schema,
+  the migration `sync` writes, the image built again, the same lines with the overlay's
+  tag changed), which replaces the servers one at a time, while asking them from outside
+  the cluster without a break, on new connections and on kept ones
+  (`scripts/rollout.mjs`). The Job has to apply the migration, the pods of the new image
+  have to wait for it, and the pods of the old one have to go on answering on the changed
+  table. Then they go back: the first version is deployed again over the second with the
+  first deploy's lines, asked the same way. Nothing undoes a migration, so that is the
+  older code on the newer tables. A server that finds the database has had migrations it
+  does not hold says which and starts, since going back is what is done when a release
+  is wrong and a server that refused would make that an outage. The older version has to
+  read and replace a record the newer one made, and what the newer one stored in its own
+  column has to be there afterwards, which the database itself is asked. Last, the
+  servers are evicted as a machine being emptied evicts them. A rollout never takes both
+  at once and an eviction does, unless a PodDisruptionBudget says otherwise, so the base
+  has one (one server at a time, and a server that is not ready may always go), and the
+  journeys check that the second eviction is refused until the first server has been
+  replaced. Where the two servers run is not said: spreading them over machines costs a
+  second machine on a cluster that makes them to order, and is the overlay's to ask for.
+  Asking during a rollout found what a slower
+  one by hand had not: every rollout refused requests, because a pod is told to stop at
+  the moment the cluster starts telling whatever sends it requests, and a server that
+  stops at once refuses the ones still on their way. A created server now goes on
+  answering for `DRAIN_SECONDS` first (5, set in the base manifest and nowhere else),
+  saying `Connection: close` on every answer so that a client with a kept connection
+  makes its next one to a server that is staying. The manifest also says how long a pod
+  is given to stop (`terminationGracePeriodSeconds`: 75 for a TypeScript server, 80 for a
+  Rust one, 45 for an app's front), which is each one's own stop at the outside and a
+  margin: left at Kubernetes' 30 seconds a pod was killed before one slow request and
+  the work behind it were done, with nothing said. Not yet asked of a cluster. Terraform for a cloud can be validated without an account and cannot be run
+  without one, and nothing is offered here that has not been run. The first manifest
+  tried was the case for that rule: well formed, and refused by the cluster, because the
+  image ran as a user given by name and a cluster told to refuse root cannot tell that
+  such a user is not root. Both Dockerfiles now give their user by number.
+
+  Then a cloud: AWS, chosen as the one most teams ask for first and the hardest of the
+  large three to fit, so that a layout that fits it fits the others. A created project
+  has `deploy/terraform/aws` (a VPC, EKS in Auto Mode, RDS for PostgreSQL 18, ECR) and
+  `deploy/kubernetes/aws`, an overlay of the same base. The two meet in three places:
+  Terraform writes where the registry is and who signs the database's certificate as
+  two files beside the overlay, and puts out the database's URL, which the overlay's
+  pods are given as a Secret. Terraform makes the place and `kubectl` puts the service
+  in it. Terraform does not reach into the cluster, because a provider configured from
+  a cluster the same apply creates is the arrangement its own documentation warns
+  against. The rule about cryptography holds there too: RDS's default key exchange is
+  classical, and the parameter group sets the post-quantum one alone, with TLS 1.3 as
+  the floor, and the URL has the certificate and the name checked.
+
+  This is the first thing offered that CI cannot run whole, so what it is held to is
+  said in three parts. In CI: the project's Terraform is formatted, valid, and passes
+  its own tests against providers that make nothing (no public address, encryption on
+  and with the project's key, the key exchange, deletion protection). In CI: the overlay is deployed on the cluster
+  the journey already has, with a stand-in for each thing Terraform would have made,
+  and a database answering under a name its certificate is not for is refused before
+  one that checks out is accepted. By hand: `pnpm prove:aws` creates a project, applies
+  its Terraform to a real account, deploys, asks the cluster, the service and the
+  database, and destroys all of it. The Terraform and the overlay are the same files in
+  both templates, and a test holds that, so one apply speaks for both languages.
+
+  The manifests are template files, one set in each template, like the Dockerfile and
+  the compose file: they hold what is decided once (how the image is started, how it is
+  migrated) and nothing that follows from a schema. So there is still no Deployment IR,
+  and that is now a choice rather than a postponement: with one target there is nothing
+  for an IR to be common to. A second target is when the two sets of files are compared
+  and what they share is given a name.
+
+  What has not been done: the workflow file has never run on GitHub (its commands have,
+  in a clean container), Terraform's state has no shared backend, and no pipeline
+  deploys.
+
+  In front of the Service on AWS there is now a way in (`door.tf` and
+  `deploy/kubernetes/aws-door`): a load balancer, a certificate, and the check of
+  callers' certificates. It was applied in the run below, in front of a `rust-service`
+  project that goes by a certificate: callers without a good certificate were refused,
+  and one with a good certificate could not pass as somebody else by sending the header
+  themselves. Not applied: a certificate AWS issues and a name pointed at it, the FIPS
+  policy, and GovCloud.
+
+  That was by hand. `pnpm prove:aws` now has a `door` stage that does the same, so the
+  next change to `door.tf` is held to it by one command. The stage has been run once
+  against AWS, after the three before it on a stack of its own: 42 of 42 held, and the
+  stack was destroyed with nothing left.
+
+  `pnpm prove:aws` has passed twice, whole: a `rust-service` project applied to
+  `us-east-1`, deployed, 13 of 13 asked of it held, and destroyed with nothing left. The
+  first of them found two faults in the generated Terraform on the way (the cluster's
+  maker could not sign in to it, and no second plan was empty), both fixed and held by
+  Terraform's own tests.
+
+  It has passed once more on an app (`--template fullstack`: the TypeScript service, a
+  React app in front of it, and the way in leading to what serves the app): 9, 8, 16 and
+  45 asked of its four stages, all held, and destroyed with nothing left. That is the
+  first time anything of the TypeScript templates was applied. Its image was built from a
+  copy of the project that names this repository's packages as tarballs, since none is
+  published, which is the one thing about it a user's own build would not have. Nothing
+  has been applied in GovCloud.
+
+  After those runs the deployment was hardened against a security review, and that work
+  has been applied nowhere: a namespace per project that enforces the `restricted` Pod
+  Security Standard, requests and a memory limit on every container, DNS and the
+  identity provider's port no longer open to any address (a project that checks tokens
+  is refused by the cluster until it says where its provider is), no default for the
+  region or for who may reach the cluster or the way in, logs of the control plane, the
+  network,
+  the database and the load balancer kept a year, a listener and a target group that are
+  replaced when the check of certificates changes, and actions pinned by commit. What
+  holds it is Terraform's own tests, `scripts/overlay-rules.mjs` over what the overlays
+  build to, and the clean-room jobs on a cluster that enforces the standard.
+  `pnpm prove:aws` was changed to follow and to ask each of AWS, and has not been run
+  since. Six things only an apply shows, and a created project's README names them:
+  that the load balancer's logs are delivered, under either of the two names AWS has
+  for what delivers them; that S3 takes that bucket's policy wherever it is applied,
+  since it names a service S3 may not know everywhere; that RDS takes `log_connections`
+  as PostgreSQL 18 spells it; that the network's log is written at all by a role that
+  may do nothing else; that names resolve on a cluster in Auto Mode, where they may be
+  asked at the one address AWS documents, which is AWS's arrangement and has not been
+  seen by this project; and the order things are replaced in when the check of
+  certificates is turned off. What is still not done is said where a reader of a created
+  project will find it: the service's own log, the record of who changed what included,
+  is not sent anywhere that keeps it; and the database's password was in Terraform's state
+  and in a Secret and was never changed. Both have been done since (below).
+
+  The third thing that review found undone, that nothing was encrypted with a key of the
+  owner's, has been done since, and has been applied nowhere either. The configuration
+  makes one key in KMS for a deployment (`keys.tf`), the account's own, with rotation
+  on, and the database, what the cluster's API stores, the registry, the three log
+  groups in CloudWatch and the bucket callers' authorities are read from are under it.
+  One key and not several, so that there is one policy to read and one rotation to show,
+  and the policy does what several keys would: IAM says who may run the key, it can be
+  used only through RDS, ECR, S3, CloudWatch Logs and (since the database's password
+  came to be kept under it, below) Secrets Manager in the deployment's region, and
+  CloudWatch Logs is held to the deployment's own groups. `key_arn` names a key a
+  program already holds, and then none is made. The load balancer's logs stay under keys
+  S3 holds, which is the only kind of bucket a load balancer writes its logs to. KMS
+  waits seven days before deleting the key of a deployment declared disposable and
+  thirty before deleting one any other way, so a destroyed stack leaves a key pending
+  deletion: `pnpm prove:aws` was changed to expect that and to ask AWS what each thing
+  is encrypted with, and has not been run since. What holds it is Terraform's own tests,
+  each new assertion tried against the fault it is there for. What only an apply shows
+  is named in a created project's README: that the policy, which is narrower than the
+  examples on AWS's pages, lets each service in; that whoever applies is allowed all the
+  key asks of them; that the logs go on being written and can still be read; that a load
+  balancer reads callers' authorities from a bucket under a key; that the machines pull
+  images from a registry under one, with nothing given to their role for it; and that a
+  cluster in Auto Mode is made with one. A deployment applied before it had a key is not brought
+  under one by applying again, since which key a database or a registry is under is
+  decided when it is made, and the README says what a plan then says and what to do
+  instead.
+
+  The second thing, the database's password, has been done since as well, and has been
+  applied nowhere either. RDS makes the password, keeps it in Secrets Manager under the
+  deployment's key and changes it every seven days (`manage_master_user_password`), so
+  Terraform never holds it: the `random` provider is gone from a project, and no output
+  has a password in it. The service takes its password a second way,
+  `DATABASE_PASSWORD_FILE`, the name of a file that holds the password and nothing else,
+  beside a `DATABASE_URL` with none. The TypeScript service reads the file each time it
+  opens a connection. The Rust one cannot, since sqlx has no place to ask at that
+  moment, and reads it every five seconds and tells its pool, so it follows a few
+  seconds behind and goes on with the last password it read while the file cannot be
+  read, where the TypeScript one fails the connection. Both refuse to start with a
+  password given both ways or a file that is unreadable or empty, and neither writes the
+  password anywhere. On AWS the file is mounted by the Secrets Store CSI driver with
+  AWS's provider, installed as an add-on of the cluster's (`password.tf`), and read as a
+  role EKS Pod Identity hands to one service account, which only the server and the
+  migration run as. The overlay is told which secret by `terraform.env`, so nothing is
+  put in the cluster by hand any longer. A local cluster mounts a Secret the same way,
+  so there is one seam, and `compose.yaml` keeps the password in its URL so that the
+  first way is still run somewhere. What holds it: Terraform's own tests, each new
+  assertion tried against the fault it is there for; `scripts/overlay-rules.mjs` over
+  what the overlays build to (`passwordFaults`); each service's tests against a stand-in
+  database that asks for a password; and the clean-room jobs, where a Secret stands in
+  for the mount, which were changed and have not been run. `pnpm prove:aws` was changed
+  to follow and has not been run either. The cost is said in a created project's README:
+  a connection opened in the minute before the pods' file catches up with a new password
+  is refused, once a week. What only an apply shows is named there too: that the add-on
+  installs on a cluster in Auto Mode and takes the two words that have it keep the file
+  up to date, which AWS does not check; that a pod that mounts no token of its own is
+  given the secret; that the role is taken up under the two conditions it is trusted by;
+  and that RDS goes on changing a password kept under a key of the account's own. The
+  TypeScript service hands node-postgres its settings as fields and not as a URL to do
+  this, because node-postgres asks for a password only then, and reads them off a client
+  it never connects (`inFields`, in `src/database.ts`): the tidier way is the URL parser
+  node-postgres itself uses, declared as a dependency, which is the owner's to say.
+
+  The first thing, the service's own log, has been done since too, and has been applied
+  nowhere. AWS's CloudWatch Observability add-on is installed in the cluster
+  (`logs.tf`), with its Fluent Bit sending every container's output to CloudWatch Logs
+  and everything else it does turned off: the cluster's metrics, Application Signals, the
+  OTLP endpoint and the scraping of Prometheus targets, since this was asked for as a
+  record and not as monitoring. The three groups Fluent Bit writes to are made by
+  Terraform first, under the deployment's key and kept as long as the other logs, and
+  the key's policy names them. It writes as a role EKS Pod Identity hands to the add-on's
+  service account in this cluster, which may write log lines to those three groups and
+  do nothing else: not make a group, which would be one unencrypted and kept for ever,
+  and not change how long one is kept. AWS's page gives the role
+  `CloudWatchAgentServerPolicy` instead, and the actions here are read from Fluent Bit's
+  own source. What holds it is Terraform's own tests, each new assertion tried against
+  the fault it is there for; `pnpm prove:aws` was changed to ask whether the add-on is
+  up and whether a stream arrives in the application group, and has not been run. What
+  only an apply shows is named in a created project's README: that the add-on comes up
+  on Auto Mode and takes what it is told; that Fluent Bit writes into groups it did not
+  make and that are under a key; and that the role is enough.
+
+- **P8. A second language.** Begun. `formation resource --api axum` writes a resource as
+  a Rust module for axum, from a schema document: the types, a reader that restates the
+  schema's rules, the repository trait with an in-memory implementation, and with
+  `--db postgres` the same table the TypeScript output has and the trait implemented on
+  it with sqlx. It is the same API as the TypeScript output and is held to it by
+  comparison (section 4), in memory and on a Postgres server, and its output compiles
+  under clippy with warnings denied for every subset of the operations. The Postgres
+  repository makes both crossings between a row and a record in SQL, with the expressions
+  the TypeScript repository selects with, so the two languages have one spelling of a
+  date and one meaning of a blank because they have one statement of each. A whole
+  project follows: `formation create --template rust-service` writes a crate (the entry
+  point, a migration runner with the TypeScript one's rules, tests that take every
+  resource through its life, a Dockerfile, a compose file, a CI workflow), and `sync` and
+  `add` keep its app module, its module list and its migrations in step. The migration
+  planner is the one the TypeScript projects use, unchanged: a migration is SQL. Every
+  attempt to change a record is put on record, and access rules are generated as they are
+  in TypeScript, with a sign-in by client certificate (`--auth client-certificate`) or by
+  a signed token (`--auth oidc`). It describes its routes (`--openapi`, and a project's
+  `/openapi.json`) with the description the TypeScript output gives: formation builds the
+  validator a TypeScript resource would have had, asks it, and writes down what it says,
+  and the golden project holds a running Rust service's description to the TypeScript
+  one's. A client is no longer what is left: with `--web-out` the run that writes a Rust
+  resource also writes its web side (the typed client and, with the flags a TypeScript
+  resource takes, the form, the table and the pages) into a folder of its own, from the
+  emitters the TypeScript output comes from and with nothing of a server in it.
+  The golden project holds that client's text to the TypeScript one's and puts it in front
+  of the running Rust service. A project asks for the same in its config: a Rust project
+  whose `web` section names a second folder (`"out"`, apart from the server's) has `sync`
+  and `add` write every resource in both halves, with the project's access rules in both,
+  and the module that lists their pages, which is the module a TypeScript project gets
+  for the same resources, rules and settings. The template that puts a web package in
+  front of a Rust service is `rust-fullstack`: the `rust-service` template with the app's
+  parts placed in a package of its own (`web/`), whose tests ask the built Rust program
+  and not a stand-in, and which deploys as two images. It is created with each way of
+  signing in the Rust service has (`--auth oidc`, `--auth client-certificate`), and its
+  tests then sign somebody in at that program, through what serves the app: with a token
+  from the provider the project develops against, or with the header a proxy would send.
+  A clean-room journey walks it as it is created with nobody signed in
+  (`pnpm clean-room:rust --template rust-fullstack`): both images, its compose file, a
+  cluster, and a second version of both images over the first. A second walks the one
+  that goes by a certificate (`--auth client-certificate`) as far as that cluster: who
+  it takes a caller for at each place it runs, and in compose through what serves the
+  app as well, where a caller's headers have to arrive as they were sent and nobody may
+  be made somebody on the way, and then every request on the cluster made as somebody,
+  the list the app's own pods are asked for among them. A third walks the one that
+  checks tokens (`--auth oidc`) beside the stand-in for a provider, with the page held
+  to naming the provider the servers were told, in compose and from the app's own pods,
+  and its overlay for AWS applied on that cluster with the provider said in a file of
+  the project's own.
+  What is left there is the overlay for AWS of the one that goes by a certificate,
+  somebody signing in through a
+  browser, requests counted at the app while its pods are replaced, and an apply to
+  AWS, which `scripts/prove-aws.mjs` does for one image and refuses for two. The same
+  crate and app are also one container, from the template `rust-fullstack-single`: the
+  service itself serves the built app
+  (`src/web.rs`, told where it is by `WEB_ROOT`), with its API under `/api`, so that no
+  Node runs once it is deployed and there is one image to build, scan and ship. It adds
+  no crate and no package, behaves to a browser as the pair does, and deploys with the
+  Rust service's own files. A clean-room journey walks it
+  (`pnpm clean-room:rust --template rust-fullstack-single`): its one image, its compose
+  file and a cluster, with the page asked for after each deploy. It is created with open
+  routes, to check tokens (`--auth oidc`) or to go by a certificate
+  (`--auth client-certificate`): what the app is told about signing in is written into
+  the page by the program, from the settings the service itself is started with
+  (`src/told.rs`), and a proxy that checks certificates stands in front of the one
+  program. The journey walks the one that goes by a certificate
+  (`--auth client-certificate`): the program stopping until it is told which headers to
+  believe, then who it takes a caller for under cargo, as the image and in compose, and
+  then the cluster, where the overlay for a cluster of one's own tells the servers
+  nothing as created and offers made-up names behind a `#`
+  (`deploy/kubernetes/local/identity.yaml`), which the journey takes off as the README
+  says to, and every request of the deploys that follow is somebody's. On AWS what
+  checks a certificate is the load balancer Terraform makes, so the overlay applied on
+  that cluster for it is the one with a way in, with a `door.env` in place of
+  Terraform's, a stand-in for the kind of thing that binds pods to a load balancer, and
+  a stand-in for the load balancer itself in front (`scripts/balancer-stand-in.mjs`),
+  which every request there goes through: it asks each caller for a certificate, refuses
+  the connection of one with none or with another organisation's, and names the rest in
+  the headers a load balancer that verifies writes, in the form AWS documents, over
+  whatever the caller wrote there. So a caller is the subject in their certificate and
+  not the name they send, and nobody under an authority the load balancer trusts and
+  the project does not list. Then what the load balancer checks is turned off and on
+  again by the three lines the README gives, the first of which, `terraform apply`, is
+  stood in for by what it changes, and nobody is taken for the name they write between
+  any two of them. It walks the one
+  that checks tokens (`--auth oidc`) beside a stand-in for a provider
+  (`scripts/provider-stand-in.mjs`: keys served where the program can fetch them, and
+  tokens signed with them): the program stopping until it is told whose tokens to
+  believe, the image stopping when it is told of keys in the next container and not that
+  they come unencrypted, who it takes a caller for under cargo, as the image and in
+  compose, and then the cluster, where the project applied as it was created has to be
+  refused, the journey fills in the provider's address and which provider as the
+  project's files say to, and every request of the deploys that follow carries a token.
+  Its overlay for AWS is applied there too: Terraform makes no provider, so which one is
+  said in a file every project now has, in either language
+  (`deploy/kubernetes/aws/identity.yaml`), which makes nothing as created and which the
+  journey fills in, for the TypeScript whole app as for the Rust one.
+  What is left there is a real load balancer in front of the project that goes by a
+  certificate: the stand-in does what AWS's pages say one does, and where they say
+  nothing (a caller with no certificate, headers a caller sends under the load
+  balancer's names, a name past the few kinds their examples hold) it does what the one
+  apply the README describes saw, and writes over the issuer's header as well, which
+  nobody has seen a real one do, so the README's two requests for finding that out are
+  still the only evidence of it; the
+  apply that changes what a load balancer checks, which is AWS's, and of which the
+  journey walks only what it leaves the cluster to do;
+  a provider with a certificate on the cluster, where the stand-in's keys are still
+  fetched as `OIDC_JWKS_UNENCRYPTED` allows: one is walked in compose alone (the same
+  keys over HTTPS, under a certificate an authority made for the run signed, with the
+  project told that authority by `OIDC_CA_FILE`, told nothing, and told another), so
+  the ConfigMap a project's manifests mount for that file (`<slug>-identity-ca`, in
+  `base/api.yaml`) is held as text by `overlay-rules.mjs` and read by no pod; a real
+  organisation's certificates, which nothing here has seen; and an apply to AWS. The
+  service alone that asks who is calling is walked each way in both languages, by the
+  same code as the whole app created that way
+  (`pnpm clean-room --template service --auth client-certificate` and `--auth oidc`,
+  `pnpm clean-room:rust --auth client-certificate` and `--auth oidc`), with what is the
+  app's left out: no page, and nothing in front of the service to be asked through.
+  Of the TypeScript service's three web frameworks it is Hono that is walked so, the one
+  a project is created with when nothing else is said: who a caller is, is the same
+  file under all three, and so are the image and the files that deploy it. One thing is open
+  and is not engineering: whether an authored Zod schema should be taken at all, with a warning
+  for what it cannot carry. Which language is third was the other, and is settled below:
+  Java. That is when the Rust emitters are split into a kit and a binding, which is the
+  extraction `server-kit` was, and which should again wait until a second adapter is
+  about to repeat the first.
+
+The form lane continues beside these and is not reordered by them: generated tests
+(`plan.md` §11, item 14), a second framework printer, and a v0.1 tag.
+
+What the owner has asked for after those, in the order it will be taken up. None of it is
+begun, and each ends, as a milestone does, with something a golden project checks.
+
+- **Bring a created project up to the template it came from.** A project is created from a
+  template once and never hears of it again: a fix to how a caller is identified reaches
+  the next project and none of the ones already made. `formation upgrade` would compare
+  the template a project was created from with the one the CLI holds now and carry the
+  difference into the project, leaving alone what its authors changed and saying where the
+  two meet. It will likely need the manifest to record which template files a project was
+  given, as it records the generated ones.
+- **Adopt a project formation did not create.** `add` and `sync` need a config and a
+  manifest. `formation adopt` would write both into an app that exists (which framework
+  answers HTTP, where generated folders go) and generate beside what is there, touching no
+  file it did not write.
+- **A web side for an API that is somebody else's.** The client is written beside
+  formation's own routes. From an OpenAPI document alone: the client, the forms and the
+  pages, and no server at all.
+- **Every resource in a document at once.** `--select` takes one schema out of an OpenAPI
+  document, and a first prototype wants all of them.
+- **A part added later.** Deployment files, or another way of signing in, for a project
+  created without: what a template is put together from can be laid over a project that
+  exists as well as over one being created.
+- **A README a layer adds to, where it used to replace it. Built.** A layer replaced a
+  file whole, so each way of signing in carried a copy of its template's README. A
+  Markdown file may now mark places in itself by name, and a layer's file at the same path
+  may be lines for those places and nothing else (`packages/project/src/blocks.ts`,
+  [TEMPLATES.md](../packages/project/TEMPLATES.md#a-readme-a-choice-adds-to)). Not sections
+  by heading, which was the plan: measured on the two copies there were, most headings had
+  a changed line under them, and a section replaced whole is still most of the file
+  copied. The Rust whole app's two copies, 1,927 and 1,980 lines, are 832 and 829 lines of
+  blocks, and the three projects they make are what they were, to the byte. It was wanted
+  before another template is added, and before the one-container template is given its
+  two ways of signing in, which would have been two copies more.
+
+And one that nobody asked for, found when what a created service does with a connection
+was measured. It is not built.
+
+- **An orderly close after an early refusal.** Both services answer a caller before the
+  body is read where there is nothing in it to wait for (401, 403, 404, 413), and close
+  the connection with the rest of the body unread, so that nothing sent afterwards is
+  taken for the next request (§10). A machine may turn a close on unread bytes into a
+  reset, and a reset can overtake the answer. At 100 kB and under every refusal arrives.
+  At 1 MB, through an app's front, the refusal itself came back 9 times of 200 and the
+  rest were the front's own 502, and asked for directly it is now and then a reset.
+  Nothing is carried out either way, and the callers beside such an upload are answered
+  rightly 198 to 200 times of 200, where 99 to 132 of them were answered 502 while such
+  connections were kept. What would close the gap, in both services: send the answer,
+  close the sending half of the connection, go on discarding what arrives for a second or
+  a few megabytes, and then close. In Rust that is a wrapper round the connection the
+  HTTP library is handed (`TcpStream`) and no new crate, and one tried that way lost
+  none of 3,000 refusals. It ends with a test in each golden project that sends 1 MB to
+  a route that refuses it and reads the refusal every time.
+
+And for tests. A created project has them (every route of every resource against the
+example its schema gives, each way of signing in, the app against the running service),
+and what a schema itself rules has none of its own:
+
+- **A case per rule.** `plan.md` §7 derives cases from a form's fields (a required field
+  left empty, a number under its minimum). The same cases asked of the routes too, so that
+  the form and the service are held to one list.
+- **Tests with a form or a resource written outside a project**, which today is written
+  with none.
+- **A browser's own run of the app**, for the whole-app templates. It brings a dependency
+  (Playwright), named to the owner before it is added.
+
+For the per-rule tests the runner is Vitest, which every created project already uses. Jest
+is the same generator with other imports (`plan.md` §7) and is offered where a form or a
+resource is written into an app that exists, since that app chose its runner long ago.
+
+And for `formation suggest`, which the owner asked to have grow (2026-12-04). Each is the
+same split as what it does today: code says what is possible, the model judges what a name
+means, code decides, and a person takes the suggestion or does not. None of it is read by
+any other command, and none of it is needed where there is no network or no outside
+service may be asked: the rules it gives a second opinion on stay the rules.
+
+- **A rename, or one column dropped and another added.** A schema that loses `dateCreated`
+  and gains `createdAt` of the same kind plans a drop and an add, and the column's data
+  goes with the drop. Code finds the pairs (one gone, one new, kinds that agree), the
+  question is whether the two names mean one thing, and the suggestion is a migration that
+  renames. It belongs with the command that carries a project forward (above), which is
+  where a schema's changes are looked at.
+- **The field a record is known by.** A list's first column, a page's heading and a link's
+  words want the one field that names a record (`fullName`, `title`, `caseNumber`), and the
+  rule for it is a spelling. One choice among the record's fields, and beside it whether
+  any of them is such a field at all.
+- **What is personal.** Today one question finds a government-issued number. A date of
+  birth, a home address, a telephone number and what reads as a matter of health are the
+  same question again, and what follows is the same: out of the list's columns and of what
+  it can be narrowed by, and, once a project can audit reads, a suggestion to audit them.
+- **A format or a bound the schema does not give.** A text that reads as an email address,
+  a telephone number or an address on the web, with no `format`. A number that reads as a
+  share of a hundred, a count or an age, with no `minimum`.
+- **Which operation is which, in an API formation did not write.** For the web side of
+  such an API (above): where a document's paths do not follow the usual shape, which of a
+  resource's operations lists, which creates, and so on.
+- **What another record a field points at.** `managerId` in a document that also has an
+  `Employee`. Nothing is done with it until one resource can refer to another, so it waits
+  for that.
+- **What an example looks like.** For generated tests and for data to show an app with: per
+  field, a choice among the kinds of value there is a generator for (a person's name, a
+  town, an email address), so that what is made up reads as what the field holds.
+
+What is never asked of it: anything a run of `generate`, `resource`, `create` or `sync`
+turns on, who is signed in or what they may do, and whether a schema's text is safe to
+write. Those are rules, the same on every machine.
+
+And one place for a schema to say what its keywords cannot, to be designed before any of
+it is built. It was put to the owner (2026-12-04) as: Zod's `.meta()` takes anything, so
+hang hints on it and let them choose Rust macros. The first half is taken. A Zod schema
+already arrives through Zod's own JSON Schema export, which carries `.meta()` with it, and
+of everything a schema may add of its own formation reads one key (`x-enumNames`) and
+passes over the rest without a word.
+
+- **One vocabulary, in every input.** `.meta({ … })` in Zod, `x-formation-…` in JSON Schema
+  and OpenAPI, meaning the same. What it would carry is what the items above keep needing
+  a place for: the field a record is known by, which fields a list shows, what is personal
+  (out of lists, and audited when read), a column that is unique or indexed, a point or an
+  area once PostGIS is there, the record another field points at. A suggestion from
+  `formation suggest` is then a line to add to the schema, where today it is a flag.
+- **A closed set, and an unknown key is an error.** Each key is defined here, and each
+  emitter turns it into its own idiom: an attribute in Rust, code in TypeScript, a
+  constraint in SQL. A key in the namespace that nothing knows is refused, not passed
+  over: a misspelt hint that silently does nothing is the failure `required` with a hidden
+  character in it was.
+
+The second half is declined, and the reasons are kept so that it is not argued again. A
+macro's name or an attribute taken from a schema is the schema's text become code, which
+runs when the project is compiled: the way in that the rules on a schema's text (§10)
+close, and each macro's crate one more thing for somebody to have approved. It has no twin
+in TypeScript, where the two services are held to one answer, test for test. And it hides
+what formation is for: the code a macro would expand to is written out, so that whoever
+maintains it can read it and change it. Derives of a project's own choosing belong in a
+template, which is code somebody trusted, and not in a schema.
+
+And for what a project is deployed with. The hardening under P7 left these said in a
+created project's README and done nowhere. None is begun:
+
+- **The deploy role's extra permissions, as a list.** What whoever applies has to be
+  allowed is told in the README as prose, and the logs added to it: a third role to hand
+  over, and the calls that make the log groups, the network's log and the bucket. Not
+  done: the same as a policy document a deployer can paste into a policy review, held to
+  what the configuration really asks for.
+
+And further out, in the order the owner settled on (2026-12-04). Each is a new answer to a
+question the registry already asks, and is listed there as `planned` before it is built.
+
+- **Extensions of Postgres, PostGIS first.** A kind of field (a point, an area), its column
+  and index, a way to narrow a list by place, and a control that draws it. Smaller than a
+  database, and the mechanism the next extension would use.
+- **Java as the third language for the service**, because it is what most of the contracts
+  the owner has seen are staffed for. Rust showed what a language costs: not the emitter,
+  but answering as the TypeScript service answers, test for test. A third is also when the
+  Rust emitters are split into a kit and a binding, the extraction `server-kit` was.
+- **C#, then Python**, each the same size again.
+- **Spacetime** (SpacetimeDB as was), to be looked at before it is planned: tables and
+  reducers in place of routes, a repository and a database. It is a different shape from
+  everything above, not another binding, so the first step is reading (what a resource
+  would become there, its licence, where it can be hosted), not writing.
+
+MongoDB and DynamoDB were raised and set aside for now. What would decide them is the
+list: narrowing by a value or a range and ordering by a column are one `WHERE` and one
+`ORDER BY` in Postgres, and in DynamoDB are indexes chosen ahead of time.
+
+## 10. Known gaps in the server slice
+
+Stated here so nobody discovers them in production. Each is either a later milestone or a
+decision that has not been made.
+
+- **Authorization stops at the operation.** A project says how its callers are identified
+  (`"auth"`) and, per resource, who may list, read, create, update and delete (`"access"`:
+  anyone, whoever is signed in, or a list of roles), and the generated handlers enforce it
+  (decision 3). What is not there: a rule about _which_ records a caller may touch (their
+  own, their unit's), which needs to know what in a record names its owner; any way of
+  identifying a caller but a token from an OpenID Connect provider or a client certificate
+  checked by a proxy in front; and an identity provider to develop against, which a
+  created project does not start for you unless it is an app that signs people in (the
+  `fullstack` template with `--auth oidc`, whose `npm run dev` starts one that asks for
+  no password and is for development only). The generated client does know the two refusals: a method whose
+  route asks who is calling can reply `unauthenticated`, and `forbidden` where the route
+  asks for a role, so a caller that switches on `kind` is made to handle exactly the
+  refusals that operation can give.
+- **No relations.** A resource is one table. A nested object or a list of objects is one
+  `jsonb` column, validated by the API. Splitting it into a child table is a decision about
+  keys and lifetimes that the schema has not made.
+- **A revise reaches one level down.** `PATCH` replaces the top-level fields its body
+  names and keeps the rest; an object named in the body replaces the one held, whole.
+  There is no merging inside a nested value and no JSON Patch. What is validated is the
+  whole record as it would become, starting from the record as it is stored. Where an
+  authored validator turns what it is sent into something it would not accept again
+  (text into a number, say), a revise refuses that field although the request never
+  named it; such a resource is replaced with `PUT`. In TypeScript a revise that loses
+  five races for one record answers 409; in Rust it waits its turn and never does.
+- **A list is narrowed by equality, and by a range of a number or a date.**
+  `?status=open&gift=true` answers the records that hold exactly those values, by the
+  client's own top-level fields that are text, true or false, or a whole number. Not by a
+  secret (`format: password`), which a query string is no place for. There is no "any of
+  these", no search inside text, no filter on a nested value, and no index made for a
+  filtered column. A parameter that is not a filter is answered 422 and never passed over.
+- **A range has two ends, and both are in it.** `?total.from=10&total.to=20` answers the
+  records that hold at least 10 and at most 20 in `total`, and either end is given without
+  the other. A range is of any top-level field that is a whole number, a fraction, a day
+  or a point in time, the key and the server's own stamps included, which is how
+  everything made since a moment is asked for. Not of text, a choice, a uuid, a list or
+  an object. A whole number is read as a filter reads one; a fraction as a decimal number
+  (`9.5`, `1e3`), and not as `NaN`, `Infinity` or one past what a number holds; a day as
+  `YYYY-MM-DD`; a point in time as ISO text in UTC ending in `Z`, compared to the
+  millisecond as a sort compares one. An end is read as what a record holds was when it
+  was stored, rounded to the microsecond and then cut to the millisecond, so a record is
+  in the range written with the text it was sent as. A record
+  that holds nothing in the field is in no range of it. A least above its most is not an
+  error: it is the range nothing is in, and the list is empty. An end that cannot be
+  read, one given twice, and an end of a field that has no range are answered 422 at the
+  parameter as it was sent. Counting and paging are of what the range left. The same
+  records are in a range on every repository. Where a filter is already called what an
+  end of a range would be (`total.from`, beside `total`), the filter keeps the name and
+  that field has no range; no schema makes one today, since a property with a dot in its
+  name is kept as a value the generator does not describe and narrows nothing. There is
+  no open end (`from` is at least, never more than), no range of text, and no index made
+  for a column a range is of. The list page has two controls for each range but the
+  key's: a number as typed, a day as picked, and a point in time as a day of the time
+  zone of whoever is looking, not to the hour.
+- **A list is sorted by one field.** `?sort=name` puts it in order from the smallest and
+  `?sort=-name` from the largest, by any top-level field that holds one value: text, a
+  uuid, a number, true or false, a day or a point in time, the key and the server's own
+  stamps included. Not by a list, an object, a file, a secret (`format: password`), or a
+  choice between values of different kinds. There is no second field to sort by: records
+  equal in the one named come in the order of their keys, smallest first both ways, which is what keeps a page a
+  stable slice. A record that holds nothing in the field comes last both ways. The order
+  is the same on every repository, which is why text goes by code point (`collate "C"` in
+  Postgres) and not by any language's alphabet: `Z` before `a`, and no accent folded. A
+  point in time is compared to the millisecond, which is as fine as a record shows one.
+  A `sort` that names anything else, or is given twice, is answered 422. No index is made
+  for a sorted column, so a sort over a large table reads all of it. With no `sort` the
+  order is the list's own: oldest first where records are stamped, then by key.
+- **Rust takes less than TypeScript does.** `--api axum` takes a schema document and not
+  an authored Zod schema, writes a client, a form, a table or a page only where it is told
+  to put them (`--web-out`: they are TypeScript, and have no place in a Rust module's
+  folder), and refuses a union and a field only the app can fill. Each is refused by name.
+  A Rust project's config can ask for a web side (`"web"`, with `"out"` for the folder
+  it goes in), and formation then writes each resource's files and the module of pages
+  and nothing around them: the web package they belong in is the `rust-fullstack`
+  template's, or the `rust-fullstack-single` one's. A client cannot be asked for there without
+  something drawn with it.
+  Its description of its routes is worked out when it is generated and not when it is
+  asked for, so it describes the schema as it was at the last `formation sync`, where a
+  TypeScript service describes the validators it is running. A Rust project run with no
+  `DATABASE_URL` keeps its records in memory, where a TypeScript one runs an embedded
+  Postgres: there is no Postgres to embed in a Rust process. A Rust project that checks
+  tokens (`--auth oidc`) believes neither an `ES512` signature nor an ML-DSA one, which
+  the TypeScript checker does: the library that checks them in Rust has neither, and such
+  a token is answered `401` like any other the service cannot check, with nothing to say
+  that is why. Where its answers differ from the TypeScript output's is a
+  list pinned in `examples/golden-rust/spec/agreement.test.ts`: a body JavaScript parses
+  and Rust does not (half a surrogate pair, a number past a double, nesting past 128
+  levels) is not JSON to Rust and invalid to TypeScript, a value of the wrong type is
+  told so once and not twice, an instant that rounds up into the year 10000 is left as
+  it was sent, and a path with no route is axum's own 404 or 405.
+- **Request bodies are limited.** A body over 100 kB is answered 413, and one nested more
+  than 64 levels deep 422. Neither is a flag: both are constants in the generated
+  `handlers.ts` (`MAX_BODY_BYTES`, `MAX_DEPTH`).
+- **The frameworks still differ before a handler is asked.** Express inflates a
+  compressed body and decodes by the charset a request declares, refusing one it does not
+  know; Hono and Fastify read the bytes as UTF-8 and look at neither header. Express
+  answers `OPTIONS` itself (200 with `Allow`); Hono and Fastify answer 404. Fastify routes
+  registered by hand answer a path that cannot be decoded with Fastify's own 400, where a
+  handler would say 404; a created project does not, because its app module has the
+  instance rewrite such a path first. What a handler is asked, all three answer alike.
+- **A created service still differs from its twin below the handlers.** Each of these is
+  what the HTTP library underneath does by itself, is known, and is not fixed. They are
+  as the committed examples answer today.
+  - `PUT /tasks`, a route's path with a method it does not have: 404 in TypeScript, with
+    the framework's own body, and 405 with no body in Rust.
+  - A path with no route is 404 everywhere and the body is the framework's: the text
+    `404 Not Found` (Hono), a page of HTML (Express), a line of JSON that repeats the
+    method and the path (Fastify), nothing (axum).
+  - JSON nested 200 deep: 422 `invalid` in TypeScript, 400 `malformed` in Rust.
+  - `Expect: 100-continue` from a caller who is refused: Node says `100 Continue` before
+    the refusal, so the body is sent for nothing; Rust refuses without it.
+  - `Content-Length` and `Transfer-Encoding` on one request: 400 from Node (Fastify's has
+    a body of its own), and Rust reads the body as chunked and carries the request out.
+    Something in front that takes the other header's word for where a request ends is
+    what makes that a way to smuggle a second request past it.
+  - A 408 to a request made in HTTP/1.0 begins `HTTP/1.1` from Node and `HTTP/1.0` from
+    Rust.
+  - How long a request has to arrive: both bound header lines, a connection nothing has
+    been sent on and one kept open after an answer, and not alike. Header lines that do
+    not arrive are answered `408` by Node, a tenth of the limit late at the most, and are
+    closed on by Rust at the limit with nothing said. A connection kept after an answer
+    is closed after 6 seconds by Node (73 under Fastify) and after the limit, or a minute
+    if that is less, by Rust. Each template's README has the table, cell by cell as
+    measured.
+  - A connection after a refusal: alike where the body had not arrived whole. Both
+    answer a caller who is refused, a key that names no record or a body nobody reads
+    with `Connection: close`, close the connection once that is written, and write
+    nothing on it afterwards. Where the body had arrived whole and is not read, the
+    TypeScript service closes all the same and Rust drops the body and keeps the
+    connection. Under Express a body over the limit is read to its end before it is
+    refused, and that connection is kept. A refusal closed on like this can be lost on
+    a caller still sending a large body: §9 has the numbers, and what would end it.
+  - What stops a server: both go on answering for `DRAIN_SECONDS`, answer what they have
+    been asked, close on a client that has not finished asking (Rust a second after the
+    last answer, TypeScript with it), and give work nobody is waiting for as long again
+    as a request is given. Rust then waits 5 seconds for its pool; in TypeScript the pool
+    is that wait. 66 seconds at the outside in Rust and 63 in TypeScript, as the settings
+    are left.
+  - Which HTTP: both speak HTTP/1 and nothing else. The Rust service is told to
+    (`src/listen.rs`), because left to find out for itself its HTTP library waits without
+    limit on a connection whose first byte could begin HTTP/2. So neither serves a
+    connection that is upgraded (a WebSocket) as it stands.
+  - The line a server prints when it starts shows an IPv6 `HOST` as it was written in
+    TypeScript and in its canonical form in Rust (`::1` for `0:0:0:0:0:0:0:1`).
+- **An authored schema's refinements and transforms are enforced and not described.** JSON
+  Schema has no word for either, so the OpenAPI document can allow a body the server
+  answers 422.
+- **Migrations change tables; they do not move data.** `formation sync` writes the
+  difference between two versions of a table as SQL. It does not know that a column was
+  renamed: it writes a drop and an add, with the whole rename beside them as commented-out
+  SQL, the renames of the column's checks included. It cannot fill a new required column
+  for existing rows (it fails on purpose and says what to do). It does not attempt a
+  change of key, nor a change of type that would round, re-spell or guess: double
+  precision to a whole number, text to a date, a date to an instant or back, one value to
+  a list or back, and any pair Postgres has no conversion for. Those are `TODO` blocks
+  with their statements commented out, reported as `migration/not-attempted`. A migration
+  is written once and is the project's to correct. Migrations exist for a project
+  (`formation sync`), not for a single `formation resource` run, which has no snapshot to
+  compare with.
+- **The snapshot is the only record of what the last migration left behind.** Lost while
+  numbered migrations exist, it stops `sync` (`migration/snapshot-invalid`), since a
+  planner told there is none would write 0001 again over databases that have it. How to
+  recover is in the diagnostic.
+- **A change to how tables are derived arrives as a migration.** The planner compares
+  tables, not intentions, so a project generated before a rule changed gets the difference
+  on its next `sync`. The rules that have changed: column names that fold together are
+  each named with a fingerprint (they were numbered, `_2`), a name in another alphabet is
+  kept (it was `field`), and a name over 63 bytes is cut and fingerprinted; a `Date` a Zod
+  schema holds is stored as `timestamptz` (it was `date`); a field a Zod `.default()`
+  fills is `not null`; an integer enum with a value past 32 bits is `bigint`; a default
+  that breaks its field's own rules is dropped. A column under a new name is written as a
+  drop and an add, so read that migration and write the rename.
+- **Storage has one blank.** A field that may be left out or null is stored left out,
+  whichever a client sent, because a column has a single NULL. Every repository does the
+  same, so the answer does not depend on the database, but the distinction is not kept.
+  The same holds for an optional field with no type that is sent as null. Where every
+  record has the field, null is a value and is kept: a field an authored validator always
+  fills (`.nullable().default(null)`) holds null, and so does a required field with no
+  type.
+- **A timestamp is read back in one form.** UTC, with milliseconds, whatever precision or
+  spelling it arrived in, from either repository.
+- **Some rules live in the API only.** A regular expression, a `multipleOf` and a date
+  range are checked by the validator and not by the table, and each is named in a comment
+  above its column and in a diagnostic on the run. A text format (an email address, a URL)
+  is checked by the validator alone as well, and is named in neither.
+- **A default that breaks its own rule.** A document's default that its field does not
+  allow (it breaks a bound, a length, a pattern or a format, is a URL written with spaces
+  the validator would strip, is of another kind or outside the field's options, is a whole
+  number past what a double holds exactly, or holds text no column stores) is
+  applied by no layer, and the run warns (`resource/default-ignored`). An
+  authored Zod `.default()` cannot be taken back: the schema applies it and the table
+  refuses it, so there the warning is the whole remedy. A default is not held to
+  `multipleOf`: whether a decimal is a multiple of another has a tolerance in its answer
+  and no table checks it, so a default off its step is still applied, by every layer alike.
+- **A key format the IR has no name for is not seen.** A Zod string format without a name
+  in the IR (`z.ulid()`, `z.nanoid()`, `z.uuidv7()`) reaches a resource as plain text. On a
+  key the server mints, the key is minted as a uuid all the same, and nothing detects that
+  the schema rules it out. The same rule written where it can be seen (a `pattern`, a
+  `maxLength`, a format the IR knows) is refused with `resource/key-unusable`.
+- **Some resource names are taken.** The record type is exported under the resource's bare
+  name, so a name the generated modules already use (`Record`, `Promise`, `Date`, `Row`:
+  the list is `RESERVED_NAMES` in `packages/resource/src/reserved.ts`) is refused with
+  `resource/name-reserved` instead of aliased.
+- **A field only the app can fill changes the app module.** A resource with a required
+  read-only field that nothing can fill needs a `managed` function, and adding one to a
+  project gives `memoryRepositories` and `postgresRepositories` in `src/app.ts` a `managed`
+  parameter. The project's own `src/server.ts` and tests are never regenerated, so they
+  stop compiling until they are edited to pass it. The run only warns
+  (`resource/managed-unfilled`).
+- **An example knows the rules the IR knows, and asks about the rest where it can.** A
+  generated example is chosen from a field's kind, lengths, bounds, options and pattern.
+  A rule only code states (a refinement) is not in the IR. For an authored Zod schema the
+  schema itself is asked about the example before it is written, and one it refuses is not
+  generated: the run says what the schema had against it (`resource/example-missing`), and
+  the remedy is an example stated in the schema. Two cases are not caught that way, and
+  show up as a failing test with the validator's issues in its output. A schema whose
+  refinements are asynchronous cannot be asked. And a refinement on the object as a whole
+  is only reached when the server owns none of the schema's fields, because the schema
+  asked is the whole record's and stops at the first field a body leaves to the server.
+  A pattern with a lookahead, a backreference or a Unicode property is not read at all,
+  and a required field with one gets no example unless the schema states one.
+- **A project needs at least one resource.** With none, `src/app.ts` has no
+  `postgresRepositories` and no `SqlClient` to export, and the template's `src/server.ts`
+  and `src/database.ts` import both.
+- **An authored Zod schema with server-owned fields derives its input with `.omit()`**,
+  which Zod refuses on an object that carries refinements. The run warns about it.
+- **A plain `z.date()` or a file cannot arrive in a JSON body.** The run warns about each,
+  where the resource has a create or an update. A `z.coerce.date()` accepts the ISO text a
+  body carries and is not warned about; either kind of `Date` is stored as an instant
+  (`timestamptz`).
+- **A character nobody can see is refused in a name and escaped in data, and several
+  things about that are narrower, or wider, than they sound.** Refused, with nothing written
+  (`schema/hidden-character`): any control, format, private-use or surrogate code point,
+  any noncharacter, any separator but the plain space, and anything Unicode marks as
+  ignorable by default, in a name. A name is a property name at any depth, a
+  discriminator's property name, a file type, the schema's name, a plural, a path given to
+  `add`, or anything in `formation.config.json` (there as `project/config-invalid`). A key
+  of a schema is refused only where it would be a keyword without the character, and an
+  entry of `required` only where it names no property for that reason; any other key is
+  the document's own, an `x-` extension in any language included. Kept and escaped in
+  every generated file, with one warning for each schema (`schema/text-escaped`): the same
+  characters in a value (an enum option, a `const`, a discriminator value, a key of a
+  discriminator's mapping, a default, an example) and in a description, a label or a
+  pattern. Refused side by side (`schema/look-alike`): two names that are equal in NFKC.
+  Written, with a warning (`schema/look-alike-values`): two values that are drawn alike,
+  where at least one is not plain text (equal in NFC once what cannot be seen is taken
+  out, every blank is one space and none is counted at either end; joiners, variation
+  selectors and tag characters stay where the value has a letter that is not Latin or a
+  pictograph, and a compatibility form is another text). Case is not folded in either. A
+  name not in NFC is written, with a warning (`schema/not-normalized`). What is narrower
+  or wider:
+  - _Honest text is refused in a name._ A property named in Persian or Urdu (a zero-width
+    non-joiner inside a word), in Hindi, Bengali or Sinhala (a joiner that chooses a
+    conjunct's form), in Mongolian, with an emoji that has a joiner or a variation
+    selector, or with a no-break space, an ideographic space or a soft hyphen, is refused.
+    The way out is the same for each and is what the refusal says first: a plain name, and
+    the text as written in the property's `title`, which is data. Two sibling names that
+    differ only as NFC and NFD, or by a compatibility form (full-width and not, `m2` and
+    `m²`), are refused together, and the way out is to rename one. And a name with a code
+    point the running Node's Unicode has no character for is refused by that Node, in a
+    sentence of its own, and written by a Node that knows it.
+  - _No value is refused for what it looks like, and plain text is not even compared._
+    Three rules refused two values that read as one, by three keys, and each was wrong in
+    one direction: the way out of that error is to change a value, and a value is stored.
+    So two values that are drawn alike are both written as given, and the run warns, with
+    both spelled by code point. Two values of plain text (NFC, and nothing but what is
+    drawn, the plain space, a tab and a line break) are never compared: `a b` beside the
+    same with two spaces, `admin` beside `admin` and a space, a paragraph beside the same
+    words on one line are the schema's business, and a schema whose values are typed text
+    (spaces, tabs and line feeds between what is drawn) gets, for them, the files and the
+    diagnostics it got before any of this; a tab in an attribute of a component is left as
+    itself for that reason. A carriage return in a value is compared with nothing either,
+    and is still escaped in SQL and said. What the warning leans towards is
+    catching: `admin` followed by a non-joiner, a variation selector or tag letters is
+    warned of beside `admin`, since those draw nothing after a Latin word, and so is `K`
+    beside the Kelvin sign, a thin space beside a plain one, and a Hebrew word with and
+    without a direction mark.
+  - _Letters of different scripts that are drawn alike are not judged._ Nor is punctuation
+    of different blocks: `admin` with a Cyrillic а beside the Latin word in a list of
+    roles, a name wholly in Cyrillic that draws like a Latin word, a hyphen-minus beside a
+    hyphen (U+2010), one letter taken for another within an alphabet. One case is warned
+    about and no more: a property name with Latin letters and Cyrillic or Greek ones in
+    one word (`schema/mixed-script`). The full check needs Unicode's table of confusable
+    characters, which JavaScript does not carry, and a dependency was not taken for it.
+  - _The classes are the engine's, and what is generated depends on its Unicode in five
+    ways._ Which characters are in each class is asked of the Unicode tables of the Node
+    that runs the generator (the general categories `Cc`, `Cf`, `Co`, `Cs` and `Z`,
+    `Default_Ignorable_Code_Point` and `Noncharacter_Code_Point`), and so is what a letter
+    is, where a name is made of a schema's words. Measured between Node 22.14.0 (Unicode
+    16.0) and Node 22.23.5 and 26.13.1 (both Unicode 17.0): 4,803 code points assigned,
+    4,644 of them letters, 4,647 more that may start a Rust identifier and 4,699 more that
+    may continue one; none added to the classes that cannot be seen. A project generated
+    again under another Node can differ where (1) a name has a code point the older Node
+    does not know, which that Node refuses and the newer writes; (2) a value has one,
+    which both write as the same string, and which names a Rust variant only under the
+    Node that knows its letters (an enum under one, `String` checked against the list
+    under the other, as on every earlier version); (3) a later Unicode makes a code point
+    a format character outside the ranges reserved for ignorable ones, or a space, which
+    the Node that knows it escapes and the older one writes as itself; (4) a later Unicode
+    changes a letter it already had, which between 16 and 17 is three: U+0295 is no longer
+    lower-case, and a column's name is split where a lower-case letter meets a capital,
+    and U+A7D3 and U+A7D5 were given capitals, which a Rust type's name begins with; (5) a
+    symbol with a variation selector after it is one of the 689 that Unicode 17 took out
+    of `Extended_Pictographic`, which changes whether a pair is warned of and nothing that
+    is written. The one list kept by hand
+    is the thirteen marks Arabic, Syriac and Kaithi write before a number
+    (`Prepended_Concatenation_Mark`), which are format characters that are drawn and
+    which the engine has no name for; a test fails when the engine's tables hold a format
+    character that is neither ignorable nor accounted for.
+  - _A lone surrogate is refused wherever text is kept._ Half of a surrogate pair is the
+    one thing refused in a value and in prose too: no file in UTF-8, no column in Postgres
+    and no string in Rust can hold it, and each would write another character in its
+    place. Where a schema's text is only quoted back in a reason (a `type` nobody knows,
+    a `$ref` that leads nowhere, a `format`), it is shown as `<U+D800>` and not refused.
+  - _The count is bounded for these codes, per schema, and for no others._ After twenty
+    diagnostics of `schema/hidden-character`, `schema/look-alike`,
+    `schema/look-alike-values`, `schema/not-normalized`, `schema/mixed-script` or
+    `project/config-invalid` the rest are counted and not listed, for each schema and each
+    pass over it, so a project of many schemas says that much for each. Where the rest are
+    warnings the line that counts them is a summary: every distinct character outside
+    ASCII in what it leaves out, by number and the gravest first, to twenty-four, and then
+    what each is about, to a thousand characters. Past the twentieth that summary is all
+    there is. Every other code is listed in full, however many a document earns.
+  - _Rust is read, and compiled for one schema._ That an escape is the string it stands
+    for is held by running it for TypeScript (the engine evaluates every literal) and for
+    SQL (a Postgres in process takes every option and default). For Rust the laws read
+    each literal by Rust's rules for one; the compiler is run over the golden Rust
+    project, one of whose schemas has options spelled with a zero-width non-joiner, a
+    joiner, a variation selector, a soft hyphen and a tab.
+  - _A long text is not put into a normal form._ Past 1,024 UTF-16 units that costs the
+    square of a text's length for a run of combining marks. A name that long is compared
+    as written, and Rust makes no name of one. A value is measured after its blanks and
+    what cannot be seen are out of it, so one padded with them is still compared; a value
+    still longer than that is compared with nothing, and no warning is given for it.
+  - _rustc's lints about names that are not ASCII are said, and not allowed for._ A Rust
+    variant is named for its option in any alphabet, and rustc lints some alphabets
+    (`uncommon_codepoints` for Cherokee, Mongolian, full-width and mathematical letters;
+    `mixed_script_confusables` for a Greek word of letters Latin also has;
+    `confusable_idents`). It honours an `allow` for those only at the root of the crate,
+    which is a file the project owns and formation never rewrites, and for a lone module
+    never writes. So no `allow` is generated: the run gives the line in a note
+    (`emit/identifier-lints`) wherever a name it wrote is not ASCII, and a project that
+    denies warnings and uses such an alphabet has to add it by hand, once.
+
+  And one thing is outside the rule: a project template's own files are text its author
+  wrote, and are written into a project as they are. The templates formation ships are
+  held to have no such character by a law; a template of anybody else's is not read for
+  them.
+
+## 11. Decisions still open
+
+These are product decisions, not engineering ones, and each blocks a milestone above.
+
+1. **The npm scope.** Decided: `@formationjs`, an npm organization the owner holds. Every
+   package has been renamed to it, so the one thing that could have forced a rename has
+   been settled by making it. Nothing is published under it yet. The packages themselves
+   are ready: CI checks every tarball against its manifest. What waiting to publish still
+   costs: a created TypeScript project asks a registry for `@formationjs/cli`, which is not
+   there, so it installs only where it has been handed the packages (`pnpm local-packages`
+   puts them in the project).
+2. **The config file.** Decided for the server half: `formation.config.json`, JSON rather
+   than a TypeScript module, so it is read without running code and a tool or an agent can
+   rewrite it. Its keys are a closed set, and an unknown one is refused as a likely typo.
+   One key means nothing to formation and is kept all the same: `$schema`, where an editor
+   finds a JSON Schema for the file. It has to be a non-empty string, `formation add` keeps
+   it, and it is written first. What the config names is checked before anything is
+   generated, each failure a `project/config-invalid` under problem `usage`. The `openapi`
+   path has to be one a router reads as it is written: one or more segments, each a slash
+   and then letters, digits, `.`, `-`, `_` or `~`, with no trailing slash and no `.` or
+   `..` segment. Where the app is generated it may not be `/health`, which the app answers
+   itself, nor at or under a resource's path, and no resource may be served under
+   `/health` (it is given another plural). A project that identifies its callers also
+   answers `/whoami`, with the caller as the routes will see them, and keeps that path
+   clear the same way. Still open: how a project's _forms_ are listed
+   in it, which should be settled with the form lane rather than around it.
+3. **Where authorization is described.** Decided: in the config file, beside each resource,
+   as `"access"`, with how callers are identified beside the rest of the stack, as
+   `"auth"`. Not in the schema, which says what a record is and is often somebody else's
+   document, and not in code, where a rule could not be read without running it or checked
+   before anything is generated. Three things follow from deciding it there. Nothing is
+   allowed by omission: with `"auth"` set, a resource with no rules and an operation no
+   rule covers are both errors, and rules in a project that identifies nobody are an error
+   too, since nothing would enforce them. The rules are enforced in the handlers, which
+   decide every other status as well, so they hold under every web framework and cannot be
+   left off a route the way middleware can. And the app module publishes them, so a
+   created project's own tests hold each operation to its rule without being regenerated.
+   Identifying a caller is the project's own file (`src/auth.ts`), written once: the
+   generated code asks it for a caller and knows nothing of tokens. Every attempt to
+   change a record is put on record, with the caller where one is asked for: around the
+   handlers, read off their answer, and printed by a created project unless it is told
+   where else. An entry also says which request it was (an id the service makes, which
+   the answer carries as `X-Request-Id`) and where it came from: the connection's
+   address as the server has it, and, kept apart and named as a claim, what the
+   request's headers said, held to a shape first: an `X-Request-Id` whole, of an
+   `X-Amzn-Trace-Id` the fields it begins with, as many as fit in 128 characters, read
+   from the start because that is where an AWS load balancer writes, and of
+   `X-Forwarded-For`, every line of it read as one list, the addresses it ends with, five
+   at most, read from the end because that is where a proxy writes, so that nothing a
+   caller sends, ahead on the line or on a line of its own, takes them off the record.
+   Still open: rules about which
+   records, whether roles are ever more than names (a hierarchy, a scope), an entry
+   written in the change's own transaction, and what a proxy said being worth anything:
+   nothing is told which proxies stand in front of it, so nothing in `claimed` is ever
+   more than a claim. The Rust output keeps the same record, entry for entry (held to
+   the TypeScript one's in `examples/golden-rust/spec/recording.test.ts`). A Rust
+   project that identifies its callers, by a certificate or a token, names the caller in
+   it as a TypeScript one does.
+4. **What formstand-cli becomes.** It and `formation generate --state formstand` now
+   overlap. It can stay as the deeper, formstand-only tool, or become a thin wrapper.
+5. **The first deployment target.** Decided: Kubernetes, and AWS as the first cloud
+   (P7). In front of the Service on AWS: a load balancer Terraform makes, which is
+   also what checks a caller's certificate. Still open: where Terraform's state lives,
+   and the second cloud, which is when
+   the two sets of Terraform are compared and what they share is given a name.
+6. **How a template reaches a machine.** A template can be a directory outside the CLI
+   (`packages/project/TEMPLATES.md`, which ships in the package), read by the code that
+   reads the CLI's own and held to never running anything of it. `formation
+check-template` holds one to what the generated code needs of it, in every
+   combination of its options, so that a template can be written and checked where
+   nobody who wrote formation can look. That is what lets a team keep one, and lets one be published
+   apart from the CLI, openly or not. Fetching one by a package name or a repository
+   address in one step is not built. It is a choice about distribution more than about
+   code: a registry's own access control is what would make a template private.
+7. **Cryptography.** Decided: whatever a created project encrypts is encrypted with a
+   post-quantum algorithm by default, and which one is the project's to change. NIST's
+   transition guidance (IR 8547) gives 2030 and 2035 as the dates by which public-key
+   algorithms a quantum computer breaks are deprecated and then disallowed, and what is
+   sent today can be kept and read later, so key exchange comes before signatures.
+
+   Today a created project encrypts one thing, the connection to its database, and that
+   follows the rule. With no `sslmode` in `DATABASE_URL` it is TLS whenever the server
+   offers it, in both languages, read as libpq reads it. Both offer X25519MLKEM768 (the
+   Rust crate through sqlx's `tls-rustls-aws-lc-rs` feature, since its ring-based one has
+   no such exchange; Node from 22.20, the first with OpenSSL 3.5). The server has the last word and
+   PostgreSQL's default `ssl_groups` is classical, so the compose file a project is
+   created with lists the post-quantum exchange and no other. The clean-room journeys
+   check it from the database's side: a classical handshake is turned away, and every
+   connection the API holds is reported as TLS.
+
+   Not covered, and said in each project's README: the API answers plain HTTP behind
+   whatever terminates TLS, data at rest is the database's to encrypt, and `prefer` and
+   `require` do not say whose server answered (`verify-full` does). Nothing here changes
+   how a server's certificate is signed, which is its issuer's choice. Nor does a created
+   project choose how the tokens it is shown were signed (decision 3): that is the identity
+   provider's choice, and a token lives for minutes. The rule holds in the form it can: the
+   signatures a project accepts are one list in `src/auth.ts`, ML-DSA is on it beside RSA
+   and the elliptic curves, so a provider that moves is believed without a change here,
+   and the one family left off is the one signed with a shared secret. Still ahead:
+   anything a project itself signs, of which there is nothing yet.

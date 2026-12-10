@@ -1,0 +1,44 @@
+{
+  "name": "@formationjs/monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A CLI form code generator: pick your stack, hand it schemas, get components.",
+  "packageManager": "pnpm@11.18.0",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "typecheck": "tsc --build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "laws": "vitest run laws",
+    "golden": "pnpm build && pnpm golden:forms && pnpm golden:server && pnpm golden:app",
+    "golden:forms": "pnpm --filter @formationjs/example-golden run generate && pnpm --filter @formationjs/example-golden run typecheck && pnpm --filter @formationjs/example-golden run test",
+    "golden:server": "pnpm --filter @formationjs/example-golden-api run generate && pnpm --filter @formationjs/example-golden-api run typecheck && pnpm --filter @formationjs/example-golden-api run test",
+    "golden:app": "node scripts/golden-app.mjs",
+    "golden:app:rust": "node scripts/golden-app-rust.mjs",
+    "golden:rust": "pnpm build && pnpm --filter @formationjs/example-golden-rust run generate && pnpm --filter @formationjs/example-golden-rust run check && pnpm --filter @formationjs/example-golden-rust run typecheck && pnpm --filter @formationjs/example-golden-rust run test",
+    "check:packages": "node scripts/check-packages.mjs",
+    "check:advisories": "node scripts/check-advisories.mjs",
+    "check:images": "node scripts/check-base-images.mjs",
+    "verify": "node scripts/verify.mjs",
+    "clean-room": "node scripts/clean-room.mjs",
+    "clean-room:rust": "node scripts/clean-room-rust.mjs",
+    "prove:aws": "node scripts/prove-aws.mjs",
+    "local-packages": "node scripts/local-packages.mjs",
+    "measure": "node scripts/measure.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "changeset": "changeset",
+    "release": "pnpm build && changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.29.7",
+    "@types/node": "^22.15.3",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "name": "@formationjs/state-formstand",
+  "version": "0.0.0",
+  "description": "State adapter: a formstand form and hooks over it.",
+  "keywords": [
+    "code-generation",
+    "formation",
+    "formstand",
+    "generator",
+    "state"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/state-formstand"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*",
+    "@formationjs/state-kit": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

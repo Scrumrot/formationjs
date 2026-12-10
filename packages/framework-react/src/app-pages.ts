@@ -1,0 +1,362 @@
+import { quoted } from "./sayings.js";
+
+/**
+ * The module that lists every page of an app: one entry per resource that has
+ * a page, each with where it is, what the navigation calls it, who is shown
+ * it, and the component that draws it.
+ *
+ * It is to a web app what the module that mounts every resource's routes is
+ * to a server: the one generated file that is about all of the resources at
+ * once, so that a resource added to the config turns up in the navigation
+ * without anybody editing the app's own files. Those files (the frame, the
+ * navigation's look, how somebody signs in) are the project's and are never
+ * rewritten. They read this module and nothing else that is generated.
+ *
+ * Text and not a tree, as a page's hook is: it is a list of imports and
+ * objects, and the one piece of markup in it hands props to a component.
+ */
+
+/**
+ * Who an operation is open to. The same three shapes as a resource's own
+ * grant, restated here because this package draws React and does not know
+ * what a resource is.
+ */
+export type PageGrant =
+  | Readonly<{ kind: "anyone" }>
+  | Readonly<{ kind: "signed-in" }>
+  | Readonly<{ kind: "roles"; roles: readonly string[] }>;
+
+/** The operations an app has a button, a list or a page of its own for. */
+export type PageOperation = "list" | "read" | "create" | "update" | "delete";
+
+export type AppPageInput = Readonly<{
+  /** The entity's name: `Order`. */
+  name: string;
+  /** What the navigation calls its page: `Purchase orders`. */
+  title: string;
+  /** Its URL segment, in the app and under the API alike: `purchase-orders`. */
+  slug: string;
+  client: Readonly<{
+    /** The client's module, as this file imports it. */
+    from: string;
+    /** The exported function that makes a client. */
+    factory: string;
+  }>;
+  page: Readonly<{
+    /** The page component's module, as this file imports it. */
+    from: string;
+    component: string;
+    /** The buttons the page can draw, which are the ones `may` can withhold. */
+    can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
+  }>;
+  /**
+   * The page for one record, where the resource has one: its module and its
+   * component, and the property of a record that is its key, which that
+   * page's address ends in. Given, the app has an address for each record
+   * (`/purchase-orders/42`) and the list's View goes there.
+   */
+  record?: Readonly<{ from: string; component: string; key: string }>;
+  /**
+   * Who each operation is open to, in a project that identifies its callers.
+   * Absent in one that does not, where every page is shown to everybody and
+   * no button is withheld.
+   */
+  access?: Readonly<Partial<Record<PageOperation, PageGrant>>>;
+}>;
+
+export type AppPagesInput = Readonly<{
+  /** How callers are identified, as the project's config names it. Absent where they are not. */
+  authentication?: string;
+  /**
+   * The path the service answers with who it takes the caller to be, under its
+   * own address. Absent where it has no such path: a project that asks nobody.
+   */
+  callerPath?: string;
+  pages: readonly AppPageInput[];
+}>;
+
+/** A grant as the generated module spells it: one of two words, or the roles. */
+const grantText = (grant: PageGrant): string => {
+  switch (grant.kind) {
+    case "anyone":
+      return quoted("anyone");
+    case "signed-in":
+      return quoted("signed-in");
+    case "roles":
+      return `[${grant.roles.map(quoted).join(", ")}]`;
+  }
+};
+
+/** `PurchaseOrder` → `PURCHASE_ORDER_OPEN_TO`. */
+const rulesName = (name: string): string =>
+  `${name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()}_OPEN_TO`;
+
+/** Which of a page's buttons answers to which operation's rule. */
+const BUTTONS: Readonly<Record<keyof AppPageInput["page"]["can"], PageOperation>> = {
+  create: "create",
+  edit: "update",
+  remove: "delete",
+};
+
+/** `record.id`, or `record["order-id"]` where the key is not a name. */
+const at = (object: string, key: string): string =>
+  /^[A-Za-z_$][\w$]*$/.test(key) ? `${object}.${key}` : `${object}[${quoted(key)}]`;
+
+/** The lines that make a page its client, which the list's page and the record's both begin with. */
+const clientOf = (page: AppPageInput): readonly string[] => [
+  "  // Made when the API it calls changes and not on every render: a new client",
+  "  // is a reason for the page to load again.",
+  "  const client = useMemo(",
+  `    () => ${page.client.factory}({ url: \`\${api.url}/${page.slug}\`, fetch: api.fetch }),`,
+  "    [api.url, api.fetch],",
+  "  );",
+  "",
+];
+
+/** The component drawn at one record's address: the resource's own page for one, handed the key and the way back. */
+const recordOf = (page: AppPageInput): readonly string[] =>
+  page.record === undefined
+    ? []
+    : [
+        `const ${page.name}RecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {`,
+        ...clientOf(page),
+        "  return (",
+        `    <${page.record.component}`,
+        "      client={client}",
+        "      id={id}",
+        `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
+        "    />",
+        "  );",
+        "};",
+        "",
+      ];
+
+const buttonsOf = (page: AppPageInput): readonly (keyof typeof BUTTONS)[] =>
+  (Object.keys(BUTTONS) as readonly (keyof typeof BUTTONS)[]).filter(
+    (button) => page.page.can[button] && page.access?.[BUTTONS[button]] !== undefined,
+  );
+
+const rulesOf = (page: AppPageInput): readonly string[] => {
+  const access = page.access;
+
+  if (access === undefined) return [];
+
+  const entries = (Object.keys(access) as readonly PageOperation[]).flatMap((operation) => {
+    const grant = access[operation];
+
+    return grant === undefined ? [] : [`  ${operation}: ${grantText(grant)},`];
+  });
+
+  return [
+    `/** Who each thing the ${page.title} page does is open to, as formation.config.json has it. */`,
+    `const ${rulesName(page.name)} = {`,
+    ...entries,
+    `} as const satisfies Readonly<Record<string, Grant>>;`,
+    "",
+  ];
+};
+
+const componentOf = (page: AppPageInput): readonly string[] => {
+  const buttons = buttonsOf(page);
+  const rules = rulesName(page.name);
+
+  const taken = [
+    "api",
+    ...(buttons.length > 0 ? ["viewer"] : []),
+    ...(page.record === undefined ? [] : ["navigation"]),
+  ];
+
+  return [
+    ...rulesOf(page),
+    `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
+    ...clientOf(page),
+    ...(buttons.length === 0 && page.record === undefined
+      ? [`  return <${page.page.component} client={client} />;`]
+      : [
+          "  return (",
+          `    <${page.page.component}`,
+          "      client={client}",
+          ...(buttons.length === 0
+            ? []
+            : [
+                "      // Which buttons are drawn, and no more than that: the routes hold the",
+                "      // same rules, and are what keeps anyone out.",
+                "      may={{",
+                ...buttons.map(
+                  (button) => `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]}),`,
+                ),
+                "      }}",
+              ]),
+          ...(page.record === undefined
+            ? []
+            : [
+                "      // Given somewhere to go, View goes to the record's own page, which has",
+                "      // an address. Without, the record is opened over the list.",
+                "      onView={",
+                "        navigation === undefined",
+                "          ? undefined",
+                "          : (record) =>",
+                `              navigation.go(\`/${page.slug}/\${encodeURIComponent(String(${at("record", page.record.key)}))}\`)`,
+                "      }",
+              ]),
+          "    />",
+          "  );",
+        ]),
+    "};",
+    "",
+    ...recordOf(page),
+  ];
+};
+
+const entryOf = (page: AppPageInput): readonly string[] => [
+  "  {",
+  `    path: ${quoted(`/${page.slug}`)},`,
+  `    title: ${quoted(page.title)},`,
+  page.access?.list === undefined
+    ? "    shownTo: () => true,"
+    : `    shownTo: (viewer) => allows(viewer, ${rulesName(page.name)}.list),`,
+  `    Page: ${page.name}Page,`,
+  ...(page.record === undefined
+    ? []
+    : [
+        "    record: {",
+        page.access?.read === undefined
+          ? "      shownTo: () => true,"
+          : `      shownTo: (viewer) => allows(viewer, ${rulesName(page.name)}.read),`,
+        `      Page: ${page.name}RecordPage,`,
+        "    },",
+      ]),
+  "  },",
+];
+
+/** The module's text, not yet formatted. */
+export const emitAppPages = (input: AppPagesInput): string => {
+  const guarded = input.pages.some((page) => page.access !== undefined);
+  const imports = input.pages
+    .flatMap((page) => [
+      `import { ${page.page.component} } from ${quoted(page.page.from)};`,
+      `import { ${page.client.factory} } from ${quoted(page.client.from)};`,
+      ...(page.record === undefined
+        ? []
+        : [`import { ${page.record.component} } from ${quoted(page.record.from)};`]),
+    ])
+    .sort();
+
+  return [
+    ...(input.pages.length === 0 ? [] : ['import { useMemo } from "react";']),
+    'import type { MouseEvent, ReactElement } from "react";',
+    "",
+    ...imports,
+    ...(imports.length === 0 ? [] : [""]),
+    "// Every page of the app, one for each resource in formation.config.json that",
+    "// has one. Generated: `formation sync` rewrites it, so a resource that is",
+    "// added turns up in the navigation and one that is taken out leaves it. The",
+    "// app around these pages (its frame, its navigation, how somebody signs in)",
+    "// is the project's own and reads nothing generated but this.",
+    "",
+    "/** How a page reaches the API. */",
+    "export type Api = Readonly<{",
+    "  /** Where the API is, with no slash at the end: `/api`. */",
+    "  url: string;",
+    "  /**",
+    "   * What sends a request. The app's own and not the browser's, so that the",
+    "   * app can say who is asking and can see when somebody is turned away.",
+    "   */",
+    "  fetch: typeof fetch;",
+    "}>;",
+    "",
+    "/** Who is looking, as far as a page has to know: whether anyone, and the roles they hold. */",
+    "export type Viewer =",
+    '  | Readonly<{ kind: "anonymous" }>',
+    '  | Readonly<{ kind: "signed-in"; roles: readonly string[] }>;',
+    "",
+    "/**",
+    " * How a page sends the browser to another page of this app. The app's own",
+    " * router, handed in: nothing generated imports one, so the app can be",
+    " * routed by whatever it likes. `go` goes there, and `linkTo` is what makes",
+    " * an element a link there (somewhere to go, and a click that goes without",
+    " * loading the app again).",
+    " */",
+    "export type Navigation = Readonly<{",
+    "  go: (path: string) => void;",
+    "  linkTo: (",
+    "    path: string,",
+    "  ) => Readonly<{ href: string; onClick: (event: MouseEvent<HTMLElement>) => void }>;",
+    "}>;",
+    "",
+    "export type PageProps = Readonly<{",
+    "  api: Api;",
+    "  viewer: Viewer;",
+    "  /**",
+    "   * Left out by an app that has no way to change page, and a page then keeps",
+    "   * to itself: a record is opened over its list and not at an address.",
+    "   */",
+    "  navigation?: Navigation | undefined;",
+    "}>;",
+    "",
+    "/** What the page for one record is handed: what any page is, and which record. */",
+    "export type RecordPageProps = PageProps &",
+    "  Readonly<{",
+    "    /** The record's key, as the address holds it: text, already decoded. */",
+    "    id: string;",
+    "  }>;",
+    "",
+    "export type AppPage = Readonly<{",
+    "  /** Where it is in the app: `/tasks`. */",
+    "  path: string;",
+    "  /** What the navigation calls it. */",
+    "  title: string;",
+    "  /**",
+    "   * Whether this viewer is shown the page at all, in the navigation and at",
+    "   * its path: whether they may list what it lists. A courtesy and not a",
+    "   * lock. The routes hold the same rule and are what refuses.",
+    "   */",
+    "  shownTo: (viewer: Viewer) => boolean;",
+    "  Page: (props: PageProps) => ReactElement;",
+    "  /**",
+    "   * The page for one of its records, at `path` and then the record's key:",
+    "   * `/tasks/42`. Shown to whoever may read one, which is a rule of its own.",
+    "   * Absent where the resource has no such page.",
+    "   */",
+    "  record?: Readonly<{",
+    "    shownTo: (viewer: Viewer) => boolean;",
+    "    Page: (props: RecordPageProps) => ReactElement;",
+    "  }>;",
+    "}>;",
+    "",
+    "/**",
+    " * How this project finds out who is calling, as formation.config.json names",
+    " * it, or `undefined` where its routes ask nothing of a caller. For the app's",
+    " * own sign-in to be held against: an app with no way to sign in, in front of",
+    " * routes that ask who is calling, shows nobody anything.",
+    " */",
+    `export const authentication: string | undefined = ${input.authentication === undefined ? "undefined" : quoted(input.authentication)};`,
+    "",
+    "/**",
+    " * Where the service says who it takes the caller to be, under its own",
+    " * address, or `undefined` where it asks nobody. It is how the app learns its",
+    " * viewer's roles: asked of the service, which decides, and not read out of a",
+    " * token.",
+    " */",
+    `export const callerPath: string | undefined = ${input.callerPath === undefined ? "undefined" : quoted(input.callerPath)};`,
+    "",
+    ...(guarded
+      ? [
+          "/** Who something is open to: anyone, whoever is signed in, or whoever holds one of some roles. */",
+          'type Grant = "anyone" | "signed-in" | readonly string[];',
+          "",
+          "const allows = (viewer: Viewer, grant: Grant): boolean =>",
+          '  grant === "anyone" ||',
+          '  (viewer.kind === "signed-in" &&',
+          '    (grant === "signed-in" || grant.some((role) => viewer.roles.includes(role))));',
+          "",
+        ]
+      : []),
+    ...input.pages.flatMap(componentOf),
+    "/** In the order formation.config.json lists its resources, which is the navigation's order. */",
+    "export const pages: readonly AppPage[] = [",
+    ...input.pages.flatMap(entryOf),
+    "];",
+    "",
+  ].join("\n");
+};

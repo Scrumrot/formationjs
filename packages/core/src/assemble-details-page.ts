@@ -1,0 +1,117 @@
+import type { DetailsPageBinding, UiAdapter } from "./adapters.js";
+import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
+import { call, element, exprProp, isDefined, member, object, ref, when } from "./component-ir.js";
+
+/**
+ * A page for one record, at an address of its own: `/orders/42`.
+ *
+ * It is made of what was written already and of nothing of its own, as the
+ * list's page is. The record is drawn by the component that draws one in the
+ * list's dialog, and fetched by the client's own `read`; what this adds is
+ * that the record is asked for by the key in an address, so that a record can
+ * be linked to, opened in a tab of its own, and come back to.
+ *
+ * The page does not know what an address is. It is handed the key as text and
+ * a link back to the list, by whoever knows how this app is routed, and that
+ * is the only thing it takes from a router: no router is imported here, and
+ * the page is the same under any of them.
+ */
+
+export type DetailsPageInput = Readonly<{
+  /** The entity's name, which the component's is built on: `Order`. */
+  name: string;
+  /** One of them, as a heading: `Order`, `Purchase order`. */
+  title: string;
+  /** One of them, as it is said mid-sentence: `order`, `purchase order`. */
+  noun: string;
+  /** All of them, as the link back to their list is labelled: `Orders`. */
+  listTitle: string;
+  /** The generated client: the exported type of one, and its module. */
+  client: Readonly<{ type: string; from: string }>;
+  /** The component that draws one record: its name and its module. */
+  details: Readonly<{ component: string; from: string }>;
+  state: DetailsPageBinding;
+}>;
+
+export type AssembledDetailsPage = Readonly<{
+  componentName: string;
+  module: ComponentModule;
+  imports: ImportMap;
+}>;
+
+/** Name the page's handle is bound to in the component. */
+const PAGE = "page";
+
+const BACK = "back";
+
+const handle = (name: string): Expr => member(ref(PAGE), name);
+
+export const assembleDetailsPage = (
+  input: DetailsPageInput,
+  ui: UiAdapter,
+): AssembledDetailsPage => {
+  const componentName = `${input.name}DetailsPage`;
+  const record = handle("record");
+
+  const root: ComponentIR = {
+    name: componentName,
+    doc: `One ${input.noun}, as a page of its own: asked for by its key, and drawn by ${input.details.component} once it arrives. Everything it does is in \`${input.state.hook}\`; this is what it looks like. It knows nothing of how the app is routed: whoever draws it hands it the key from the address, and a link back to the list.`,
+    props: [
+      {
+        name: "client",
+        type: input.client.type,
+        uses: [input.client.type],
+        optional: false,
+        doc: `The routes, called. Make it once, outside the component or in a \`useMemo\`: a new client is a reason to ask for the ${input.noun} again.`,
+      },
+      {
+        name: "id",
+        type: "string",
+        optional: false,
+        doc: `The key of the ${input.noun} to show, as an address holds it: text, already decoded.`,
+      },
+      {
+        name: BACK,
+        // `| undefined` spelled out: whoever draws this may or may not have a
+        // list to go back to, and under `exactOptionalPropertyTypes` an
+        // optional prop alone would refuse `back={maybe}`.
+        type: "Readonly<{ href: string; onClick: (event: MouseEvent<HTMLElement>) => void }> | undefined",
+        uses: ["MouseEvent"],
+        optional: true,
+        doc: "Given, a link back to the list is drawn over the page: where it leads, and what a click on it does (in an app that changes page without loading again, that). Left out, there is no link.",
+      },
+    ],
+    setup: [
+      {
+        name: PAGE,
+        init: call(ref(input.state.hook), [object({ client: ref("client"), id: ref("id") })]),
+      },
+    ],
+    root: ui.detailsPage({
+      title: input.title,
+      back: {
+        label: input.listTitle,
+        given: isDefined(ref(BACK)),
+        href: member(ref(BACK), "href"),
+        follow: member(ref(BACK), "onClick"),
+      },
+      loading: { shown: handle("loading"), label: `Loading ${input.noun}...` },
+      problem: handle("problem"),
+      reload: handle("reload"),
+      // Nothing until it has arrived, and nothing where it did not.
+      body: when(isDefined(record), element(input.details.component, [exprProp("record", record)])),
+    }),
+  };
+
+  return {
+    componentName,
+    module: { name: componentName, components: [root] },
+    imports: {
+      ...ui.imports,
+      MouseEvent: { from: "react", typeOnly: true },
+      [input.client.type]: { from: input.client.from, typeOnly: true },
+      [input.details.component]: { from: input.details.from, typeOnly: false },
+      [input.state.hook]: { from: `./${input.state.module}`, typeOnly: false },
+    },
+  };
+};

@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.base.json",
+  // The web side of a resource whose routes are in Rust. Nothing else is
+  // included, and no alias leads anywhere else: this tree has to compile with
+  // no server module beside it, which is the claim made for it. Not even the
+  // spec that reads it (src/web-side.test.ts) is in this program: that one is
+  // typechecked with the specs of the tree beside it, in
+  // tsconfig.zustand-mui9.json.
+  "include": ["src/generated/zustand-mui9-axum"]
+}

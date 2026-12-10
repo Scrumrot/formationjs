@@ -1,0 +1,27 @@
+# Who the servers believe, on AWS.
+#
+# This project's server asks nobody who is calling, so there is nothing to
+# tell it, and this file makes nothing. It is here because the overlay lists
+# it (./kustomization.yaml), and so that there is one place to look on the
+# day that changes.
+#
+# A server that checks tokens is told whose by the keys of a ConfigMap named
+# "formationjs-example-golden-app-fullstack-identity", which ../base/api.yaml already reads, and does not
+# start until it is told. A project created with `--auth oidc` has this file
+# with the keys in it, and each of them explained in its
+# ../base/identity.yaml. On AWS that ConfigMap is made here, and says its
+# namespace itself, since this overlay has no `namespace` of its own
+# (./kustomization.yaml says why):
+#
+#   apiVersion: v1
+#   kind: ConfigMap
+#   metadata:
+#     name: "formationjs-example-golden-app-fullstack-identity"
+#     namespace: "formationjs-example-golden-app-fullstack"
+#   data:
+#     ...
+#
+# A server that goes by a certificate is told nothing here. What vouches for
+# a certificate on AWS is the load balancer, and the overlay behind it has
+# the ConfigMap, written from what Terraform says of that load balancer:
+# ../aws-door/identity.yaml.

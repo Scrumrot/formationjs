@@ -1,0 +1,59 @@
+# The whole of it on a cluster on your own machine (Docker Desktop, kind,
+# k3d, minikube): the service, and a Postgres for it to use.
+#
+#   docker build --tag formationjs-example-golden-app-fullstack-oi:local .
+#   # put the image where the cluster can see it: `kind load docker-image
+#   # formationjs-example-golden-app-fullstack-oi:local`, `k3d image import formationjs-example-golden-app-fullstack-oi:local`, or nothing at all
+#   # on Docker Desktop
+#   kubectl delete job formationjs-example-golden-app-fullstack-oi-migrate --namespace formationjs-example-golden-app-fullstack-oi --ignore-not-found
+#   kubectl apply --kustomize deploy/kubernetes/local
+#   kubectl wait --for=condition=complete job/formationjs-example-golden-app-fullstack-oi-migrate --namespace formationjs-example-golden-app-fullstack-oi
+#   kubectl rollout status deployment/formationjs-example-golden-app-fullstack-oi --namespace formationjs-example-golden-app-fullstack-oi
+#   kubectl port-forward service/formationjs-example-golden-app-fullstack-oi 3000:80 --namespace formationjs-example-golden-app-fullstack-oi     # http://localhost:3000
+#
+# Those lines are also what a deploy is, with the image and the overlay
+# changed. The Job is deleted first because a Job cannot be changed once it
+# exists, and the next image is a change to it.
+#
+# All of it is in a namespace of the project's own, `formationjs-example-golden-app-fullstack-oi`, which the
+# apply makes (../base/namespace.yaml), so every other line says which one.
+# `kubectl config set-context --current --namespace=formationjs-example-golden-app-fullstack-oi` says it once
+# for all of them. Taking it all away again is
+# `kubectl delete --kustomize deploy/kubernetes/local`, which deletes the
+# namespace and so everything in it, the database's data included.
+#
+# The user, password and database are `app`, written here in the open, for
+# a database on your own machine. Nothing in this folder is a secret, and
+# nothing in it should be copied to a place that needs one.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The project's own, as in ../base, for what this overlay adds: the Postgres
+# and the Secret.
+namespace: "formationjs-example-golden-app-fullstack-oi"
+resources:
+  - ../base
+  - postgres.yaml
+  # Who the servers believe, which a project that asks nobody leaves empty.
+  - identity.yaml
+images:
+  - name: "formationjs-example-golden-app-fullstack-oi"
+    newName: "formationjs-example-golden-app-fullstack-oi"
+    newTag: local
+  # The Postgres comes from Docker Hub. Where the cluster may not pull from
+  # there, say where it does come from:
+  #
+  # - name: postgres
+  #   newName: registry.example.com/postgres
+secretGenerator:
+  # Where the database is, with no password in it, and the password by
+  # itself: the base mounts the second as the file the server reads its
+  # password from (../base/api.yaml), which is how every deployment of this
+  # project is given one.
+  - name: "formationjs-example-golden-app-fullstack-oi-database"
+    literals:
+      - url=postgres://app@formationjs-example-golden-app-fullstack-oi-postgres:5432/app
+      - password=app
+generatorOptions:
+  # Under the name the base asks for, as it is: nothing here is rolled out
+  # by a change to the Secret's name.
+  disableNameSuffixHash: true

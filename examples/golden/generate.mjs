@@ -1,0 +1,137 @@
+// Regenerates every golden form with the CLI as built, once per target stack.
+// The output under src/generated is committed: a diff there after a generator
+// change is that change's effect on real output, reviewable as code.
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../../packages/cli/dist/bin.js", import.meta.url));
+
+const forms = [
+  ["schemas/profile.ts"],
+  ["schemas/booking.ts"],
+  ["schemas/order.json"],
+  ["schemas/petstore.yaml", "--select", "NewPet"],
+  ["schemas/consent.json"],
+];
+
+// Not the full state × UI product, on purpose. The two axes are independent by
+// construction (a UI adapter only ever sees the hook contract), so each value
+// of each axis needs to appear once, not once per partner: every UI target
+// runs under zustand, and every other state library runs under the current MUI.
+const targets = [
+  { state: "zustand", ui: "mui@9" },
+  { state: "zustand", ui: "mui@7" },
+  { state: "formstand", ui: "mui@9" },
+  { state: "react-hook-form", ui: "mui@9" },
+  { state: "tanstack-form", ui: "mui@9" },
+  { state: "zustand", ui: "shadcn" },
+];
+
+targets.forEach(({ state, ui }) =>
+  forms.forEach((args) =>
+    execFileSync(
+      process.execPath,
+      [
+        cli,
+        "generate",
+        ...args,
+        "--state",
+        state,
+        "--ui",
+        ui,
+        "--out",
+        `src/generated/${state}-${ui.replace("@", "")}`,
+        // The goldens are regenerated wholesale; nobody hand-edits them.
+        "--force",
+      ],
+      { stdio: "inherit" },
+    ),
+  ),
+);
+
+// One resource per target as well: its routes, its client, the form for what
+// a client may send, a table of what it lists and the page the two are used on,
+// written by a single run.
+// `resource-form.test.tsx` and `resource-table.test.tsx` join them end to
+// end, which is the only place they are run together.
+targets.forEach(({ state, ui }) =>
+  execFileSync(
+    process.execPath,
+    [
+      cli,
+      "resource",
+      "schemas/order.json",
+      "--api",
+      "hono",
+      "--client",
+      "fetch",
+      "--state",
+      state,
+      "--ui",
+      ui,
+      "--list",
+      "page",
+      "--out",
+      `src/generated/${state}-${ui.replace("@", "")}/resources`,
+      "--force",
+    ],
+    { stdio: "inherit" },
+  ),
+);
+
+// A page is written to match what its resource can do, so it is not one file
+// but several, and the run above writes only the fullest of them. These are
+// the others, each a resource that lacks something: the page for it has no
+// button for what is missing and no code behind one. Nothing renders them.
+// They are here to be typechecked, since a page whose hook is left calling a
+// method the client does not have is a file that does not compile, and the
+// only way to know that is to compile it.
+//
+// Under one target: what varies is the hook and which elements are drawn, and
+// neither depends on what holds a form's values.
+const pages = [
+  // New and nothing else: no row has a button, and nothing asks before a removal.
+  { folder: "adds", operations: "list,create", form: true },
+  // Edit and nothing else: the form is only ever opened on a record.
+  { folder: "changes", operations: "list,read,update", form: true },
+  // Asked for with no form, by a resource that could have used one. The page
+  // lists and removes, and the run says what it left out.
+  { folder: "removes", operations: "list,create,delete", form: false },
+  // Nothing to withhold from anyone, so nothing to be told about who may.
+  { folder: "lists", operations: "list", form: false },
+];
+
+// One tree under src/generated is not written here: `zustand-mui9-axum`, the
+// web side of the same resource with its routes in Rust. A run that writes
+// Rust needs a `rustfmt`, and this script is run on machines that compile
+// none (`pnpm verify --no-rust`), so that tree is regenerated where the
+// toolchain is, by examples/golden-rust/generate.mjs. It is typechecked here
+// (`tsconfig.zustand-mui9-axum.json`), and `src/web-side.test.ts` holds it
+// to the tree beside it, file by file: a change to a page's emitter that
+// regenerated this example and not that one fails there.
+
+pages.forEach(({ folder, operations, form }) =>
+  execFileSync(
+    process.execPath,
+    [
+      cli,
+      "resource",
+      "schemas/order.json",
+      "--api",
+      "hono",
+      "--client",
+      "fetch",
+      ...(form ? ["--state", "zustand"] : []),
+      "--ui",
+      "mui@9",
+      "--list",
+      "page",
+      "--operations",
+      operations,
+      "--out",
+      `src/generated/zustand-mui9/pages/${folder}`,
+      "--force",
+    ],
+    { stdio: "inherit" },
+  ),
+);

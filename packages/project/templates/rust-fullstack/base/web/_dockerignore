@@ -1,0 +1,3 @@
+# What an image is built from is the source. These are made again inside it.
+node_modules/
+dist/

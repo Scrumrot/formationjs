@@ -1,0 +1,16 @@
+packages:
+  - "packages/*"
+  - "examples/*"
+  # The app of a Rust project that has one: the project's root is a crate, so
+  # the package pnpm installs for is the folder beside it
+  # (examples/golden-app-axum-fullstack/web).
+  - "examples/*/web"
+# esbuild ships prebuilt binaries and needs its install script to pick the right
+# one; it arrives via vitest, not as a direct dependency.
+allowBuilds:
+  esbuild: true
+# formstand is this project's sibling library, and the golden project runs the
+# generated formstand forms against its current release — which is usually
+# younger than the minimum release age the rest of the tree is held to.
+minimumReleaseAgeExclude:
+  - formstand@0.26.1

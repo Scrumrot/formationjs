@@ -1,0 +1,117 @@
+/**
+ * Ingest is lossy by nature — JSON Schema drops custom messages, Yup has no
+ * schema export at all, OpenAPI has vendor extensions nobody agrees on. The
+ * pipeline therefore never throws on "we couldn't represent that"; it returns
+ * the loss as data so the CLI can print it and the user can decide.
+ *
+ * Throwing is reserved for operator error at a process boundary: unreadable
+ * config file, output directory that refuses to be written.
+ */
+
+/** Codes are a closed union so they stay greppable and can't drift into prose. */
+export type DiagnosticCode =
+  // Ingest
+  | "schema/unreadable"
+  | "schema/unsupported-node"
+  | "schema/message-lost"
+  | "schema/ref-unresolved"
+  | "schema/dialect-approximated"
+  | "schema/blank-allowed"
+  // What a schema's text holds that cannot be seen, or reads as something it
+  // is not (see `schema-text.ts`). The first two stop a run; the others are
+  // said beside what was written. Two names that read as one are refused and
+  // two values that do are written, so they are two codes: a code is one
+  // severity, and whoever filters a run's output by code relies on that.
+  | "schema/hidden-character"
+  | "schema/look-alike"
+  | "schema/look-alike-values"
+  | "schema/not-normalized"
+  | "schema/mixed-script"
+  | "schema/text-escaped"
+  // Stack selection
+  | "stack/unknown-option"
+  | "stack/incompatible"
+  // Emit
+  | "emit/capability-unsupported"
+  | "emit/branch-conflict"
+  | "emit/placeholder-required"
+  // A note, beside Rust that was written: see `lintNote` in api-axum.
+  | "emit/identifier-lints"
+  // The run: what stops a delivery, or qualifies it, that is neither the schema's
+  // doing nor the stack's. Another run in the way, a file system that refuses, a
+  // formatter that cannot be loaded, and what a run replaced or left behind.
+  | "run/in-progress"
+  | "run/io"
+  | "run/formatter-config"
+  | "run/output-unparseable"
+  | "run/unexpected"
+  | "run/replaced"
+  | "run/left-in-place"
+  // Resource: a schema read as a stored entity, and the server code for it
+  | "resource/no-fields"
+  | "resource/key-unusable"
+  | "resource/name-reserved"
+  | "resource/plural-unusable"
+  | "resource/option-unstorable"
+  | "resource/default-ignored"
+  | "resource/column-name-shared"
+  | "resource/read-only-nested"
+  | "resource/managed-unfilled"
+  | "resource/input-derived"
+  | "resource/not-json"
+  | "resource/stored-as-document"
+  | "resource/constraint-not-enforced"
+  | "resource/example-missing"
+  | "resource/example-ignored"
+  // Project: a directory of resources described by one config file
+  | "project/config-missing"
+  | "project/config-invalid"
+  | "project/directory-in-use"
+  | "project/name-invalid"
+  | "project/cli-range-invalid"
+  | "project/template-invalid"
+  | "project/access-started"
+  | "project/resource-unguarded"
+  | "project/resource-unrecorded"
+  // Migration: from the tables a database has to the ones the schemas describe
+  | "migration/destructive"
+  | "migration/not-attempted"
+  | "migration/snapshot-invalid"
+  // Suggest: the one command that asks a service, and what stops it asking
+  | "suggest/no-key"
+  | "suggest/unanswered";
+
+export type DiagnosticSeverity = "error" | "warning" | "info";
+
+export type Diagnostic = Readonly<{
+  severity: DiagnosticSeverity;
+  code: DiagnosticCode;
+  message: string;
+  /** Field path this concerns, when it concerns one field rather than the document. */
+  path?: readonly string[];
+  /** Source file the diagnostic originated from, for multi-schema (bulk) runs. */
+  source?: string;
+}>;
+
+/**
+ * A pipeline stage's outcome. `ok` still carries diagnostics — the common case
+ * is "we generated the form, and here are the four things we approximated",
+ * which is a success that the user must still see.
+ */
+export type Outcome<T> =
+  | Readonly<{ kind: "ok"; value: T; diagnostics: readonly Diagnostic[] }>
+  | Readonly<{ kind: "failed"; diagnostics: readonly Diagnostic[] }>;
+
+export const ok = <T>(value: T, diagnostics: readonly Diagnostic[] = []): Outcome<T> => ({
+  kind: "ok",
+  value,
+  diagnostics,
+});
+
+export const failed = <T>(diagnostics: readonly Diagnostic[]): Outcome<T> => ({
+  kind: "failed",
+  diagnostics,
+});
+
+export const hasErrors = (diagnostics: readonly Diagnostic[]): boolean =>
+  diagnostics.some((diagnostic) => diagnostic.severity === "error");

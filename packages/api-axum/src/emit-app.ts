@@ -1,0 +1,590 @@
+import type { Access, Audited, Operation } from "@formationjs/resource";
+import { isGuarded, rolesNamed } from "@formationjs/resource";
+import { CALLER_DESCRIBED, SECURITY_SCHEME } from "@formationjs/server-kit";
+
+import { accessDeclarations, grantSource, sentOnce } from "./emit-access.js";
+import { auditDeclarations, keepsReads } from "./emit-audit.js";
+import { jsonConstant, jsonTests, readJson } from "./emit-openapi.js";
+import type { AxumLogs } from "./logs.js";
+import { DEFAULT_AXUM_LOGS, sayFailed } from "./logs.js";
+import { moduleDeclaration, rustString } from "./rust.js";
+
+/**
+ * The two modules a Rust project has that belong to no one resource: the app,
+ * which mounts every resource's routes, and the module that declares the
+ * resources' own modules.
+ *
+ * They are the counterpart of the `src/app.ts` a TypeScript project is given,
+ * and are generated for the same reason: they are the files that would
+ * otherwise have to be edited by hand every time a resource is added, and
+ * that go quietly wrong when one is forgotten.
+ *
+ * The app is two functions and not one that takes a set of repositories. In
+ * TypeScript a `Repositories` object holds one repository per resource, each
+ * typed by an interface. In Rust the same object would be generic in every
+ * resource's repository at once, and a project with twelve resources would
+ * pass twelve type parameters to anything that held it. What a project
+ * actually builds is one of two things, so those are what is written:
+ * everything in memory, or everything on one Postgres pool.
+ *
+ * Each of the two is written twice: as it has always been called, and `_with`
+ * where every attempt to change a record is put on record. A TypeScript app
+ * takes that as a parameter with a default. Rust has no such parameter, and
+ * `src/main.rs` is a file the project owns and is never written again, so an
+ * app that grew a parameter would stop a project compiling the day it was
+ * regenerated. The name it is already called by keeps its meaning, and what
+ * it does by default is what the TypeScript app does: a line of the process's
+ * output for each attempt.
+ *
+ * `_with` is also handed how to find out who is calling, in every project
+ * and not only one that asks: see `emit-access.ts`. The plain name hands over
+ * a way that knows nobody, so an entry point that forgot to say serves 401s
+ * from every guarded route, and not every record.
+ *
+ * The app module is also where the audit and access types are declared, for
+ * every resource to take: see `emit-audit.ts` for why one place.
+ */
+
+/** What an app needs to know of a resource in order to mount it. */
+export type AxumMounted = Readonly<{
+  /** The resource's module, and its folder: `purchase_orders`. */
+  module: string;
+  /** The path it is served under: `purchase-orders`. */
+  slug: string;
+  /** `purchase_order_routes` */
+  routes: string;
+  /** `MemoryPurchaseOrderRepository` */
+  memoryRepository: string;
+  /**
+   * Whether anything it does changes a record, and so whether its routes take
+   * the app's `audit`. Required, not optional, so that whatever builds one of
+   * these has to say: left out, a resource's writes would go unrecorded and
+   * nothing would say so.
+   */
+  writes: boolean;
+  /**
+   * Whether it can be asked to read: it has the `list` operation or the `read`
+   * one. In a project that puts its reads on record as well, its routes then
+   * take the app's `audit` whether or not anything it does changes a record.
+   * Required for the reason `writes` is, and it cannot go wrong quietly: a
+   * resource's routes handed one argument too few, or one too many, do not
+   * compile.
+   */
+  reads: boolean;
+  /**
+   * Who each of its operations is open to, in a project that identifies its
+   * callers. Its routes take the app's `identify` when any of them asks who
+   * is calling. Left out by mistake, the app would hand a guarded resource's
+   * routes one argument too few, and that does not compile.
+   */
+  access?: Access;
+  /** `PostgresPurchaseOrderRepository`, where a database was asked for. */
+  postgresRepository?: string;
+  /** The function that makes its example, where it has one, with what a test needs beside it. */
+  example?: Readonly<{ make: string; key: string; operations: readonly Operation[] }>;
+  /** `purchase_order_open_api`, where its routes are described. */
+  openapi?: string;
+}>;
+
+export type AxumAppOptions = Readonly<{
+  /** The module the resources' modules are declared in, as a path from the crate: `crate::resources`. */
+  resources: string;
+  /** Whether the project has a database, and so an app over one. */
+  database: boolean;
+  /**
+   * How the project identifies its callers, as its config says, and the path
+   * the app answers who is calling at. Left out for a project that does not.
+   */
+  identifies?: Readonly<{ authentication: string; callerPath: string }>;
+  /**
+   * The path the app serves its description at, where the project asks for
+   * one, and how a caller proves who they are, as an OpenAPI Security Scheme
+   * Object, in a project that identifies its callers.
+   */
+  openapi?: Readonly<{ path: string; securityScheme?: unknown }>;
+  /**
+   * How the app says why it could not find out who is calling, which it
+   * answers 500: as its resources' routes say why they did (`logs.ts`). Left
+   * out, a line on standard error.
+   */
+  logs?: AxumLogs;
+  /**
+   * What the project puts on record: its writes, or its reads as well. It has
+   * to be what every mounted resource was generated with, since it decides
+   * which of their routes are handed the app's `audit`. Left out, the writes,
+   * and the module is the one written before there was a choice.
+   */
+  audited?: Audited;
+}>;
+
+/**
+ * Whether a mounted resource's routes take the app's `audit`: it changes
+ * records, or it can be read in a project that keeps its reads. What
+ * `putsOnRecord` says of the resource itself, asked of what the app is told.
+ */
+const takesAudit = (resource: AxumMounted, audited: Audited | undefined): boolean =>
+  resource.writes || (keepsReads(audited) && resource.reads);
+
+const asks = (resource: AxumMounted): boolean =>
+  resource.access !== undefined && isGuarded(resource.access);
+
+/** The file that declares each resource's module: `pub mod tasks;`. */
+export const composeResourcesModule = (
+  mounted: readonly AxumMounted[],
+  // The module this file is, as a path from the crate (`crate::resources`):
+  // a resource whose module has that module's own name is declared as one.
+  within?: string,
+): string =>
+  [
+    ...[...mounted]
+      .sort((left, right) => (left.module < right.module ? -1 : 1))
+      .flatMap((resource) => moduleDeclaration(resource.module, within?.split("::").at(-1))),
+    "",
+  ].join("\n");
+
+const mounts = (
+  mounted: readonly AxumMounted[],
+  repository: (resource: AxumMounted, last: boolean) => string,
+  callerPath: string | undefined,
+  describedAt: string | undefined,
+  audited: Audited | undefined,
+): readonly string[] => {
+  // The last resource that takes it is handed the audit itself, and each
+  // before it a copy: the pool is handed on the same way, and so is the way
+  // of finding out who is calling, which the app's own route takes first.
+  const lastWriter = mounted.findLastIndex((resource) => takesAudit(resource, audited));
+  const lastAsker = mounted.findLastIndex(asks);
+
+  return [
+    "Router::new()",
+    '.route("/health", get(health))',
+    ...(callerPath === undefined
+      ? []
+      : [
+          `.route(${rustString(callerPath)}, get(whoami::<I>).with_state(${lastAsker === -1 ? "identify" : "identify.clone()"}))`,
+        ]),
+    ...(describedAt === undefined ? [] : [`.route(${rustString(describedAt)}, get(described))`]),
+    ...mounted.map((resource, index) => {
+      const handed = [
+        repository(resource, index === mounted.length - 1),
+        ...(takesAudit(resource, audited)
+          ? [index === lastWriter ? "audit" : "audit.clone()"]
+          : []),
+        ...(asks(resource) ? [index === lastAsker ? "identify" : "identify.clone()"] : []),
+      ];
+
+      return `.nest(${rustString(`/${resource.slug}`)}, ${resource.module}::routes::${resource.routes}(${handed.join(", ")}))`;
+    }),
+  ];
+};
+
+/**
+ * What the app says of who may call: how callers are identified, where it
+ * answers who is calling, and the rules every resource's handlers go by. They
+ * are what a project's tests read, so that a rule changed in the config is
+ * held to on the next run without a test being edited.
+ */
+const said = (
+  mounted: readonly AxumMounted[],
+  identifies: AxumAppOptions["identifies"],
+): readonly string[] => {
+  const ruled = mounted.flatMap((resource) =>
+    resource.access === undefined ? [] : [{ slug: resource.slug, access: resource.access }],
+  );
+  const roles = [...new Set(ruled.flatMap(({ access }) => rolesNamed(access)))].sort();
+
+  return [
+    "/// How this app identifies its callers, as formation.config.json says, or",
+    "/// `None` when it does not and every route is open.",
+    `pub const AUTHENTICATION: Option<&str> = ${identifies === undefined ? "None" : `Some(${rustString(identifies.authentication)})`};`,
+    "",
+    "/// The path the app answers with who it takes the caller to be (a `Caller`,",
+    "/// as JSON), or `None` in a project that does not identify its callers. It",
+    "/// is what an app in a browser asks before it draws anything for somebody:",
+    "/// the roles it is told here are the ones every route will go by.",
+    `pub const CALLER_PATH: Option<&str> = ${identifies === undefined ? "None" : `Some(${rustString(identifies.callerPath)})`};`,
+    "",
+    "/// Who each operation of each resource is open to, as formation.config.json",
+    "/// says. Empty in a project that does not identify its callers: every",
+    "/// operation is open there, and whatever asks finds no rule to hold a caller to.",
+    ...(ruled.length === 0
+      ? ["pub const GRANTS: &[(&str, &[(&str, Grant)])] = &[];"]
+      : [
+          "pub const GRANTS: &[(&str, &[(&str, Grant)])] = &[",
+          ...ruled.flatMap(({ slug, access }) => [
+            "(",
+            `${rustString(slug)},`,
+            "&[",
+            ...Object.entries(access).map(
+              ([operation, grant]) => `(${rustString(operation)}, ${grantSource(grant)}),`,
+            ),
+            "],",
+            "),",
+          ]),
+          "];",
+        ]),
+    "",
+    "/// Every role those rules name, each once. A test that should be let through",
+    "/// everywhere calls as someone who holds all of them.",
+    `pub const ROLES: &[&str] = &[${roles.map(rustString).join(", ")}];`,
+    "",
+  ];
+};
+
+const whoami = (logs: AxumLogs): readonly string[] => [
+  ...sentOnce,
+  "/// Who the app takes the caller to be. It answers every request: nobody is an",
+  "/// answer like any other, and is how whatever asks learns that it has to send",
+  "/// someone to sign in. Never kept by anything in between: the next request",
+  "/// may come from somebody else.",
+  "///",
+  "/// Its headers are read as the resources' routes read them: one sent twice,",
+  "/// or one that is not plain text, is one that was not sent.",
+  "async fn whoami<I: Identify>(State(identify): State<I>, headers: HeaderMap) -> Response {",
+  "let named = |name: &str| sent_once(&headers, name);",
+  "",
+  "match identify.identify(&named).await {",
+  'Ok(caller) => ([(header::CACHE_CONTROL, "no-store")], Json(caller)).into_response(),',
+  "// That it could not be found out is this server's failure. Why is the",
+  "// operator's to read and not the caller's.",
+  "Err(error) => {",
+  sayFailed(logs, "whoami: {error}"),
+  "",
+  "StatusCode::INTERNAL_SERVER_ERROR.into_response()",
+  "}",
+  "}",
+  "}",
+  "",
+];
+
+/** A value the app module holds as JSON text, under a name and a comment. */
+type Held = Readonly<{ name: string; comment: readonly string[]; value: unknown }>;
+
+/**
+ * What the app's own half of the description holds as text: its route, in a
+ * project that identifies its callers, and how a caller proves who they are.
+ */
+const heldBy = (
+  mounted: readonly AxumMounted[],
+  described: NonNullable<AxumAppOptions["openapi"]>,
+  callerPath: string | undefined,
+): readonly Held[] => [
+  ...(callerPath === undefined
+    ? []
+    : [
+        {
+          name: "CALLER_DESCRIBED",
+          comment: ["The app's own route, which no resource describes, as an OpenAPI Path Item."],
+          value: CALLER_DESCRIBED,
+        },
+      ]),
+  // Declared only where an operation points at it, as in a TypeScript app: a
+  // scheme no operation takes says the API asks for something it does not.
+  ...(described.securityScheme === undefined || !mounted.some(asks)
+    ? []
+    : [
+        {
+          name: "SECURITY_SCHEME",
+          comment: [
+            "What an operation that asks who is calling takes, as an OpenAPI Security",
+            "Scheme Object: each such operation says so itself.",
+          ],
+          value: described.securityScheme,
+        },
+      ]),
+];
+
+/**
+ * The app's description of itself: each resource's part, put in one document,
+ * and the route that serves it. The counterpart of the `openApi` a TypeScript
+ * app has, and the same document.
+ *
+ * Where a TypeScript app is handed the name and version it describes itself
+ * under, this one reads its crate's. `src/main.rs` calls the app by a name
+ * that cannot grow a parameter (see the top of this file), and the crate's
+ * manifest already says both. `open_api` takes them, for whoever wants the
+ * document under others.
+ */
+const description = (
+  mounted: readonly AxumMounted[],
+  held: readonly Held[],
+  callerPath: string | undefined,
+): readonly string[] => {
+  const scheme = held.some((entry) => entry.name === "SECURITY_SCHEME");
+
+  return [
+    ...held.flatMap((entry) => jsonConstant(entry.name, entry.comment, entry.value)),
+    ...(held.length === 0 ? [] : readJson),
+    "/// The whole API as an OpenAPI 3.1 document, under a name and a version. Each",
+    "/// resource describes its own routes, and this puts them in one document.",
+    "///",
+    "/// It describes the schemas the resources were generated from, and is written",
+    "/// again whenever they are: see each resource's `openapi` module. Each object",
+    "/// is in the order it was written in where `serde_json` has its",
+    "/// `preserve_order` feature, as this project's `Cargo.toml` asks.",
+    "pub fn open_api(title: &str, version: &str) -> Value {",
+    `let parts: [Value; ${mounted.length}] = [`,
+    ...mounted.flatMap((resource) =>
+      resource.openapi === undefined
+        ? []
+        : [`${resource.module}::openapi::${resource.openapi}(${rustString(`/${resource.slug}`)}),`],
+    ),
+    "];",
+    "// One half of every part, as the one object the document has for it.",
+    "let gathered = |half: &str| -> Map<String, Value> {",
+    "parts",
+    ".iter()",
+    ".filter_map(|part| part[half].as_object())",
+    ".flatten()",
+    ".map(|(name, held)| (name.clone(), held.clone()))",
+    ".collect()",
+    "};",
+    'let tags: Vec<&Value> = parts.iter().map(|part| &part["tag"]).collect();',
+    ...(callerPath === undefined
+      ? ['let paths = gathered("paths");']
+      : [
+          "let paths: Map<String, Value> =",
+          `std::iter::once((${rustString(callerPath)}.to_string(), read(CALLER_DESCRIBED)))`,
+          '.chain(gathered("paths"))',
+          ".collect();",
+        ]),
+    "",
+    // Indented here: rustfmt moves what is inside a macro's brackets as one
+    // block and lays none of it out.
+    "json!({",
+    '    "openapi": "3.1.0",',
+    '    "info": { "title": title, "version": version },',
+    '    "tags": tags,',
+    '    "paths": paths,',
+    '    "components": {',
+    '        "schemas": gathered("schemas"),',
+    ...(scheme
+      ? [`        "securitySchemes": { ${rustString(SECURITY_SCHEME)}: read(SECURITY_SCHEME) },`]
+      : []),
+    "    },",
+    "})",
+    "}",
+    "",
+    "/// The app's description of itself, under the name and the version of the",
+    "/// crate it is built into. For it under others, call `open_api`.",
+    "async fn described() -> Json<Value> {",
+    'Json(open_api(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))',
+    "}",
+    "",
+  ];
+};
+
+export const composeAxumApp = (
+  resources: readonly AxumMounted[],
+  options: AxumAppOptions,
+): string => {
+  // Each resource's module by its whole path (`crate::resources::tasks`), in
+  // every line that names it, and no `use` that would let the line say less.
+  // A module is named for a plural, and a plural is anybody's to choose:
+  // `time`, `serde` and `axum` are crates this file reads from, `header` is a
+  // module it imports where callers are identified, and brought into scope by
+  // their bare names they take those names' places ("unresolved import
+  // `time::OffsetDateTime`", "the name `header` is defined multiple times").
+  // A path from the crate's root collides with nothing, whatever this file
+  // comes to import later, so no list of names to avoid is kept.
+  const mounted = resources.map((resource) => ({
+    ...resource,
+    module: `${options.resources}::${resource.module}`,
+  }));
+  const exampled = mounted.filter((resource) => resource.example !== undefined);
+  const stored = mounted.every((resource) => resource.postgresRepository !== undefined);
+  const withDatabase = options.database && stored;
+  // Named where a resource takes it, and held unused where none does: the
+  // parameter is there either way, so that what calls the app does not change
+  // with what the project's resources happen to do.
+  const audit = mounted.some((resource) => takesAudit(resource, options.audited))
+    ? "audit"
+    : "_audit";
+  // What the comments over the app's functions call what is put on record:
+  // every attempt to change a record, or every request about one. The same
+  // functions either way, so the words are all that is chosen here.
+  const reads = keepsReads(options.audited);
+  const callerPath = options.identifies?.callerPath;
+  const identify = callerPath !== undefined || mounted.some(asks) ? "identify" : "_identify";
+  // Described only when every resource is: a document that left one out would
+  // describe an API that is not the one being served. The same rule, for the
+  // same reason, as a TypeScript app's.
+  const described =
+    options.openapi !== undefined && mounted.every((resource) => resource.openapi !== undefined)
+      ? options.openapi
+      : undefined;
+  const held = described === undefined ? [] : heldBy(mounted, described, callerPath);
+
+  return [
+    "use std::future::Future;",
+    "use std::io::Write;",
+    "",
+    ...(callerPath === undefined
+      ? []
+      : [
+          "use axum::extract::State;",
+          "use axum::http::{HeaderMap, StatusCode, header};",
+          "use axum::response::{IntoResponse, Response};",
+        ]),
+    "use axum::routing::get;",
+    "use axum::{Json, Router};",
+    "use serde::Serialize;",
+    `use serde_json::{${described === undefined ? "" : "Map, "}Value, json};`,
+    ...(withDatabase ? ["use sqlx::PgPool;"] : []),
+    "use time::OffsetDateTime;",
+    "use time::macros::format_description;",
+    "",
+    "/// The resources this app serves, each under a path of its own name.",
+    `pub const RESOURCES: [&str; ${mounted.length}] = [${mounted.map((resource) => rustString(resource.slug)).join(", ")}];`,
+    "",
+    "/// A resource's generated example, with what a test needs to know in order to",
+    "/// take it through every operation the resource has.",
+    "pub struct ResourceExample {",
+    "/// The path the resource is served under.",
+    "pub resource: &'static str,",
+    "/// The field a record is addressed by.",
+    "pub key: &'static str,",
+    "pub operations: &'static [&'static str],",
+    "/// A body that creates a record.",
+    "pub create: Value,",
+    "/// A body that replaces that record, different wherever the schema allows.",
+    "pub replace: Value,",
+    "}",
+    "",
+    "/// Every resource's example. A project's tests walk this, so a resource added",
+    "/// to the project is written to and read back by them the day it is added.",
+    "pub fn examples() -> Vec<ResourceExample> {",
+    ...(exampled.length === 0
+      ? ["Vec::new()"]
+      : [
+          "vec![",
+          ...exampled.flatMap((resource) => {
+            const example = resource.example;
+
+            return example === undefined
+              ? []
+              : [
+                  "{",
+                  `let example = ${resource.module}::example::${example.make}();`,
+                  "",
+                  "ResourceExample {",
+                  `resource: ${rustString(resource.slug)},`,
+                  `key: ${rustString(example.key)},`,
+                  `operations: &[${example.operations.map((operation) => rustString(operation)).join(", ")}],`,
+                  "create: example.create,",
+                  "replace: example.replace,",
+                  "}",
+                  "},",
+                ];
+          }),
+          "]",
+        ]),
+    "}",
+    "",
+    ...accessDeclarations,
+    ...said(mounted, options.identifies),
+    "/// The path the app serves its own description at, an OpenAPI 3.1 document,",
+    "/// or `None` in a project whose formation.config.json asks for none.",
+    `pub const OPENAPI_PATH: Option<&str> = ${described === undefined ? "None" : `Some(${rustString(described.path)})`};`,
+    "",
+    ...auditDeclarations("a record", true, options.audited),
+    "async fn health() -> Json<Value> {",
+    'Json(json!({ "ok": true }))',
+    "}",
+    "",
+    ...(callerPath === undefined ? [] : whoami(options.logs ?? DEFAULT_AXUM_LOGS)),
+    ...(described === undefined ? [] : description(mounted, held, callerPath)),
+    "/// The app over records held in memory: for tests, and for running before a",
+    "/// database is chosen. Nothing it is told survives a restart.",
+    "///",
+    ...(reads
+      ? [
+          "/// Every request about a record is put on record in the process's own",
+          "/// output, a line of JSON each, one that only reads as much as one that",
+          "/// changes something: see `ToOutput`. To put them somewhere else, call",
+          "/// `memory_app_with`.",
+        ]
+      : [
+          "/// Every attempt to change a record is put on record in the process's own",
+          "/// output, a line of JSON each: see `ToOutput`. To put them somewhere else,",
+          "/// call `memory_app_with`.",
+        ]),
+    "///",
+    "/// It takes every caller for nobody: see `Unidentified`. Where a route asks",
+    "/// who is calling, that is a 401, and `memory_app_with` is what to call.",
+    "pub fn memory_app() -> Router {",
+    "memory_app_with(ToOutput, Unidentified)",
+    "}",
+    "",
+    ...(reads
+      ? [
+          "/// The app over records held in memory, handed where every request about a",
+          "/// record is put on record and how to find out who is calling. A test hands",
+          "/// it something that collects the first, or `Unrecorded` to keep none, and a",
+          "/// caller of its own making for the second.",
+        ]
+      : [
+          "/// The app over records held in memory, handed where every attempt to change",
+          "/// a record is put on record and how to find out who is calling. A test hands",
+          "/// it something that collects the first, or `Unrecorded` to keep none, and a",
+          "/// caller of its own making for the second.",
+        ]),
+    `pub fn memory_app_with<A: Audit, I: Identify>(${audit}: A, ${identify}: I) -> Router {`,
+    ...mounts(
+      mounted,
+      (resource) => `${resource.module}::repository::${resource.memoryRepository}::new()`,
+      callerPath,
+      described?.path,
+      options.audited,
+    ),
+    "}",
+    "",
+    ...(withDatabase
+      ? [
+          "/// The app over the tables of a Postgres database. The tables are the ones",
+          "/// the project's migrations make; see `database`, which applies them.",
+          "///",
+          ...(reads
+            ? [
+                "/// Every request about a record is put on record in the process's own",
+                "/// output: see `ToOutput`. To put them somewhere else, call",
+                "/// `postgres_app_with`. It takes every caller for nobody, as `memory_app` does.",
+              ]
+            : [
+                "/// Every attempt to change a record is put on record in the process's own",
+                "/// output: see `ToOutput`. To put them somewhere else, call",
+                "/// `postgres_app_with`. It takes every caller for nobody, as `memory_app` does.",
+              ]),
+          "pub fn postgres_app(pool: PgPool) -> Router {",
+          "postgres_app_with(pool, ToOutput, Unidentified)",
+          "}",
+          "",
+          ...(reads
+            ? [
+                "/// The app over the tables of a Postgres database, handed where every request",
+                "/// about a record is put on record and how to find out who is calling.",
+              ]
+            : [
+                "/// The app over the tables of a Postgres database, handed where every attempt",
+                "/// to change a record is put on record and how to find out who is calling.",
+              ]),
+          "pub fn postgres_app_with<A: Audit, I: Identify>(",
+          `${mounted.length === 0 ? "_pool" : "pool"}: PgPool,`,
+          `${audit}: A,`,
+          `${identify}: I,`,
+          ") -> Router {",
+          ...mounts(
+            mounted,
+            (resource, last) =>
+              `${resource.module}::postgres::${resource.postgresRepository ?? ""}::new(${last ? "pool" : "pool.clone()"})`,
+            callerPath,
+            described?.path,
+            options.audited,
+          ),
+          "}",
+          "",
+        ]
+      : []),
+    ...(held.length === 0 ? [] : jsonTests(held.map((entry) => entry.name))),
+  ].join("\n");
+};

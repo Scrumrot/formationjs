@@ -1,0 +1,489 @@
+import type { FormBindings, StateAdapterInput } from "@formationjs/core";
+import { collectBindings } from "@formationjs/core";
+import type { Usage } from "@formationjs/state-kit";
+import {
+  DATE_HELPERS,
+  DICT_TYPE,
+  EMPTY_OF,
+  NUMBER_HELPERS,
+  PATTERN_OF,
+  blankRowsTable,
+  dateEncodingsTable,
+  emptyValuesTable,
+  handlesSection,
+  pathsSection,
+  section,
+  unionsTable,
+  usageOf,
+  valuesSection,
+  when,
+} from "@formationjs/state-kit";
+
+import type { FormNames } from "./names.js";
+import { BLANKS } from "./names.js";
+
+/**
+ * Emits the form's state module for TanStack Form: one `FormApi` created
+ * outside React, validated by the schema, and the contract's hooks as wrappers
+ * over `useField`.
+ *
+ * TanStack Form is close to the contract already. A form is a store, a field
+ * subscribes to its own slice of it, and the `FormApi` that `useForm()` builds
+ * inside a component can as well be built at module level, so a hook still
+ * takes a path and nothing else. Three things had to be met halfway.
+ *
+ * A row is spelled `lines[0].sku`, where every other state module spells it
+ * `lines.0.sku`. TanStack Form reads both, but files a schema error under the
+ * bracketed name only, and moves a row's state by that name when a row is
+ * removed. So the hooks keep the contract's paths as their interface and
+ * translate at the boundary (`nameOf`).
+ *
+ * A validator runs on change, on blur or on submit, and keeps its verdict
+ * under the name of whichever it was. The contract wants one verdict per
+ * field: shown once the field has been left, and gone the moment the mistake
+ * is fixed. So the schema is registered once, under "change", the hooks ask
+ * for that same validation when a field is left, and what is shown is gated
+ * on the field having been left or a submit having been tried.
+ *
+ * And a submit hands over the form's values as they are, not the schema's
+ * parsed output. `onSubmit` here parses them, so `onValid` receives what the
+ * schema produces (transforms, defaults), as it does under every state library.
+ */
+
+/** Which of TanStack Form's exports the module uses, so none is imported unused. */
+const libraryImports = (usage: Usage): string => {
+  const values = ["FormApi", ...(usage.control ? ["useField"] : []), "useStore"];
+  const types = ["AnyFormApi", "StandardSchemaV1"];
+
+  return [...values, ...types.map((name) => `type ${name}`)]
+    .sort((a, b) => a.replace("type ", "").localeCompare(b.replace("type ", "")))
+    .join(",\n  ");
+};
+
+const reactImports = (usage: Usage): string =>
+  ["useEffect", ...(usage.number || usage.list ? ["useState"] : [])].join(", ");
+
+const tablesSection = (bindings: FormBindings, usage: Usage): string =>
+  when(
+    usage.patterns,
+    `${section("Field tables")}
+${DICT_TYPE}
+${when(usage.empties, emptyValuesTable(bindings, BLANKS))}${when(
+      usage.date,
+      dateEncodingsTable(bindings),
+    )}${when(usage.list, blankRowsTable(bindings, BLANKS))}${when(
+      usage.variant,
+      unionsTable(bindings, BLANKS, false),
+    )}${PATTERN_OF}${when(usage.empties, EMPTY_OF)}${when(usage.number, NUMBER_HELPERS)}${when(
+      usage.date,
+      DATE_HELPERS,
+    )}`,
+  );
+
+const formSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => `
+${section("Form")}
+// What a submit carries from the form hook to \`onSubmit\` below: the caller's
+// own handler. TanStack Form passes it through untouched as \`meta\`.
+type SubmitMeta = Readonly<{
+  onValid: (data: ${names.dataType}) => Promise<void>;
+}>;
+
+/**
+ * The TanStack Form form. One per module, created at load rather than by
+ * \`useForm()\` in a component: it outlives the component, so a form that should
+ * start fresh each time it mounts calls \`${names.instance}.reset()\` on mount.
+ *
+ * This is a \`FormApi\`, the object \`useForm()\` wraps — \`state\`, \`store\`,
+ * \`setFieldValue\`, \`reset\`, \`validate\`. For a verdict only the server knows,
+ * \`${names.instance}.setErrorMap({ onServer: { fields: { email: "Already registered" } } })\`:
+ * it shows at once, and TanStack Form releases it on the next change. For one
+ * that belongs to the whole form, \`setErrorMap({ onServer: "Could not save" })\`.
+ */
+export const ${names.instance} = new FormApi({
+  defaultValues: ${names.initialValues},
+  validators: {
+    // The whole schema, on every change. Registered under one cause on
+    // purpose: TanStack Form keeps each cause's verdict separately, so a
+    // second copy under "blur" would go on showing an error that a later
+    // keystroke had already fixed. The hooks ask for this same validation
+    // when a field is left.
+    //
+    // The cast is deliberate too: a Standard Schema is typed by the schema's
+    // input, and the form's working values are looser than that (a blank
+    // required number is \`undefined\`) so that validation has a gap to report.
+    onChange: ${input.schemaExport} as unknown as StandardSchemaV1<${names.valuesType}>,
+  },
+  // Never read: it only gives \`meta\` in \`onSubmit\` its type. The value comes
+  // from the form hook, on each submit.
+  onSubmitMeta: undefined as unknown as SubmitMeta,
+  // TanStack Form hands over the values as they stand. Parsing them here is
+  // what makes \`onValid\` receive the schema's output — transforms applied,
+  // defaults filled in — and it cannot fail: this runs only after validation.
+  onSubmit: async ({ value, meta }) => meta.onValid(${input.schemaExport}.parse(value)),
+});
+
+// TanStack Form types a path against the form's values, and that type cannot
+// name a field inside one branch of a union ("payment.last4"). The hooks below
+// take this module's own path unions instead and address the same form by
+// plain string.
+const untyped: AnyFormApi = ${names.instance};
+${when(
+  usage.list,
+  `
+// Asked which paths hold arrays, \`AnyFormApi\` answers "none" (it cannot know),
+// so its array operations accept no name at all. This is the same form with
+// those two spelled out.
+const rows = untyped as unknown as Readonly<{
+  pushFieldValue: (name: string, row: unknown) => void;
+  removeFieldValue: (name: string, index: number) => Promise<void>;
+}>;
+`,
+)}
+// TanStack Form's name for a path. It reads "lines.0.sku" as well as
+// "lines[0].sku", but files schema errors and shifts a removed row's state
+// under the bracketed spelling only, so that is the one used to talk to it.
+const nameOf = (path: string): string => path.replace(/\\.(\\d+)(?=\\.|$)/g, "[$1]");
+
+// A schema error arrives as the schema's own issues, an error the app set as
+// whatever it set (a string, by this module's convention). Either way the
+// first one's text is what a control can show.
+const messageOf = (error: unknown): string | undefined => {
+  const first: unknown = Array.isArray(error) ? error[0] : error;
+  const message =
+    typeof first === "object" && first !== null
+      ? (first as Readonly<Record<string, unknown>>).message
+      : first;
+
+  return typeof message === "string" ? message : undefined;
+};
+${when(
+  usage.reads,
+  `
+type FieldMeta = Readonly<{
+  isBlurred?: boolean;
+  errorMap?: Readonly<{ onChange?: unknown; onServer?: unknown }>;
+}>;
+
+// A server error shows at once; a validation error waits until the user has
+// left the field or tried to submit, so a blank form is not a wall of red.
+// "Left", not "touched": TanStack Form calls a field touched from its first
+// keystroke, which would judge an email address while it is being typed.
+const useError = (path: string): string | undefined =>
+  useStore(untyped.store, (state) => {
+    // Absent until something has been said about the field.
+    const meta = (state.fieldMeta as Readonly<Record<string, FieldMeta | undefined>>)[nameOf(path)];
+
+    return (
+      messageOf(meta?.errorMap?.onServer) ??
+      (meta?.isBlurred === true || state.submissionAttempts > 0
+        ? messageOf(meta?.errorMap?.onChange)
+        : undefined)
+    );
+  });
+`,
+)}`;
+
+const hooksSection = (names: FormNames, usage: Usage): string => `
+${section("Hooks")}
+${when(
+  usage.control,
+  `
+// One field's slice of the form. \`useField\` subscribes this component to that
+// field alone, so a keystroke re-renders one control.
+const useBinding = (path: ${names.pathType}) => {
+  const field = useField({ form: untyped, name: nameOf(path) });
+  const value: unknown = field.state.value;
+
+  return {
+    name: path,
+    value,
+    error: useError(path),
+    change: (next: unknown) => field.handleChange(next),
+    blur: () => {
+      field.handleBlur();
+      // The schema is registered under "change" only (see the form above), so
+      // a field that is left without ever being edited has to ask for it.
+      void untyped.validate("change");
+    },
+  };
+};
+`,
+)}${when(
+  usage.text,
+  `
+export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): FieldHandle<string> => {
+  const { name, value, error, change, blur } = useBinding(path);
+
+  return {
+    name,
+    value: typeof value === "string" ? value : "",
+    error,
+    setValue: (text) => change(text === "" ? emptyOf(path, "") : text),
+    onBlur: blur,
+  };
+};
+`,
+)}${when(
+  usage.number,
+  `
+export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType}): FieldHandle<string> => {
+  const { name, value, error, change, blur } = useBinding(path);
+  // The text as typed, honoured only while the form still holds what it
+  // parsed to. Without it "1." would snap back to "1" mid-keystroke and a
+  // decimal could never be typed; with it, an outside write (reset, a server
+  // value) still wins because the stored value no longer matches.
+  const [typed, setTyped] = useState<Readonly<{ text: string; stored: unknown }> | undefined>(
+    undefined,
+  );
+
+  return {
+    name,
+    value:
+      typed !== undefined && Object.is(typed.stored, value)
+        ? typed.text
+        : typeof value === "number"
+          ? String(value)
+          : "",
+    error,
+    setValue: (text) => {
+      const parsed = parseNumber(text);
+      // "-" and "1e" are on their way to being numbers: keep the text, leave
+      // the stored value alone rather than flashing a "required" error.
+      const stored =
+        parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
+
+      setTyped({ text, stored });
+      if (parsed !== "unfinished") change(stored);
+    },
+    onBlur: () => {
+      setTyped(undefined);
+      blur();
+    },
+  };
+};
+`,
+)}${when(
+  usage.boolean,
+  `
+export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType}): FieldHandle<boolean> => {
+  const { name, value, error, change, blur } = useBinding(path);
+
+  return { name, value: value === true, error, setValue: change, onBlur: blur };
+};
+`,
+)}${when(
+  usage.choice,
+  `
+export const ${names.hooks.choice.name} = (
+  path: ${names.hooks.choice.pathType},
+  options: readonly ${names.optionType}[],
+): FieldHandle<string> => {
+  const { name, value, error, change, blur } = useBinding(path);
+
+  return {
+    name,
+    // The control speaks text; the form keeps the option's own value, so a
+    // numeric enum stays a number in what gets submitted.
+    value: typeof value === "string" || typeof value === "number" ? String(value) : "",
+    error,
+    setValue: (text) =>
+      change(
+        options.find((option) => String(option.value) === text)?.value ?? emptyOf(path, undefined),
+      ),
+    onBlur: blur,
+  };
+};
+`,
+)}${when(
+  usage.date,
+  `
+export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): FieldHandle<string> => {
+  const { name, value, error, change, blur } = useBinding(path);
+  const encoding = dateEncodings[patternOf(path)] ?? "iso-date";
+
+  return {
+    name,
+    value: dateToText(value, encoding),
+    error,
+    setValue: (text) =>
+      change(text === "" ? emptyOf(path, undefined) : textToDate(text, encoding)),
+    onBlur: blur,
+  };
+};
+`,
+)}${when(
+  usage.list,
+  `
+export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => {
+  const name = nameOf(path);
+  // Only the row count: typing in a row must not re-render the list.
+  const length = useStore(untyped.store, () => {
+    const rows: unknown = untyped.getFieldValue(name);
+
+    return Array.isArray(rows) ? rows.length : 0;
+  });
+  const error = useError(path);
+  // TanStack Form keeps a row's state in step with its position but leaves
+  // naming rows to the caller, so a stable key per row is kept here.
+  const [keyed, setKeyed] = useState<Readonly<{ ids: readonly string[]; next: number }>>({
+    ids: [],
+    next: 0,
+  });
+  // Ids are trusted only while they match the row count. reset() and writes
+  // from outside this hook replace rows without telling it; positions stand in.
+  const ids =
+    keyed.ids.length === length
+      ? keyed.ids
+      : Array.from({ length }, (_, index) => String(index));
+
+  return {
+    ids,
+    error,
+    append: () => {
+      setKeyed({ ids: [...ids, \`row-\${keyed.next}\`], next: keyed.next + 1 });
+      rows.pushFieldValue(name, blankRows[patternOf(path)]);
+    },
+    remove: (index) => {
+      setKeyed({ ids: ids.filter((_, position) => position !== index), next: keyed.next });
+      // TanStack Form's own remove, not a plain write of the shorter list: it
+      // moves each later row's state (left, errors) up with the row, so one
+      // row's error never lands on its neighbour.
+      void rows.removeFieldValue(name, index);
+    },
+  };
+};
+`,
+)}${when(
+  usage.variant,
+  `
+export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
+  const union = unions[patternOf(path)];
+  const name = nameOf(path);
+  const tagPath = union === undefined ? path : \`\${path}.\${union.tag}\`;
+  // Only the tag is selected, so typing in one of the branch's fields does not
+  // re-render the branch picker.
+  const tag: unknown = useStore(untyped.store, () => untyped.getFieldValue(nameOf(tagPath)));
+  const unionError = useError(path);
+  const tagError = useError(tagPath);
+  const chosen = typeof tag === "string" || typeof tag === "number";
+
+  return {
+    name: path,
+    value: chosen ? String(tag) : "",
+    // Zod reports a union with no branch at the union's own path. That verdict
+    // is shown only while no branch is chosen: choosing one answers it, and
+    // the new branch's fields are then judged as they are left rather than
+    // all at once the moment they appear.
+    error: chosen ? tagError : (unionError ?? tagError),
+    // Choosing a branch replaces the whole union with that branch's blank.
+    // Keeping the old branch's fields would send them along on submit, where a
+    // strict schema rejects them and a loose one silently accepts stale data.
+    setValue: (text) =>
+      untyped.setFieldValue(
+        name,
+        union !== undefined && Object.keys(union.blanks).includes(text)
+          ? union.blanks[text]
+          : emptyOf(path, undefined),
+      ),
+    onBlur: () => {
+      // No \`useField\` stands behind the picker (it would subscribe to the
+      // whole union), so leaving it is recorded by hand, the way
+      // \`handleBlur\` records it for a field.
+      untyped.setFieldMeta(name, (meta) => ({ ...meta, isTouched: true, isBlurred: true }));
+      void untyped.validate("change");
+    },
+  };
+};
+`,
+)}
+/** As much of a field's record as says whether a server has spoken about it. */
+type ServerJudged = Readonly<{ errorMap?: Readonly<{ onServer?: unknown }> }>;
+
+export const ${names.form} = (): FormHandle => {
+  // What \`useForm()\` does for a form it owns: announces it to the devtools
+  // while this component is mounted. \`mount\` returns its own cleanup.
+  useEffect(() => ${names.instance}.mount(), []);
+
+  const submitting = useStore(untyped.store, (state) => state.isSubmitting);
+  const error = useStore(
+    untyped.store,
+    (state) =>
+      messageOf(state.errorMap.onServer) ??
+      // The schema's verdict on the whole form is a map of every issue by
+      // path; the ones with no path (an object-level refinement that names no
+      // field) are under the empty key. Held back until a submit, like a
+      // field's error is held back until the field is left.
+      (state.submissionAttempts > 0
+        ? messageOf((state.errorMap.onChange as Readonly<Record<string, unknown>> | undefined)?.[""])
+        : undefined),
+  );
+
+  return {
+    submitting,
+    error,
+    handleSubmit: (onValid) => (event) => {
+      event.preventDefault();
+      // What a server said was about the values it was sent. Left standing, it
+      // counts against the form, and TanStack Form will not submit a form it
+      // counts invalid: nothing could be sent again until something was
+      // edited, though the server may no longer say what it said.
+      Object.entries(untyped.state.fieldMeta as Readonly<Record<string, ServerJudged | undefined>>)
+        .filter(([, meta]) => meta?.errorMap?.onServer !== undefined)
+        .forEach(([name]) =>
+          untyped.setFieldMeta(name, (meta) => ({
+            ...meta,
+            errorMap: { ...meta?.errorMap, onServer: undefined },
+          })),
+        );
+      untyped.setErrorMap({ onServer: undefined });
+      void ${names.instance}.handleSubmit({
+        onValid: async (data) => {
+          const placed = placedIssues(await onValid(data));
+
+          // What the server found wrong, where it answered with anything,
+          // goes under TanStack Form's "server" cause. Written to each path's
+          // own record and not through \`setErrorMap\`, which files errors only
+          // for fields that have registered with the form: a list and a union's
+          // picker have not, and theirs would be dropped. Marked as the form's, the
+          // way \`setErrorMap\` marks them, because that mark is what has
+          // TanStack Form release them on the next change.
+          Object.entries(placed)
+            .filter(([path]) => path !== "")
+            .forEach(([path, message]) =>
+              untyped.setFieldMeta(nameOf(path), (meta) => ({
+                ...meta,
+                errorMap: { ...meta?.errorMap, onServer: message },
+                errorSourceMap: { ...meta?.errorSourceMap, onServer: "form" },
+              })),
+            );
+          if (placed[""] !== undefined) untyped.setErrorMap({ onServer: placed[""] });
+        },
+      });
+    },
+    // Always told what to go back to. Handed values, TanStack Form keeps them
+    // as its new defaults, so a bare reset() after an edit would reopen the
+    // record and not a blank form.
+    reset: (values = ${names.initialValues}) => ${names.instance}.reset(values),
+  };
+};
+`;
+
+/** The state module's source. Unformatted; the CLI runs Prettier over it. */
+export const emitForm = (input: StateAdapterInput, names: FormNames): string => {
+  const bindings = collectBindings(input.form.fields);
+  const usage = usageOf(bindings);
+
+  return `import {
+  ${libraryImports(usage)},
+} from "@tanstack/react-form";
+import { ${reactImports(usage)} } from "react";
+import type { z } from "zod";
+
+import { ${input.schemaExport} } from "./${input.schemaModule}";
+${valuesSection(input, names, BLANKS)}${pathsSection(
+    bindings,
+    names,
+    usage,
+    `They are in the form; reach them with \`${names.instance}.getFieldValue\` and \`${names.instance}.setFieldValue\`.`,
+  )}${tablesSection(bindings, usage)}${formSection(input, names, usage)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+};

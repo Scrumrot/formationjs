@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Device",
+  "description": "A sensor in the field, registered under an id its own firmware made up.",
+  "type": "object",
+  "required": ["id", "name", "reading"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "name": { "type": "string", "minLength": 1 },
+    "reading": {
+      "description": "Whatever the device last reported: any JSON at all, null included.",
+      "examples": [{ "celsius": 21.5 }, { "celsius": 19, "humidity": [40, 41] }]
+    },
+    "frequency": {
+      "enum": [868000000, 2400000000],
+      "description": "The band it transmits on, in hertz. The second does not fit in 32 bits."
+    },
+    "interval": {
+      "type": "integer",
+      "minimum": 5,
+      "default": 1,
+      "description": "Seconds between reports. The default breaks the minimum, as a hand-edited schema does."
+    },
+    "pairedWith": {
+      "type": "string",
+      "format": "uuid",
+      "default": "",
+      "description": "Another device's id. The default is not a uuid, and a uuid column cannot state it."
+    },
+    "seenAt": { "type": "string", "format": "date-time" }
+  }
+}

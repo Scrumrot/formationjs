@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@generated/*": ["./src/generated/tanstack-form-mui9/*"],
+      "@harness": ["./src/harness/tanstack-form.ts"],
+      "@kit": ["./src/kit/mui.ts"]
+    }
+  },
+  "include": [
+    "schemas",
+    "src/generated/tanstack-form-mui9",
+    "src/*.tsx",
+    "src/harness/tanstack-form.ts",
+    "src/kit/mui.ts",
+    "src/typed-paths/tanstack-form.ts"
+  ]
+}

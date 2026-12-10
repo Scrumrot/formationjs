@@ -1,0 +1,75 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "types": ["node"]
+  },
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.test.ts"],
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../registry"
+    },
+    {
+      "path": "../ingest-json-schema"
+    },
+    {
+      "path": "../ingest-zod"
+    },
+    {
+      "path": "../schema-zod"
+    },
+    {
+      "path": "../state-zustand"
+    },
+    {
+      "path": "../ui-mui"
+    },
+    {
+      "path": "../framework-react"
+    },
+    {
+      "path": "../state-formstand"
+    },
+    {
+      "path": "../state-react-hook-form"
+    },
+    {
+      "path": "../resource"
+    },
+    {
+      "path": "../server-kit"
+    },
+    {
+      "path": "../api-axum"
+    },
+    {
+      "path": "../api-express"
+    },
+    {
+      "path": "../api-fastify"
+    },
+    {
+      "path": "../api-hono"
+    },
+    {
+      "path": "../db-postgres"
+    },
+    {
+      "path": "../client-fetch"
+    },
+    {
+      "path": "../project"
+    },
+    {
+      "path": "../ui-shadcn"
+    },
+    {
+      "path": "../state-tanstack-form"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+name: Advisories
+
+# Whether anything a created project is told to install, or anything this
+# repository installs, is a version with a known vulnerability: see
+# scripts/check-advisories.mjs.
+#
+# It is its own workflow because what it answers changes with no change here.
+# A version that was clean when it was written into a template is found
+# wanting months later, and the only run that can say so is one nobody
+# pushed for. So it runs every day, and on a pull request only when the pull
+# request touches what it reads.
+
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "pnpm-lock.yaml"
+      - "packages/*/package.json"
+      - "packages/project/templates/**"
+      - "examples/**/Cargo.lock"
+      - "scripts/check-advisories.mjs"
+      - ".github/workflows/advisories.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # Nothing is installed for it: the script reads the manifests and lock
+      # files as text and asks OSV about the names and versions in them.
+      - name: Known vulnerabilities
+        run: node scripts/check-advisories.mjs

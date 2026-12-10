@@ -1,0 +1,862 @@
+import type {
+  FilterKind,
+  Operation,
+  RangeField,
+  RangeKind,
+  Resource,
+  SortKind,
+} from "@formationjs/resource";
+import {
+  fieldName,
+  filterFields,
+  holdsNull,
+  inputFields,
+  narrowsList,
+  rangeFields,
+  requiredInRecord,
+  sortFields,
+  suppliedFields,
+  supports,
+} from "@formationjs/resource";
+import type { ServerBinding } from "@formationjs/server-kit";
+import { REVISE_ATTEMPTS, access, keyText, needsManaged } from "@formationjs/server-kit";
+
+import type { MappedColumn } from "./emit-table.js";
+import { UTC_TODAY, ident, isInstant, mappedColumns, tableName } from "./emit-table.js";
+import { tsString } from "@formationjs/core";
+
+/**
+ * The repository type, implemented against Postgres.
+ *
+ * Emitted from the same column map the table is emitted from, so the
+ * statements cannot name a column the DDL does not create, or write a list
+ * into a column the DDL made a document.
+ *
+ * Three decisions shape the output:
+ *
+ * - **No driver is imported.** The module asks for one function, `query(text,
+ *   values)` resolving `{ rows }`, which is the shape node-postgres and PGlite
+ *   already have. A generated file that pinned a driver would pin its version
+ *   too, and would make the golden project test a driver instead of the SQL.
+ * - **The database fills what the server owns.** A minted key, stamped
+ *   timestamps and a field the schema gives a default come from the column
+ *   defaults the table declares, read back with `returning`. So a row written
+ *   by this module and a row written by a migration script are filled the same
+ *   way, by the same rule.
+ * - **Values are converted in SQL, not by the driver.** Drivers disagree about
+ *   what a `date` or a `bigint` comes back as. A timestamp a record holds as
+ *   text is selected as that text, so what the API returns does not depend on
+ *   which client was plugged in.
+ */
+
+/** The module this emitter writes, relative to the resource's folder, without extension. */
+export const POSTGRES_REPOSITORY_MODULE = "repository.postgres";
+
+const quote = (value: string): string => tsString(value);
+
+/** SQL as the body of a JavaScript template literal. */
+const template = (sql: string): string =>
+  `\`${sql.replace(/\\/g, "\\\\").replace(/`/g, "\\`").replace(/\$\{/g, "\\${")}\``;
+
+const names = (resource: Resource): Readonly<{ factory: string }> => ({
+  factory: `createPostgres${resource.name}Repository`,
+});
+
+/** Whether a column is the one a record is identified by. */
+export const isKey = (resource: Resource, mapped: MappedColumn): boolean =>
+  mapped.column.field === resource.key.name;
+
+// ---- Reading ----------------------------------------------------------------
+
+/**
+ * A column in the select list. A date a record holds as ISO text is rendered
+ * to that text here: always UTC, always milliseconds, which is the form
+ * `Date.prototype.toISOString` writes and the in-memory repository stamps.
+ */
+const selected = (mapped: MappedColumn): string => {
+  const column = ident(mapped.column.name);
+  const held = recordExpression(mapped);
+
+  return held === column ? column : `${held} as ${column}`;
+};
+
+/**
+ * A column's value as a record holds it, as a SQL expression: the column
+ * itself, or for a date held as ISO text, that text.
+ *
+ * It is exported for the repositories that are not written in TypeScript.
+ * What a record looks like on the wire is decided here, in SQL, so a
+ * repository in any language that selects with this expression reads back the
+ * same record, and has no spelling of a date of its own to get wrong.
+ */
+export const recordExpression = (mapped: MappedColumn): string => {
+  const column = ident(mapped.column.name);
+  const shape = mapped.field?.shape;
+
+  return shape?.kind === "date" && shape.encoding === "iso-string"
+    ? shape.time
+      ? `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+      : `to_char(${column}, 'YYYY-MM-DD')`
+    : column;
+};
+
+/** A row's value as the record holds it, for a value known not to be null. */
+const readValue = (mapped: MappedColumn): string => {
+  const raw = `row[${quote(mapped.column.name)}]`;
+  const shape = mapped.field?.shape;
+
+  // `bigint` exceeds what a driver may safely hand back as a number, so most
+  // hand back text. Every value here passed a validator that only accepts safe
+  // integers, which is what makes the conversion exact.
+  if (mapped.column.type === "bigint") return `Number(${raw})`;
+  if (mapped.column.type === "bigint[]") return `(${raw} as readonly unknown[]).map(Number)`;
+  if (shape?.kind === "date" && shape.encoding === "date-object") {
+    return `new Date(${raw} as string | Date)`;
+  }
+  return raw;
+};
+
+/**
+ * One property of the record built from a row. SQL has a single blank, so a
+ * null column becomes whichever blank the field allows: an absent key for a
+ * field a record may lack, `null` for one that is only nullable.
+ *
+ * Which blank is asked of the record (`requiredInRecord`), not of the request.
+ * A field an authored validator always fills is optional to send and required
+ * to read, and a property spread in conditionally would be optional in a type
+ * that requires it: every `.default()` in an authored schema used to stop this
+ * module compiling for exactly that reason.
+ */
+const readProperty = (resource: Resource, mapped: MappedColumn, recordType: string): string => {
+  const key = keyText(mapped.column.field);
+  const type = `${recordType}[${quote(mapped.column.field)}]`;
+  const raw = `row[${quote(mapped.column.name)}]`;
+  const value = readValue(mapped);
+  const field = mapped.field;
+
+  // The table makes exactly these columns `not null`, so there is no blank to
+  // read.
+  if (
+    field === undefined ||
+    isKey(resource, mapped) ||
+    (requiredInRecord(field) && !field.nullable)
+  ) {
+    return `${key}: typed<${type}>(${value}),`;
+  }
+
+  return requiredInRecord(field)
+    ? `${key}: typed<${type}>(${raw} === null ? null : ${value}),`
+    : `...(${raw} === null ? {} : { ${key}: typed<NonNullable<${type}>>(${value}) }),`;
+};
+
+// ---- Writing ----------------------------------------------------------------
+
+type Written = Readonly<{ mapped: MappedColumn; value: string }>;
+
+/**
+ * Whether null, in this column, is a value and not the blank.
+ *
+ * A field with no type (`{}` in a document, `z.unknown()`) is validated as
+ * anything, and null is something. Where every record has such a field its
+ * column is `jsonb not null`, and a null written as SQL NULL was refused by
+ * the table the API had just validated the body for. JSON has a null of its
+ * own, which that column holds, so the value is written as it: the JSON
+ * document `null`. Where a record may lack the field, or the field is
+ * nullable, the column has a blank and null stays that blank.
+ */
+export const holdsJsonNull = (mapped: MappedColumn): boolean =>
+  mapped.column.storage === "document" &&
+  mapped.field !== undefined &&
+  requiredInRecord(mapped.field) &&
+  !mapped.field.nullable &&
+  holdsNull(mapped.field);
+
+const writeValue = (mapped: MappedColumn, source: string): string => {
+  const value = access(source, mapped.column.field);
+
+  return mapped.column.storage === "document"
+    ? `${holdsJsonNull(mapped) ? "anyJson" : "json"}(${value})`
+    : // Only a value that may be missing needs its blank written for it. One
+      // the validator always fills arrives filled.
+      mapped.field !== undefined && !requiredInRecord(mapped.field)
+      ? `plain(${value})`
+      : value;
+};
+
+const placeholder = (mapped: MappedColumn, position: number): string =>
+  mapped.column.storage === "document" ? `$${position}::jsonb` : `$${position}`;
+
+/** The columns a client's input fills, in column order. */
+const inputColumns = (resource: Resource, columns: readonly MappedColumn[]): readonly Written[] => {
+  const writable = inputFields(resource).map(fieldName);
+
+  return columns
+    .filter((mapped) => writable.includes(mapped.column.field))
+    .map((mapped) => ({ mapped, value: writeValue(mapped, "input") }));
+};
+
+/**
+ * The columns the app's own `managed` function fills on create: the fields the
+ * resource says only the app can fill, by the same list the in-memory
+ * repository and the `Managed` type are written from. A server-owned field
+ * with a stated default is not among them, and is not written at all: its
+ * column's default fills it.
+ */
+const suppliedColumns = (
+  resource: Resource,
+  columns: readonly MappedColumn[],
+): readonly Written[] => {
+  const supplied = suppliedFields(resource).map((entry) => entry.name);
+
+  return needsManaged(resource)
+    ? columns
+        .filter((mapped) => supplied.includes(mapped.column.field))
+        .map((mapped) => ({ mapped, value: writeValue(mapped, "supplied") }))
+    : [];
+};
+
+// ---- Statements -------------------------------------------------------------
+
+/**
+ * Whether any operation hands back a record, and so reads a row's columns.
+ * Every one but a delete does: that answers only whether the row was there,
+ * and its statement returns the key alone. A resource that can only be
+ * deleted from therefore has no use for the column list, the function that
+ * builds a record from a row, the cast it makes or the record's type, and
+ * each of them declared and unused is a compile error where this code lands.
+ */
+const returnsRecord = (resource: Resource): boolean =>
+  resource.operations.some((operation) => operation !== "delete");
+
+/**
+ * The order a list is in, as what follows `order by`: oldest first where
+ * records are stamped, then by key, a text key by code point. One order for
+ * every repository, in any language, so that a page holds the same records
+ * whichever one the routes were given.
+ *
+ * The stamp is compared as a sort by it is (`SORT_EXPRESSIONS`): to the
+ * millisecond, and as an expression. It was the bare column, and that was
+ * two orders. `order by "created_at"` means the column a statement selects
+ * under that name where there is one: the TypeScript repository selects a
+ * stamp held as ISO text as that text, to the millisecond, so there two
+ * records made in one millisecond listed by key, as they do in memory. The
+ * Rust repository selects one JSON document and no column of that name, and
+ * the TypeScript one selects a stamp held as a `Date` as it is, so in those
+ * the same clause meant the stored column, to the microsecond, and the same
+ * two records listed in the order they were made. One schema, and the page a
+ * list returned depended on the language its service was written in.
+ */
+export const listOrder = (resource: Resource, columns: readonly MappedColumn[]): string =>
+  [
+    ...columns.filter((mapped) => mapped.role === "created-at").map(stampOrder),
+    keyOrder(resource, columns),
+  ].join(", ");
+
+/**
+ * A creation stamp as `order by` compares it: a day as a day, a point in time
+ * to the millisecond. Which of the two it is is `isInstant`, the rule its
+ * column was typed by, and not the shape's `time`: a `z.date()` stamp says
+ * no time and is a `timestamptz`, and ordered as a day every record made on
+ * one day tied.
+ */
+const stampOrder = (mapped: MappedColumn): string => {
+  const shape = mapped.field?.shape;
+  const kind: SortKind = shape?.kind === "date" && !isInstant(shape) ? "date" : "instant";
+
+  return SORT_EXPRESSIONS[kind](ident(mapped.column.name));
+};
+
+/** The key as `order by` compares it: a text key by code point. */
+const keyOrder = (resource: Resource, columns: readonly MappedColumn[]): string =>
+  columns
+    .filter((mapped) => isKey(resource, mapped))
+    .map((mapped) =>
+      resource.key.type === "string"
+        ? `${ident(mapped.column.name)} collate "C"`
+        : ident(mapped.column.name),
+    )
+    .join(", ");
+
+/**
+ * A column as `order by` compares it, for each kind of sort: the rule the
+ * in-memory list goes by (see `SortKind`), in the database's words.
+ *
+ * A date is never a bare name here, and that is deliberate. `order by "x"`
+ * means the column a statement SELECTS as "x" where there is one, and only
+ * otherwise the table's. A statement of this module selects a date under its
+ * own name as text (`recordExpression`), so the bare name would be ordered as
+ * that text; a statement of another module's selects it some other way, and
+ * the same clause would mean the stored column there. A name inside an
+ * expression is always the table's, so each date is one.
+ */
+// Exhaustive on purpose: a new kind of sort has to say how Postgres orders it.
+const SORT_EXPRESSIONS: Readonly<Record<SortKind, (column: string) => string>> = {
+  // By code point, and not by the database's own collation, which differs
+  // from one database to the next and which nothing outside it can reproduce.
+  text: (column) => `${column} collate "C"`,
+  // A `uuid` column takes no collation, and compares the bytes.
+  uuid: (column) => column,
+  number: (column) => column,
+  boolean: (column) => column,
+  // The cast changes nothing a `date` column holds. It is what makes this an
+  // expression: see above.
+  date: (column) => `${column}::date`,
+  // To the millisecond, which is as fine as a record shows a point in time.
+  // The column keeps it to the microsecond, and ordered by that, two records
+  // a list shows as equal would come in an order nothing on the page
+  // explains, and not in the order of their keys as the in-memory list has
+  // them.
+  instant: (column) => `date_trunc('milliseconds', ${column})`,
+};
+
+/** A sort a list can be asked for, and what follows `order by` for it. */
+export type SortOrder = Readonly<{ name: string; descending: boolean; order: string }>;
+
+/**
+ * Every order a list can be asked for: each of `sortFields`, both ways.
+ *
+ * Then by key, smallest first both ways, which makes the order total. Rows
+ * that hold nothing in the column come last both ways, and that has to be
+ * said: left to itself Postgres puts them first when the rest are descending.
+ *
+ * Each is a whole clause decided here, so that a statement is picked from a
+ * closed set and never put together from what a request said.
+ */
+export const sortOrders = (
+  resource: Resource,
+  columns: readonly MappedColumn[],
+): readonly SortOrder[] => {
+  const key = keyOrder(resource, columns);
+
+  return sortFields(resource).flatMap(({ name, kind, blank }) => {
+    const column = ident(
+      columns.find((mapped) => mapped.column.field === name)?.column.name ?? name,
+    );
+    const expression = SORT_EXPRESSIONS[kind](column);
+
+    return [false, true].map((descending) => ({
+      name,
+      descending,
+      order:
+        name === resource.key.name
+          ? // The key is the whole order, with nothing left to break a tie.
+            `${key}${descending ? " desc" : ""}`
+          : `${expression}${descending ? " desc" : ""}${blank ? " nulls last" : ""}, ${key}`,
+    }));
+  });
+};
+
+/**
+ * What a filter's parameter is cast to. A whole number is always `bigint`,
+ * whatever the column is: the API reads any safe integer out of a query, and
+ * one past 32 bits compared to an `integer` column matches nothing, where the
+ * same value cast to `integer` would be an error and a 500.
+ */
+// Exhaustive on purpose: a new kind of filter has to say what Postgres calls it.
+const FILTER_CASTS: Readonly<Record<FilterKind, string>> = {
+  text: "text",
+  boolean: "boolean",
+  integer: "bigint",
+};
+
+/**
+ * What an end of a range is cast to: the type of the column it is compared
+ * with, so that the two compare as that type and not as text. A fraction is a
+ * `double precision` beside a `double precision` column, where `10` is above
+ * `9.5`; as text it is below it.
+ *
+ * A whole number is the exception, and for the reason `FILTER_CASTS` gives: it
+ * is `bigint` whatever the column is. The API reads any safe integer out of a
+ * query, and one past 32 bits is a fair least or most for an `integer` column
+ * to be held to, where cast to `integer` it would be an error and a 500.
+ */
+// Exhaustive on purpose: a new kind of range has to say what Postgres calls an end of one.
+const RANGE_CASTS: Readonly<Record<RangeKind, string>> = {
+  integer: "bigint",
+  number: "double precision",
+  date: "date",
+  instant: "timestamptz",
+};
+
+/**
+ * A column, and an end of a range, as the two are compared. A point in time is
+ * compared to the millisecond on both sides, as a sort by it is
+ * (`SORT_EXPRESSIONS`): the column keeps microseconds no record shows, and a
+ * record a list shows at exactly the least it was asked for has to be in it.
+ */
+// Exhaustive on purpose, for the same reason.
+const RANGE_EXPRESSIONS: Readonly<Record<RangeKind, (value: string) => string>> = {
+  integer: (value) => value,
+  number: (value) => value,
+  date: (value) => value,
+  instant: (value) => `date_trunc('milliseconds', ${value})`,
+};
+
+/**
+ * How many parameters narrow a list: one for each filter, and two for each
+ * range. The statement that lists takes its `limit` and `offset` after them,
+ * and whoever binds values to it has to count as it does.
+ */
+export const narrowingParameters = (resource: Resource): number =>
+  filterFields(resource).length + 2 * rangeFields(resource).length;
+
+/**
+ * One range as two tests, its least in the parameter numbered `first` and its
+ * most in the next.
+ *
+ * The cast is written at both places a parameter stands, and not only where
+ * it is tested for null. A driver that sends a parameter untyped lets the
+ * first cast type it for the whole statement; one that sends it typed (sqlx
+ * sends a Rust `String` as `text`) does not, and `"due" >= $2` would then be
+ * a date compared with text, which Postgres has no operator for.
+ */
+const rangeTerms = (
+  { name, kind }: RangeField,
+  first: number,
+  columns: readonly MappedColumn[],
+): readonly string[] => {
+  const column = ident(columns.find((mapped) => mapped.column.field === name)?.column.name ?? name);
+  const held = RANGE_EXPRESSIONS[kind](column);
+
+  return [
+    { parameter: `$${first}::${RANGE_CASTS[kind]}`, operator: ">=" },
+    { parameter: `$${first + 1}::${RANGE_CASTS[kind]}`, operator: "<=" },
+  ].map(
+    ({ parameter, operator }) =>
+      `(${parameter} is null or ${held} ${operator} ${RANGE_EXPRESSIONS[kind](parameter)})`,
+  );
+};
+
+/**
+ * What narrows a list, as a `where` clause with a space before it, or nothing
+ * for a resource no field narrows. One parameter for each filter, numbered
+ * from `$1` in the order of `filterFields`; then two for each range, its least
+ * and its most, in the order of `rangeFields`. Each is null where the list is
+ * not narrowed by it.
+ *
+ * So the statement is one text whatever was asked, and never put together from
+ * a request. A filter says `=` and a range `>=` and `<=`, and no more: a row
+ * whose column is NULL equals nothing and is at least and at most nothing, as
+ * a record that leaves the field out holds no value in the in-memory list. A
+ * least above its most is two tests no row passes, and no error.
+ */
+export const listWhere = (resource: Resource, columns: readonly MappedColumn[]): string => {
+  const filters = filterFields(resource);
+  const terms = [
+    ...filters.map(({ name, kind }, index) => {
+      const column = columns.find((mapped) => mapped.column.field === name)?.column.name ?? name;
+
+      return `($${index + 1}::${FILTER_CASTS[kind]} is null or ${ident(column)} = $${index + 1})`;
+    }),
+    ...rangeFields(resource).flatMap((range, index) =>
+      rangeTerms(range, filters.length + 2 * index + 1, columns),
+    ),
+  ];
+
+  return terms.length === 0 ? "" : ` where ${terms.join(" and ")}`;
+};
+
+/**
+ * What an update sets a stamp to: this moment, or for a date with no time,
+ * today in UTC (`UTC_TODAY` says why not the session's). The same question
+ * the column's type and its default asked, so an instant is not re-stamped
+ * with a day.
+ */
+export const stampExpression = (mapped: MappedColumn): string =>
+  mapped.field?.shape.kind === "date" && !isInstant(mapped.field.shape) ? UTC_TODAY : "now()";
+
+type Statements = Readonly<{
+  /** Constant declarations, in the order they are emitted. */
+  declarations: readonly string[];
+  /** Values for the insert and for the update, as source text. */
+  createValues: readonly string[];
+  updateValues: readonly string[];
+  /** False when a replace has nothing to set, and so only reads. */
+  updates: boolean;
+}>;
+
+const statements = (resource: Resource, sortName: string): Statements => {
+  const columns = mappedColumns(resource);
+  const table = ident(tableName(resource));
+  const keyColumn = ident(columns.find((mapped) => isKey(resource, mapped))?.column.name ?? "id");
+  const created = [...inputColumns(resource, columns), ...suppliedColumns(resource, columns)];
+  // The address names the record, so a replace never rewrites the key, even
+  // one the client minted and so sends as part of its input.
+  const replaced = inputColumns(resource, columns).filter(
+    (written) => !isKey(resource, written.mapped),
+  );
+  const stamped = columns.filter((mapped) => mapped.role === "updated-at");
+  const assignments = [
+    ...replaced.map(
+      (written, index) =>
+        `${ident(written.mapped.column.name)} = ${placeholder(written.mapped, index + 2)}`,
+    ),
+    ...stamped.map((mapped) => `${ident(mapped.column.name)} = ${stampExpression(mapped)}`),
+  ];
+  // Oldest first where the table knows when a row was created, then by key,
+  // which makes the order total: the same rows come back in the same order
+  // every time, so a page is a stable slice. That is all it promises. Offset
+  // paging over a table that is being written to can still repeat or skip a
+  // row, in any order, and without a created-at column the order is that of
+  // the keys, which for minted uuids is no order a person would recognise.
+  //
+  // The in-memory repository sorts by the same rule, so a text key has to be
+  // ordered the same way everywhere: by code point (`collate "C"`), not by the
+  // database's own collation, which differs from one database to the next and
+  // which nothing outside the database can reproduce.
+  const order = listOrder(resource, columns);
+  const where = listWhere(resource, columns);
+  // What narrows the list comes first, so that the statement that counts
+  // takes the same parameters under the same numbers.
+  const paged = narrowingParameters(resource);
+
+  const picked = `select \${COLUMNS} from ${table}${where} order by`;
+  const sliced = `limit $${paged + 1} offset $${paged + 2}`;
+  const orders = sortOrders(resource, columns);
+
+  const byOperation: Readonly<Record<Operation, readonly string[]>> = {
+    list: [
+      `const LIST = ${template(`${picked} ${order} ${sliced}`)};`,
+      `const COUNT = ${template(`select count(*) as "total" from ${table}${where}`)};`,
+      "",
+      "// The list in an order that was asked for: the statement above, but for what",
+      "// follows `order by`. Joined and not interpolated, so that nothing in an order",
+      "// is read as part of this module's code.",
+      "const sorted = (order: string): string =>",
+      `  [${template(picked)}, order, ${template(sliced)}].join(" ");`,
+      "",
+      "// Each order it can be asked for, smallest first and then largest first: see the",
+      "// repository's sort type for the rules. Every one is written here, whole, when",
+      "// the module loads, so that the statement that runs is picked from these and",
+      "// never put together from what a request said.",
+      `const SORTED: Readonly<Record<${sortName}["by"], readonly [ascending: string, descending: string]>> = {`,
+      ...sortFields(resource).map(
+        ({ name }) =>
+          `${keyText(name)}: [${orders
+            .filter((entry) => entry.name === name)
+            .map((entry) => `sorted(${template(entry.order)})`)
+            .join(", ")}],`,
+      ),
+      "};",
+      "",
+    ],
+    read: [],
+    create: [
+      `const CREATE = ${template(
+        [
+          created.length === 0
+            ? `insert into ${table} default values`
+            : `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nvalues (${created.map((written, index) => placeholder(written.mapped, index + 1)).join(", ")})`,
+          // A key the client mints can already be taken. Doing nothing and
+          // returning no row turns that into a result, with no error code to parse.
+          ...(resource.key.mintedBy === "client" ? [`on conflict (${keyColumn}) do nothing`] : []),
+          "returning ${COLUMNS}",
+        ].join("\n"),
+      )};`,
+    ],
+    update:
+      assignments.length === 0
+        ? []
+        : [
+            `const UPDATE = ${template(
+              `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1\nreturning \${COLUMNS}`,
+            )};`,
+            // A revise reads a row and writes over that row and no other. `xmin`
+            // is the transaction that wrote the row as it stands, so it is the
+            // row's version, kept by Postgres itself: any write gives the row a
+            // new one. Read with the row and asked for again by the update, it
+            // makes the two statements one step without a transaction, which
+            // a client that is a pool of connections has no way to hold open.
+            // No column can be called `xmin`, so the name is free in a row:
+            // Postgres allows no such column, and a field of that name is
+            // given another (see `SYSTEM_COLUMNS` where columns are named).
+            `const HELD = ${template(`select \${COLUMNS}, xmin::text as "xmin" from ${table} where ${keyColumn} = $1`)};`,
+            `const REVISE = ${template(
+              `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1 and xmin::text = $${replaced.length + 2}\nreturning \${COLUMNS}`,
+            )};`,
+          ],
+    delete: [
+      `const REMOVE = ${template(`delete from ${table} where ${keyColumn} = $1 returning ${keyColumn}`)};`,
+    ],
+  };
+  const reads =
+    supports(resource, "read") || (supports(resource, "update") && assignments.length === 0);
+
+  return {
+    declarations: [
+      ...(returnsRecord(resource)
+        ? [
+            "// Every statement reads the same columns, in the form a record holds them.",
+            `const COLUMNS = ${template(columns.map(selected).join(", "))};`,
+            "",
+          ]
+        : []),
+      ...resource.operations.flatMap((operation) => byOperation[operation]),
+      ...(reads
+        ? [`const READ = ${template(`select \${COLUMNS} from ${table} where ${keyColumn} = $1`)};`]
+        : []),
+    ],
+    createValues: created.map((written) => written.value),
+    updateValues: replaced.map((written) => written.value),
+    updates: assignments.length > 0,
+  };
+};
+
+// `template` escapes `${` so SQL text cannot interpolate by accident. The one
+// interpolation that is meant, the shared column list, is put back here.
+const withColumns = (line: string): string => line.replace(/\\\$\{COLUMNS\}/g, "${COLUMNS}");
+
+// ---- The module -------------------------------------------------------------
+
+/** The statement a list runs: its own, or the one for the order that was asked for. */
+const LISTED = "sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0]";
+
+const methods = (
+  resource: Resource,
+  built: Statements,
+  server: ServerBinding,
+): Readonly<Record<Operation, readonly string[]>> => ({
+  list: !narrowsList(resource)
+    ? [
+        "list: async ({ limit, offset, sort }) => {",
+        "const [items, counted] = await Promise.all([",
+        `rows(${LISTED}, [limit, offset]),`,
+        "rows(COUNT),",
+        "]);",
+        "",
+        `return { items: items.map(toRecord), total: Number(counted[0]?.["total"] ?? 0) };`,
+        "},",
+      ]
+    : [
+        "list: async ({ limit, offset, filter = {}, sort }) => {",
+        rangeFields(resource).length === 0
+          ? "// One value for each filter, and null where the list is not narrowed by it:"
+          : "// One value for each filter and each end of a range, and null where the list is not narrowed by it:",
+        "// the statement is the same text whatever was asked.",
+        `const narrowed = [${[
+          ...filterFields(resource).map(({ name }) => name),
+          ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+        ]
+          .map((name) => `${access("filter", name)} ?? null`)
+          .join(", ")}];`,
+        "const [items, counted] = await Promise.all([",
+        `rows(${LISTED}, [...narrowed, limit, offset]),`,
+        "rows(COUNT, narrowed),",
+        "]);",
+        "",
+        `return { items: items.map(toRecord), total: Number(counted[0]?.["total"] ?? 0) };`,
+        "},",
+      ],
+  read: [
+    "read: async (id) => {",
+    "const [row] = await rows(READ, [id]);",
+    "",
+    "return row === undefined ? undefined : toRecord(row);",
+    "},",
+  ],
+  create: [
+    // The input is named only where it is read. Where every field is the
+    // server's, the insert is `default values` and takes nothing from it, and
+    // a parameter nothing reads does not compile under `noUnusedParameters`.
+    // A value is the input's or the app's own function's, and that function is
+    // handed the input, so one value of either kind means it is read.
+    `create: async (${built.createValues.length > 0 || needsManaged(resource) ? "input" : ""}) => {`,
+    ...(needsManaged(resource) ? ["const supplied = options.managed(input);"] : []),
+    `const [row] = await rows(CREATE, [${built.createValues.join(", ")}]);`,
+    "",
+    `return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };`,
+    "},",
+  ],
+  update: built.updates
+    ? [
+        // The same, for a replace that sets a stamp and nothing a client sent.
+        `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")}) => {`,
+        `const [row] = await rows(UPDATE, [${["id", ...built.updateValues].join(", ")}]);`,
+        "",
+        "return row === undefined ? undefined : toRecord(row);",
+        "},",
+        `revise: async <Refusal>(id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => {`,
+        `const attempt = async (left: number): Promise<${server.names.revisionType}<Refusal>> => {`,
+        "const [held] = await rows(HELD, [id]);",
+        "",
+        `if (held === undefined) return { kind: "missing" };`,
+        "",
+        "const changed = await change(toRecord(held));",
+        "",
+        `if (changed.kind === "refuse") return { kind: "refused", refusal: changed.refusal };`,
+        "",
+        ...(built.updateValues.length > 0 ? ["const input = changed.input;"] : []),
+        "// Written only over the row `change` was shown: the update asks for the",
+        "// version that was read, and finds no row when another write came between.",
+        `const [row] = await rows(REVISE, [${["id", ...built.updateValues, `held["xmin"]`].join(", ")}]);`,
+        "",
+        `if (row !== undefined) return { kind: "revised", record: toRecord(row) };`,
+        "",
+        "// The row changed or went while `change` was deciding. It is asked again,",
+        "// about what is held now; a row that went is then missing.",
+        `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+        "};",
+        "",
+        "return attempt(REVISE_ATTEMPTS);",
+        "},",
+      ]
+    : [
+        // Nothing in this resource is a client's to change, so replacing a
+        // record changes nothing and answers with the record as it stands.
+        "update: async (id) => {",
+        "const [row] = await rows(READ, [id]);",
+        "",
+        "return row === undefined ? undefined : toRecord(row);",
+        "},",
+        // And a revise has nothing to write over, so nothing can come between:
+        // `change` is still asked, because what it refuses is still refused.
+        `revise: async <Refusal>(id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => {`,
+        "const [row] = await rows(READ, [id]);",
+        "",
+        `if (row === undefined) return { kind: "missing" };`,
+        "",
+        "const record = toRecord(row);",
+        "const changed = await change(record);",
+        "",
+        `return changed.kind === "refuse"`,
+        `? { kind: "refused", refusal: changed.refusal }`,
+        `: { kind: "revised", record };`,
+        "},",
+      ],
+  delete: ["remove: async (id) => (await rows(REMOVE, [id])).length > 0,"],
+});
+
+export const emitPostgresRepository = (resource: Resource, server: ServerBinding): string => {
+  const columns = mappedColumns(resource);
+  const built = statements(resource, server.names.sortType);
+  const managed = needsManaged(resource);
+  const bodies = methods(resource, built, server);
+  const written = supports(resource, "create") || (supports(resource, "update") && built.updates);
+  const writesDocument =
+    written &&
+    [...built.createValues, ...built.updateValues].some((value) => value.startsWith("json("));
+  const writesAnyJson =
+    written &&
+    [...built.createValues, ...built.updateValues].some((value) => value.startsWith("anyJson("));
+  const writesOptional =
+    written &&
+    [...built.createValues, ...built.updateValues].some((value) => value.startsWith("plain("));
+
+  const reads = returnsRecord(resource);
+  const revises = supports(resource, "update");
+  const modelTypes = [
+    ...(reads ? [server.names.recordType] : []),
+    ...(managed ? [server.names.inputType] : []),
+    ...(revises ? [server.names.keyType] : []),
+  ];
+
+  return [
+    ...(modelTypes.length > 0
+      ? [`import type { ${modelTypes.join(", ")} } from "./${server.modelModule}";`]
+      : []),
+    // The revision is named only where a revise tries again, and has to say
+    // what each try comes to.
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(managed ? [server.names.managedType] : []), server.names.repositoryType, ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    "",
+    "/**",
+    " * All this module asks of a Postgres client: run one statement with its",
+    " * values and resolve the rows. A node-postgres `Pool` or `Client` and a",
+    " * PGlite instance both have this shape already; any other client takes a",
+    " * three-line wrapper.",
+    " */",
+    "export type SqlClient = Readonly<{",
+    "  query(text: string, values?: unknown[]): Promise<Readonly<{ rows: readonly unknown[] }>>;",
+    "}>;",
+    "",
+    "type Row = Readonly<Record<string, unknown>>;",
+    "",
+    ...(reads
+      ? [
+          "// The one place a database's untyped row meets the record's type. Each column",
+          "// is typed by the schema that also produced the table it is read from.",
+          "const typed = <T>(value: unknown): T => value as T;",
+          "",
+        ]
+      : []),
+    ...(writesOptional
+      ? [
+          "// SQL has one blank. A value the input leaves out is written as it.",
+          "const plain = (value: unknown): unknown => (value === undefined ? null : value);",
+          "",
+        ]
+      : []),
+    ...(writesDocument
+      ? [
+          "// A nested value is one jsonb document. It is written as text and cast, so",
+          "// that a list is stored as a JSON array rather than taken for a Postgres one.",
+          "const json = (value: unknown): string | null =>",
+          "  value === undefined || value === null ? null : JSON.stringify(value);",
+          "",
+        ]
+      : []),
+    ...(writesAnyJson
+      ? [
+          "// A field with no type takes any JSON value, and null is one. Its column is",
+          "// `not null`, so null is written as the JSON document it is, which the column",
+          "// holds, and not as the SQL blank it refuses. It is read back as null.",
+          "const anyJson = (value: unknown): string => JSON.stringify(value ?? null);",
+          "",
+        ]
+      : []),
+    ...built.declarations.map(withColumns),
+    ...(revises && built.updates
+      ? [
+          "",
+          "// How many times a revise asks `change` before it gives up: see the repository type.",
+          `const REVISE_ATTEMPTS = ${REVISE_ATTEMPTS};`,
+        ]
+      : []),
+    "",
+    ...(reads
+      ? [
+          `const toRecord = (row: Row): ${server.names.recordType} => ({`,
+          ...columns.map((mapped) => readProperty(resource, mapped, server.names.recordType)),
+          "});",
+          "",
+        ]
+      : []),
+    "/**",
+    ` * ${resource.plural} in Postgres, in the table \`table.sql\` creates. What the server owns (a`,
+    " * minted key, stamped timestamps) is filled by the table's own defaults and read",
+    " * back, so a row written here and a row written by a script are filled the",
+    " * same way.",
+    " */",
+    `export const ${names(resource).factory} = (`,
+    "  client: SqlClient,",
+    ...(managed
+      ? [
+          `  options: Readonly<{ managed: (input: ${server.names.inputType}) => ${server.names.managedType} }>,`,
+        ]
+      : []),
+    `): ${server.names.repositoryType} => {`,
+    "const rows = async (text: string, values: unknown[] = []): Promise<readonly Row[]> =>",
+    "  (await client.query(text, values)).rows as readonly Row[];",
+    "",
+    "return {",
+    ...resource.operations.flatMap((operation) => bodies[operation]),
+    "};",
+    "};",
+    "",
+  ].join("\n");
+};
+
+export const postgresRepositoryExports = (
+  resource: Resource,
+): Readonly<{ module: string; values: readonly string[]; types: readonly string[] }> => ({
+  module: POSTGRES_REPOSITORY_MODULE,
+  values: [names(resource).factory],
+  types: ["SqlClient"],
+});
+
+/** What the app that mounts this resource needs to construct the repository. */
+export const postgresRepositoryNames = (
+  resource: Resource,
+): Readonly<{ factory: string; clientType: string }> => ({
+  factory: names(resource).factory,
+  clientType: "SqlClient",
+});

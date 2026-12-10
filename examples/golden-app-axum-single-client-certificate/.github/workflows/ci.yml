@@ -1,0 +1,196 @@
+name: CI
+
+# What `cargo test` checks on your machine, and what `npm test` checks in
+# web/, checked for every push and pull request, with three things more: the
+# Postgres repositories against a Postgres server, that the image still
+# builds, and that no crate and no package it is built from has a known
+# vulnerability.
+#
+# The project ships as one program and is written as two halves, and each
+# half has a job of its own, so that one failing does not hide whether the
+# other passes: `check` is the service's, which is also what serves the app
+# (`src/web.rs`, held by `tests/web.rs`), and `web` is the app's, which
+# builds the service first because its tests ask the real one.
+#
+# This file is the project's own. Nothing regenerates it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # And once a week with nothing pushed. A crate is found to be bad after it
+  # was built with, not before, and a project nobody is changing is the one
+  # nobody would otherwise hear about.
+  schedule:
+    - cron: "17 6 * * 1"
+
+# A newer push to the same branch makes the older run's answer irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The database the tests set a schema up in, with this project's own
+    # migrations, and take every resource through.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner's own Rust, brought up to date: sqlx needs 1.94 or newer.
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+
+      # Every resource is written to and read back, in memory and in Postgres.
+      - name: Test
+        run: cargo test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+
+  # The app: the package in web/.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      # The app's tests start the project's real service and ask it
+      # (web/test/service.ts), so the service is built before they run. They
+      # say so, and fail, where it has not been. In memory: no database
+      # service is needed for it.
+      - name: Build the service
+        run: cargo build
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The same line as the tag of NODE_IMAGE in the Dockerfile.
+          node-version: 26
+          # Keyed on web/package-lock.json, which therefore has to be
+          # committed.
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # Exactly what the lock file says, and a failure if package.json has
+      # moved on without it.
+      - run: npm ci
+        working-directory: web
+
+      - name: Typecheck
+        run: npm run typecheck
+        working-directory: web
+
+      # The app drawn in a browser's document against the service, and the
+      # service asked as the whole site, with a built app to serve.
+      - name: Test
+        run: npm test
+        working-directory: web
+
+      # The app, and the compressed copy of each of its files that the
+      # service sends a browser that reads gzip.
+      - name: Build
+        run: npm run build
+        working-directory: web
+
+      # Every package the app was built with, by name, version and where it
+      # came from, in a form the tools that read such lists read (CycloneDX).
+      # Kept with the run: on the day a package turns out to be bad, this is
+      # what says whether that build had it.
+      - name: List what it is made of
+        run: npm run --silent sbom > sbom.cdx.json
+        working-directory: web
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: web/sbom.cdx.json
+
+  # Whether any crate in Cargo.lock has since been found to have a
+  # vulnerability. Its own job, so that a finding does not hide whether the
+  # tests pass, and a failing test does not hide a finding.
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      # cargo-audit is the RustSec project's reader of its own advisory
+      # database, which is where a vulnerability in a crate is filed. Cargo
+      # has no such command of its own, so it is built here, from the versions
+      # its own lock file holds.
+      - name: cargo-audit
+        run: cargo install cargo-audit --locked
+
+      # It reads Cargo.lock, and a project that has not committed one yet is
+      # asked about what Cargo would choose today. It fails on a
+      # vulnerability. A crate that is no longer maintained, or a version its
+      # author withdrew, is said and does not fail it.
+      - name: Known vulnerabilities
+        run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile
+          cargo audit
+
+  # The same question of the app's half: whether anything in
+  # web/package-lock.json has since been found to have a vulnerability.
+  web-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # Nothing is installed: it reads the lock file and asks the registry the
+      # packages come from. It fails on a finding rated high or critical.
+      # Every package here is under `devDependencies`, and all of them count:
+      # what a browser is sent is built out of them, and a build tool with a
+      # hole in it has it on the machine that builds.
+      # `--audit-level=moderate` asks for more.
+      #
+      # `npm audit fix` moves the lock file to fixed versions where the ranges
+      # in package.json let it. A registry of your own has to be one that
+      # answers this question, and not every mirror does.
+      - name: Known vulnerabilities
+        run: npm audit --audit-level=high
+        working-directory: web
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built and thrown away: this says the Dockerfile still works, app and
+      # service both, and publishes nothing. Pushing an image to a registry
+      # is a decision about where this runs, which is yours to add.
+      - name: Build the image
+        run: docker build --tag api .

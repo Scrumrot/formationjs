@@ -1,0 +1,86 @@
+# The database's password, on AWS: where the pods that sign in to the
+# database read it from, and who they run as so as to be let.
+#
+# AWS makes the password and keeps it in Secrets Manager, under the
+# project's key, and changes it every seven days (../../terraform/aws:
+# database.tf and password.tf). Nothing puts it in the cluster. A pod that
+# needs it mounts it as a file, straight from Secrets Manager, and the file
+# is brought up to date after the password changes.
+#
+#   - What mounts it is the Secrets Store CSI driver with AWS's provider,
+#     which Terraform installs in the cluster as an EKS add-on.
+#   - What lets a pod read that one secret is who it runs as: the service
+#     account below, which Terraform ties to an IAM role that may read that
+#     secret and nothing else (EKS Pod Identity). A pod that runs as any
+#     other account is refused by AWS, and does not start.
+#   - Which pods run as it is said in ./kustomization.yaml: the server and
+#     the migration.
+#
+# WHEN THE PASSWORD CHANGES. AWS sets the new one on the database and in
+# Secrets Manager, and the file in each pod follows the next time the driver
+# looks, which Terraform sets to once a minute (allow two: the machine a pod
+# is on hands the file over on a turn of its own). Connections that are open
+# stay open: Postgres asks for a password when a session starts and never
+# again. A connection opened in between, with the old password, is refused,
+# and the request that needed it fails, until the file has caught up. The
+# server reads the file again for the connections it opens after that, so
+# nothing is restarted. A pod that starts in between is refused too, and is
+# started again by the cluster, as is the migration Job by its own retries.
+#
+# None of this has been applied to AWS. See the README.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  # Named in ../../terraform/aws/password.tf, which is what ties it to the
+  # role: the two have to agree.
+  name: "formationjs-example-golden-app-database"
+  namespace: "formationjs-example-golden-app"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app"
+# No token for the cluster's own API is put in a pod that runs as this
+# account. The pods say so themselves (../base), and this says it for any
+# that forget. It is not how the password is fetched either: the machine a
+# pod is on asks the cluster for a token made out for that purpose alone,
+# and hands it to the driver. EKS does add one thing to these pods, because
+# the account is tied to a role (password.tf): a token for that role, and
+# where to exchange it. The role reads the one secret and nothing else,
+# which is the password these pods hold already.
+automountServiceAccountToken: false
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: "formationjs-example-golden-app-database"
+  namespace: "formationjs-example-golden-app"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app"
+spec:
+  provider: aws
+  parameters:
+    # Sign in to AWS as the pod's own service account, through EKS Pod
+    # Identity. Left out, the provider uses the older way (a role named on
+    # the service account, and an OIDC provider for the cluster), which
+    # Terraform does not set up here.
+    usePodIdentity: "true"
+    # Which secret, and what of it becomes a file. Text, in YAML of its own,
+    # because that is how the provider takes it.
+    #
+    # The name in double quotes is written over when the overlay is built,
+    # with the secret's full name from terraform.env (./kustomization.yaml),
+    # and is the only thing here in double quotes: that is how it is found.
+    #
+    # The secret is JSON that holds the user's name and the password
+    # together. `jmesPath` takes the password out, and the file `password`
+    # holds it and nothing else, which is what the server reads
+    # (DATABASE_PASSWORD_FILE). The provider also writes the secret whole,
+    # and has no way to be told not to. That file is `secret.json`, and it
+    # is written so that only root can read it, which the pods are not.
+    objects: |
+      - objectName: "told-by-terraform"
+        objectType: secretsmanager
+        objectAlias: secret.json
+        filePermission: '0600'
+        jmesPath:
+          - path: password
+            objectAlias: password
+            filePermission: '0644'

@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "dev:identity": "tsx dev/serve-identity.ts"
+  },
+  "devDependencies": {
+    "oauth4webapi": "^3.8.9",
+    "tsx": "^4.23.15"
+  }
+}

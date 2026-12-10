@@ -1,0 +1,75 @@
+export type { GenerateOptions } from "./generate.js";
+export { inferSchemaLibrary, runGenerate } from "./generate.js";
+export type { GenerateRequest, GeneratedForm } from "./pipeline.js";
+export { generateForm, stateAdapters, uiAdapters } from "./pipeline.js";
+export { runWizard } from "./wizard.js";
+export { stackToCommand, toSelection } from "./stack-command.js";
+export { printDiagnostics } from "./report.js";
+// For whatever hands a run's result on as JSON text and has this package and
+// not core to import from, which the MCP server does: the text a model reads
+// must show an escape where a diagnostic's path holds what cannot be seen.
+export { jsonText } from "@formationjs/core";
+export type { Manifest, PendingFile, PruneScope, WritePlan } from "./write.js";
+export { emptyManifest, hashOf, parseManifest, planWrites } from "./write.js";
+export type { Disk } from "./commit.js";
+export type { DeliverRequest, DeliveredFile, Delivery, FileStatus } from "./deliver.js";
+export { deliver, headerFor, withHeader } from "./deliver.js";
+export type { IngestRequest, IngestedSchema } from "./ingest.js";
+export { SCHEMA_MODULE, ingestSchema } from "./ingest.js";
+export type { GeneratedResource, ResourceOptions, ResourceRequest } from "./resource.js";
+export {
+  apiAdapters,
+  clientAdapters,
+  databaseAdapters,
+  executeResource,
+  generateResource,
+  resourceToCommand,
+  runResource,
+} from "./resource.js";
+export type {
+  CliDescription,
+  Choice,
+  DescribedCommand,
+  DescribedFile,
+  DescribedOption,
+} from "./describe.js";
+export { CHOICES, PRODUCES, describeProgram } from "./describe.js";
+export { executeGenerate } from "./execute-generate.js";
+export { buildProgram } from "./program.js";
+export type { CheckTemplateOptions } from "./check-template.js";
+export { combinations, draftProblems, executeCheckTemplate } from "./check-template.js";
+export type { CheckedChoices, RunProblem, RunResult, Suggested } from "./run.js";
+export { crashedRun, deliveredRun, failedRun, printRun, printRunJson } from "./run.js";
+export { reserveStdout, writeStdout } from "./stdout.js";
+export { staysInside } from "./contain.js";
+export type { SuggestOptions, SuggestService } from "./suggest.js";
+export { KEY_VARIABLE, executeSuggest } from "./suggest.js";
+export type { AskJev, JevFailure, JevOutcome } from "./jev.js";
+export { JEV_ENDPOINT, JEV_MODEL, askJevWith, isSendableKey } from "./jev.js";
+export type {
+  JevAnswer,
+  JevAnswers,
+  JevQuestion,
+  JevRequest,
+  Subject,
+  Suggestion,
+  SuggestionKind,
+} from "./suggest-questions.js";
+export {
+  NO_BELOW,
+  QUESTIONS_PER_REQUEST,
+  YES_FROM,
+  questionsFor,
+  requestsFor,
+  suggestionsFrom,
+} from "./suggest-questions.js";
+export type { AddOptions, CreateOptions, GeneratedProject, ProjectRunOptions } from "./project.js";
+export {
+  appComposers,
+  executeAdd,
+  executeCreate,
+  executeSync,
+  generateProject,
+  isTemplatePath,
+  migrationPlanners,
+} from "./project.js";

@@ -1,0 +1,317 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+import { LAID_OVER, templateIds } from "../packages/project/src/template.js";
+
+import { JOBS, JOBS_OF, MADE_OF, NOT_CHOSEN, answered, jobsFor } from "./ci-jobs.mjs";
+
+// Which of CI's jobs a pull request runs is decided by `ci-jobs.mjs`, from
+// the paths it changes. A rule there that is wrong is a job that should
+// have run and did not, and nothing about a green run says so. So what the
+// rules lean on is held here, where it fails before a push:
+//
+// - that the jobs it names are the workflow's, each waiting to be named;
+// - that what it takes a template to be made of is what `packages/project`
+//   lays it over, which it cannot read for itself before a build;
+// - that each journey listed under a template is the one that walks it;
+// - and that a path it was never told about reaches everything.
+
+const workflow = readFileSync(
+  new URL("../.github/workflows/ci.yml", import.meta.url),
+  "utf8",
+).replaceAll("\r\n", "\n");
+
+/**
+ * The workflow's jobs, each with its own text: everything under `jobs:`,
+ * cut where a line names a job, which is the only thing two spaces in.
+ * (The comment above a job goes with the one before it, and no test below
+ * reads a comment.)
+ */
+const blocks: Readonly<Record<string, string>> = Object.fromEntries(
+  workflow
+    .slice(workflow.indexOf("\njobs:\n"))
+    .split(/\n(?= {2}[a-z][a-z-]*:\n)/)
+    .slice(1)
+    .map((block) => [block.slice(2, block.indexOf(":")), `\n${block}\n`]),
+);
+
+const EXAMPLES = ["golden-apps", "rust"];
+const journeys = (id: string): readonly string[] =>
+  (JOBS_OF as Readonly<Record<string, readonly string[]>>)[id]?.filter(
+    (job) => !EXAMPLES.includes(job),
+  ) ?? [];
+const made = MADE_OF as Readonly<Record<string, readonly string[]>>;
+
+const TS_SERVICE = ["clean-room", "clean-room-certificate", "clean-room-oidc"];
+const TS_JOURNEYS = [
+  ...TS_SERVICE,
+  "clean-room-fullstack",
+  "clean-room-fullstack-certificate",
+  "clean-room-fullstack-oidc",
+];
+const RUST_SERVICE = ["clean-room-rust", "clean-room-rust-certificate", "clean-room-rust-oidc"];
+const RUST_WHOLE = [
+  "clean-room-rust-fullstack",
+  "clean-room-rust-fullstack-certificate",
+  "clean-room-rust-fullstack-oidc",
+];
+const RUST_SINGLE = [
+  "clean-room-rust-single",
+  "clean-room-rust-single-certificate",
+  "clean-room-rust-single-oidc",
+];
+const RUST_JOURNEYS = [...RUST_SERVICE, ...RUST_WHOLE, ...RUST_SINGLE];
+/** The journeys of a service alone, in either language: no app is made in any of them. */
+const ALONE = [...TS_SERVICE, ...RUST_SERVICE];
+
+/** In any order: what is asked of an answer here is which jobs, and the order has its own test. */
+const sorted = (jobs: readonly string[]): readonly string[] => [...jobs].sort();
+
+describe("the jobs it names", () => {
+  it("are the workflow's, with the ones that are never asked about", () => {
+    expect(sorted(Object.keys(blocks))).toEqual(sorted([...NOT_CHOSEN, ...JOBS]));
+  });
+
+  it.each(JOBS)("%s waits to be named, by its own name", (job) => {
+    expect(blocks[job]).toContain(
+      `\n  ${job}:\n    needs: changes\n    if: contains(fromJSON(needs.changes.outputs.jobs), '${job}')\n`,
+    );
+  });
+
+  it.each(NOT_CHOSEN)("%s does not", (job) => {
+    expect(blocks[job]).not.toContain("needs.changes.outputs");
+  });
+
+  it("are asked for with the event, so that only a pull request is narrowed", () => {
+    expect(blocks.changes).toContain("EVENT: ${{ github.event_name }}");
+    expect(blocks.changes).toContain("jobs: ${{ steps.reached.outputs.jobs }}");
+  });
+});
+
+describe("what a template is made of", () => {
+  it("is said of every template, and of nothing else", () => {
+    expect(sorted(Object.keys(MADE_OF))).toEqual(sorted(templateIds));
+    expect(sorted(Object.keys(JOBS_OF))).toEqual(sorted(templateIds));
+  });
+
+  it.each(templateIds)("%s: what it is laid over, and its own", (id) => {
+    expect(made[id]).toEqual([
+      ...LAID_OVER[id].map(
+        (layer) => `${layer.kind === "template" ? "templates" : "parts"}/${layer.id}`,
+      ),
+      `templates/${id}`,
+    ]);
+  });
+
+  // The Rust service's journey is the one that names no template: it is
+  // what `clean-room-rust.mjs` walks when told nothing.
+  it.each(templateIds)("%s: each of its journeys is one that walks it", (id) => {
+    expect(journeys(id).length).toBeGreaterThan(0);
+
+    journeys(id).forEach((job) => {
+      const asked = /pnpm clean-room[^\n]*/.exec(blocks[job] ?? "")?.[0] ?? "";
+
+      expect(asked).toContain(id.startsWith("rust-") ? "pnpm clean-room:rust" : "pnpm clean-room ");
+      expect(/--template ([a-z-]+)/.exec(asked)?.[1] ?? "rust-service").toBe(id);
+      // And with the way of signing in its name ends with: a template's
+      // journeys differ by that alone, so a job that walked another's would
+      // leave one way unwalked with every name still in place.
+      expect(/--auth ([a-z-]+)/.exec(asked)?.[1] ?? "none", job).toBe(
+        job.endsWith("-certificate")
+          ? "client-certificate"
+          : job.endsWith("-oidc")
+            ? "oidc"
+            : "none",
+      );
+    });
+  });
+
+  it("the examples of each language are gone through by the job named for them", () => {
+    expect(blocks["golden-apps"]).toContain("run: pnpm golden:app\n");
+    expect(blocks.rust).toContain("run: pnpm golden:app:rust\n");
+  });
+});
+
+describe("what a change reaches", () => {
+  it("is everything, for a path nobody has said anything about", () => {
+    [
+      "packages/core/src/ir.ts",
+      "packages/cli/src/program.ts",
+      "packages/server-kit/src/emit-arrival.ts",
+      "packages/api-hono/src/emit-routes.ts",
+      "packages/project/src/template.ts",
+      "packages/project/templates/one-nobody-placed/base/README.md",
+      "packages/project/parts/one-nobody-placed/base/src/front.ts",
+      ".github/workflows/ci.yml",
+      "pnpm-lock.yaml",
+      "package.json",
+      "scripts/local-packages.mjs",
+      "a-file-at-the-root.json",
+      // What git writes for a name with a character outside ASCII in it.
+      '"docs/caf\\303\\251.md"',
+    ].forEach((path) => expect(jobsFor([path]), path).toEqual(JOBS));
+  });
+
+  it("is everything, when what changed is not known", () => {
+    expect(jobsFor([])).toEqual(JOBS);
+  });
+
+  it("is `check` alone for words, and for this repository's own tests", () => {
+    expect(
+      jobsFor([
+        "README.md",
+        "CLAUDE.md",
+        "docs/product.md",
+        "docs/deploy-role.md",
+        "skills/formation/SKILL.md",
+        "packages/project/TEMPLATES.md",
+        "packages/project/src/project.test.ts",
+        "packages/cli/src/check-template.test.ts",
+        "laws/characters.test.ts",
+        "scripts/rollout.test.ts",
+        "scripts/ci-jobs.mjs",
+        "scripts/prove-aws.mjs",
+      ]),
+    ).toEqual([]);
+  });
+
+  it("is a journey, for the README a journey follows", () => {
+    expect(sorted(jobsFor(["packages/project/templates/service/base/README.md"]))).toEqual(
+      sorted(["golden-apps", ...TS_JOURNEYS]),
+    );
+  });
+
+  it("is no Rust job, for a file only a TypeScript project is made of", () => {
+    expect(sorted(jobsFor(["packages/project/templates/service/base/src/database.ts"]))).toEqual(
+      sorted(["golden-apps", ...TS_JOURNEYS]),
+    );
+    expect(sorted(jobsFor(["packages/project/templates/fullstack/auth/oidc/README.md"]))).toEqual(
+      sorted(["golden-apps", ...TS_JOURNEYS.filter((job) => !TS_SERVICE.includes(job))]),
+    );
+  });
+
+  it("is no TypeScript job, for a file only a Rust project is made of", () => {
+    expect(sorted(jobsFor(["packages/project/templates/rust-service/base/src/main.rs"]))).toEqual(
+      sorted(["rust", ...RUST_JOURNEYS]),
+    );
+    expect(sorted(jobsFor(["packages/api-axum/src/emit-audit.ts"]))).toEqual(
+      sorted(["rust", ...RUST_JOURNEYS]),
+    );
+    expect(
+      sorted(jobsFor(["packages/project/templates/rust-fullstack-single/base/Dockerfile"])),
+    ).toEqual(sorted(["rust", ...RUST_SINGLE]));
+  });
+
+  it("is the one journey that creates a service under it, for a framework that is not the first", () => {
+    ["express", "fastify"].forEach((framework) =>
+      expect(jobsFor([`packages/api-${framework}/src/emit-app.ts`]), framework).toEqual([
+        "golden-apps",
+        "clean-room",
+      ]),
+    );
+  });
+
+  it("is every whole app and no service alone, for the app they are all given", () => {
+    expect(sorted(jobsFor(["packages/project/parts/web-app/base/src/main.tsx"]))).toEqual(
+      sorted(JOBS.filter((job) => !ALONE.includes(job))),
+    );
+  });
+
+  it("is not the one container, for what serves the app from a container of its own", () => {
+    expect(sorted(jobsFor(["packages/project/parts/web-front/base/src/front.ts"]))).toEqual(
+      sorted(JOBS.filter((job) => !ALONE.includes(job) && !RUST_SINGLE.includes(job))),
+    );
+  });
+
+  it("is the examples' job, for an example or what goes through it", () => {
+    expect(jobsFor(["examples/golden-app-fullstack-oidc/src/app.ts"])).toEqual(["golden-apps"]);
+    expect(jobsFor(["scripts/golden-app.mjs"])).toEqual(["golden-apps"]);
+    expect(jobsFor(["examples/golden-app-axum-oidc/src/main.rs"])).toEqual(["rust"]);
+    expect(jobsFor(["examples/golden-rust/spec/recording.test.ts"])).toEqual(["rust"]);
+    expect(jobsFor(["scripts/golden-app-rust.mjs"])).toEqual(["rust"]);
+  });
+
+  // The Rust golden project's spec imports the generated TypeScript server
+  // and is held to it, and writes its forms into the forms' example.
+  it("is the Rust examples too, for the generated server they are held to", () => {
+    expect(jobsFor(["examples/golden-api/src/routes.test.ts"])).toEqual(["rust"]);
+    expect(jobsFor(["examples/golden/src/generated/zustand-mui9-axum/BookForm.tsx"])).toEqual([
+      "rust",
+    ]);
+  });
+
+  it("is every journey and no example, for what the journeys share", () => {
+    [
+      "rollout",
+      "aws-stand-in",
+      "balancer-stand-in",
+      "overlay-rules",
+      "sign-ins",
+      "provider-stand-in",
+    ].forEach((script) =>
+      expect(sorted(jobsFor([`scripts/${script}.mjs`])), script).toEqual(
+        sorted([...TS_JOURNEYS, ...RUST_JOURNEYS]),
+      ),
+    );
+    expect(sorted(jobsFor(["scripts/clean-room.mjs"]))).toEqual(sorted(TS_JOURNEYS));
+    expect(sorted(jobsFor(["scripts/clean-room-rust.mjs"]))).toEqual(sorted(RUST_JOURNEYS));
+  });
+
+  it("is what any one of its paths reaches, in the order the jobs are listed", () => {
+    expect(
+      jobsFor([
+        "docs/product.md",
+        "packages/project/templates/rust-fullstack-single/base/Dockerfile",
+        "examples/golden-app/src/app.ts",
+      ]),
+    ).toEqual(JOBS.filter((job) => ["golden-apps", "rust", ...RUST_SINGLE].includes(job)));
+    expect(jobsFor(["docs/product.md", "packages/core/src/ir.ts"])).toEqual(JOBS);
+  });
+});
+
+describe("what the workflow is told", () => {
+  const DOCS = ["docs/product.md"];
+
+  it("is one line it can read as a list", () => {
+    const { output } = answered("pull_request", [
+      "packages/project/templates/rust-fullstack-single/base/Dockerfile",
+    ]);
+
+    expect(output).not.toContain("\n");
+    expect(output.startsWith("jobs=")).toBe(true);
+    expect(sorted(JSON.parse(output.slice("jobs=".length)) as string[])).toEqual(
+      sorted(["rust", ...RUST_SINGLE]),
+    );
+    expect(answered("pull_request", DOCS).output).toBe("jobs=[]");
+  });
+
+  it("is everything, on the weekly run and on one asked for by hand, whatever changed", () => {
+    ["schedule", "workflow_dispatch", ""].forEach((event) =>
+      expect(answered(event, DOCS).output, event).toBe(`jobs=${JSON.stringify(JOBS)}`),
+    );
+  });
+
+  it("is everything, for a pull request whose changes could not be read", () => {
+    expect(answered("pull_request", []).output).toBe(`jobs=${JSON.stringify(JOBS)}`);
+  });
+
+  it("says which jobs were left out, by which rule, and how to run them", () => {
+    const { summary } = answered("pull_request", [
+      "docs/product.md",
+      "docs/deploy-role.md",
+      "packages/project/templates/rust-fullstack-single/base/Dockerfile",
+    ]);
+
+    const left = summary.split("\n").find((line) => line.startsWith("Not run:")) ?? "";
+
+    expect(summary).toContain("4 of 17 jobs");
+    expect(left).toContain("`clean-room-fullstack-oidc`");
+    expect(left).toContain("`golden-apps`");
+    expect(left).not.toContain("`rust`");
+    expect(left).not.toContain("`clean-room-rust-single-oidc`");
+    expect(summary).toContain("- 2 paths: words");
+    expect(summary).toContain("`templates/rust-fullstack-single`, which rust-fullstack-single is");
+    expect(summary).toContain("gh workflow run CI --ref <branch>");
+  });
+});

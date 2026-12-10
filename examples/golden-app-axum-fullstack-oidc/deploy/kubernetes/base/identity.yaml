@@ -1,0 +1,190 @@
+# The identity provider: the one place outside the cluster this project's
+# server goes of its own accord. It checks each token against keys it fetches
+# from the provider (`OIDC_JWKS_URL`), over HTTPS, and ./network.yaml lets it
+# reach nothing. Without this the keys cannot be fetched, no token can be
+# checked, and every request that carries one is answered 500.
+#
+# WHERE THE PROVIDER IS has to be said here, once, in the `cidr` at the
+# bottom of this file: it is the one line of the project's policies that is
+# yours to fill in. A policy names addresses and cannot name a host, and
+# which addresses a provider answers at is a fact about your provider that
+# nothing here can know.
+#
+# As it stands the line holds a sentence and no addresses, and a cluster
+# refuses a policy whose `cidr` is not a range. So the project is not
+# applied as it was created. `kubectl apply --kustomize` makes everything
+# else, says of this one policy
+#
+#   The NetworkPolicy "golden-app-axum-fullstack-oidc-identity-provider" is invalid:
+#   spec.egress[0].to[0].ipBlock.cidr: Invalid value: "say where the
+#   identity provider is: see deploy/kubernetes/base/identity.yaml": must be
+#   a valid CIDR value, (e.g. 10.9.8.0/24 or 2001:db8::/64)
+#
+# and ends in failure, each time, until the line is filled in. A dry run on
+# the server (`--dry-run=server`) says the same and makes nothing. A dry run
+# on the client does not ask the cluster, and says nothing.
+#
+# What the failed apply did make depends on what else has been said:
+#
+#   - As the project was created, with no ConfigMap "golden-app-axum-fullstack-oidc-identity"
+#     (the end of this file): a server that does not start. Each pod says
+#     which of its three settings it was not given, and is restarted, and
+#     nothing answers.
+#   - With that ConfigMap made and this line still not filled in: a server
+#     that starts and reaches no provider. A request that carries a token
+#     is answered 500, since the keys to check it against cannot be
+#     fetched, and one that carries none is answered as nobody's.
+#
+# That is on purpose. An address nothing answers at would be taken without a
+# word, and the first anybody heard of it would be a caller with a good
+# token being answered 500. And the other thing this could say when nothing
+# has been said is "anywhere", and then a server that was broken into could
+# send what it holds to any address on the internet over the one port
+# nobody looks at twice, and reach the rest of the cluster and the machine's
+# own metadata address on it besides.
+#
+# What to put:
+#
+#   - A provider with addresses of its own that stay put (one in your own
+#     network, or behind a boundary you reach it through): those, as one
+#     `ipBlock` for each range. `getent hosts sso.example.com` says what a
+#     name resolves to today. Whoever runs the provider says what it may
+#     resolve to tomorrow.
+#   - A provider in this cluster: no address at all. Put a `namespaceSelector`
+#     and a `podSelector` for its pods in place of the `ipBlock`, as
+#     ./network.yaml does for the cluster's DNS, and its own port in place of
+#     443.
+#   - A hosted provider, whose addresses are many and change (a cloud's
+#     sign-in service): there is no short list to name. The widest thing to
+#     write is the public internet and nothing else, which keeps the server
+#     from every private address, the cluster's and the network's among
+#     them, and from the address a machine's metadata is served at:
+#
+#       - ipBlock:
+#           cidr: 0.0.0.0/0
+#           except:
+#             - 10.0.0.0/8
+#             - 100.64.0.0/10
+#             - 127.0.0.0/8
+#             - 169.254.0.0/16
+#             - 172.16.0.0/12
+#             - 192.168.0.0/16
+#
+#     That is still every address on the internet, on this port. A cluster
+#     whose network can name a host in a policy is the better answer where
+#     there is one (EKS in Auto Mode can: its ApplicationNetworkPolicy takes
+#     `domainNames`), and so is a proxy the server is sent out through.
+#
+# A provider that is not on port 443 wants its own port here too.
+#
+# Only the server is let out. The migrations check no tokens, and neither
+# does anything else of the project's.
+#
+# Which provider that is, the server is told when it starts, by the keys of a
+# ConfigMap an overlay makes. It is named "golden-app-axum-fullstack-oidc-identity", and ./api.yaml
+# already reads it. The server does not start without these three, and
+# README.md has the rest:
+#
+#   apiVersion: v1
+#   kind: ConfigMap
+#   metadata:
+#     name: "golden-app-axum-fullstack-oidc-identity"
+#     # Said here for an overlay that has no `namespace` of its own
+#     # (../aws): the server reads this from its own namespace only.
+#     namespace: "golden-app-axum-fullstack-oidc"
+#   data:
+#     # The provider, exactly as its tokens name it in `iss`.
+#     OIDC_ISSUER: https://sso.example.com/realms/app
+#     # Who a token must be meant for: this service's name at the provider.
+#     OIDC_AUDIENCE: "golden-app-axum-fullstack-oidc"
+#     # Where the provider publishes its signing keys.
+#     OIDC_JWKS_URL: https://sso.example.com/realms/app/protocol/openid-connect/certs
+#     # The rest are optional, and each is a line to take the `#` off.
+#     #
+#     # Where in a token the roles are. Left out, they are the roles a
+#     # caller has at this service alone: `roles`, under the audience
+#     # above, under `resource_access`, which is where Keycloak puts the
+#     # roles of one client. A realm's roles are every service's at once:
+#     # a role given there for another service is the same word here. So
+#     # they are read only when this line says so. They were the default
+#     # once, and a project that goes by them keeps them with it:
+#     # OIDC_ROLES_CLAIM: realm_access.roles
+#     #
+#     # Take a token only when its header says it is an access token
+#     # (`typ` of `at+jwt`, RFC 9068). For a provider set to issue such
+#     # tokens: against one that is not, every caller is refused.
+#     # OIDC_TOKEN_TYPE: at+jwt
+#     #
+#     # Take a token only when it was issued to one of these clients (its
+#     # `azp`, or its `client_id` where it has no `azp`).
+#     # OIDC_AUTHORIZED_PARTIES: web-app,cli
+#     #
+#     # Believe these authorities about the provider's own certificate, in
+#     # place of the public ones: a file of them, which is the second
+#     # ConfigMap, below.
+#     # OIDC_CA_FILE: /etc/identity-ca/ca.pem
+#
+# WHOSE WORD IS TAKEN FOR THE PROVIDER'S CERTIFICATE is the other thing to
+# say, for a provider inside an organisation. The keys come over HTTPS, and
+# the server believes the public authorities about who is answering. Such a
+# provider answers with a certificate the organisation's own authority
+# signed, which no public list holds. Told nothing, the server does not
+# fetch its keys, and every request that carries a token is answered 500.
+# So it is told which authority, in two parts that go together. An
+# overlay's identity.yaml that offers the ConfigMap above offers both of
+# them with it, behind a second `#`:
+#
+#   - `OIDC_CA_FILE: /etc/identity-ca/ca.pem`, among the settings above.
+#     The authorities in that file are then believed in place of the public
+#     ones, for fetching the keys and for nothing else the server connects
+#     to.
+#   - The file, as a second ConfigMap, which ./api.yaml already mounts at
+#     /etc/identity-ca wherever there is one:
+#
+#       apiVersion: v1
+#       kind: ConfigMap
+#       metadata:
+#         name: "golden-app-axum-fullstack-oidc-identity-ca"
+#         # Said here for the reason it is said above.
+#         namespace: "golden-app-axum-fullstack-oidc"
+#       data:
+#         # The authority's own certificate, as PEM: the one at the top,
+#         # which is signed by itself. Where the provider does not send
+#         # the ones between that and its own, those too, one after
+#         # another. A certificate is public: nothing here is a secret.
+#         ca.pem: |
+#           -----BEGIN CERTIFICATE-----
+#           ...
+#           -----END CERTIFICATE-----
+#
+# With the setting and no such ConfigMap, or with one that landed in
+# another namespace, the file is not there and the server does not start:
+# it says `OIDC_CA_FILE names /etc/identity-ca/ca.pem, which cannot be
+# read`. With a file that holds no certificate it says that. The file is
+# read when a server starts and not again. An apply that changes either
+# ConfigMap puts the new file in the pods and changes no server: `kubectl
+# rollout restart deployment/golden-app-axum-fullstack-oidc --namespace golden-app-axum-fullstack-oidc` starts the
+# servers again. The policy below wants nothing more for it: the keys are
+# the same request, to the same provider.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "golden-app-axum-fullstack-oidc-identity-provider"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-fullstack-oidc"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-fullstack-oidc"
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            # The provider's addresses: see the top of this file. As it
+            # stands, no addresses at all, which a cluster refuses.
+            cidr: "say where the identity provider is: see deploy/kubernetes/base/identity.yaml"
+      ports:
+        - protocol: TCP
+          port: 443

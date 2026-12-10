@@ -1,0 +1,18 @@
+// The crate's modules. A library, with the server in `main.rs` beside it,
+// because that is the shape a Rust service has: what a library declares `pub`
+// is its interface, the tests in `tests/` can reach it, and none of it is
+// reported as unused for the binary not happening to call it.
+//
+// `app` and everything under `resources` are generated: `formation sync`
+// writes them from `formation.config.json` and the schemas it names. This
+// file, `auth`, `database`, `listen`, `logging`, `settings` and `timeout` are
+// yours.
+
+pub mod app;
+pub mod auth;
+pub mod database;
+pub mod listen;
+pub mod logging;
+pub mod resources;
+pub mod settings;
+pub mod timeout;

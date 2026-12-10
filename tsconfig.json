@@ -1,0 +1,31 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/core" },
+    { "path": "./packages/registry" },
+    { "path": "./packages/ingest-json-schema" },
+    { "path": "./packages/ingest-zod" },
+    { "path": "./packages/schema-zod" },
+    { "path": "./packages/state-kit" },
+    { "path": "./packages/state-zustand" },
+    { "path": "./packages/state-formstand" },
+    { "path": "./packages/state-react-hook-form" },
+    { "path": "./packages/state-tanstack-form" },
+    { "path": "./packages/ui-kit" },
+    { "path": "./packages/ui-mui" },
+    { "path": "./packages/ui-shadcn" },
+    { "path": "./packages/framework-react" },
+    { "path": "./packages/resource" },
+    { "path": "./packages/server-kit" },
+    { "path": "./packages/api-express" },
+    { "path": "./packages/api-axum" },
+    { "path": "./packages/api-fastify" },
+    { "path": "./packages/api-hono" },
+    { "path": "./packages/db-postgres" },
+    { "path": "./packages/client-fetch" },
+    { "path": "./packages/project" },
+    { "path": "./packages/cli" },
+    { "path": "./packages/mcp" },
+    { "path": "./packages/create-formation" }
+  ]
+}

@@ -1,0 +1,455 @@
+import type { FieldNode, FormBindings, StateAdapterInput } from "@formationjs/core";
+import { jsonText, pathPattern, pathTypeText, tsString } from "@formationjs/core";
+
+import { defaultBlank, effectiveBlank } from "./conflicts.js";
+import { section, table, tableKey, union, when } from "./emit.js";
+import type { StateNames } from "./names.js";
+import { SUBMIT_ISSUE_TYPE, SUBMIT_OUTCOME_TYPE } from "./names.js";
+import type { Usage } from "./usage.js";
+import type { BlankPolicy } from "./values.js";
+import { CONTROL_KINDS } from "./usage.js";
+import {
+  DATE_FROM,
+  blankOf,
+  blankRowOf,
+  blankVariantOf,
+  initialValuesOf,
+  objectType,
+  printValue,
+  readsDates,
+  storedObjectType,
+  valuesFromOf,
+} from "./values.js";
+
+/**
+ * The parts of a state module that are the same whichever library holds the
+ * state: the working values, the typed path unions, the handle types the UI
+ * binds to, and the tables that describe the form's shape.
+ *
+ * These are the generated half of the state/UI contract (see `adapters.ts` in
+ * core). Emitting them from one place is what makes "every state adapter
+ * exports the same hooks over the same paths" true by construction rather than
+ * by two emitters being kept in step.
+ */
+
+export const valuesSection = (
+  input: StateAdapterInput,
+  names: StateNames,
+  policy: BlankPolicy,
+): string => {
+  const read = valuesFromOf(input.form.fields, "stored", policy);
+  // A form with no field takes nothing from the record, and a parameter that
+  // is never read does not compile where `noUnusedParameters` is on, unless
+  // its name says it is meant to be there: the function is still called with one.
+  const stored = /\bstored\b/.test(read) ? "stored" : "_stored";
+
+  return `${section("Values")}
+/**
+ * The form's working values. Deliberately looser than the schema's input: a
+ * number, choice or date the user has not filled in yet is \`undefined\` (or
+ * \`null\` where the schema allows it), and validation reports the gap. Starting
+ * a required number at 0 instead would submit a value nobody entered.
+ */
+export type ${names.valuesType} = ${objectType(input.form.fields, policy)};
+
+/** What \`onSubmit\` receives: the schema's parsed output. */
+export type ${names.dataType} = z.output<typeof ${input.schemaExport}>;
+
+export const ${names.initialValues}: ${names.valuesType} = ${initialValuesOf(input.form.fields, policy)};
+
+/**
+ * A record this form can open on, taken as loosely as one may arrive: the
+ * schema's own output, or one off the wire, where JSON has made text of every
+ * date. Any field may be missing or null. It may also carry what the form has
+ * no field for (an id, a timestamp the server writes); that is left behind.
+ */
+export type ${names.storedType} = ${storedObjectType(input.form.fields)};
+${when(
+  readsDates(input.form.fields),
+  `
+/** A stored date as the form holds one. Text that is not a date is no date. */
+const ${DATE_FROM} = (value: Date | string | null | undefined): Date | undefined => {
+  const date =
+    value instanceof Date ? value : typeof value === "string" ? new Date(value) : undefined;
+
+  return date === undefined || Number.isNaN(date.getTime()) ? undefined : date;
+};
+`,
+)}
+/**
+ * The form's values for an existing record. To open the form on one, for
+ * editing: \`${names.form}().reset(${names.valuesFrom}(record))\`.
+ *
+ * What the record lacks is blank here, and not the schema's default. A default
+ * is for a value nobody has chosen yet; on a record it would be a choice the
+ * form made for its owner, and saving would write it.
+ */
+export const ${names.valuesFrom} = (${stored}: ${names.storedType}): ${names.valuesType} => (${read});
+`;
+};
+
+export const pathsSection = (
+  bindings: FormBindings,
+  names: StateNames,
+  usage: Usage,
+  /** Where a field with no control can still be reached, as a sentence for its doc comment. */
+  unboundHint: string,
+): string => {
+  const kinds = CONTROL_KINDS.filter((kind) => usage[kind]);
+  const perKind = kinds.map(
+    (kind) =>
+      `export type ${names.hooks[kind].pathType} =\n${union(
+        bindings.controls
+          .filter((control) => control.kind === kind)
+          .map((control) => pathTypeText(control.field.path)),
+      )};`,
+  );
+  const lists = when(
+    usage.list,
+    `export type ${names.list.pathType} =\n${union(bindings.lists.map((list) => pathTypeText(list.path)))};`,
+  );
+  const unbound = when(
+    bindings.unbound.length > 0,
+    `/** Fields with no generated control. ${unboundHint} */
+export type ${names.unboundPathType} =\n${union(bindings.unbound.map((field) => pathTypeText(field.path)))};`,
+  );
+  const variants = when(
+    usage.variant,
+    `export type ${names.variant.pathType} =\n${union(bindings.variants.map((entry) => pathTypeText(entry.field.path)))};`,
+  );
+  const all = [
+    ...kinds.map((kind) => names.hooks[kind].pathType),
+    ...(usage.list ? [names.list.pathType] : []),
+    ...(usage.variant ? [names.variant.pathType] : []),
+    ...(bindings.unbound.length > 0 ? [names.unboundPathType] : []),
+  ];
+
+  return `${section("Paths")}
+// One union per kind of control, so a typo'd path — or a number path handed to
+// a text control — fails to compile at the hook instead of rendering blank.
+${perKind.join("\n\n")}
+
+${lists}
+
+${variants}
+
+${unbound}
+
+export type ${names.pathType} = ${all.length === 0 ? "never" : all.join(" | ")};
+`;
+};
+
+/** The lookup type every table below is declared with. */
+export const DICT_TYPE = "type Dict<T> = Readonly<Record<string, T | undefined>>;";
+
+/** Text kinds blank to `""` and the rest to `undefined`; only exceptions are tabled. */
+const emptyEntries = (
+  bindings: FormBindings,
+  policy: BlankPolicy,
+): readonly (readonly [string, string])[] => [
+  ...bindings.controls
+    .filter((control) => control.kind !== "boolean")
+    .filter((control) => blankOf(control.field, policy) !== defaultBlank(control))
+    .map((control) => {
+      // Branches of a union can share this path; they get one entry between
+      // them (see ./conflicts), and `table` drops the repeats.
+      const sharing = bindings.controls.filter(
+        (other) => pathPattern(other.field.path) === pathPattern(control.field.path),
+      );
+
+      return [tableKey(control.field.path), printValue(effectiveBlank(sharing, policy))] as const;
+    }),
+  // A union clears like a choice does: to undefined unless the schema allows null.
+  ...bindings.variants
+    .filter((entry) => blankOf(entry.field, policy) !== undefined)
+    .map(
+      (entry) => [tableKey(entry.field.path), printValue(blankOf(entry.field, policy))] as const,
+    ),
+];
+
+/**
+ * What a cleared control writes back.
+ *
+ * For an adapter whose state library has no answer of its own: a store this
+ * generator writes, or a form library that does not read blanks off the
+ * schema. An adapter over a library that does (formstand) asks the library
+ * instead and emits no table.
+ */
+export const emptyValuesTable = (bindings: FormBindings, policy: BlankPolicy): string => `
+/**
+ * What a cleared control writes back, where that is not the default for its
+ * kind ("" for text, undefined for everything else). Keyed by path pattern:
+ * "*" stands for any row.
+ */
+const emptyValues: Dict<null | undefined> = ${table(emptyEntries(bindings, policy))};
+`;
+
+/** A concrete path's key in the tables above. */
+export const PATTERN_OF = `
+/** A concrete path's table key: row indexes become "*". */
+const patternOf = (path: string): string =>
+  path
+    .split(".")
+    .map((segment) => (/^\\d+$/.test(segment) ? "*" : segment))
+    .join(".");
+`;
+
+export const EMPTY_OF = `
+const emptyOf = <Fallback extends "" | undefined>(
+  path: string,
+  fallback: Fallback,
+): Fallback | null | undefined => {
+  const key = patternOf(path);
+
+  return key in emptyValues ? emptyValues[key] : fallback;
+};
+`;
+
+const encodingOf = (field: FieldNode): string =>
+  field.shape.kind !== "date"
+    ? "iso-date"
+    : field.shape.encoding === "date-object"
+      ? field.shape.time
+        ? "datetime"
+        : "date"
+      : field.shape.time
+        ? "iso-datetime"
+        : "iso-date";
+
+export const dateEncodingsTable = (bindings: FormBindings): string => `
+type DateEncoding = "iso-date" | "iso-datetime" | "date" | "datetime";
+
+/** How each date is stored, where it is not plain "YYYY-MM-DD" text. */
+const dateEncodings: Dict<DateEncoding> = ${table(
+  bindings.controls
+    .filter((control) => control.kind === "date" && encodingOf(control.field) !== "iso-date")
+    .map((control) => [tableKey(control.field.path), tsString(encodingOf(control.field))]),
+)};
+`;
+
+export const blankRowsTable = (bindings: FormBindings, policy: BlankPolicy): string => `
+/** The row \`append\` adds to each list. */
+const blankRows: Dict<unknown> = ${table(
+  bindings.lists.map((list) => [tableKey(list.path), printValue(blankRowOf(list, policy))]),
+)};
+`;
+
+/**
+ * Each union's tag and branch blanks.
+ *
+ * `withEmpty` adds what the union itself clears to. An adapter that emits
+ * `emptyValuesTable` reads it from there; one that leaves field blanks to its
+ * library still needs it here, because the union is the one value the
+ * generated code writes whole rather than through the library's field hook.
+ */
+export const unionsTable = (
+  bindings: FormBindings,
+  policy: BlankPolicy,
+  withEmpty: boolean,
+): string => `
+/** Each union's tag property, ${when(withEmpty, "what it clears to, ")}and the blank value each of its branches starts from. */
+const unions: Dict<Readonly<{ tag: string; ${when(withEmpty, "empty: null | undefined; ")}blanks: Readonly<Record<string, unknown>> }>> = ${table(
+  bindings.variants.map((entry) => [
+    tableKey(entry.field.path),
+    `{ tag: ${tsString(entry.discriminator)}, ${when(
+      withEmpty,
+      `empty: ${printValue(blankOf(entry.field, policy))}, `,
+    )}blanks: ${printValue(
+      Object.fromEntries(
+        entry.variants.map((variant) => [
+          String(variant.tag),
+          blankVariantOf(entry, variant, policy),
+        ]),
+      ),
+    )} }`,
+  ]),
+)};
+`;
+
+/** Reads what was typed into a number control, for an adapter whose library has no reader of its own. */
+export const NUMBER_HELPERS = `
+// Plain decimal notation only. Number() alone also reads "0x10" and "Infinity",
+// neither of which anyone means in a form.
+//
+// The fraction's digits sit behind the dot, in one optional group. Written as
+// \\d+\\.?\\d* a run of digits can be split between the two quantifiers at every
+// position, and a long run that then fails to match is retried at each one:
+// 80,000 pasted digits and a letter held the tab for nine seconds.
+const DECIMAL_TEXT = /^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$/;
+
+const parseNumber = (text: string): number | "empty" | "unfinished" => {
+  const trimmed = text.trim();
+
+  return trimmed === ""
+    ? "empty"
+    : DECIMAL_TEXT.test(trimmed) && Number.isFinite(Number(trimmed))
+      ? Number(trimmed)
+      : "unfinished";
+};
+`;
+
+/** Converts between a date control's local text and whatever the schema stores. */
+export const DATE_HELPERS = `
+const pad = (part: number): string => String(part).padStart(2, "0");
+
+const localDate = (date: Date): string =>
+  \`\${date.getFullYear()}-\${pad(date.getMonth() + 1)}-\${pad(date.getDate())}\`;
+
+const localDateTime = (date: Date): string =>
+  \`\${localDate(date)}T\${pad(date.getHours())}:\${pad(date.getMinutes())}\`;
+
+// Date controls speak local "YYYY-MM-DD" / "YYYY-MM-DDTHH:mm" text. These two
+// convert between that and whatever the schema stores.
+const dateToText = (value: unknown, encoding: DateEncoding): string => {
+  if (encoding === "iso-date") return typeof value === "string" ? value : "";
+
+  const date =
+    value instanceof Date ? value : typeof value === "string" ? new Date(value) : undefined;
+
+  return date === undefined || Number.isNaN(date.getTime())
+    ? ""
+    : encoding === "date"
+      ? localDate(date)
+      : localDateTime(date);
+};
+
+const textToDate = (text: string, encoding: DateEncoding): unknown => {
+  if (encoding === "iso-date") return text;
+
+  // "T00:00" pins a bare date to local midnight; without it the Date
+  // constructor reads "YYYY-MM-DD" as UTC and the day can shift by one.
+  const date = new Date(encoding === "date" ? \`\${text}T00:00\` : text);
+
+  return Number.isNaN(date.getTime())
+    ? undefined
+    : encoding === "iso-datetime"
+      ? date.toISOString()
+      : date;
+};
+`;
+
+/**
+ * Every path a form shows an error at: its controls, its lists and its unions'
+ * pickers. A picker stands for two paths, the union's own and its
+ * discriminator's, since a branch nobody recognises is reported at the second.
+ */
+const shownAt = (bindings: FormBindings): readonly string[] => [
+  ...new Set(
+    [
+      ...bindings.controls.map((control) => control.field.path),
+      ...bindings.lists.map((list) => list.path),
+      ...bindings.variants.flatMap((entry) => [
+        entry.field.path,
+        [...entry.field.path, entry.discriminator],
+      ]),
+    ].map(pathPattern),
+  ),
+];
+
+/**
+ * Where a server's issues go in a form.
+ *
+ * A server names a value by its dotted path (`lines.0.sku`), which is the
+ * spelling the generated hooks bind fields by, so an issue about a field the
+ * form draws goes to that field. An issue about anything else must not be
+ * dropped: a form that swallowed it would sit there, unsaved and saying
+ * nothing. It becomes the form's own error, with the path named, since a
+ * message written to stand beside a field ("Required") says nothing without
+ * one.
+ *
+ * It carries its own way of matching a row's index, and does not use the
+ * tables' `patternOf`: every form has this, and only some have tables.
+ */
+const placedIssuesHelper = (bindings: FormBindings): string => `
+/** Every path this form shows an error at. "*" stands for any row. */
+const SHOWN_AT: readonly string[] = ${jsonText(shownAt(bindings))};
+
+/**
+ * What a submit was answered with, as this form shows it: one message for
+ * each path, and under "" the form's own. The first issue at a path is the
+ * one shown, as it is for the schema's own. An issue about something this
+ * form has no control for is shown as the form's, with its path named, and is
+ * never dropped. An answer that is no list of issues holds none.
+ */
+const placedIssues = (outcome: ${SUBMIT_OUTCOME_TYPE}): Readonly<Record<string, string>> =>
+  (Array.isArray(outcome) ? (outcome as readonly ${SUBMIT_ISSUE_TYPE}[]) : []).reduce<
+    Readonly<Record<string, string>>
+  >((placed, issue) => {
+    const pattern = issue.path
+      .split(".")
+      .map((segment) => (/^\\d+$/.test(segment) ? "*" : segment))
+      .join(".");
+    const shown = issue.path === "" || SHOWN_AT.includes(pattern);
+    const at = shown ? issue.path : "";
+
+    // Asked of the object's own keys: "constructor" is a path a server can name.
+    return Object.hasOwn(placed, at)
+      ? placed
+      : { ...placed, [at]: shown ? issue.message : \`\${issue.path}: \${issue.message}\` };
+  }, {});
+`;
+
+export const handlesSection = (names: StateNames, usage: Usage, bindings: FormBindings): string => `
+${section("Handles")}
+// What the hooks below return. The controls bind to these shapes and nothing
+// else, so swapping the UI kit never touches this file.
+${when(
+  usage.control || usage.variant,
+  `
+export type FieldHandle<Value> = Readonly<{
+  name: string;
+  /** Always the control's own type: text for inputs, a boolean for a switch. */
+  value: Value;
+  /** Set once the field has been left or a submit was attempted. */
+  error: string | undefined;
+  setValue: (next: Value) => void;
+  onBlur: () => void;
+}>;
+`,
+)}${when(
+  usage.choice,
+  `
+export type ${names.optionType} = Readonly<{ value: string | number; label: string }>;
+`,
+)}${when(
+  usage.list,
+  `
+export type ListHandle = Readonly<{
+  /** One stable key per row, in order. */
+  ids: readonly string[];
+  error: string | undefined;
+  append: () => void;
+  remove: (index: number) => void;
+}>;
+`,
+)}
+/**
+ * What a server said is wrong with what the form sent: a message, at the
+ * dotted path of the value it is about ("lines.0.sku"), or at "" for one
+ * about the form as a whole. It is the shape a generated client's \`invalid\`
+ * reply carries its issues in, so those can be handed back as they are.
+ */
+export type ${SUBMIT_ISSUE_TYPE} = Readonly<{ path: string; message: string }>;
+
+/**
+ * What \`onSubmit\` may answer with: nothing, when what was sent was taken, or
+ * what the server found wrong with it. Each issue is then shown beside the
+ * field at its path until that field is edited.
+ */
+export type ${SUBMIT_OUTCOME_TYPE} = void | readonly ${SUBMIT_ISSUE_TYPE}[];
+
+export type FormHandle = Readonly<{
+  submitting: boolean;
+  /** An error that belongs to no single field. */
+  error: string | undefined;
+  handleSubmit: (
+    onValid: (data: ${names.dataType}) => ${SUBMIT_OUTCOME_TYPE} | Promise<${SUBMIT_OUTCOME_TYPE}>,
+  ) => (event: Readonly<{ preventDefault: () => void }>) => void;
+  /**
+   * Back to a blank form, or to the values given: \`reset(${names.valuesFrom}(record))\`
+   * opens the form on a stored record. Either way nothing is touched, nothing
+   * is in error, and what a server said about the last submit is gone.
+   */
+  reset: (values?: ${names.valuesType}) => void;
+}>;
+${placedIssuesHelper(bindings)}`;

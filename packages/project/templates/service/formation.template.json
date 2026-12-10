@@ -1,0 +1,26 @@
+{
+  "formation": 1,
+  "label": "Service",
+  "summary": "An HTTP API on Hono, Express or Fastify and Postgres, with an embedded database for local runs",
+  "config": {
+    "server": {
+      "api": "hono",
+      "db": "postgres",
+      "client": "fetch",
+      "auth": "none",
+      "out": "src/resources",
+      "app": "src/app.ts",
+      "migrations": "migrations",
+      "openapi": "/openapi.json"
+    },
+    "resources": [
+      {
+        "schema": "schemas/task.json"
+      }
+    ]
+  },
+  "options": {
+    "api": ["hono", "express", "fastify"],
+    "auth": ["none", "oidc", "client-certificate"]
+  }
+}

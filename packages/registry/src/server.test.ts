@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+
+import { resolveServer } from "./server.js";
+
+const messages = (selection: Parameters<typeof resolveServer>[0]): readonly string[] => {
+  const resolution = resolveServer(selection);
+
+  return resolution.kind === "invalid"
+    ? resolution.diagnostics.map((diagnostic) => diagnostic.message)
+    : [];
+};
+
+describe("resolving the server half of a stack", () => {
+  it("accepts an API framework, a database, or both", () => {
+    expect(resolveServer({ api: "hono" })).toEqual({ kind: "valid", server: { api: "hono" } });
+    expect(resolveServer({ database: "postgres" })).toEqual({
+      kind: "valid",
+      server: { database: "postgres" },
+    });
+    expect(resolveServer({ api: "hono", database: "postgres" })).toEqual({
+      kind: "valid",
+      server: { api: "hono", database: "postgres" },
+    });
+  });
+
+  it("refuses to run with nothing to generate, and says what could be", () => {
+    expect(messages({})).toEqual([
+      "Nothing to generate: pass --api (hono, express, fastify, axum), --db (postgres, sqlite, mysql), or both.",
+    ]);
+  });
+
+  it("tells a planned option from an unknown one", () => {
+    // Every API framework the registry lists is available now, so the planned
+    // one is a database.
+    expect(messages({ database: "sqlite" })).toEqual([
+      'database "sqlite" is on the roadmap but not implemented yet.',
+    ]);
+    expect(messages({ api: "koa" })).toEqual([
+      'Unknown API framework "koa". Known: hono, express, fastify, axum.',
+    ]);
+  });
+
+  it("says what a framework in another language does not have yet, by name", () => {
+    // Asked for alone, it is a stack like any other.
+    expect(messages({ api: "axum" })).toEqual([]);
+    // Postgres has a repository in Rust.
+    expect(messages({ api: "axum", database: "postgres" })).toEqual([]);
+    // One wrong flag still reads as one problem: an unknown database is said
+    // to be unknown, and nothing is said about the language.
+    expect(messages({ api: "axum", database: "oracle" })).toEqual([
+      'Unknown database "oracle". Known: postgres, sqlite, mysql.',
+    ]);
+  });
+
+  it("takes a client beside a framework in any language, since what it calls is HTTP", () => {
+    // It used to be refused beside Rust ("do not have --client fetch yet"),
+    // when a client was typed by the server's own TypeScript modules.
+    expect(resolveServer({ api: "axum", client: "fetch" })).toEqual({
+      kind: "valid",
+      server: { api: "axum", client: "fetch" },
+    });
+    expect(resolveServer({ api: "axum", database: "postgres", client: "fetch" })).toEqual({
+      kind: "valid",
+      server: { api: "axum", database: "postgres", client: "fetch" },
+    });
+    // Still only beside routes, in whatever language they are.
+    expect(messages({ database: "postgres", client: "fetch" })).toEqual([
+      "A client calls routes, so --client needs --api (hono, express, fastify, axum) beside it.",
+    ]);
+  });
+
+  it("reports both problems in one run rather than one per run", () => {
+    expect(messages({ api: "koa", database: "sqlite" })).toHaveLength(2);
+  });
+
+  it("keeps a way of identifying callers in the stack, and leaves `none` out of it", () => {
+    expect(resolveServer({ api: "express", auth: "oidc" })).toEqual({
+      kind: "valid",
+      server: { api: "express", auth: "oidc" },
+    });
+    // Open routes asked for and open routes by saying nothing are one stack,
+    // so nothing downstream has to ask the question two ways.
+    expect(resolveServer({ api: "express", auth: "none" })).toEqual(
+      resolveServer({ api: "express" }),
+    );
+  });
+
+  it("refuses a way of identifying callers that has nowhere to be generated", () => {
+    expect(messages({ database: "postgres", auth: "oidc" })).toEqual([
+      "It is the routes that ask who is calling, so --auth oidc needs --api (hono, express, fastify, axum) beside it.",
+    ]);
+    // A table alone has no routes, and no callers to leave unidentified.
+    expect(messages({ database: "postgres", auth: "none" })).toEqual([]);
+    expect(messages({ api: "axum", auth: "none" })).toEqual([]);
+  });
+
+  it("takes a certificate checked by a proxy where there are handlers that ask, and no way it does not know", () => {
+    expect(resolveServer({ api: "hono", auth: "client-certificate" })).toEqual({
+      kind: "valid",
+      server: { api: "hono", auth: "client-certificate" },
+    });
+    // In Rust too: reading a header a proxy wrote takes nothing the crate lacks.
+    expect(resolveServer({ api: "axum", auth: "client-certificate" })).toEqual({
+      kind: "valid",
+      server: { api: "axum", auth: "client-certificate" },
+    });
+    // Checking a signed token does take more, and has it: the crates are
+    // the project's to have (the Rust template's `oidc` layer names them),
+    // and the handlers ask the same question either way.
+    expect(resolveServer({ api: "axum", auth: "oidc" })).toEqual({
+      kind: "valid",
+      server: { api: "axum", auth: "oidc" },
+    });
+    expect(messages({ api: "hono", auth: "saml" })).toEqual([
+      'Unknown auth "saml". Known: none, oidc, client-certificate.',
+    ]);
+  });
+});

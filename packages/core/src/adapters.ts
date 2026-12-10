@@ -1,0 +1,599 @@
+import type { ControlKind } from "./bindings.js";
+import type { ComponentIR, ElementNode, Expr, ImportMap, SetupBinding } from "./component-ir.js";
+import type { Diagnostic } from "./diagnostics.js";
+import type { FieldNode, FormIR } from "./form-ir.js";
+
+/**
+ * The seam between "what holds the form's state" and "what draws it".
+ *
+ * A state adapter (zustand today; formstand, react-hook-form, … later) emits
+ * the state module and describes it with a `StateBinding`. A UI adapter (MUI
+ * today) builds controls against that description. Neither imports the other,
+ * which is the whole point: N state adapters and M UI adapters, not N×M
+ * templates.
+ *
+ * What makes that possible is a fixed contract for the *generated* code, not
+ * for the generator: every state adapter must emit hooks returning the handle
+ * shapes below, and every UI adapter binds only to those shapes.
+ *
+ *   field hook (per ControlKind)  (path) → { name, value, error, setValue, onBlur }
+ *       `value` is always the control's own type — `string` for text, number,
+ *       choice and date controls, `boolean` for a switch. Converting to and
+ *       from the stored value (a number, a `Date`, `null` for a cleared
+ *       nullable field) is the state adapter's job, because only it knows what
+ *       "blank" means in its store.
+ *   choice hook                   (path, options) → the same handle
+ *   variant hook                  (path) → the same handle, over a union's *branch*:
+ *       `value` is the active branch's tag as text ("" when none is chosen),
+ *       and `setValue` replaces the whole union with that branch's blank value.
+ *   list hook                     (path) → { ids, error, append, remove }
+ *   form hook                     ()     → { submitting, error, handleSubmit, reset }
+ *       The handler given to `handleSubmit` may answer with what a server found
+ *       wrong, as `{ path, message }` issues. The state adapter shows each
+ *       through the handle of the field at that path, and through the form's
+ *       own `error` where it draws nothing at the path. Storing them is its
+ *       job for the same reason converting values is: only it knows where its
+ *       library keeps an error that validation did not raise.
+ */
+
+export type HookRef = Readonly<{
+  name: string;
+  /** Type of the hook's `path` parameter, as an exported name. */
+  pathType: string;
+}>;
+
+export type StateBinding = Readonly<{
+  /** The state module, relative to the form folder, without extension. */
+  module: string;
+  hooks: Readonly<Record<ControlKind, HookRef>>;
+  list: HookRef;
+  /** The hook that selects a discriminated union's branch. */
+  variant: HookRef;
+  /** Name of the hook returning the form handle. */
+  form: string;
+  /** Type of the validated payload `onSubmit` receives. */
+  dataType: string;
+  /**
+   * Name of the function that reads a stored record into the form's working
+   * values, which the form handle's `reset` then takes. Exported by the state
+   * module and by the form folder's index; for whatever opens the form on a
+   * record.
+   */
+  valuesFrom: string;
+  /**
+   * Type of what `onSubmit` may answer with: nothing, or the issues a server
+   * found in what it was sent, which the form then shows beside its fields.
+   */
+  outcomeType: string;
+  /** Type of one `{ value, label }` choice option. */
+  optionType: string;
+  /** Where each of the names above is imported from. */
+  imports: ImportMap;
+  /** What the form folder's `index` re-exports from the state module. */
+  publicValues: readonly string[];
+  publicTypes: readonly string[];
+}>;
+
+/** A file to write, relative to the form's folder. Unformatted — the CLI runs Prettier. */
+export type GeneratedFile = Readonly<{ path: string; content: string }>;
+
+export type StateAdapterInput = Readonly<{
+  form: FormIR;
+  /** Module holding the validator, relative to the form folder, without extension. */
+  schemaModule: string;
+  /** Exported name of the validator in that module. */
+  schemaExport: string;
+}>;
+
+export type StateAdapterOutput = Readonly<{
+  binding: StateBinding;
+  files: readonly GeneratedFile[];
+  diagnostics: readonly Diagnostic[];
+}>;
+
+export type StateAdapter = (input: StateAdapterInput) => StateAdapterOutput;
+
+export type ControlSite = Readonly<{
+  kind: ControlKind;
+  field: FieldNode;
+  /** Evaluates to the field's path at this site. */
+  path: Expr;
+}>;
+
+/**
+ * What the heading of a column says and does where the list can be put in
+ * order of that column. Which columns those are, what a press asks for and
+ * what the heading says of itself to assistive technology are decided before
+ * this, and are the same under every kit; what is left for a kit is what a
+ * heading that can be pressed looks like.
+ */
+export type TableColumnSort = Readonly<{
+  /**
+   * Holds where the table was handed something to sort with. Only then is the
+   * heading drawn as one that sorts: where it does not hold the heading is
+   * the plain one, exactly as a column with no `sort` has it, with nothing to
+   * press and no `aria-sort`.
+   */
+  offered: Expr;
+  /** Holds while the rows are in order of this column. */
+  active: Expr;
+  /** Holds while that order is from the largest. It says something only where `active` holds. */
+  descending: Expr;
+  /**
+   * What the heading's cell carries as `aria-sort`, as text: "ascending" or
+   * "descending" while the rows are in order of this column, and "none" while
+   * they are not. It is this that says the direction. Whatever a kit draws
+   * beside the heading's words says it again for the eye, and is hidden from
+   * a screen reader, which would otherwise be told twice.
+   */
+  direction: Expr;
+  /**
+   * A callback that takes nothing: what a press of the heading does. It goes
+   * on a button inside the heading's cell, so that the keyboard reaches it
+   * and presses it as it does any other: a native one, or the library's own
+   * where it has one for this (MUI's `TableSortLabel` is a `span` with a
+   * button's role and a button's keys).
+   */
+  press: Expr;
+}>;
+
+/** One column of a table: its heading, and what a row shows under it. */
+export type TableColumn = Readonly<{
+  header: string;
+  /** The cell's content, in terms of the row variable. Already text or a number. */
+  cell: Expr;
+  /** Numbers line up by their last digit, so a kit sets these to the end of the cell. */
+  numeric: boolean;
+  /** Given for a column the list can be put in order of. Absent, the heading is its words and nothing else. */
+  sort?: TableColumnSort;
+}>;
+
+/**
+ * A table of records, as a UI adapter is asked to draw it. Which fields are
+ * columns and how a value becomes text is decided before this (see
+ * `assembleListTable`); what is left for a kit is its own table markup.
+ */
+export type TableSite = Readonly<{
+  /** The table's accessible name: what it is a table of. */
+  label: string;
+  columns: readonly TableColumn[];
+  /** The array of records. */
+  rows: Expr;
+  /** Name each record is bound to while its row is drawn; `cell` and `key` refer to it. */
+  row: string;
+  /** Stable per record. */
+  key: Expr;
+  /**
+   * A button for each row, per action. `handler` is an optional callback: the
+   * button is drawn only where it is defined and calls it with the row's
+   * record, and the column of buttons is drawn only where any is.
+   */
+  actions: readonly Readonly<{ label: string; handler: Expr }>[];
+  /** Text shown in place of the rows when there are none. */
+  empty: Expr;
+}>;
+
+/**
+ * One part of a record read on its own. Three, because a record is made of
+ * three things: values that each have a line, groups of those, and lists.
+ */
+export type DetailsPart =
+  /** Fields one under another, each a name and the one line of text it holds. */
+  | Readonly<{
+      kind: "entries";
+      entries: readonly Readonly<{ term: string; value: Expr }>[];
+    }>
+  /**
+   * A group of the record's: its name over what is in it. `present` is given
+   * for a group the schema lets be absent, and where it does not hold the
+   * site's `absent` stands under the name in place of the parts.
+   */
+  | Readonly<{
+      kind: "group";
+      heading: string;
+      present?: Expr;
+      parts: readonly DetailsPart[];
+    }>
+  /**
+   * A list of the record's: its name over its items, in the order they are
+   * held in. `items` is always an array (one that may be absent has already
+   * been read as an empty one), and where it is empty the site's `none`
+   * stands under the name. An item is a line of text or is parts of its own,
+   * which refer to it by `item`.
+   */
+  | Readonly<{
+      kind: "list";
+      heading: string;
+      items: Expr;
+      /** Name each item is bound to while it is drawn. */
+      item: string;
+      /** Name its position is bound to: the only thing that tells two items apart. */
+      index: string;
+      each:
+        | Readonly<{ kind: "value"; value: Expr }>
+        | Readonly<{ kind: "parts"; parts: readonly DetailsPart[] }>;
+    }>;
+
+/**
+ * One record read on its own, as a UI adapter is asked to draw it. Which
+ * fields are shown, in what order and as what text is decided before this
+ * (see `assembleDetails`); what is left for a kit is how a name and its value
+ * sit together, and what a group and a list look like.
+ */
+export type DetailsSite = Readonly<{
+  parts: readonly DetailsPart[];
+  /** What stands where a group is not there. A value that is not there already says so in its own text. */
+  absent: string;
+  /** What stands where a list has nothing in it. */
+  none: string;
+}>;
+
+/**
+ * How one field a list can be narrowed by is asked for. Three, because that
+ * is how many ways there are to say "exactly this": typed, typed as a number,
+ * or picked from the values the schema lists. True-or-false is the third,
+ * with two to pick from.
+ */
+export type ListFilterControl =
+  | Readonly<{ kind: "text" }>
+  | Readonly<{ kind: "number" }>
+  | Readonly<{
+      kind: "choice";
+      /** `value` is what the control holds while the option is picked, as text. */
+      options: readonly Readonly<{ value: string; label: string }>[];
+    }>;
+
+/**
+ * What the two ends of a range a list can be narrowed to are, as the routes
+ * read them: a whole number, a number that may have a fraction, a day, or a
+ * point in time. It decides how the state reads what an end's control holds,
+ * and which control that is (`ListRangeControl`).
+ *
+ * The four a resource's ranges come in, said again here because this package
+ * is below the one that decides them and may not ask it. The two are held
+ * together where they meet: a resource's range is handed to a page as one of
+ * these, and a fifth kind there is a line that stops compiling.
+ */
+export type ListRangeKind = "integer" | "number" | "date" | "instant";
+
+/**
+ * How one end of a range is asked for. Three, and not the four kinds of
+ * range: a point in time is asked for by its day, as a day is. Whoever narrows
+ * a list to what was made since Monday picks Monday, and what time of day
+ * that comes to is the state's to work out.
+ *
+ * - `whole`: typed, a whole number.
+ * - `decimal`: typed, a number that may have a fraction.
+ * - `day`: picked, from the browser's own date control. Its value is the
+ *   day's ISO text (`2030-01-21`) or nothing, whatever it shows. `first` and
+ *   `last` are the earliest and the latest day there is to ask about, as that
+ *   text, for the control's own `min` and `max`. Left without them a browser
+ *   lets the year run to six digits, which is a day no route reads; the state
+ *   refuses one all the same, since a limit on a control is advice to the
+ *   browser and not a check.
+ */
+export type ListRangeControl =
+  | Readonly<{ kind: "whole" }>
+  | Readonly<{ kind: "decimal" }>
+  | Readonly<{ kind: "day"; first: string; last: string }>;
+
+/**
+ * One range a list page narrows its list to, as its state holds it: the
+ * field, what its ends are, and the two names its ends go by. Those names are
+ * the routes' own parameters (`total.from`, `total.to`), handed over by
+ * whoever knows the routes. They are read from here and never put together
+ * from the field's name, which is whatever its schema called it.
+ */
+export type ListPageRangeBinding = Readonly<{
+  /** The field a record is held to. */
+  name: string;
+  kind: ListRangeKind;
+  /** The name of the end that holds the least a record may hold. */
+  from: string;
+  /** The name of the end that holds the most. */
+  to: string;
+}>;
+
+/**
+ * What a list page's own state module exports, for the component that draws
+ * the page. The state is the framework's to write (it is hooks), the markup is
+ * the UI kit's, and this is all either knows of the other.
+ */
+export type ListPageBinding = Readonly<{
+  /** The state module, relative to the page's file, without extension. */
+  module: string;
+  /** Name of the hook that returns the page's handle. */
+  hook: string;
+  /**
+   * Exported type of what whoever is looking may be allowed. Absent where the
+   * page has no button to withhold.
+   */
+  mayType?: string;
+  /**
+   * Which of its parts the page has, decided once from what the resource can
+   * do and read by both halves: the state has no `create` to call where this
+   * says there is none, and the markup must not draw a button for one.
+   */
+  can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
+  /**
+   * The fields the state holds a control's text for, in the order it was
+   * given them: the page's handle has one under `narrowing` for each, and
+   * the markup must not draw a control for any other. Empty where the list
+   * cannot be narrowed.
+   */
+  filters: readonly string[];
+  /**
+   * The ranges the state holds two controls' text for, in the order it was
+   * given them. The name of each end is also where the page's handle keeps
+   * that end, under `narrowing` beside the fields of `filters`: what it
+   * holds, what to call when that changes, and what is wrong with it. The
+   * markup must not draw a control for an end that is not here. Empty where
+   * the list cannot be narrowed to a range.
+   */
+  ranges: readonly ListPageRangeBinding[];
+  /**
+   * Whether the state holds what the list is in order of. Where it does, the
+   * page's handle has `sort` (what the list was asked for in order of, or
+   * `undefined`) and `sortBy` (what a column's heading calls with its field's
+   * name), and the table is handed both. Where it does not, the handle has
+   * neither and the markup must hand the table neither.
+   */
+  sorts: boolean;
+  /** Whether the state can hold one record up to be read on its own. */
+  details: boolean;
+}>;
+
+/**
+ * One end of a range, as a UI adapter is asked to draw its control. What it
+ * is called and what it is bound to are decided before this, and are the same
+ * under every kit.
+ */
+export type ListRangeEndSite = Readonly<{
+  /**
+   * What the control is called, on its own: the field and which end of it
+   * ("Total from"). It is the control's whole accessible name, so that one
+   * reached without its group, by its label or from a list of the page's
+   * form controls, still says what it is the least or the most of.
+   */
+  label: string;
+  /** What the control holds, as text: "" where the list is not narrowed by this end. */
+  value: Expr;
+  /** A callback that takes what the control now holds, as text. */
+  change: Expr;
+  /**
+   * What is wrong with what the control holds, as text, or `undefined`. Every
+   * end has one, since every end can hold something the routes would refuse.
+   * It is said beside the control, tied to it (`aria-describedby`, or the
+   * kit's own helper text), and the control is marked invalid while it stands.
+   */
+  error: Expr;
+}>;
+
+/**
+ * The two controls a list is narrowed to a range of one field with, as a UI
+ * adapter is asked to draw them: side by side, the least first, as one group
+ * that assistive technology is told of by the field's name (`role="group"`
+ * with a label, or a `fieldset` with its `legend`).
+ */
+export type ListRangeSite = Readonly<{
+  /** What the pair is a range of, as a person reads it: the group's name. */
+  label: string;
+  control: ListRangeControl;
+  from: ListRangeEndSite;
+  to: ListRangeEndSite;
+}>;
+
+/**
+ * A page of one resource's records, as a UI adapter is asked to draw it. What
+ * each part does is decided before this (see `assembleListPage`) and arrives
+ * as expressions over the page's handle; what is left for a kit is its own
+ * heading, banner, buttons and dialogs.
+ */
+export type ListPageSite = Readonly<{
+  /** The page's heading: what it is a page of. */
+  title: string;
+  /**
+   * A prefix no other component's markup uses, for a kit that has to name a
+   * dialog by pointing at its title's `id`. Fixed text and not `useId`: the
+   * one clash it allows is the same page twice on one screen.
+   */
+  id: string;
+  /** What went wrong with the list, as text; `undefined` while nothing has. */
+  problem: Expr;
+  /** Loads the list again. The one thing to do about a problem, so its button goes with it. */
+  reload: Expr;
+  /**
+   * The button that opens the form on nothing. `handler` is `undefined` for
+   * someone who may not: the button is drawn only where it is defined. Absent
+   * where the resource cannot be created at all.
+   */
+  create?: Readonly<{ label: string; handler: Expr }>;
+  /**
+   * The controls the list is narrowed with, over the table. Nothing is asked
+   * for as they change: `apply` asks for the list as they now stand, and is
+   * what the group does when it is submitted, so that Enter in any of them
+   * asks. It takes the submit event itself and stops the browser sending the
+   * form anywhere. `clear` empties them and asks for everything; it is
+   * `undefined` while there is nothing to clear, and its button is drawn
+   * disabled then and not left out. Absent where the list cannot be narrowed.
+   *
+   * `fields` narrow to the records that hold exactly a value, and `ranges` to
+   * those that hold one between two. Either may be empty, and not both.
+   */
+  filters?: Readonly<{
+    fields: readonly Readonly<{
+      /** The field's own name: stable, and unique among these. For an `id`. */
+      name: string;
+      label: string;
+      control: ListFilterControl;
+      /** What the control holds, as text: "" where the list is not narrowed by it. */
+      value: Expr;
+      /** A callback that takes what the control now holds, as text. */
+      change: Expr;
+      /**
+       * What is wrong with what the control holds, as text, or `undefined`.
+       * Given only for a control that can hold something wrong: a number.
+       */
+      error?: Expr;
+    }>[];
+    /**
+     * Drawn after `fields`, each as one group of two controls: the least a
+     * record may hold, then the most. Either end may be left empty.
+     */
+    ranges: readonly ListRangeSite[];
+    apply: Expr;
+    clear: Expr;
+  }>;
+  /** The table of records, already an element. */
+  table: ElementNode;
+  /**
+   * Paging. `range` is text ("26 to 50 of 312", or empty); `previous` and
+   * `next` are callbacks that are `undefined` where there is no such page, and
+   * a button with nowhere to go is drawn disabled and not left out, so the
+   * other one does not move under the pointer.
+   */
+  pager: Readonly<{ range: Expr; previous: Expr; next: Expr }>;
+  /**
+   * The dialog the form is shown in. `form` is the form's element, with its
+   * own submit and cancel buttons: the dialog draws a title and no buttons.
+   * Absent where the resource can be neither created nor changed.
+   */
+  editor?: Readonly<{ open: Expr; title: Expr; close: Expr; form: ElementNode }>;
+  /**
+   * The dialog one record is read in. `body` is the record, already an
+   * element, and is nothing while no record has been opened. `edit` is a
+   * callback that opens the form on the record in view; it is `undefined` for
+   * someone who may not, and its button is drawn only where it is defined.
+   * Absent where no component for one record was written.
+   */
+  details?: Readonly<{
+    open: Expr;
+    title: string;
+    close: Expr;
+    edit?: Expr;
+    body: ElementNode;
+  }>;
+  /**
+   * The question asked before a record is removed. Absent where the resource
+   * cannot be removed.
+   */
+  removal?: Readonly<{
+    open: Expr;
+    title: string;
+    warning: string;
+    cancel: Expr;
+    confirm: Expr;
+  }>;
+}>;
+
+/**
+ * What the state module of a page for one record exports, for the component
+ * that draws the page. As a list page's binding is, and smaller: the page has
+ * nothing a viewer may be allowed or refused, so there is nothing to decide
+ * between the two halves but their names.
+ */
+export type DetailsPageBinding = Readonly<{
+  /** The state module, relative to the page's file, without extension. */
+  module: string;
+  /** Name of the hook that returns the page's handle. */
+  hook: string;
+}>;
+
+/**
+ * A page for one record, as a UI adapter is asked to draw it. The record is
+ * already an element (the component that draws one anywhere), and what is
+ * left for a kit is what goes round it: a way back, a heading, and what
+ * stands in the record's place while it is on its way or did not arrive.
+ */
+export type DetailsPageSite = Readonly<{
+  /** The page's heading: what it is a page of one of. */
+  title: string;
+  /**
+   * The link back to the list, drawn only where `given` holds: the page may
+   * be drawn by something with no list to go back to. A link and not a
+   * button, since it leads to an address: `href` is that address, and
+   * `follow` is what a click on it does, handed the click itself.
+   */
+  back: Readonly<{ label: string; given: Expr; href: Expr; follow: Expr }>;
+  /** `shown` holds while the record is on its way, and `label` says so. */
+  loading: Readonly<{ shown: Expr; label: string }>;
+  /** What is said in place of the record, as text; `undefined` where there is nothing to say. */
+  problem: Expr;
+  /** Asks for the record again. The one thing to do about a problem, so its button goes with it. */
+  reload: Expr;
+  /** The record, already an element: nothing until it has arrived. */
+  body: ElementNode;
+}>;
+
+export type UiAdapter = Readonly<{
+  /** Where every tag this adapter emits is imported from. */
+  imports: ImportMap;
+  /** Name of the bound control component for each kind. */
+  controlNames: Readonly<Record<ControlKind, string>>;
+  /** The bound controls, for the kinds this form actually uses. */
+  controls: (kinds: readonly ControlKind[], state: StateBinding) => readonly ComponentIR[];
+  /** One use of a bound control. */
+  control: (site: ControlSite) => ElementNode;
+  /** Chrome around a nested object's fields. */
+  section: (args: Readonly<{ field: FieldNode; children: readonly ElementNode[] }>) => ElementNode;
+  /** Chrome around a list: heading, rows with a remove control, the add control. */
+  list: (
+    args: Readonly<{
+      field: FieldNode;
+      rowLabel: string;
+      /** Evaluates to the list handle. */
+      handle: Expr;
+      /** Name the row position is bound to inside `row`. */
+      index: string;
+      row: readonly ElementNode[];
+    }>,
+  ) => ElementNode;
+  /**
+   * `const`s a union's component declares before its markup, beside the variant
+   * handle. A kit whose inputs label themselves needs none; one that has the
+   * author wire a label to its control needs an id to wire them with, and an
+   * id has to come from a hook, which `variants` (markup only) cannot call.
+   */
+  variantSetup: readonly SetupBinding[];
+  /**
+   * A discriminated union: the control that picks a branch, then each branch's
+   * fields, shown only while that branch is the active one.
+   */
+  variants: (
+    args: Readonly<{
+      field: FieldNode;
+      /** Evaluates to the variant handle. */
+      handle: Expr;
+      branches: readonly Readonly<{
+        tag: string | number;
+        label: string;
+        children: readonly ElementNode[];
+      }>[];
+    }>,
+  ) => ElementNode;
+  /**
+   * The form element, the form-level error, and the submit control. Beside
+   * that one, a cancel control, drawn only where `onCancel` is defined: a
+   * form on a page of its own has nothing to cancel to, one in a dialog does.
+   */
+  form: (
+    args: Readonly<{
+      handle: Expr;
+      onSubmit: Expr;
+      submitLabel: Expr;
+      /** An optional callback: `undefined` where the form was given none. */
+      onCancel: Expr;
+      children: readonly ElementNode[];
+    }>,
+  ) => ElementNode;
+  /** What to leave where a field has no control. Never nothing — see FormIR's `unsupported`. */
+  unbound: (args: Readonly<{ field: FieldNode; reason: string }>) => ElementNode;
+  /** A table of records: a heading row, a row for each record, a button for each action. */
+  table: (site: TableSite) => ElementNode;
+  /** One record read on its own: each field's name beside its value, groups and lists under their own names. */
+  details: (site: DetailsSite) => ElementNode;
+  /** A page of records: heading, what narrows the list, what went wrong, the table, paging, and the dialogs over it. */
+  listPage: (site: ListPageSite) => ElementNode;
+  /** A page for one record: a way back to the list, a heading, and the record or what is said in place of it. */
+  detailsPage: (site: DetailsPageSite) => ElementNode;
+}>;

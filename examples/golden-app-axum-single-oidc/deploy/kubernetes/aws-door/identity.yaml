@@ -1,0 +1,13 @@
+# Who a caller is, behind the load balancer. This project asks an identity
+# provider, so the load balancer has nothing to tell it and there is nothing
+# here: the server checks the token each request carries, whatever the
+# request came through.
+#
+# Which provider that is, it is told by the ConfigMap ../base/identity.yaml
+# describes, which is the same behind this load balancer as anywhere.
+# ../aws/identity.yaml makes it, once the `#` is off it there, and this
+# overlay is that one with a way in: it has the ConfigMap too.
+#
+# A project created with `--auth client-certificate` has, in this file, the
+# ConfigMap that tells the server which header the load balancer names a
+# caller's certificate in.

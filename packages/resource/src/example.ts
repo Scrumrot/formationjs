@@ -1,0 +1,815 @@
+import type { AskValidator, Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
+import { flattenFields, isCalendarDay, keptAs } from "@formationjs/core";
+
+import { samplesOf } from "./pattern-sample.js";
+import type { Resource } from "./resource.js";
+import {
+  fieldName,
+  inputFields,
+  numberRulesBrokenBy,
+  supports,
+  textRulesBrokenBy,
+} from "./resource.js";
+
+/**
+ * An example of a resource: two request bodies its own validator accepts.
+ *
+ * Generated code is only known to work once something has been written
+ * through it, and nothing can be written without a record the validator lets
+ * in. A person writes that record by reading the schema. So can this: every
+ * rule the IR carries (a length, a bound, a set of options, a pattern) is one
+ * a value can be chosen to meet. A project's own tests then create, read,
+ * replace and delete a record of every resource, on every kind of storage,
+ * from the day the resource is added.
+ *
+ * Two bodies, because a replace that sends back what is already stored proves
+ * nothing: `replace` differs from `create` wherever the schema allows two
+ * values.
+ *
+ * Three sources, most trusted first:
+ *
+ *   1. an example the schema gives of itself as a whole (`FormIR.examples`)
+ *   2. an example it gives of one field (`FieldNode.examples`)
+ *   3. a value chosen from the field's rules
+ *
+ * The first two are the author's, and are the remedy for everything the third
+ * cannot see: a refinement, a format the IR has no name for, a field with no
+ * type. They are used only where they fit the rules the IR does carry, and a
+ * run says when one was passed over.
+ *
+ * And it is allowed to fail. A required field with no type, a `Date` no JSON
+ * body can carry, a pattern this cannot write text for: then there is no
+ * example, the run says which field stopped it and how to supply one, and
+ * nothing is generated on a guess. A wrong example is a failing test in a
+ * project nobody has touched yet, which is worse than no test.
+ *
+ * What the rules cannot rule out is a rule the IR never saw: a refinement can
+ * refuse a value that every stated rule allows. So where the schema is an
+ * authored validator, the validator is asked (`AskValidator`), and an example
+ * it refuses is not generated either. The run says what it had against it,
+ * and the cure is the same: the author's example, in the schema.
+ */
+
+export type JsonValue =
+  string | number | boolean | null | readonly JsonValue[] | Readonly<{ [key: string]: JsonValue }>;
+
+export type ExampleBodies = Readonly<{
+  /** What a create is sent. */
+  create: Readonly<Record<string, JsonValue>>;
+  /** What a replace of that record is sent. A key the client mints is the same in both. */
+  replace: Readonly<Record<string, JsonValue>>;
+}>;
+
+export type Exampled =
+  | Readonly<{ kind: "made"; bodies: ExampleBodies; diagnostics: readonly Diagnostic[] }>
+  | Readonly<{ kind: "none"; diagnostics: readonly Diagnostic[] }>;
+
+/** Which of the two bodies a value is for. */
+type Variant = 0 | 1;
+
+type Made =
+  | Readonly<{ kind: "value"; value: JsonValue }>
+  /**
+   * `because` finishes the sentence "No example could be made: ...". `path` is
+   * the field that stopped it, where it was one field of the schema.
+   */
+  | Readonly<{ kind: "none"; because: string; path?: readonly string[] }>;
+
+const value = (made: JsonValue): Made => ({ kind: "value", value: made });
+const none = (because: string, path?: readonly string[]): Made => ({
+  kind: "none",
+  because,
+  ...(path === undefined ? {} : { path }),
+});
+
+const quoted = (path: readonly string[]): string => `"${path.join(".")}"`;
+
+type TextShape = Extract<FieldShape, { kind: "string" }>;
+type NumberShape = Extract<FieldShape, { kind: "number" }>;
+type DateShape = Extract<FieldShape, { kind: "date" }>;
+
+// ---- Where a value is going ---------------------------------------------------
+
+/**
+ * The field a value is chosen for: its path, and where it stands among the
+ * fields beside it.
+ *
+ * Its own name and its place are what keep two fields of one kind from being
+ * given one value. The name and not the label: two fields can share a label
+ * (`displayName` and `display_name` are both "Display Name"), and no two
+ * fields of one object share a name. That matters more than it looks. An example is there to show that
+ * what was sent is what was stored, and the mistake most worth showing is a
+ * value stored under the wrong field: two parameters in the wrong order, a
+ * column read back under its neighbour's name. If `title` and `notes` both
+ * held "first", that record would come back exactly as it was sent.
+ */
+type Place = Readonly<{ path: readonly string[]; ordinal: number }>;
+
+const nameAt = (place: Place): string => place.path[place.path.length - 1] ?? "";
+
+/** A field's own name as letters and digits a URL or an address takes anywhere. */
+const tagOf = (place: Place): string => {
+  const plain = nameAt(place)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+
+  return plain === "" ? `field${place.ordinal + 1}` : plain;
+};
+
+// ---- Text ---------------------------------------------------------------------
+
+const WORDS = ["first", "second"] as const;
+
+/** A phrase made as long as a minimum asks and no longer than a maximum allows. */
+const fitted = (phrase: string, shape: TextShape): string => {
+  const least = shape.min?.value ?? 0;
+  const repeated =
+    phrase.length >= least
+      ? phrase
+      : Array.from({ length: Math.ceil((least + 1) / (phrase.length + 1)) }, () => phrase).join(
+          " ",
+        );
+
+  return shape.max === undefined ? repeated : repeated.slice(0, Math.max(shape.max.value, 0));
+};
+
+const padded = (count: number, width: number): string => String(count).padStart(width, "0");
+
+// Exhaustive on purpose: a new format has to say here what a value of it
+// looks like, or fail to compile. `undefined` is "no look of its own": the
+// format picks a control and checks nothing, so a phrase is one.
+const FORMATTED: Readonly<
+  Record<NonNullable<TextShape["format"]>, ((variant: Variant, place: Place) => string) | undefined>
+> = {
+  // Version 4, lower case, as a server would mint one; the last group counts
+  // the fields, so that two uuids in one record are two.
+  uuid: (variant, place) => {
+    const digit = String(variant + 1);
+
+    return `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${padded(place.ordinal + 1, 12)}`;
+  },
+  // example.com is reserved for exactly this (RFC 2606): it is nobody's address.
+  email: (variant, place) => `${WORDS[variant]}.${tagOf(place)}@example.com`,
+  url: (variant, place) => `https://example.com/${WORDS[variant]}/${tagOf(place)}`,
+  // 555-0100 to 555-0199 is the range set aside for numbers that reach no one.
+  phone: (variant, place) => `+120255501${padded((place.ordinal * 2 + variant) % 100, 2)}`,
+  color: (variant) => (variant === 0 ? "#336699" : "#996633"),
+  password: undefined,
+  multiline: undefined,
+};
+
+const textCandidates = (shape: TextShape, variant: Variant, place: Place): readonly string[] => {
+  const formatted = shape.format === undefined ? undefined : FORMATTED[shape.format];
+  const word = WORDS[variant];
+
+  return [
+    ...(formatted === undefined
+      ? // "first title", then "first": the second is what a pattern like
+        // `^[a-z]+$` is met by, and both read better than anything written
+        // from a pattern.
+        [fitted(`${word} ${nameAt(place)}`, shape), fitted(word, shape)]
+      : [formatted(variant, place)]),
+    ...(shape.pattern === undefined ? [] : samplesOf(shape.pattern.value, variant + place.ordinal)),
+  ];
+};
+
+const textOf = (shape: TextShape, variant: Variant, place: Place): Made => {
+  // Tested and not assumed: against the real pattern, and the real lengths.
+  const found = textCandidates(shape, variant, place).find(
+    (candidate) => textRulesBrokenBy(shape, candidate).length === 0,
+  );
+
+  return found !== undefined
+    ? value(found)
+    : none(
+        shape.pattern === undefined
+          ? `no text meets the rules of ${quoted(place.path)}`
+          : `no text could be written that matches the pattern ${shape.pattern.value} of ${quoted(place.path)}`,
+        place.path,
+      );
+};
+
+// ---- Numbers ------------------------------------------------------------------
+
+const decimalsOf = (step: number): number => (String(step).split(".")[1] ?? "").length;
+
+/** Whether a number is a multiple of a step, as near as floating point can say. */
+const onStep = (candidate: number, step: number): boolean => {
+  const times = candidate / step;
+
+  return Math.abs(times - Math.round(times)) < 1e-9;
+};
+
+/** How many numbers are tried from each end: enough that a dozen fields each get their own. */
+const SPREAD = Array.from({ length: 12 }, (_, offset) => offset);
+
+/**
+ * Numbers worth trying, plainest first: small ones, then the ones beside each
+ * bound. Each is tested against the field's rules afterwards, so this only
+ * has to contain numbers that pass, not avoid the ones that do not.
+ */
+const numberCandidates = (shape: NumberShape): readonly number[] => {
+  const low = shape.min?.value;
+  const high = shape.max?.value;
+  const step = shape.step;
+
+  if (step !== undefined && step > 0) {
+    const from = low === undefined ? 1 : Math.ceil(low / step);
+    const to = high === undefined ? from + SPREAD.length : Math.floor(high / step);
+
+    return [
+      ...SPREAD.map((offset) => offset + 1),
+      0,
+      ...SPREAD.map((offset) => from + offset),
+      ...SPREAD.map((offset) => to - offset),
+    ].map((times) => Number((times * step).toFixed(decimalsOf(step))));
+  }
+
+  return [
+    ...SPREAD.map((offset) => offset + 1),
+    0,
+    ...(low === undefined ? [] : SPREAD.map((offset) => low + offset)),
+    ...(high === undefined ? [] : SPREAD.map((offset) => high - offset)),
+    // Between two bounds that leave no whole number between them.
+    ...(low === undefined || high === undefined
+      ? []
+      : SPREAD.slice(1, 8).map((eighths) => low + ((high - low) * eighths) / 8)),
+  ];
+};
+
+const numberOf = (shape: NumberShape, variant: Variant, place: Place): Made => {
+  const allowed = [...new Set(numberCandidates(shape))].filter(
+    (candidate) =>
+      Number.isSafeInteger(Math.trunc(candidate)) &&
+      numberRulesBrokenBy(shape, candidate).length === 0 &&
+      (shape.step === undefined || shape.step <= 0 || onStep(candidate, shape.step)),
+  );
+  // Each field starts where it stands among its neighbours, and the second
+  // body takes the number half the list further on: two fields of one body
+  // differ, and so do the two bodies of one field, wherever there are numbers
+  // enough for both.
+  const at = (place.ordinal + variant * Math.ceil(allowed.length / 2)) % allowed.length;
+  const chosen = allowed[at];
+
+  return chosen === undefined
+    ? none(`no number meets the rules of ${quoted(place.path)}`, place.path)
+    : value(chosen);
+};
+
+// ---- Dates --------------------------------------------------------------------
+
+const DAY = 24 * 60 * 60 * 1000;
+
+const INSTANTS = [Date.UTC(2030, 0, 15, 9, 30), Date.UTC(2031, 5, 20, 14, 45)] as const;
+
+const timeOf = (text: string | undefined): number | undefined => {
+  const time = text === undefined ? Number.NaN : new Date(text).getTime();
+
+  return Number.isNaN(time) ? undefined : time;
+};
+
+/**
+ * Whether a value of the shape is a moment and not a day. A `Date` object is
+ * one whatever control a form would draw for it: it is stored as an instant,
+ * and an example that sent it a bare day would never show that the time of
+ * day survives.
+ */
+const isMoment = (shape: DateShape): boolean => shape.time || shape.encoding === "date-object";
+
+/**
+ * A date as storage reads it back: in UTC, to the millisecond, or the day
+ * alone. An example is compared with what a server answers, and a server
+ * answers a date-time in this one spelling however it was sent.
+ */
+const spelled = (time: number, shape: DateShape): string =>
+  isMoment(shape) ? new Date(time).toISOString() : new Date(time).toISOString().slice(0, 10);
+
+const dateOf = (shape: DateShape, variant: Variant, place: Place): Made => {
+  if (shape.encoding === "date-object" && shape.coerce !== true) {
+    return none(
+      `${quoted(place.path)} is a Date object (z.date()), which no JSON body can carry; z.coerce.date() accepts the text one does carry`,
+      place.path,
+    );
+  }
+
+  const earliest = timeOf(shape.min?.value);
+  const latest = timeOf(shape.max?.value);
+  // A day further on for each field, so that two dates in one record are two.
+  // Beside a bound, the second body stands a month further in than the first.
+  const days = (place.ordinal + 1 + variant * 30) * DAY;
+  const chosen = [
+    INSTANTS[variant] + place.ordinal * DAY,
+    ...(earliest === undefined ? [] : [earliest + days, earliest + (variant + 1) * DAY, earliest]),
+    ...(latest === undefined ? [] : [latest - days, latest - (variant + 1) * DAY, latest]),
+  ].find(
+    (time) =>
+      (earliest === undefined || time >= earliest) && (latest === undefined || time <= latest),
+  );
+
+  return chosen === undefined
+    ? none(`no date falls between the bounds of ${quoted(place.path)}`, place.path)
+    : value(spelled(chosen, shape));
+};
+
+// ---- Stated examples ----------------------------------------------------------
+
+/**
+ * An object as JSON has them: properties and nothing else. A `Date`, a `Map`
+ * or an instance of a class is an object to `typeof` and has no properties of
+ * its own to list, so it would be written down as `{}`: a value the author
+ * never stated, under their example's name.
+ */
+const isObject = (candidate: unknown): candidate is Readonly<Record<string, unknown>> => {
+  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) return false;
+
+  const prototype: unknown = Object.getPrototypeOf(candidate);
+
+  return prototype === Object.prototype || prototype === null;
+};
+
+const has = (record: Readonly<Record<string, unknown>>, name: string): boolean =>
+  Object.prototype.hasOwnProperty.call(record, name);
+
+/**
+ * Deep enough for any record, and an end to a value that contains itself: an
+ * example reaches here from a Zod schema's metadata too, which is not JSON
+ * until something has checked that it is.
+ */
+const MAX_DEPTH = 32;
+
+/** Every item's value as one list, or the first reason there is none. */
+const all = (items: readonly Made[]): Made => {
+  const failed = items.find((item) => item.kind === "none");
+
+  return failed !== undefined
+    ? failed
+    : value(items.flatMap((item) => (item.kind === "value" ? [item.value] : [])));
+};
+
+/** The value itself when it is JSON all the way down, for a field whose shape says nothing. */
+const json = (candidate: unknown, depth = 0): Made => {
+  const refused = none("it is not a value JSON can carry");
+
+  if (depth > MAX_DEPTH) return refused;
+  if (candidate === null || typeof candidate === "string" || typeof candidate === "boolean") {
+    return value(candidate);
+  }
+  if (typeof candidate === "number") return Number.isFinite(candidate) ? value(candidate) : refused;
+  if (Array.isArray(candidate)) {
+    return all(candidate.map((item: unknown) => json(item, depth + 1)));
+  }
+  if (!isObject(candidate)) return refused;
+
+  const entries = Object.entries(candidate).map(
+    ([name, held]) => [name, json(held, depth + 1)] as const,
+  );
+  const failed = entries.find(([, made]) => made.kind === "none");
+
+  return failed !== undefined
+    ? failed[1]
+    : value(
+        Object.fromEntries(
+          entries.flatMap(([name, made]) => (made.kind === "value" ? [[name, made.value]] : [])),
+        ),
+      );
+};
+
+/** The day an ISO date or date-time starts with, whatever follows it. */
+const LEADING_DAY = /^\d{4}-\d{2}-\d{2}/;
+
+/**
+ * Whether the day a text starts with is one no calendar has: the 30th of
+ * February, the 31st of April, the 29th of February outside a leap year.
+ *
+ * Asked apart from `timeOf`, because `Date` does not ask it. It reads
+ * `2024-02-30` as the first of March, so such an example passed as a date and
+ * was written into a body that the service's own validator, which checks the
+ * day against the calendar, then refused.
+ */
+const offTheCalendar = (text: string): boolean => {
+  const day = LEADING_DAY.exec(text)?.[0];
+
+  return day !== undefined && !isCalendarDay(day);
+};
+
+const statedDate = (shape: DateShape, stated: unknown): Made => {
+  const time = typeof stated === "string" ? timeOf(stated) : undefined;
+
+  if (
+    typeof stated !== "string" ||
+    time === undefined ||
+    (shape.encoding === "date-object" && shape.coerce !== true)
+  ) {
+    return none("it is not a date the field can be sent");
+  }
+  if (offTheCalendar(stated)) return none("it names a day no calendar has");
+  // A day stays as it was written, once it is a day. A date-time is respelled:
+  // see `spelled`.
+  if (!isMoment(shape)) {
+    return isCalendarDay(stated) ? value(stated) : none("it is not a date written as YYYY-MM-DD");
+  }
+
+  return value(spelled(time, shape));
+};
+
+/**
+ * Whether a text of a format is held as it is written. A URL is the one that
+ * may not be: the validator takes it with whitespace around it and keeps it
+ * without. An example is sent and then compared with what is read back, so
+ * one the service respells would fail the test it was written into, with
+ * nothing wrong on either side.
+ */
+const heldAsWritten = (shape: TextShape, text: string): boolean =>
+  shape.format === undefined || keptAs(shape.format, text) === text;
+
+/**
+ * An example the schema states, as the value a body carries for it: checked
+ * against every rule the IR has for the shape, and with any date-time in it
+ * spelled the way a server answers one.
+ *
+ * Checked, because it is about to be written into a file that is compiled and
+ * a test that is run: an example of the wrong kind is a type error in
+ * generated code, and one that breaks a rule is a failing test. Neither is
+ * what the author asked for by documenting a field.
+ */
+const statedOf = (shape: FieldShape, stated: unknown): Made => {
+  switch (shape.kind) {
+    case "string":
+      // The format is one of the rules: an example that is no email address
+      // is refused by the validator of a field that is one, whatever else it
+      // meets.
+      return typeof stated !== "string" || textRulesBrokenBy(shape, stated).length > 0
+        ? none("it is not text the field's rules allow")
+        : heldAsWritten(shape, stated)
+          ? value(stated)
+          : none("it is text the field keeps in another spelling than it is written in");
+    case "number":
+      return typeof stated === "number" &&
+        Number.isFinite(stated) &&
+        numberRulesBrokenBy(shape, stated).length === 0 &&
+        (shape.step === undefined || shape.step <= 0 || onStep(stated, shape.step))
+        ? value(stated)
+        : none("it is not a number the field's rules allow");
+    case "boolean":
+      return typeof stated === "boolean" ? value(stated) : none("it is not true or false");
+    case "enum":
+      return (typeof stated === "string" || typeof stated === "number") &&
+        shape.options.some((option) => option.value === stated)
+        ? value(stated)
+        : none("it is not one of the field's options");
+    case "date":
+      return statedDate(shape, stated);
+    case "file":
+      return none("a file cannot be written in a JSON body");
+    case "array": {
+      if (!Array.isArray(stated)) return none("it is not a list");
+      if (
+        (shape.min !== undefined && stated.length < shape.min.value) ||
+        (shape.max !== undefined && stated.length > shape.max.value)
+      ) {
+        return none("it does not have a number of items the field allows");
+      }
+
+      return all(stated.map((item: unknown) => statedOf(shape.of, item)));
+    }
+    case "object":
+      return isObject(stated) ? statedRecord(shape.fields, stated) : none("it is not an object");
+    case "union": {
+      const fitting = shape.variants
+        .map((variant) => statedOf(variant, stated))
+        .find((made) => made.kind === "value");
+
+      return fitting ?? none("it fits none of the field's alternatives");
+    }
+    // Nothing is known of it, which is why the author's word is wanted: this
+    // is the one way such a field gets an example at all.
+    case "unsupported":
+      return json(stated);
+  }
+};
+
+const statedField = (field: FieldNode, stated: unknown): Made =>
+  stated === null
+    ? field.nullable || field.shape.kind === "unsupported"
+      ? value(null)
+      : none("it is null, and the field does not allow null")
+    : statedOf(field.shape, stated);
+
+/**
+ * A stated object as the fields the IR knows, each checked. A property the
+ * schema does not list is left out rather than refused: a validator drops it
+ * or rejects it, and only leaving it out is right for both.
+ */
+const statedRecord = (
+  fields: readonly FieldNode[],
+  stated: Readonly<Record<string, unknown>>,
+): Made => {
+  const entries = fields.flatMap((field) => {
+    const name = fieldName(field);
+
+    return has(stated, name)
+      ? [[name, statedField(field, stated[name])] as const]
+      : field.optional
+        ? []
+        : [[name, none(`it has no ${quoted(field.path)}, which is required`)] as const];
+  });
+  const failed = entries.find(([, made]) => made.kind === "none");
+
+  return failed !== undefined
+    ? failed[1]
+    : value(
+        Object.fromEntries(
+          entries.flatMap(([name, made]) => (made.kind === "value" ? [[name, made.value]] : [])),
+        ),
+      );
+};
+
+// ---- A value for any shape ----------------------------------------------------
+
+const objectOf = (fields: readonly FieldNode[], variant: Variant): Made => {
+  const entries = fields.map(
+    (field, ordinal) => [field, fieldValue(field, variant, ordinal)] as const,
+  );
+  // A field that may be left out is left out when nothing can be written for
+  // it. Only one that must be there stops the whole object.
+  const stopped = entries.find(([field, made]) => made.kind === "none" && !field.optional);
+
+  return stopped !== undefined
+    ? stopped[1]
+    : value(
+        Object.fromEntries(
+          entries.flatMap(([field, made]) =>
+            made.kind === "value" ? [[fieldName(field), made.value]] : [],
+          ),
+        ),
+      );
+};
+
+// No `default` arm: a new shape has to say here what a value of it is, or
+// fail to compile.
+const shapeValue = (shape: FieldShape, variant: Variant, place: Place): Made => {
+  const path = place.path;
+
+  switch (shape.kind) {
+    case "string":
+      return textOf(shape, variant, place);
+    case "number":
+      return numberOf(shape, variant, place);
+    case "boolean":
+      // By turns, so that two flags side by side are not both true.
+      return value((place.ordinal + variant) % 2 === 0);
+    case "enum": {
+      const option = shape.options[(place.ordinal + variant) % Math.max(shape.options.length, 1)];
+
+      return option === undefined
+        ? none(`${quoted(path)} lists no options`, path)
+        : value(option.value);
+    }
+    case "date":
+      return dateOf(shape, variant, place);
+    case "file":
+      return none(`${quoted(path)} is a file, which a JSON body cannot carry`, path);
+    case "array": {
+      const least = shape.min?.value ?? 0;
+      const most = shape.max?.value;
+
+      // At least more items than it may have at most: no list is both, as no
+      // text or number is within crossed bounds. One was written all the
+      // same, of the least number of items, and the validator generated from
+      // the same schema refused its own example.
+      if (most !== undefined && least > most) {
+        return none(`no list meets the rules of ${quoted(path)}`, path);
+      }
+
+      const item = shapeValue(shape.of, variant, place);
+      // One item where one is allowed, so that a list is written as a list;
+      // more only where the schema asks for more.
+      const count = Math.max(least, most === undefined ? 1 : Math.min(1, most));
+
+      return item.kind === "value"
+        ? value(Array.from({ length: count }, () => item.value))
+        : // Nothing to put in it, and it may be empty.
+          least === 0
+          ? value([])
+          : item;
+    }
+    case "object":
+      return objectOf(shape.fields, variant);
+    case "union": {
+      // The first alternative a value can be written for. Both bodies take
+      // the same one: which alternative a record is, is not a thing a replace
+      // has to change to prove it wrote.
+      const made = shape.variants.map((alternative) => shapeValue(alternative, variant, place));
+
+      return (
+        made.find((candidate) => candidate.kind === "value") ??
+        made[0] ??
+        none(`${quoted(path)} lists no alternatives`, path)
+      );
+    }
+    case "unsupported":
+      return none(`${quoted(path)} has no type a value can be chosen for (${shape.reason})`, path);
+  }
+};
+
+/** The field's own example for this body, when it states one that fits. */
+const ownExample = (field: FieldNode, variant: Variant): Made | undefined => {
+  const examples = field.examples ?? [];
+  const fitting = examples
+    .map((example) => statedField(field, example))
+    .filter((made) => made.kind === "value");
+
+  return fitting[variant] ?? fitting[0];
+};
+
+// A function declaration, because an object's fields are fields again:
+// `objectOf` calls this and this, through `shapeValue`, calls `objectOf`.
+function fieldValue(field: FieldNode, variant: Variant, ordinal: number): Made {
+  const made =
+    ownExample(field, variant) ?? shapeValue(field.shape, variant, { path: field.path, ordinal });
+
+  // Null is a value of a field that allows it, and the one value there is for
+  // such a field when no other can be written. Not for one that may be left
+  // out: its blank is being left out, and storage keeps it that way.
+  return made.kind === "none" && field.nullable && !field.optional ? value(null) : made;
+}
+
+// ---- The resource -------------------------------------------------------------
+
+const ignored = (message: string, path?: readonly string[]): Diagnostic => ({
+  severity: "warning",
+  code: "resource/example-ignored",
+  message,
+  ...(path === undefined ? {} : { path }),
+});
+
+/**
+ * One warning per example the schema states that was passed over. Said for
+ * every field of what a client sends, nested ones included, and once each
+ * however many bodies it would have been used in.
+ */
+const ignoredFieldExamples = (fields: readonly FieldNode[]): readonly Diagnostic[] =>
+  flattenFields(fields).flatMap((field) =>
+    (field.examples ?? []).flatMap((example) => {
+      const made = statedField(field, example);
+
+      return made.kind === "value"
+        ? []
+        : [
+            ignored(
+              `The schema gives ${quoted(field.path)} the example ${JSON.stringify(example)}, which is not used: ${made.because}.`,
+              field.path,
+            ),
+          ];
+    }),
+  );
+
+type Whole = Readonly<{
+  bodies: readonly Readonly<Record<string, JsonValue>>[];
+  diagnostics: readonly Diagnostic[];
+}>;
+
+/** The schema's examples of itself, as request bodies: each one that fits, in order. */
+const wholeExamples = (resource: Resource, fields: readonly FieldNode[]): Whole => {
+  const read = (resource.examples ?? []).map((example) => ({
+    example,
+    made: isObject(example) ? statedRecord(fields, example) : none("it is not an object"),
+  }));
+
+  return {
+    bodies: read.flatMap(({ made }) =>
+      made.kind === "value" && isObject(made.value) ? [made.value] : [],
+    ),
+    diagnostics: read.flatMap(({ example, made }) =>
+      made.kind === "none"
+        ? [
+            ignored(
+              `The schema gives an example of a whole ${resource.name} that is not used: ${made.because}. The example was ${JSON.stringify(example)}.`,
+            ),
+          ]
+        : [],
+    ),
+  };
+};
+
+const missing = (
+  resource: Resource,
+  because: string,
+  path: readonly string[] | undefined,
+): Diagnostic => ({
+  severity: "warning",
+  code: "resource/example-missing",
+  ...(path === undefined ? {} : { path }),
+  message: `No example ${resource.name} could be made from the schema: ${because}. So nothing generated can show that one is stored and read back: a project's own tests check that its routes answer, and write nothing to them. Give the schema an example of its own and one is used as written. In a document, "examples" on the field or on the schema itself; in Zod, .meta({ examples: [...] }).`,
+});
+
+/**
+ * A replace is sent to the address of the record the create made. Where the
+ * client mints the key, the key is in the body too, and the two bodies would
+ * otherwise carry two keys for one record.
+ */
+const sameKey = (
+  resource: Resource,
+  create: Readonly<Record<string, JsonValue>>,
+  replace: Readonly<Record<string, JsonValue>>,
+): Readonly<Record<string, JsonValue>> => {
+  const held = create[resource.key.name];
+
+  return resource.key.mintedBy === "client" && held !== undefined
+    ? { ...replace, [resource.key.name]: held }
+    : replace;
+};
+
+/**
+ * What the schema's own validator has against a body, if anything, leaving
+ * out what it says of the fields the server owns. Those are missing from a
+ * body by design: the validator asked here is the whole record's, and it
+ * calls each of them required.
+ *
+ * Which has a cost worth knowing. A validator that finds a field missing does
+ * not go on to run a rule about the record as a whole, so a refinement on the
+ * object is only asked when the server owns nothing in the schema. A rule on
+ * one field is always asked.
+ */
+const refusalOf = (
+  resource: Resource,
+  ask: AskValidator,
+  body: Readonly<Record<string, JsonValue>>,
+): Readonly<{ path: readonly string[]; message: string }> | undefined =>
+  (ask(body) ?? []).find(
+    (issue) => !resource.managed.some((entry) => entry.name === issue.path[0]),
+  );
+
+/**
+ * The example for a resource, or the reason there is none.
+ *
+ * Only for a resource that can be created: an example is what gets a record
+ * into storage, and every other operation is tried on that record.
+ *
+ * `ask` is the schema's own validator, where there is one to ask. Both bodies
+ * are put to it, and an example it refuses is no example: whatever rule it
+ * broke is one only the schema's code states, and a test built on it would
+ * fail in a project nobody has touched.
+ */
+export const exampleOf = (resource: Resource, ask?: AskValidator): Exampled => {
+  const chosen = chosenFor(resource);
+
+  if (chosen.kind === "none" || ask === undefined) return chosen;
+
+  const refusal =
+    refusalOf(resource, ask, chosen.bodies.create) ??
+    refusalOf(resource, ask, chosen.bodies.replace);
+
+  return refusal === undefined
+    ? chosen
+    : {
+        kind: "none",
+        diagnostics: [
+          ...chosen.diagnostics,
+          missing(
+            resource,
+            `the schema's own validator refuses the one its rules led to (${refusal.path.length === 0 ? "of the record as a whole" : `at ${quoted(refusal.path)}`}: ${JSON.stringify(refusal.message)}), so it has a rule that only its code states`,
+            refusal.path.length === 0 ? undefined : refusal.path,
+          ),
+        ],
+      };
+};
+
+const chosenFor = (resource: Resource): Exampled => {
+  if (!supports(resource, "create")) return { kind: "none", diagnostics: [] };
+
+  const fields = inputFields(resource);
+  const whole = wholeExamples(resource, fields);
+  const passedOver = [...whole.diagnostics, ...ignoredFieldExamples(fields)];
+  const first = whole.bodies[0];
+
+  if (first !== undefined) {
+    return {
+      kind: "made",
+      bodies: { create: first, replace: sameKey(resource, first, whole.bodies[1] ?? first) },
+      diagnostics: passedOver,
+    };
+  }
+
+  const create = objectOf(fields, 0);
+  const replace = objectOf(fields, 1);
+
+  return create.kind === "value" &&
+    replace.kind === "value" &&
+    isObject(create.value) &&
+    isObject(replace.value)
+    ? {
+        kind: "made",
+        bodies: { create: create.value, replace: sameKey(resource, create.value, replace.value) },
+        diagnostics: passedOver,
+      }
+    : {
+        kind: "none",
+        diagnostics: [
+          ...passedOver,
+          create.kind === "none"
+            ? missing(resource, create.because, create.path)
+            : missing(resource, "nothing could be written", undefined),
+        ],
+      };
+};

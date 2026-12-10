@@ -1,0 +1,55 @@
+# This project on Kubernetes: what is the same wherever it runs.
+#
+#   namespace.yaml the namespace all of it is in, and what the cluster holds
+#                  every pod there to
+#   web.yaml       the app: what serves it, two of it, and the Service a way
+#                  in goes in front of
+#   api.yaml       the server, two of it, the Service the app asks it
+#                  through, and how many of them may be taken away at one time
+#   migrate.yaml   the migrations, as a Job that runs to its end
+#   network.yaml   who the project's pods may talk to: nobody, but for the
+#                  cluster's DNS and what an overlay names
+#   identity.yaml  the identity provider, for a server that asks who is
+#                  calling
+#
+# It is a base, in kustomize's sense, and is not applied as it is: it names
+# two images nobody has pushed (`golden-app-axum-fullstack-oidc`, the service's, and
+# `golden-app-axum-fullstack-oidc-web`, which serves the app) and a Secret nobody has made
+# (`golden-app-axum-fullstack-oidc-database`: where the database is under the key `url`, as a URL
+# with no password in it, and the password by itself under `password`). An
+# overlay says which images and which database. `../local` is one, for a
+# cluster on your own machine, and a deployment has one of its own:
+#
+#   namespace: golden-app-axum-fullstack-oidc
+#   resources:
+#     - ../base
+#   images:
+#     - name: golden-app-axum-fullstack-oidc
+#       newName: registry.example.com/golden-app-axum-fullstack-oidc
+#       newTag: "1.4.0"
+#     - name: golden-app-axum-fullstack-oidc-web
+#       newName: registry.example.com/golden-app-axum-fullstack-oidc-web
+#       newTag: "1.4.0"
+#
+# with the Secret made however your secrets are made. The server and the
+# migrations are one image, started two ways. What serves the app is another,
+# built from web/Dockerfile, and holds nothing of the first. Everything else a
+# deployment adds (an Ingress and its certificate, in front of the Service
+# `golden-app-axum-fullstack-oidc-web`, and the policy that lets it reach the app; how many
+# replicas; limits) goes in that overlay too, so that these files stay the
+# ones the project was created with.
+#
+# Everything here goes in the namespace `golden-app-axum-fullstack-oidc`, which namespace.yaml
+# makes: `namespace` below puts each thing there, so no file has to say it.
+# What an overlay adds is not put there by this. An overlay says so itself,
+# with a `namespace` of its own or on each thing it adds.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: "golden-app-axum-fullstack-oidc"
+resources:
+  - namespace.yaml
+  - web.yaml
+  - api.yaml
+  - migrate.yaml
+  - network.yaml
+  - identity.yaml

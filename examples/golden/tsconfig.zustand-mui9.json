@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@generated/*": ["./src/generated/zustand-mui9/*"],
+      "@harness": ["./src/harness/zustand.ts"],
+      "@kit": ["./src/kit/mui.ts"]
+    }
+  },
+  "include": [
+    "schemas",
+    "src/generated/zustand-mui9",
+    "src/*.tsx",
+    // The spec that holds this tree to the web side of the same resource with
+    // its routes in Rust. It reads files, and names nothing of either tree.
+    "src/web-side.test.ts",
+    "src/harness/zustand.ts",
+    "src/kit/mui.ts",
+    "src/typed-paths/zustand.ts"
+  ]
+}

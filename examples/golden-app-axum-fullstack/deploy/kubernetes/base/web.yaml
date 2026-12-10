@@ -1,0 +1,201 @@
+# The app: what a browser is pointed at. An image of its own
+# (web/Dockerfile), which holds the built app and the Node program that
+# serves it and hands everything under /api to the server in api.yaml
+# (`web/src/web-server.ts`). Two of it, for the same reason.
+#
+# It is the one way in. The server's own Service is for this to ask, inside
+# the cluster, and nothing outside needs to reach it: an Ingress or a gateway
+# goes in front of the Service below and nothing else.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "golden-app-axum-fullstack-web"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-fullstack"
+    app.kubernetes.io/component: web
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-fullstack"
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "golden-app-axum-fullstack"
+        app.kubernetes.io/component: web
+    spec:
+      # As for the server: it never asks the cluster anything.
+      automountServiceAccountToken: false
+      # How long the pod is given to stop before it is killed, which is 30
+      # seconds unless it is set. It goes on answering for DRAIN_SECONDS (5,
+      # below), and then finishes what it has passed to the server, for
+      # API_PATIENCE at the longest (30 unless set): whatever connection is
+      # left then is closed as it is. That is 35 seconds, and this is that
+      # and a margin. Raise it by as much as either is raised.
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          # Not the server's image: one of its own, by a name of its own, so
+          # an overlay says which image this is as well as which that is.
+          image: "golden-app-axum-fullstack-web"
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            # The server, by its Service's name. Plain HTTP, inside the
+            # cluster, like every request that Service takes.
+            - name: API_URL
+              value: "http://golden-app-axum-fullstack"
+            # See api.yaml: the same wait, for the same reason.
+            - name: DRAIN_SECONDS
+              value: "5"
+          # What the app is told about signing in, for a project whose
+          # formation.config.json says callers are identified: OIDC_ISSUER,
+          # which the server reads from this same ConfigMap, so that the two
+          # cannot be told different providers, and OIDC_CLIENT_ID, the name
+          # the app goes by there. Neither is a secret: both are written into
+          # the page a browser is sent. Optional, because a project nobody
+          # signs in to has no such ConfigMap.
+          #
+          # And, for a project that goes by a certificate, which headers the
+          # proxy writes of one: CLIENT_CERT_SUBJECT_HEADER and the two beside
+          # it, read from this same ConfigMap under the names the server
+          # reads them by. This hands a header on to the server only when it
+          # was told of it, so the two have to be told the same, and are: it
+          # is one ConfigMap. A pod of this that starts without it hands on
+          # nothing that says who is calling, and its first lines say so. It
+          # is read when a pod starts and not again, and nothing starts these
+          # pods again when the ConfigMap is made or changed after them:
+          # `kubectl rollout restart deployment/golden-app-axum-fullstack-web --namespace
+          # golden-app-axum-fullstack` does.
+          envFrom:
+            - configMapRef:
+                name: "golden-app-axum-fullstack-identity"
+                optional: true
+          # Its own health, which is that it is up and has the built app to
+          # serve. It does not ask the server: an app that says the service
+          # is not answering is more use than no app, and a server that is
+          # down must not take this out of the Service as well.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            # It reads the built app once, when it starts, and writes nothing.
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # A place to start from, as for the server (./api.yaml has the
+          # reasons): a ceiling on memory, and none on the processor.
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: "golden-app-axum-fullstack-web"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-fullstack"
+    app.kubernetes.io/component: web
+spec:
+  selector:
+    app.kubernetes.io/name: "golden-app-axum-fullstack"
+    app.kubernetes.io/component: web
+  ports:
+    # Plain HTTP, inside the cluster. What is in front of this (an Ingress,
+    # a gateway, a load balancer) is where TLS to the outside ends.
+    - name: http
+      port: 80
+      targetPort: http
+---
+# One at a time, as for the server: see api.yaml.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: "golden-app-axum-fullstack-web"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-fullstack"
+    app.kubernetes.io/component: web
+spec:
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-fullstack"
+      app.kubernetes.io/component: web
+---
+# The app asks the server, and nothing else. ./network.yaml shut every pod of
+# the project's in, so both ends of that one conversation are let here: the
+# app's pods out to the server's, and the server's to take them. Nothing else
+# in the cluster is let through to the server, and the app's pods reach
+# neither the database nor anything outside.
+#
+# What lets a request in to the app itself is not here, for the reason given
+# in ./network.yaml: whatever is put in front of the Service above names
+# itself, in the overlay that adds it, in a policy for
+# `app.kubernetes.io/component: web` on port 8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "golden-app-axum-fullstack-web-to-api"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-fullstack"
+    app.kubernetes.io/component: web
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-fullstack"
+      app.kubernetes.io/component: web
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: "golden-app-axum-fullstack"
+              app.kubernetes.io/component: api
+      ports:
+        - protocol: TCP
+          port: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "golden-app-axum-fullstack-api-from-web"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-fullstack"
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-fullstack"
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: "golden-app-axum-fullstack"
+              app.kubernetes.io/component: web
+      ports:
+        - protocol: TCP
+          port: 3000

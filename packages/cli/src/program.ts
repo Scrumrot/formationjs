@@ -1,0 +1,545 @@
+import { createRequire } from "node:module";
+
+import { Command, CommanderError } from "commander";
+import pc from "picocolors";
+
+import { executeCheckTemplate } from "./check-template.js";
+import { describeProgram } from "./describe.js";
+import { executeGenerate } from "./execute-generate.js";
+import type { GenerateOptions } from "./generate.js";
+import { runGenerate } from "./generate.js";
+import { runResource } from "./resource.js";
+import { executeAdd, executeCreate, executeSync } from "./project.js";
+import type { RunResult } from "./run.js";
+import { crashedRun, failedRun, printRun, printRunJson } from "./run.js";
+import { reserveStdout } from "./stdout.js";
+import { KEY_VARIABLE, executeSuggest } from "./suggest.js";
+import { runWizard } from "./wizard.js";
+import { complain, say, written } from "./terminal.js";
+
+/**
+ * The command line, as a value.
+ *
+ * Built by a function rather than at module level so that it can be imported
+ * without running: `describe` reads this same object to say what the CLI
+ * accepts, and a test builds it to check that description against it.
+ * `runProgram`, below, is the one place it is parsed, and `bin.ts` the one
+ * place that is called from.
+ */
+
+// Read at run time from the package's own manifest, so `--version`, `describe`
+// and the range a created project depends on are always the published one.
+// `require`, not an import: the manifest sits outside the compiled sources.
+const { version } = createRequire(import.meta.url)("../package.json") as Readonly<{
+  version: string;
+}>;
+
+const JSON_HELP = "print one JSON document describing the run (files included) and nothing else";
+
+/** A run, rendered for whoever asked: a JSON document, or lines on a terminal. */
+const render = (result: RunResult, options: Readonly<Record<string, unknown>>): number =>
+  options["json"] === true ? printRunJson(result) : printRun(result, options["dryRun"] === true);
+
+const list = (value: string): readonly string[] =>
+  value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+const optionalString = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+export const buildProgram = (): Command => {
+  const program = new Command()
+    .name("formation")
+    .description(
+      "Generate the code that follows from a schema: a form, a resource's server side, a whole project.",
+    )
+    .version(version);
+
+  program
+    .command("generate", { isDefault: false })
+    .argument("<schema>", "a Zod schema module, or a JSON Schema / OpenAPI document (.json, .yaml)")
+    .description("generate a form from a schema using explicit flags")
+    .requiredOption(
+      "--state <id>",
+      "what holds the form's values (zustand, formstand, react-hook-form, tanstack-form)",
+    )
+    .requiredOption(
+      "--ui <id>",
+      "UI library; MUI may be pinned to a major (mui, mui@7, mui@9, shadcn)",
+    )
+    .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
+    .option("--framework <id>", "target framework", "react")
+    .option("--syntax <ts|js>", "output syntax", "ts")
+    .option("--select <name|#/pointer>", "document inputs: which schema to generate from")
+    .option("--export <name>", "Zod inputs: which export holds the schema")
+    .option("--name <Name>", "base name for the form, default derived from the schema")
+    // A list rather than a choice: a component spec and an e2e spec are
+    // different tests, not one template emitted twice.
+    .option("--tests <runners>", "comma-separated test runners", list, [])
+    .option("--out <dir>", "directory the form's folder is created in", "./src/components/forms")
+    .option("--force", "overwrite files that were edited after formation wrote them", false)
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (schema: string, options: Record<string, unknown>) => {
+      const select = optionalString(options["select"]);
+      const exportName = optionalString(options["export"]);
+      const name = optionalString(options["name"]);
+      const schemaLibrary = optionalString(options["schema"]);
+
+      const generate: GenerateOptions = {
+        framework: String(options["framework"]),
+        state: String(options["state"]),
+        ui: String(options["ui"]),
+        syntax: String(options["syntax"]),
+        tests: options["tests"] as readonly string[],
+        out: String(options["out"]),
+        force: options["force"] === true,
+        dryRun: options["dryRun"] === true,
+        // Spread in only when present: `exactOptionalPropertyTypes` forbids
+        // passing `undefined` for an omitted flag.
+        ...(schemaLibrary === undefined ? {} : { schema: schemaLibrary }),
+        ...(select === undefined ? {} : { select }),
+        ...(exportName === undefined ? {} : { exportName }),
+        ...(name === undefined ? {} : { name }),
+      };
+
+      // Two renderings of one command. The JSON one goes through the run that
+      // prints nothing; the terminal one is `runGenerate`, which predates it.
+      process.exitCode =
+        options["json"] === true
+          ? printRunJson(await executeGenerate(schema, generate))
+          : await runGenerate(schema, generate);
+    });
+
+  program
+    .command("resource")
+    .argument("<schema>", "a Zod schema module, or a JSON Schema / OpenAPI document (.json, .yaml)")
+    .description("generate a resource's server side from a schema: routes, repository, table")
+    .option(
+      "--api <id>",
+      "API framework the routes are written for (hono, express, fastify, or axum for Rust)",
+    )
+    .option("--db <id>", "database the table is written for (postgres)")
+    .option(
+      "--client <id>",
+      "a typed client for the routes (fetch); needs --api, and beside --api axum --web-out as well",
+    )
+    .option("--openapi", "also describe the routes, as part of an OpenAPI document; needs --api")
+    .option(
+      "--state <id>",
+      "also write the form for what a client may send: what holds its values (zustand, formstand, react-hook-form, tanstack-form); needs --ui and --api, and beside --api axum --web-out as well",
+    )
+    .option(
+      "--ui <id>",
+      "what draws that form, and the table; MUI may be pinned to a major (mui, mui@7, mui@9, shadcn); needs --state or --list",
+    )
+    .option(
+      "--list <kind>",
+      "also write a view of the records the client's list returns: table, or page for the table and the page it is managed on, which narrows the list by a field's value and to a range of a number or a date, puts it in order from a column's heading, opens a row to be read, and opens the form where --state asks for one, and a page for one record by its key; needs --ui and --client, and beside --api axum --web-out as well",
+    )
+    .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
+    .option("--select <name|#/pointer>", "document inputs: which schema to generate from")
+    .option("--export <name>", "Zod inputs: which export holds the schema")
+    .option("--name <Name>", "the resource's name, default derived from the schema")
+    .option("--key <field>", "the field that identifies a record, default id (added if absent)")
+    .option("--plural <Name>", "the plural, when adding an s is wrong (Person: People)")
+    .option(
+      "--operations <list>",
+      "comma-separated subset of list,read,create,update,delete",
+      list,
+      [],
+    )
+    .option("--out <dir>", "directory the resource's folder is created in", "./src/server")
+    .option(
+      "--web-out <dir>",
+      "beside --api axum only: directory the folder of the resource's web side is created in, which is the TypeScript that calls the Rust routes and nothing that is a server (schema.ts, model.ts and index.ts whatever is asked for, types.ts for a resource that can be listed or that takes a body it can refuse, client.ts with --client, and the form, the table and the page where --state, --ui and --list ask for them); --client, --state and --list need it there, and beside a TypeScript API, which writes all of that under --out, it is refused; it has to be a folder apart from --out, neither inside the other",
+    )
+    .option(
+      "--logs <how>",
+      "beside --api axum only: how a route says why it answered 500: stderr for a line on standard error, which is what leaving it out means, or tracing for an event of the tracing crate, which the crate then has to list among its dependencies and set up a subscriber for",
+    )
+    .option(
+      "--audit <what>",
+      "beside --api only: what the routes put on record: writes for an entry of every attempt to change a record, refused ones too, which is what leaving it out means, or reads-and-writes for an entry of every list and every read as well; that makes the record much larger, and every entry names who asked",
+    )
+    .option("--force", "overwrite files that were edited after formation wrote them", false)
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (schema: string, options: Record<string, unknown>) => {
+      const pairs = (
+        [
+          ["api", "api"],
+          ["db", "db"],
+          ["client", "client"],
+          ["state", "state"],
+          ["ui", "ui"],
+          ["list", "list"],
+          ["schema", "schema"],
+          ["select", "select"],
+          ["export", "exportName"],
+          ["name", "name"],
+          ["key", "key"],
+          ["plural", "plural"],
+          // As Commander names `--web-out` among the options it parsed.
+          ["webOut", "webOut"],
+          ["logs", "logs"],
+          ["audit", "audit"],
+        ] as const
+      ).flatMap(([flag, key]) => {
+        const value = optionalString(options[flag]);
+
+        // Left out rather than set to `undefined`: `exactOptionalPropertyTypes`
+        // forbids passing `undefined` for an omitted flag.
+        return value === undefined ? [] : [[key, value] as const];
+      });
+
+      process.exitCode = await runResource(schema, {
+        ...Object.fromEntries(pairs),
+        operations: options["operations"] as readonly string[],
+        ...(options["openapi"] === true ? { openapi: true } : {}),
+        out: String(options["out"]),
+        force: options["force"] === true,
+        dryRun: options["dryRun"] === true,
+        json: options["json"] === true,
+      });
+    });
+
+  program
+    .command("create")
+    .argument("<directory>", "where the new project goes; created if it is not there")
+    .description("start a new project from a template, with its first resource generated")
+    .option(
+      "--template <id>",
+      "what kind of project: service, rust-service for Rust, fullstack or rust-fullstack for either with a React app in front of it, rust-fullstack-single for the Rust one as a single container that serves its own app, or the directory of a template of your own (./my-template)",
+      "service",
+    )
+    .option(
+      "--api <id>",
+      "what answers HTTP, where the template leaves it open (hono, express, fastify)",
+    )
+    .option(
+      "--auth <id>",
+      "how the service finds out who is calling, where the template leaves it open (none, oidc, client-certificate)",
+    )
+    .option(
+      "--name <name>",
+      "the package name, by npm's rules for a new package; default the directory's name",
+    )
+    .option("--cli <range>", "the version range of @formationjs/cli the project depends on")
+    .option(
+      "--force",
+      "write into a directory that already has files in it, replacing files of the same name",
+      false,
+    )
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (directory: string, options: Record<string, unknown>) => {
+      const name = optionalString(options["name"]);
+      const api = optionalString(options["api"]);
+      const auth = optionalString(options["auth"]);
+
+      process.exitCode = render(
+        await executeCreate(directory, {
+          template: String(options["template"]),
+          ...(api === undefined ? {} : { api }),
+          ...(auth === undefined ? {} : { auth }),
+          cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
+          force: options["force"] === true,
+          dryRun: options["dryRun"] === true,
+          ...(name === undefined ? {} : { name }),
+        }),
+        options,
+      );
+    });
+
+  program
+    .command("check-template")
+    .argument(
+      "<template>",
+      "the directory of a template (./my-template), or the id of one of formation's own",
+    )
+    .description(
+      "check a template before anybody creates from it: every combination of its options is put together and generated from, and each project is read for a file imported and not there, a package imported and not listed, and a variable formation does not have. Writes nothing",
+    )
+    .option("--cli <range>", "the version range of @formationjs/cli a project would depend on")
+    .option("--json", JSON_HELP, false)
+    .action(async (template: string, options: Record<string, unknown>) => {
+      process.exitCode = render(
+        await executeCheckTemplate(template, {
+          cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
+        }),
+        options,
+      );
+    });
+
+  program
+    .command("sync")
+    .description(
+      'regenerate every resource in formation.config.json and the app that mounts them, and write a migration when a table changed. With a "web" section in the config, also each resource\'s web side (its form, its table, its pages) and the module that lists the pages: beside the routes where those are TypeScript, and where they are Rust in a folder of its own under the directory that section\'s "out" names',
+    )
+    .option("--force", "overwrite files that were edited after formation wrote them", false)
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (options: Record<string, unknown>) => {
+      process.exitCode = render(
+        await executeSync({
+          force: options["force"] === true,
+          dryRun: options["dryRun"] === true,
+        }),
+        options,
+      );
+    });
+
+  program
+    .command("add")
+    .argument("<schema>", "a Zod schema module, or a JSON Schema / OpenAPI document (.json, .yaml)")
+    .description(
+      'add a resource to formation.config.json, then sync: its folder, its place in the app and, with a "web" section, its web side and its page',
+    )
+    .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
+    .option("--select <name|#/pointer>", "document inputs: which schema to generate from")
+    .option("--export <name>", "Zod inputs: which export holds the schema")
+    .option("--name <Name>", "the resource's name, default derived from the schema")
+    .option("--key <field>", "the field that identifies a record, default id (added if absent)")
+    .option("--plural <Name>", "the plural, when adding an s is wrong (Person: People)")
+    .option(
+      "--operations <list>",
+      "comma-separated subset of list,read,create,update,delete",
+      list,
+      [],
+    )
+    .option("--force", "overwrite files that were edited after formation wrote them", false)
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (schema: string, options: Record<string, unknown>) => {
+      const pairs = (
+        [
+          ["schema", "schema"],
+          ["select", "select"],
+          ["export", "exportName"],
+          ["name", "name"],
+          ["key", "key"],
+          ["plural", "plural"],
+        ] as const
+      ).flatMap(([flag, key]) => {
+        const value = optionalString(options[flag]);
+
+        return value === undefined ? [] : [[key, value] as const];
+      });
+
+      process.exitCode = render(
+        await executeAdd(schema, {
+          ...Object.fromEntries(pairs),
+          operations: options["operations"] as readonly string[],
+          force: options["force"] === true,
+          dryRun: options["dryRun"] === true,
+        }),
+        options,
+      );
+    });
+
+  program
+    .command("suggest")
+    .argument("<schema>", "a Zod schema module, or a JSON Schema / OpenAPI document (.json, .yaml)")
+    .description(
+      `ask what a schema's names seem to mean that its keywords do not say (the plural, the field that identifies a record, a date the server should stamp, a text that is a paragraph or a secret) and print each as a flag to pass or a keyword to write; writes nothing and changes nothing. The one command that uses a network: it sends the record's name and description and each field's name, kind, title, description and options to TypeSafe (api.typesafe.ai), with the key in ${KEY_VARIABLE}. No other command reads what it says`,
+    )
+    .option("--schema <id>", "what the input is written in (zod, json-schema, openapi); inferred")
+    .option("--select <name|#/pointer>", "document inputs: which schema to read")
+    .option("--export <name>", "Zod inputs: which export holds the schema")
+    .option("--name <Name>", "the resource's name, default derived from the schema")
+    .option(
+      "--key <field>",
+      "the field that identifies a record, if that is settled: not asked about",
+    )
+    .option("--plural <Name>", "the plural, if that is settled: not asked about")
+    .option("--model <id>", "the version of the model that answers")
+    .option(
+      "--dry-run",
+      "print the request exactly as it would be sent, and send nothing; needs no key",
+      false,
+    )
+    .option("--json", JSON_HELP, false)
+    .action(async (schema: string, options: Record<string, unknown>) => {
+      const pairs = (
+        [
+          ["schema", "schema"],
+          ["select", "select"],
+          ["export", "exportName"],
+          ["name", "name"],
+          ["key", "key"],
+          ["plural", "plural"],
+          ["model", "model"],
+        ] as const
+      ).flatMap(([flag, key]) => {
+        const value = optionalString(options[flag]);
+
+        return value === undefined ? [] : [[key, value] as const];
+      });
+
+      process.exitCode = render(
+        await executeSuggest(schema, {
+          ...Object.fromEntries(pairs),
+          dryRun: options["dryRun"] === true,
+        }),
+        options,
+      );
+    });
+
+  program
+    .command("describe")
+    .description("print what this CLI can generate, as JSON: commands, flags, choices, outputs")
+    .action(() => {
+      say(JSON.stringify(describeProgram(program), null, 2));
+    });
+
+  program
+    .command("wizard")
+    .description("pick a stack interactively, then generate and print the equivalent command")
+    .action(async () => {
+      process.exitCode = await runWizard();
+    });
+
+  return program;
+};
+
+// ---- Parsing ------------------------------------------------------------------
+
+/**
+ * Whether the caller asked for the one JSON document.
+ *
+ * Read off the raw arguments, before commander has parsed anything, because
+ * the two things that depend on it cannot wait for an action to ask its
+ * options: a command line commander refuses never reaches an action, and
+ * stdout has to be reserved before a schema module is loaded.
+ */
+const asksForJson = (argv: readonly string[]): boolean => {
+  const flags = argv.slice(2);
+  const end = flags.indexOf("--");
+
+  return (end === -1 ? flags : flags.slice(0, end)).includes("--json");
+};
+
+/**
+ * Every command a run can be named for. A record and not a list, so that a
+ * command added to what a run may name and not added here does not compile:
+ * as a list it was missed once, and a `check-template` commander refused was
+ * reported under `--json` as the program's, with the program's help.
+ */
+const NAMED: Readonly<Record<Exclude<RunResult["command"], "formation">, true>> = {
+  generate: true,
+  resource: true,
+  sync: true,
+  add: true,
+  create: true,
+  "check-template": true,
+  suggest: true,
+};
+
+const isNamed = (name: string | undefined): name is keyof typeof NAMED =>
+  name !== undefined && Object.hasOwn(NAMED, name);
+
+/** The command a command line was for, as a run names it. */
+const commandOf = (argv: readonly string[]): RunResult["command"] => {
+  const named = argv.slice(2).find((argument) => !argument.startsWith("-"));
+
+  return isNamed(named) ? named : "formation";
+};
+
+/**
+ * What commander had to say, as the run it prevented.
+ *
+ * Commander answers a command line it will not run by printing text and
+ * exiting: a missing flag or argument, a misspelt one, but also `--help` and
+ * `--version`. Under `--json` that text was the whole answer, on stderr, with
+ * stdout empty, to a caller that had been promised a document either way.
+ */
+const refusedCommandLine = (
+  program: Command,
+  argv: readonly string[],
+  refusal: CommanderError,
+): RunResult => {
+  const command = commandOf(argv);
+  const asked = program.commands.find((candidate) => candidate.name() === command) ?? program;
+  const described =
+    '"formation describe" prints the version, every command and every flag as JSON.';
+
+  return failedRun({ command }, "usage", [
+    {
+      severity: "error",
+      code: "stack/unknown-option",
+      message:
+        refusal.code === "commander.version"
+          ? `Nothing was run: --version is answered in text, and --json asks for a document. This is formation ${program.version() ?? ""}. ${described}`
+          : // Asked for (`--help`), or shown because no command was named.
+            refusal.code === "commander.helpDisplayed" || refusal.code === "commander.help"
+            ? `Nothing was run: help is text for a person, and --json asks for a document. ${described}\n\n${asked.helpInformation()}`
+            : refusal.message.replace(/^error: /, ""),
+    },
+  ]);
+};
+
+/** A command and every command under it, however deep. */
+const everyCommand = (command: Command): readonly Command[] => [
+  command,
+  ...command.commands.flatMap(everyCommand),
+];
+
+/**
+ * Parses a command line and runs what it names. Resolves when the run is
+ * over, with `process.exitCode` set to how it ended.
+ */
+export const runProgram = async (argv: readonly string[]): Promise<void> => {
+  const program = buildProgram();
+  // Each command separately: a subcommand inherits these settings only if it
+  // was added after they were made, and every one of them already exists.
+  const commands = everyCommand(program);
+
+  if (!asksForJson(argv)) {
+    // What commander prints itself (its help, and its refusal of a command
+    // line, which quotes what was typed) is printed as everything else is:
+    // see `written`.
+    commands.forEach((command) => command.configureOutput(written));
+    await program.parseAsync(argv);
+    return;
+  }
+
+  // From here on stdout belongs to the document. Everything else the process
+  // prints, a schema module's own output included, goes to stderr.
+  reserveStdout();
+  commands.forEach((command) => {
+    command
+      .exitOverride()
+      .configureOutput({ writeOut: () => undefined, writeErr: () => undefined });
+  });
+
+  try {
+    await program.parseAsync(argv);
+  } catch (cause) {
+    // Commander's way of refusing, once it may no longer exit. Anything else
+    // is nobody's expected failure, and is the caller's last resort to report.
+    if (!(cause instanceof CommanderError)) throw cause;
+
+    process.exitCode = printRunJson(refusedCommandLine(program, argv, cause));
+  }
+};
+
+/**
+ * The last resort: an error that escaped a run. Every failure with a known
+ * cause is a value by the time it gets here, so this is a bug in formation,
+ * and it is still reported the way the caller asked to be answered. Under
+ * `--json` that is the one document, where there used to be a stack trace on
+ * stderr and nothing on stdout. Returns the exit code.
+ */
+export const reportCrash = (cause: unknown, argv: readonly string[]): number => {
+  const run = crashedRun({ command: commandOf(argv) }, cause);
+
+  if (asksForJson(argv)) return printRunJson(run);
+
+  // For a person: the stack as well, since it is what a bug report needs.
+  if (cause instanceof Error && cause.stack !== undefined) complain(pc.dim(cause.stack));
+
+  return printRun(run);
+};

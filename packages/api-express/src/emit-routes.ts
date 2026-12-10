@@ -1,0 +1,464 @@
+import type { Operation, Resource } from "@formationjs/resource";
+import { supports } from "@formationjs/resource";
+import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
+import {
+  ARRIVAL_OF,
+  ARRIVED_TYPE,
+  AUDIT_TYPE,
+  IDENTIFY_TYPE,
+  REQUEST_ID_HEADER,
+  ROUTES_MODULE,
+  access,
+  arrivalImport,
+  arrivalOf,
+  auditNote,
+  nounOf,
+  onRecord,
+  putsOnRecord,
+  readsBody,
+  sentOnce,
+} from "@formationjs/server-kit";
+
+/**
+ * A resource's HTTP surface, as an Express router to mount wherever the
+ * resource lives (`app.use("/orders", createOrderRoutes(repository))`).
+ *
+ * Like every API adapter, this is a binding and nothing more. What each
+ * operation answers is decided by the kit's handlers module; what is written
+ * here is how Express hands over a request's parts and how an answer becomes
+ * Express's response.
+ *
+ * Three things about Express decide the shape of the output. The first two
+ * are one fact seen twice: Express answers some requests itself, before a
+ * route is asked, in HTML. A binding that let it would be serving a second
+ * API beside the handlers'.
+ *
+ * - **A body.** `express.json()` answers a body it cannot parse, and every
+ *   Express parser raises an error for a body it refuses (over its limit, in a
+ *   charset or an encoding it does not know), which Express answers with a
+ *   page of its own. So the generated routes read a body as text, run that
+ *   parser themselves instead of listing it as middleware, and parse the text
+ *   themselves. Whatever went wrong is then a marker passed in the body's
+ *   place, and the handlers answer it as they do for any other binding.
+ * - **A key.** Express decodes a route parameter while it matches the route,
+ *   and answers one it cannot decode (`%zz`) with a 400 page. The router
+ *   escapes such a key once more before matching, so it decodes to the text
+ *   that was sent and a handler says what that key is: one that names no
+ *   record.
+ * - **A rejection.** The handlers are `async`, and it is Express 5 that passes
+ *   a rejected one on to its error handling. Under Express 4 a failing
+ *   database would be an unhandled rejection, so the output is for Express 5.
+ *
+ * What is left to Express, and so can differ from another binding, is how the
+ * bytes of a body become text: its parser inflates a compressed body and
+ * honours the charset a request declares. Neither changes which answer a
+ * handler gives for the text it is handed. Express also answers `OPTIONS`
+ * itself for a path these routes are on, which is not a request any handler
+ * is asked about. The golden project pins each of these differences by name
+ * (examples/golden-api/src/routes.test.ts).
+ *
+ * Where a resource asks who is calling, the routes are handed the app's
+ * `identify` beside the repository, and each one finds the caller before it
+ * calls its handler. That is all of it a binding does: whether the caller may
+ * is the handler's first question, and what a refusal says is the handler's
+ * answer. The one thing sent from here is the `WWW-Authenticate` header of a
+ * 401, whose value the answer carries.
+ *
+ * The headers `identify` reads are read from `request.rawHeaders`, through
+ * the kit's `sentOnce`, and not through `request.get`: a header sent twice is
+ * then one not sent (the kit's `emit-headers.ts` says why). Express is always
+ * on Node's HTTP server, so the request as it arrived is always there, and
+ * nothing here has a second way of reading.
+ *
+ * Where a request is put on record, its route also finds out how it arrived
+ * and hands the handler that last: see `arrival`.
+ */
+
+/**
+ * How a request arrived, for a route whose request is put on record: the kit's
+ * `arrivalOf` (`emit-arrival.ts` there says what is in it and why), handed the
+ * two things that are Express's to find.
+ *
+ * The headers are read from where they are for `identify`:
+ * `request.rawHeaders`, the lines as Node took them in. `arrivalOf` is handed
+ * the lines themselves, since it reads an id through `sentOnce` and where the
+ * request is said to have come from as it arrived.
+ *
+ * The address is the socket's (`request.socket.remoteAddress`), and not
+ * `request.ip`. That one is the socket's address only until somebody sets
+ * `trust proxy`, and from then on it is read out of `X-Forwarded-For`: a
+ * setting made for some other reason would turn what the record calls the
+ * server's own knowledge into a header's word, and nothing in an entry would
+ * show it had.
+ *
+ * The id goes out as a header from here, set before the handler is asked, so
+ * the answer carries it whatever the answer turns out to be.
+ */
+const arrival: readonly string[] = [
+  "/**",
+  " * How a request arrived, to go on record with what it is answered: the id",
+  " * this service gives it, the address it came from, and what its headers",
+  ` * said of either. The id is sent back as the \`${REQUEST_ID_HEADER}\` header of the answer,`,
+  " * whatever the answer is, so a caller's report can be joined to the entry.",
+  " *",
+  " * The address is the one at the other end of the socket. It is not",
+  " * `request.ip`, which Express reads out of a header once `trust proxy` is set.",
+  " */",
+  `const arrival = (request: Request, response: Response): ${ARRIVED_TYPE} => {`,
+  `const arrived = ${ARRIVAL_OF}(request.rawHeaders, request.socket.remoteAddress);`,
+  "",
+  `response.set(${JSON.stringify(REQUEST_ID_HEADER)}, arrived.request);`,
+  "",
+  "return arrived;",
+  "};",
+  "",
+];
+
+/** Whether any route reads a key out of the path. */
+const addressesOne = (resource: Resource): boolean =>
+  supports(resource, "read") || supports(resource, "update") || supports(resource, "delete");
+
+/**
+ * Turning an answer into a response. Each branch is emitted only when the
+ * resource has the operation that produces it: comparing a status the answer
+ * type does not have is a compile error in the project the code lands in.
+ */
+const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
+  "/** Express's response for an answer. Everything it says was decided in `./handlers`. */",
+  `const send = (response: Response, answer: ${server.names.answerType}): void => {`,
+  ...(supports(resource, "delete")
+    ? ["if (answer.status === 204) {", "response.status(204).end();", "return;", "}"]
+    : []),
+  ...(supports(resource, "create")
+    ? [
+        "// `baseUrl` is the path these routes were mounted under.",
+        "if (answer.status === 201) response.location(`${response.req.baseUrl}/${answer.location}`);",
+      ]
+    : []),
+  ...(server.guard === undefined
+    ? []
+    : [
+        "// What to come back with. A 401 that does not say leaves a client to guess.",
+        `if (answer.status === 401) response.set("WWW-Authenticate", answer.challenge);`,
+      ]),
+  "",
+  "response.status(answer.status).json(answer.body);",
+  "};",
+  "",
+];
+
+/**
+ * Making a key decodable, emitted only where a route reads one.
+ *
+ * The alternatives were worse. A route matched by a regular expression with
+ * nothing captured is never decoded, but then the path would not say
+ * `/:orderKey`, and that name is the kit's, shared with every binding. An
+ * error handler at the end of the router does see the failed decode, but by
+ * then no route has run, and it would have to choose a handler by method: the
+ * routing, written twice.
+ *
+ * It rewrites `request.url`, which is how Express itself tells a router what
+ * is left of a path, and only a path Express was about to refuse is changed.
+ */
+const decodable: readonly string[] = [
+  "/**",
+  " * A path in which every escape Express cannot decode is escaped once more.",
+  " *",
+  " * Express decodes a key out of the path while it looks for a route, and one it",
+  " * cannot decode (`%zz`, or bytes that are not UTF-8) it answers itself: a 400,",
+  " * as a page of its own. But such a key is only a key that names no record, and",
+  " * saying so is the handlers' business. Escaped again, the text decodes to what",
+  " * was sent, and reaches a handler like any other key.",
+  " */",
+  "const decodable = (path: string): string =>",
+  "path.replace(/(?:%[0-9A-Fa-f]{2})+|%/g, (escaped) => {",
+  "try {",
+  "decodeURIComponent(escaped);",
+  "",
+  "return escaped;",
+  "} catch {",
+  `return escaped.replace(/%/g, "%25");`,
+  "}",
+  "});",
+  "",
+];
+
+const useDecodable: readonly string[] = [
+  "// Before any route is matched: see `decodable`. The query is not a route's to",
+  "// decode, and is left as it was sent.",
+  "router.use((request, _response, next) => {",
+  `const [path = "", ...query] = request.url.split("?");`,
+  "",
+  `request.url = [decodable(path), ...query].join("?");`,
+  "next();",
+  "});",
+];
+
+/**
+ * Reading a body, emitted only where an operation takes one.
+ *
+ * The parser is Express's own and is called, not mounted. Mounted, it hands a
+ * body it refuses to Express's error handling, and that is where the HTML
+ * came from. Called, its refusal arrives in a callback this module wrote.
+ *
+ * One thing Express's error handling did is kept, because it was doing it for
+ * a reason: before answering, it lets the unread rest of the request run out.
+ * The parser stops reading where it refuses and leaves the stream paused. If
+ * the answer went out with the stream still paused, a client that sends all
+ * of a body before it reads a reply would wait on a server that had stopped
+ * listening. Unpiped first, because a compressed body is piped into an
+ * inflater, and resuming a piped stream would buffer all of it there.
+ */
+const bodyOf: readonly string[] = [
+  "/**",
+  " * Reads a body as text, whatever type the request claims for it, so that it is",
+  " * `bodyOf` that parses it. Left to `express.json()`, a body that is not JSON",
+  " * would be answered by Express, in its own words, before a route was asked.",
+  " * It reads up to the limit the handlers declare, and no further.",
+  " */",
+  "const asText = text({ type: () => true, limit: MAX_BODY_BYTES });",
+  "",
+  "/**",
+  " * Whether what the parser refused a body for was its size. The parser says why",
+  " * in the `type` of the error it raises.",
+  " */",
+  "const tooLarge = (refused: unknown): boolean =>",
+  `typeof refused === "object" &&`,
+  "refused !== null &&",
+  `"type" in refused &&`,
+  `refused.type === "entity.too.large";`,
+  "",
+  "/**",
+  " * What the parser read as JSON, or `MALFORMED` when it is not JSON or there was",
+  " * no body. A body that an app-wide parser has already turned into a value is",
+  " * used as it is.",
+  " */",
+  "const jsonOf = (body: unknown): unknown => {",
+  `if (typeof body !== "string") return body === undefined ? MALFORMED : body;`,
+  "",
+  "try {",
+  "return JSON.parse(body) as unknown;",
+  "} catch {",
+  "return MALFORMED;",
+  "}",
+  "};",
+  "",
+  "/**",
+  " * Whether a body could not be read because the request was out of time:",
+  " * whether what the read failed with, or anything that names as its cause, has",
+  " * the code `ETIMEDOUT`. Whatever serves these routes ends a request that way",
+  " * when its time is up, and the code is all the two have to agree on.",
+  " */",
+  "const outOfTime = (cause: unknown): boolean =>",
+  `typeof cause === "object" &&`,
+  "cause !== null &&",
+  `(("code" in cause && cause.code === "ETIMEDOUT") || ("cause" in cause && outOfTime(cause.cause)));`,
+  "",
+  "/**",
+  " * A request's body as JSON. In its place, `TOO_LARGE` for a body over the",
+  " * limit, `TIMED_OUT` for one the request ran out of time before reading, and",
+  " * `MALFORMED` for one that is not JSON: what each is answered with is the",
+  " * handlers' to say.",
+  " *",
+  " * The parser is run from here and not listed as a route's middleware, because",
+  " * of what it does with a body it refuses (one over the limit, or in a charset",
+  " * or an encoding it does not know). It raises an error, and Express answers an",
+  " * error with a page of its own before the route is asked. Run from here, a",
+  " * refusal is a value: the size is `TOO_LARGE`, and anything else means no JSON",
+  " * could be read, which is `MALFORMED`.",
+  " *",
+  " * Out of time is not in what the parser says. To it, a request that was ended",
+  " * while it read is one whose client went away, whatever ended it, and one that",
+  " * was ended before it began has no body to parse, which is no refusal at all.",
+  " * So the request itself is asked what it was ended with (`errored`), and",
+  " * asked first.",
+  " */",
+  "const bodyOf = (request: Request, response: Response): Promise<unknown> =>",
+  "new Promise((resolve) => {",
+  "asText(request, response, (refused?: unknown) => {",
+  "if (refused !== undefined) {",
+  "// The parser stopped reading where it refused. What is still on its way is",
+  "// let run out unread, which is what Express does before it answers an error",
+  "// itself: a connection left holding a body nobody reads serves nothing else.",
+  "request.unpipe();",
+  "request.resume();",
+  "}",
+  "",
+  "resolve(",
+  "outOfTime(request.errored) || outOfTime(refused)",
+  "? TIMED_OUT",
+  ": refused === undefined",
+  "? jsonOf(request.body)",
+  ": tooLarge(refused)",
+  "? TOO_LARGE",
+  ": MALFORMED,",
+  ");",
+  "});",
+  "});",
+  "",
+];
+
+/**
+ * `who` is the caller as a handler's first argument, with its comma, where the
+ * resource asks who is calling, and nothing where it does not.
+ *
+ * `how` is how the request arrived as a handler's last argument, with its
+ * comma, for an operation that is put on record, and nothing for one that is
+ * not: its handler takes none.
+ */
+const routes = (
+  key: string,
+  who: string,
+  how: (operation: Operation) => string,
+): Readonly<Record<Operation, readonly string[]>> => ({
+  list: [
+    `router.get("/", async (request, response) => {`,
+    "send(",
+    "response,",
+    // The URL as it was sent, and not `request.query`: the handlers read the
+    // query themselves, so that every binding's list was asked the same thing.
+    `await handlers.list(${who}request.originalUrl${how("list")}),`,
+    ");",
+    "});",
+  ],
+  read: [
+    `router.get("/:${key}", async (request, response) => {`,
+    `send(response, await handlers.read(${who}${access("request.params", key)}${how("read")}));`,
+    "});",
+  ],
+  create: [
+    `router.post("/", async (request, response) => {`,
+    // A body is handed over as a way of reading it. The handlers call it once
+    // they know the caller may, so one who may not is refused with it unread.
+    `send(response, await handlers.create(${who}() => bodyOf(request, response)${how("create")}));`,
+    "});",
+  ],
+  update: [
+    `router.put("/:${key}", async (request, response) => {`,
+    "send(",
+    "response,",
+    `await handlers.update(${who}${access("request.params", key)}, () => bodyOf(request, response)${how("update")}),`,
+    ");",
+    "});",
+    `router.patch("/:${key}", async (request, response) => {`,
+    "send(",
+    "response,",
+    `await handlers.revise(${who}${access("request.params", key)}, () => bodyOf(request, response)${how("update")}),`,
+    ");",
+    "});",
+  ],
+  delete: [
+    `router.delete("/:${key}", async (request, response) => {`,
+    `send(response, await handlers.remove(${who}${access("request.params", key)}${how("delete")}));`,
+    "});",
+  ],
+});
+
+/**
+ * One line per route for the factory's doc comment. The path column is as
+ * wide as the longer of the two paths, which depends on the resource's name.
+ */
+const routeSummary = (resource: Resource, key: string): Readonly<Record<Operation, string>> => {
+  const one = `/:${key}`;
+  const collection = "/".padEnd(one.length);
+
+  return {
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
+    read: `GET    ${one}  one record, or 404`,
+    // A 409 is promised only where a create can come to one: where the client
+    // mints the key, and may send one that is taken. It is what the API's
+    // description says, too.
+    create:
+      resource.key.mintedBy === "client"
+        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
+        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+    update: [
+      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, or 404`,
+      ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, or 409`,
+    ].join("\n"),
+    delete: `DELETE ${one}  204, or 404`,
+  };
+};
+
+export const emitRoutes = (input: ApiAdapterInput): string => {
+  const { resource, server } = input;
+  const factory = server.names.routesFactory;
+  const key = server.names.keyParameter;
+  const summary = routeSummary(resource, key);
+  const guarded = server.guard !== undefined;
+  // Whether the routes take somewhere to put what the resource is asked on
+  // record: its writes, and its reads too in a project that keeps those. The
+  // kit's answer, which is the one the handlers were written by.
+  const recorded = putsOnRecord(resource, server.audited);
+  const route = routes(key, guarded ? "await caller(request), " : "", (operation) =>
+    onRecord(operation, server.audited) ? ", arrival(request, response)" : "",
+  );
+
+  return [
+    // Node's own: the id a request is given is made with it (`arrivalOf`).
+    ...(recorded ? [arrivalImport, ""] : []),
+    `import { ${["Router", ...(readsBody(resource) ? ["text"] : [])].join(", ")} } from "express";`,
+    `import type { ${[...(readsBody(resource) || guarded || recorded ? ["Request"] : []), "Response"].join(", ")} } from "express";`,
+    "",
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
+    "",
+    ...send(input),
+    ...(addressesOne(resource) ? decodable : []),
+    ...(readsBody(resource) ? bodyOf : []),
+    // A header is read for two things: to find out who is calling, and to put
+    // on record what a request's headers said of where it came from.
+    ...(guarded || recorded ? sentOnce : []),
+    ...(recorded ? [...arrivalOf, ...arrival] : []),
+    "/**",
+    ` * The ${nounOf(resource)} routes, to mount under the resource's own path:`,
+    " *",
+    ` *     app.use("/${resource.slug}", ${factory}(repository${guarded ? ", identify" : ""}${recorded ? ", audit" : ""}));`,
+    " *",
+    ...resource.operations.map((operation) => ` *   ${summary[operation]}`),
+    " *",
+    ` * What each one answers is decided in \`./${server.handlersModule}\`, which has no Express in it.`,
+    " * This module hands it a request's parts and sends back what it says. A",
+    " * handler that rejects (a database that is down, say) goes to Express's own",
+    " * error handling, which is what Express 5 does with any async handler.",
+    ...(guarded
+      ? [
+          " *",
+          " * `identify` is how the app finds out who sent a request. Every route asks it",
+          " * first and hands the handler what it says; whether that caller may is the",
+          " * handler's to decide.",
+        ]
+      : []),
+    ...auditNote(resource, guarded, server.audited),
+    " */",
+    `export const ${factory} = (${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : [])].join(", ")}): Router => {`,
+    "const router = Router();",
+    `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""});`,
+    ...(guarded
+      ? [
+          "// Who sent a request: the app's `identify`, handed a way of reading a header",
+          "// in which one sent twice is one not sent. Read from the request as Node took",
+          "// it in, which Express always has: `request.get` has already joined the two.",
+          "const caller = (request: Request) =>",
+          "identify((name) => sentOnce(request.rawHeaders, name));",
+        ]
+      : []),
+    "",
+    ...(addressesOne(resource) ? [...useDecodable, ""] : []),
+    ...resource.operations.flatMap((operation) => route[operation]),
+    "",
+    "return router;",
+    "};",
+    "",
+  ].join("\n");
+};
+
+export const expressAdapter: ApiAdapter = (input) => ({
+  module: ROUTES_MODULE,
+  routes: input.server.names.routesFactory,
+  files: [{ path: `${ROUTES_MODULE}.ts`, content: emitRoutes(input) }],
+  diagnostics: [],
+  publicValues: [input.server.names.routesFactory],
+  publicTypes: [],
+});

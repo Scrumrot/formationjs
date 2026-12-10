@@ -1,0 +1,275 @@
+# This service on AWS: the base, on the cluster, database and registry that
+# ../../terraform/aws makes. Once, to make the place (about twenty minutes,
+# and it says what it will make and asks before it does):
+#
+#   cd deploy/terraform/aws
+#   cp terraform.tfvars.example terraform.tfvars    # then say, in it, where and for whom
+#   terraform init
+#   terraform apply
+#   aws eks update-kubeconfig --region "$(terraform output -raw region)" --name "$(terraform output -raw cluster)"
+#   cd ../../..
+#
+# Nothing is put in the cluster by hand. The database's password is made by
+# AWS, kept in Secrets Manager and changed there every week, and the pods
+# that sign in to the database read it from there, as a file
+# (./database.yaml). No Secret in the cluster holds it, and it is not in
+# Terraform's state or in any of its outputs.
+#
+# The apply writes two files beside this one, terraform.env (where the
+# registry is, which addresses are the network's own, which one answers the
+# cluster's DNS, where the database is, and which secret in Secrets Manager
+# holds its password) and
+# database-ca.pem (who signs the database's certificate).
+# Neither is a secret, and both are committed: this overlay does not build
+# without them. Then, for this release and each one after it:
+#
+#   registry="$(terraform -chdir=deploy/terraform/aws output -raw registry)"
+#   region="$(terraform -chdir=deploy/terraform/aws output -raw region)"
+#   aws ecr get-login-password --region "$region" | docker login --username AWS --password-stdin "${registry%%/*}"
+#   docker build --platform linux/amd64 --tag "$registry:0.1.0" .
+#   docker push "$registry:0.1.0"
+#   kubectl delete job golden-app-axum-oidc-migrate --namespace golden-app-axum-oidc --ignore-not-found
+#   kubectl apply --kustomize deploy/kubernetes/aws
+#   kubectl wait --for=condition=complete --timeout=10m job/golden-app-axum-oidc-migrate --namespace golden-app-axum-oidc
+#   kubectl rollout status deployment/golden-app-axum-oidc --namespace golden-app-axum-oidc
+#   kubectl port-forward service/golden-app-axum-oidc 3000:80 --namespace golden-app-axum-oidc     # http://localhost:3000
+#
+# A release is a new tag, in those two docker lines and in `newTag` below.
+# The registry does not let a tag be pushed twice, so what a tag names does
+# not change, and going back a version is putting the old tag back here.
+#
+# The image is built for linux/amd64 because that is what the cluster's
+# machines are. The wait is long because the cluster makes a machine when the
+# first pod needs one.
+#
+# Nothing here is reachable from outside the cluster: the last line is a
+# tunnel from your own machine. A way in from outside is ../aws-door, which is
+# this overlay behind a load balancer, once Terraform has been given a domain.
+#
+# There is no `namespace` here, as ../base and ../local have, because one
+# thing this overlay holds is the cluster's and has to stay where the cluster
+# reads it (./network.yaml), and `namespace` would move it with the rest.
+# So each thing this overlay adds says `namespace: golden-app-axum-oidc` itself, and so
+# must anything you add to it: a ConfigMap left without one lands in
+# `default`, where the server, which reads its settings from its own
+# namespace, does not find it and does not say so.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  # That the base's policies are enforced here, where the database is, and
+  # who answers the cluster's DNS.
+  - network.yaml
+  # Where the pods that sign in to the database read its password from, and
+  # who they run as so as to be let read it.
+  - database.yaml
+  # Who the servers believe, which a project that asks nobody leaves empty.
+  - identity.yaml
+images:
+  # Which release. Where it is pulled from is not said here: see below.
+  - name: "golden-app-axum-oidc"
+    newTag: "0.1.0"
+configMapGenerator:
+  # What Terraform knows and this needs. It is read while the overlay is
+  # built and is not sent to the cluster.
+  - name: terraform
+    envs:
+      - terraform.env
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+  # Its name ends in a hash of what it holds, so new certificates are a new
+  # ConfigMap, and the pods are replaced to read it.
+  - name: "golden-app-axum-oidc-database-ca"
+    namespace: "golden-app-axum-oidc"
+    files:
+      - ca.pem=database-ca.pem
+replacements:
+  # The image's name, up to its tag, is the registry's address.
+  - source:
+      kind: ConfigMap
+      name: terraform
+      fieldPath: data.registry
+    targets:
+      # Every Deployment that is this project's, by its label and not by a
+      # name: whatever is added to the base that runs the same image (an app
+      # in front of the server, a worker beside it) is then found here with
+      # nothing changed in this file. One that runs another image wants a
+      # label of its own.
+      - select:
+          kind: Deployment
+          labelSelector: "app.kubernetes.io/name=golden-app-axum-oidc"
+        fieldPaths:
+          - spec.template.spec.containers.*.image
+        options:
+          delimiter: ":"
+          index: 0
+      - select:
+          kind: Job
+          name: "golden-app-axum-oidc-migrate"
+        fieldPaths:
+          - spec.template.spec.containers.[name=migrate].image
+        options:
+          delimiter: ":"
+          index: 0
+  # The addresses the database is at: the network Terraform made, and
+  # nowhere outside it.
+  - source:
+      kind: ConfigMap
+      name: terraform
+      fieldPath: data.network
+    targets:
+      - select:
+          kind: NetworkPolicy
+          name: "golden-app-axum-oidc-database"
+        fieldPaths:
+          - spec.egress.0.to.0.ipBlock.cidr
+  # The one address that answers the cluster's DNS: the tenth of the range
+  # Terraform gave the cluster for its Services, which is where AWS says a
+  # cluster in Auto Mode answers names (./network.yaml).
+  - source:
+      kind: ConfigMap
+      name: terraform
+      fieldPath: data.dns
+    targets:
+      - select:
+          kind: NetworkPolicy
+          name: "golden-app-axum-oidc-dns-address"
+        fieldPaths:
+          - spec.egress.0.to.0.ipBlock.cidr
+  # Where the database is and who to sign in as, as a URL with no password
+  # in it. It is not a secret, so it is a value here and not a Secret's: the
+  # patch below takes the base's reference to a Secret away, and this fills
+  # in what it leaves.
+  - source:
+      kind: ConfigMap
+      name: terraform
+      fieldPath: data.database
+    targets:
+      - select:
+          kind: Deployment
+          name: "golden-app-axum-oidc"
+        fieldPaths:
+          - spec.template.spec.containers.[name=api].env.[name=DATABASE_URL].value
+      - select:
+          kind: Job
+          name: "golden-app-axum-oidc-migrate"
+        fieldPaths:
+          - spec.template.spec.containers.[name=migrate].env.[name=DATABASE_URL].value
+  # Which secret in Secrets Manager holds the password, by its full name
+  # (its ARN). What names it there is a piece of text inside a field
+  # (./database.yaml), so it is found by what is around it: the first thing
+  # between double quotes, which is the only thing in double quotes there.
+  - source:
+      kind: ConfigMap
+      name: terraform
+      fieldPath: data.database_secret
+    targets:
+      - select:
+          kind: SecretProviderClass
+          name: "golden-app-axum-oidc-database"
+        fieldPaths:
+          - spec.parameters.objects
+        options:
+          delimiter: '"'
+          index: 1
+patches:
+  # The password. The base mounts it from a Secret, and here there is none:
+  # the same folder is mounted from Secrets Manager instead, by the Secrets
+  # Store CSI driver (./database.yaml), and the server is told the same
+  # path (DATABASE_PASSWORD_FILE, in ../base). The two kinds of pod that
+  # sign in to the database, the server and the migration, run as the one
+  # service account AWS lets read that secret. No other pod does: what
+  # serves an app in front of the server, where a project has one, is not
+  # named here, has no such account and mounts nothing.
+  #
+  # `null` takes away what the base said, which a patch otherwise adds to:
+  # a volume cannot be both a Secret and this, nor a variable both a value
+  # and a reference to one.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: "golden-app-axum-oidc"
+      spec:
+        template:
+          spec:
+            serviceAccountName: "golden-app-axum-oidc-database"
+            volumes:
+              - name: database-password
+                secret: null
+                csi:
+                  driver: secrets-store.csi.k8s.io
+                  readOnly: true
+                  volumeAttributes:
+                    secretProviderClass: "golden-app-axum-oidc-database"
+            containers:
+              - name: api
+                env:
+                  - name: DATABASE_URL
+                    valueFrom: null
+                    value: told-by-terraform
+  - patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: "golden-app-axum-oidc-migrate"
+      spec:
+        template:
+          spec:
+            serviceAccountName: "golden-app-axum-oidc-database"
+            volumes:
+              - name: database-password
+                secret: null
+                csi:
+                  driver: secrets-store.csi.k8s.io
+                  readOnly: true
+                  volumeAttributes:
+                    secretProviderClass: "golden-app-axum-oidc-database"
+            containers:
+              - name: migrate
+                env:
+                  - name: DATABASE_URL
+                    valueFrom: null
+                    value: told-by-terraform
+  # The certificates, where the database's URL says they are
+  # (sslrootcert=/etc/database-ca/ca.pem, from ../../terraform/aws). With
+  # them the service checks that what answers is the database it was sent to,
+  # and does not connect to anything else.
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: "golden-app-axum-oidc"
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: database-ca
+                configMap:
+                  name: "golden-app-axum-oidc-database-ca"
+            containers:
+              - name: api
+                volumeMounts:
+                  - name: database-ca
+                    mountPath: /etc/database-ca
+                    readOnly: true
+  - patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: "golden-app-axum-oidc-migrate"
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: database-ca
+                configMap:
+                  name: "golden-app-axum-oidc-database-ca"
+            containers:
+              - name: migrate
+                volumeMounts:
+                  - name: database-ca
+                    mountPath: /etc/database-ca
+                    readOnly: true

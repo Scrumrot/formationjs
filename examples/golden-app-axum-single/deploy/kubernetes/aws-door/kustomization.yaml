@@ -1,0 +1,194 @@
+# This project on AWS with a way in from outside the cluster: everything
+# ../aws is, bound to the load balancer that ../../terraform/aws makes once it
+# is given a domain.
+#
+#   # in deploy/terraform/aws/terraform.tfvars: `domain`, `zone_id` and
+#   # `door_access_cidrs` (terraform.tfvars.example has the three, to copy)
+#   terraform -chdir=deploy/terraform/aws apply
+#   kubectl apply --kustomize deploy/kubernetes/aws-door
+#
+# From then on this overlay is the one a release applies, in place of ../aws,
+# which it holds whole. The tag a release names is still written there and
+# not here: `newTag` in ../aws/kustomization.yaml, once for each image that
+# file names.
+#
+# The apply writes door.env beside this file: which target group the pods
+# are bound to, which addresses the load balancer sends from, whether it
+# checks callers' certificates, which headers it names a caller's
+# certificate and its issuer in, and which issuers sign people in. None is a
+# secret, and it is committed. Until there is a way in there is no such
+# file, and this overlay does not build: apply ../aws.
+#
+# WHEN WHAT THE LOAD BALANCER CHECKS CHANGES (`client_ca_bundle` set where
+# it was empty, or emptied where it was set), it is three lines, in this
+# order:
+#
+#   terraform -chdir=deploy/terraform/aws apply
+#   kubectl delete targetgroupbinding golden-app-axum-single-door --namespace golden-app-axum-single --ignore-not-found
+#   kubectl apply --kustomize deploy/kubernetes/aws-door
+#
+# The order is what keeps a server that believes a header from being reached
+# through a load balancer that no longer vouches for it. A server started
+# while certificates were checked takes the header that names a caller's
+# certificate as the load balancer's word. A load balancer that checks none
+# hands on whatever a caller wrote there. So:
+#
+#   - Terraform does not change the load balancer where it stands. It makes
+#     a second, empty target group, and replaces the listener with one that
+#     sends there (door.tf). From the end of that apply the way in answers
+#     nobody (503), whichever servers are running and whatever they believe:
+#     none of them is bound to the group it sends to.
+#   - The binding is deleted because it names the old group, and a binding
+#     cannot be pointed at another once it is made.
+#   - This overlay then binds the new group, and marks which servers may be
+#     behind it: `checks` in door.env is written on every pod this overlay
+#     starts, as the label `door-checks`, and in what each Service of the
+#     project's selects. A pod started before the change carries the old
+#     mark or none, is behind no Service from that moment, and so is not
+#     among the load balancer's targets. The Deployment replaces it, since
+#     the label is a change to its pods. Until the new ones are ready,
+#     nothing answers, in the cluster or through the way in.
+#
+# What that leaves is what nothing in these files can see: door.env changed
+# by hand so that it says other than what Terraform made, and a listener
+# changed in AWS's console and not by Terraform. Applying this overlay with
+# a door.env from before the apply is not one of them: it names a target
+# group that is gone, and binds to nothing.
+#
+# As in ../aws, and for its reason, there is no `namespace` here: each thing
+# this overlay adds names the project's own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../aws
+  # The pods, bound to the load balancer, and the policy that lets it in.
+  - door.yaml
+  # Who a caller is, for a project that goes by their certificate.
+  - identity.yaml
+configMapGenerator:
+  # What Terraform knows and this needs. It is read while the overlay is
+  # built and is not sent to the cluster.
+  - name: door
+    envs:
+      - door.env
+    options:
+      disableNameSuffixHash: true
+      annotations:
+        config.kubernetes.io/local-config: "true"
+replacements:
+  - source:
+      kind: ConfigMap
+      name: door
+      fieldPath: data.target_group
+    targets:
+      - select:
+          kind: TargetGroupBinding
+          name: "golden-app-axum-single-door"
+        fieldPaths:
+          - spec.targetGroupARN
+  # What the load balancer checks of a caller (`certificates`, or
+  # `nothing`), written on every pod this overlay starts and asked for by
+  # every Service in front of them. The top of this file has why: a pod
+  # started for one answer is not left behind the way in once it is the
+  # other. By the project's label and not by a name, as for the image in
+  # ../aws, so that what serves an app in front of the server is marked with
+  # it. A Service you add for something a Deployment does not run (a
+  # StatefulSet's) is given the same selector and finds nothing: give that
+  # one a label of its own in place of the project's.
+  - source:
+      kind: ConfigMap
+      name: door
+      fieldPath: data.checks
+    targets:
+      - select:
+          kind: Deployment
+          labelSelector: "app.kubernetes.io/name=golden-app-axum-single"
+        fieldPaths:
+          - spec.template.metadata.labels.door-checks
+        options:
+          create: true
+      - select:
+          kind: Service
+          labelSelector: "app.kubernetes.io/name=golden-app-axum-single"
+        fieldPaths:
+          - spec.selector.door-checks
+        options:
+          create: true
+  # The addresses the load balancer sends from, and nowhere else.
+  - source:
+      kind: ConfigMap
+      name: door
+      fieldPath: data.network
+    targets:
+      - select:
+          kind: NetworkPolicy
+          name: "golden-app-axum-single-from-door"
+        fieldPaths:
+          - spec.ingress.0.from.0.ipBlock.cidr
+  # The header a caller's certificate is named in, for a project that reads
+  # one. It is empty while the load balancer checks no certificates, and the
+  # server does not start on an empty one. A project that asks nobody who
+  # they are, or asks an identity provider, has nothing here to be told.
+  - source:
+      kind: ConfigMap
+      name: door
+      fieldPath: data.subject_header
+    targets:
+      - select:
+          kind: ConfigMap
+          name: "golden-app-axum-single-identity"
+        fieldPaths:
+          - data.CLIENT_CERT_SUBJECT_HEADER
+        # Written where it is not there yet. A project that asks an identity
+        # provider keeps its own settings in a ConfigMap of this name, which
+        # has no such key, and without this the build stops at it. There the
+        # name is one more setting the server never reads.
+        options:
+          create: true
+  # The header the certificate's issuer is named in, and the issuers whose
+  # certificates sign people in (`client_issuers` in Terraform, as the JSON
+  # list the server reads). The two are written together or are both empty,
+  # which is what the server asks of them: it does not start on one without
+  # the other. Written where they are not there yet, for the same reason.
+  - source:
+      kind: ConfigMap
+      name: door
+      fieldPath: data.issuer_header
+    targets:
+      - select:
+          kind: ConfigMap
+          name: "golden-app-axum-single-identity"
+        fieldPaths:
+          - data.CLIENT_CERT_ISSUER_HEADER
+        options:
+          create: true
+  - source:
+      kind: ConfigMap
+      name: door
+      fieldPath: data.issuers
+    targets:
+      - select:
+          kind: ConfigMap
+          name: "golden-app-axum-single-identity"
+        fieldPaths:
+          - data.CLIENT_CERT_ISSUERS
+        options:
+          create: true
+      # And on the server's pods, as an annotation nothing reads. A server
+      # reads the list once, when it starts, and a ConfigMap that changes
+      # under a running pod changes nothing in it: a new list would be
+      # applied and the servers already up would go on signing people in by
+      # the old one, an issuer that was taken off included, until something
+      # happened to restart them. With the list on the pod's own template, a
+      # change of it is a change of the Deployment, and applying it replaces
+      # the pods as a release does. By the project's label, as for `checks`
+      # above, and not by the server's name: what serves an app in front of
+      # a TypeScript server is handed the same ConfigMap, and whatever is
+      # started with a list is replaced when the list is.
+      - select:
+          kind: Deployment
+          labelSelector: "app.kubernetes.io/name=golden-app-axum-single"
+        fieldPaths:
+          - spec.template.metadata.annotations.door-issuers
+        options:
+          create: true

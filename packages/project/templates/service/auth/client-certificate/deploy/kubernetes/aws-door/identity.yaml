@@ -1,0 +1,84 @@
+# Who a caller is, behind the load balancer ../../terraform/aws makes: the
+# settings `src/auth.ts` reads, which ../base/api.yaml gives the server.
+#
+# The load balancer is the proxy ../base/identity.yaml is about. With
+# `client_ca_bundle` set in Terraform it asks every caller for a certificate,
+# refuses a connection without one the named authorities signed (or with one
+# they took back, by the lists it was given), and writes the certificate's
+# subject in one header and its issuer in another. Which headers is written
+# here from door.env when the overlay is built, so that they are the load
+# balancer's and not somebody's typing.
+#
+# So is whose certificates sign people in: `client_issuers` in Terraform,
+# which has to be set with `client_ca_bundle`. The load balancer lets through
+# every certificate that any authority in the bundle signed, whatever it is
+# for, and any of those authorities can write any subject. The server takes a
+# caller for somebody only when the issuer the load balancer names is one of
+# the listed ones (`src/auth.ts` has the whole of why). The list is Terraform's and
+# not typed here so that the bundle and the list are changed in one place,
+# by one apply.
+#
+# While the load balancer checks no certificates that header's name is empty
+# here, and the server does not start. That is on purpose. A load balancer
+# that asks nobody for a certificate passes on whatever a caller wrote in the
+# header, and the server would take anybody's word for who they are. Set
+# `client_ca_bundle` and apply, then apply this overlay again, by the three
+# lines at the top of ./kustomization.yaml. The servers are replaced by that
+# and need no restart of their own.
+#
+# The other way, from checking to not, the same three lines leave this
+# project with no server at all, on purpose: the ones that believed the
+# header are taken out from behind the way in, and the ones that replace
+# them do not start.
+#
+# The two things ../base/identity.yaml says the server's safety rests on are
+# settled here like this:
+#
+#   1. Nothing but the load balancer reaches the server: ./door.yaml lets in
+#      the addresses it sends from, and ../base lets in nothing else.
+#   2. The cluster enforces policies: ../aws/network.yaml turns that on.
+#
+# And one thing nothing here settles, which is yours to see once: that the
+# load balancer writes over this header when a caller sends one of their own.
+# AWS's documentation does not say. Applied once (us-east-1, December 2026)
+# it did: a caller with a good certificate who sent the header, once or
+# twice, in either spelling, was answered with their own subject. That is
+# what was seen and not a promise of AWS's, so send one, with a certificate
+# of your own, and read what comes back:
+#
+#   curl --cert me.pem --key me.key -H "X-Amzn-Mtls-Clientcert-Subject: CN=somebody else" https://<domain>/whoami
+#
+# It has to answer with your certificate's subject. If it answers with
+# somebody else's, do not put this in front of anybody.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: "{{slug}}-identity"
+  namespace: "{{slug}}"
+  labels:
+    app.kubernetes.io/name: "{{slug}}"
+data:
+  # Written over from door.env when the overlay is built.
+  CLIENT_CERT_SUBJECT_HEADER: from-terraform
+  # These two as well: the header the load balancer names a certificate's
+  # issuer in, and the issuers whose certificates sign people in, as a JSON
+  # list of names exactly as the load balancer writes them. A caller whose
+  # certificate has any other issuer is nobody. When somebody with a good
+  # certificate is, the server's log has the issuer as the load balancer
+  # wrote it (`kubectl logs deployment/{{slug}} --namespace {{slug}}`): put
+  # that in `client_issuers` and apply.
+  CLIENT_CERT_ISSUER_HEADER: from-terraform
+  CLIENT_CERT_ISSUERS: from-terraform
+  # Who has which roles, by subject exactly as `/whoami` answers it. The load
+  # balancer writes a subject the way RFC 2253 does: most specific part
+  # first, parts separated by commas with no space after them. Nobody has a
+  # role until they are given one here:
+  #
+  #   {
+  #     "CN=DOE.JANE.Q.1234567890,OU=STAFF,OU=PKI,OU=Example,O=Example Agency,C=US": ["maintainer"]
+  #   }
+  #
+  # The server reads this when it starts: `kubectl rollout restart
+  # deployment/{{slug}} --namespace {{slug}}` after a change.
+  CLIENT_CERT_ROLES: |
+    {}

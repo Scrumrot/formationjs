@@ -1,0 +1,1132 @@
+import type {
+  GeneratedFile,
+  ListPageBinding,
+  ListPageRangeBinding,
+  ListRangeKind,
+} from "@formationjs/core";
+import { LIST_RANGE_DAYS, ZOD_DATE } from "@formationjs/core";
+
+import { inOrder, quoted, sayingFor } from "./sayings.js";
+
+/**
+ * What a list page *does*, written as a React hook: loading a page of the
+ * list, paging, narrowing it to the records that hold what its controls say,
+ * putting it in order of the column whose heading was pressed, holding one
+ * record up to be read, opening the resource's form on nothing or on a
+ * record, saving through the client, asking before a removal, and turning
+ * every reply that is not the one a call was made for into something said to
+ * the person looking.
+ *
+ * It is here, beside the printer, because it is React and nothing else is:
+ * `useState` and `useEffect` are how this framework holds a page's state, and
+ * another framework's page would hold the same state in its own way. The
+ * markup that goes with it is not here. It is assembled in `@formationjs/core`
+ * and drawn by a UI adapter, and reaches this module only through the names in
+ * the binding this returns.
+ *
+ * The module is text and not a tree, as a state adapter's is. A tree buys
+ * portability across template languages, and a hook has no template.
+ */
+
+/** One method of the generated client, as far as a page that calls it has to know it. */
+export type ListPageCall = Readonly<{
+  /** The method's name on the client: `remove`, for the operation `delete`. */
+  name: string;
+  /** The `kind` of the reply it was called for: `created`. */
+  done: string;
+  /** Every other `kind` it can answer with. */
+  others: readonly string[];
+}>;
+
+/**
+ * How what a control holds is read as what the routes compare a record with:
+ * the text itself, true or false, or a whole number.
+ */
+export type ListPageFilterKind = "text" | "boolean" | "integer";
+
+/**
+ * How the routes read what is typed to narrow a list, a field's value or an
+ * end of a range, and what they say of something they cannot read. The page
+ * holds what a control holds to the same rule and refuses it in the same
+ * words, beside the control, before anything is sent.
+ *
+ * Handed over, and not written here: the rules are the routes', and this
+ * package depends on nothing that states them. Written here they would be a
+ * second copy, which is right until the day the first one changes. So there
+ * is no pattern for a number and no sentence about one anywhere in this
+ * module: a page that checks a number at all is written with these. A day is
+ * read by a pattern this package can reach for itself (`ZOD_DATE`, in
+ * `@formationjs/core`), so it is not among these.
+ */
+export type ListPageFilterRules = Readonly<{
+  /** The source of the pattern a whole number is spelled by. */
+  whole: string;
+  /** The source of the pattern a number that may have a fraction is spelled by. */
+  decimal: string;
+  /**
+   * What is said of a control that holds no whole number, no number, or no
+   * day the list can be asked about. A point in time is picked as a day, so
+   * it is a day that its control is told it must be.
+   */
+  said: Readonly<{ integer: string; number: string; day: string }>;
+}>;
+
+export type ListPageStateInput = Readonly<{
+  /** The entity's name: `Order`. */
+  name: string;
+  /** One of them, as it is said mid-sentence: `order`. */
+  noun: string;
+  /** The property of a record that is its key. */
+  key: string;
+  client: Readonly<{
+    /** The client's module, as the page's file imports it: `./client`. */
+    from: string;
+    /** Exported type of the client. */
+    type: string;
+    /** Exported type of one record as the client hands it back. */
+    record: string;
+    /**
+     * The methods the page may call. `list` is what makes it a page at all;
+     * each of the others it has decides one thing the page can do.
+     */
+    calls: Readonly<{
+      list: ListPageCall;
+      create?: ListPageCall;
+      update?: ListPageCall;
+      delete?: ListPageCall;
+    }>;
+  }>;
+  /**
+   * The resource's form, as its folder exports it. Absent, the page neither
+   * creates nor edits, whatever the client can do.
+   */
+  form?: Readonly<{
+    /** The form's folder, as the page's file imports it: `./OrderForm`. */
+    from: string;
+    /** The hook that returns the form's handle. */
+    hook: string;
+    /** The function that reads a stored record into the form's values. */
+    valuesFrom: string;
+    /** Type of what the form hands `onSubmit`. */
+    dataType: string;
+  }>;
+  /**
+   * What the client's list can be narrowed by: `list` takes a `filter`
+   * beside `limit` and `offset`, an object with a value under each of these
+   * names that it is narrowed by. Absent, or with no fields and no ranges, the
+   * page asks for the whole list.
+   */
+  filter?: Readonly<{
+    /** Exported type of that object: `OrderFilter`. */
+    type: string;
+    /** The module that exports it, as the page's file imports it. */
+    from: string;
+    /** In the order their controls are drawn. */
+    fields: readonly Readonly<{ name: string; kind: ListPageFilterKind }>[];
+    /**
+     * What a control that takes a number or a day is held to, and what is
+     * said beside one that breaks it. Asked for whatever the fields are, and
+     * not only where one of them is a number: whoever hands a filter over
+     * knows the routes it is a filter of, and a rule that was optional is one
+     * this module would have to make up where it was left out.
+     */
+    rules: ListPageFilterRules;
+    /**
+     * The ranges of a field the list can be narrowed to, which the same
+     * object holds the two ends of, each under a name of its own. Given, the
+     * page holds two more controls' text for each, beside the fields' and in
+     * the same place, and asks for them with the rest. In the order their
+     * pairs of controls are drawn, after those of `fields`.
+     *
+     * The names of the ends are taken as they are given: each is the member
+     * of the client's filter that holds it. A field's name is whatever its
+     * schema called it, and what the routes call the ends of its range is
+     * theirs to decide, so no name is put together here.
+     */
+    ranges?: readonly ListPageRangeBinding[];
+  }>;
+  /**
+   * What the client's list can be put in order by: `list` takes a `sort`
+   * beside `limit` and `offset`, an object that names one field as `by` and
+   * says `descending` for it from the largest. Given, the page holds what
+   * its list is in order of and hands out what a column's heading calls.
+   *
+   * Which fields `by` can name is not said here, and no field's name is
+   * written into the hook: a heading hands over its own, typed as this type's
+   * `by`. So give this only where the table has a heading that sorts. Absent,
+   * the page asks for the list in its own order and holds nothing about any
+   * other.
+   */
+  sort?: Readonly<{
+    /** Exported type of that object: `OrderSort`. */
+    type: string;
+    /** The module that exports it, as the page's file imports it. */
+    from: string;
+  }>;
+  /**
+   * Whether the page holds one record up to be read on its own. Nothing is
+   * fetched for it: it is the row the list already has.
+   */
+  details?: boolean;
+}>;
+
+export type ListPageState = Readonly<{
+  binding: ListPageBinding;
+  /** The hook's module, its path relative to the page's folder. Unformatted. */
+  file: GeneratedFile;
+}>;
+
+const INVALID = "invalid";
+
+/** `record.id`, or `record["order-id"]` where the key is not a name. */
+const at = (object: string, key: string): string =>
+  /^[A-Za-z_$][\w$]*$/.test(key) ? `${object}.${key}` : `${object}[${quoted(key)}]`;
+
+const when = (test: boolean, text: string): string => (test ? text : "");
+
+/** A property's name as an object literal writes it: bare where it can be. */
+const keyed = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : quoted(name));
+
+/** How each kind of control's text becomes a value, as the body of `(held) => ...`. */
+const READING: Readonly<Record<ListPageFilterKind, string>> = {
+  text: "held",
+  boolean: 'held === "true"',
+  integer: "Number(held)",
+};
+
+/** The constant each rule a control can be held to is written as, in the order they are written in. */
+type Rule = "WHOLE" | "DECIMAL" | "DAY";
+
+/** The rule an end of each kind of range is held to. A point in time is picked as a day. */
+const END_RULES: Readonly<Record<ListRangeKind, Rule>> = {
+  integer: "WHOLE",
+  number: "DECIMAL",
+  date: "DAY",
+  instant: "DAY",
+};
+
+/**
+ * How what an end's control holds becomes what is asked for, as the body of
+ * `(held) => ...`. `key` is the end's name as an object literal writes it,
+ * and `end` which of the two it is.
+ *
+ * A number is read as a number, and was checked before it was asked for. A
+ * day is sent as it is held, and a point in time as where that day starts or
+ * ends (`instantOf`, in what is written).
+ *
+ * What a date control holds was checked before it was asked for as well, so
+ * nothing that is no day gets this far. Both readings answer for one all the
+ * same, with nothing: `READ` is typed for any text, and a function in a file
+ * somebody will edit should not depend on who calls it for being right.
+ */
+const END_READING: Readonly<Record<ListRangeKind, (key: string, end: "from" | "to") => string>> = {
+  integer: (key) => `({ ${key}: Number(held) })`,
+  number: (key) => `({ ${key}: Number(held) })`,
+  date: (key) => `(isDay(held) ? { ${key}: held } : {})`,
+  instant: (key, end) => `{
+    const at = instantOf(held, ${quoted(end)});
+
+    return at === undefined ? {} : { ${key}: at };
+  }`,
+};
+
+/**
+ * What is said over the type of one request, for each thing a request can
+ * carry beside where it starts. Written out four times and not put together
+ * from parts: it is a sentence in somebody's file, and a sentence built from
+ * halves reads like one.
+ */
+const ASKED: Readonly<
+  Record<"whole" | "narrowed", Readonly<Record<"unsorted" | "sorted", string>>>
+> = {
+  whole: {
+    unsorted: ` * One request for a page of the list. A new one is a new request even at the
+ * same offset, which is how the page in view is fetched again.`,
+    sorted: ` * One request for a page of the list: where it starts, and what the list is
+ * in order of (\`undefined\` for its own order). A new one is a new request
+ * even when it asks the same, which is how the page in view is fetched again.`,
+  },
+  narrowed: {
+    unsorted: ` * One request for a page of the list: where it starts, and what the list is
+ * narrowed to. A new one is a new request even when it asks the same, which
+ * is how the page in view is fetched again.`,
+    sorted: ` * One request for a page of the list: where it starts, what the list is
+ * narrowed to, and what it is in order of (\`undefined\` for its own order). A
+ * new one is a new request even when it asks the same, which is how the page
+ * in view is fetched again.`,
+  },
+};
+
+export const emitListPageState = (input: ListPageStateInput): ListPageState => {
+  const hook = `use${input.name}ListPage`;
+  const mayType = `${input.name}ListPageMay`;
+  const optionsType = `${input.name}ListPageOptions`;
+  const { calls, record, type: clientType } = input.client;
+  const { form, noun } = input;
+  // A page can only do what the client has a method for, and can only create
+  // or edit where there is a form to do it in.
+  const create = form === undefined ? undefined : calls.create;
+  const update = form === undefined ? undefined : calls.update;
+  const remove = calls.delete;
+  const can = {
+    create: create !== undefined,
+    edit: update !== undefined,
+    remove: remove !== undefined,
+  };
+  const edits = can.create || can.edit;
+  const guarded = edits || can.remove;
+  const saves = [create, update].flatMap((call) => (call === undefined ? [] : [call]));
+  // A save that was not valid is the form's to show, field by field, so it is
+  // not among what this page has a sentence for.
+  const told = saves.some((call) => call.others.includes(INVALID));
+  const refused = inOrder([
+    ...calls.list.others,
+    ...saves.flatMap((call) => call.others.filter((kind) => kind !== INVALID)),
+    ...(remove?.others ?? []),
+  ]);
+  const saved = saves.map((call) => `reply.kind === ${quoted(call.done)}`).join(" || ");
+  const id = at("record", input.key);
+  const rangedBy = input.filter?.ranges ?? [];
+  const filter =
+    input.filter !== undefined && (input.filter.fields.length > 0 || rangedBy.length > 0)
+      ? input.filter
+      : undefined;
+  const narrowedBy = filter?.fields ?? [];
+  const narrows = filter !== undefined;
+  // Only a number can be held wrongly: any text is something to look for,
+  // and a choice is picked from what there is.
+  const numbers = narrowedBy.filter((field) => field.kind === "integer");
+  // The two ends of each range, the least first, each a control of its own
+  // by the name it was given. Every one of them can be held wrongly.
+  const ends = rangedBy.flatMap((range) =>
+    (["from", "to"] as const).map((end) => ({ name: range[end], kind: range.kind, end })),
+  );
+  const days = ends.some((end) => END_RULES[end.kind] === "DAY");
+  const instants = ends.some((end) => end.kind === "instant");
+  // Every control, in the order they are drawn: the fields, then the ranges.
+  const controls: readonly Readonly<{ name: string; reading: string; rule?: Rule }>[] = [
+    ...narrowedBy.map((field) => ({
+      name: field.name,
+      reading: `({ ${keyed(field.name)}: ${READING[field.kind]} })`,
+      ...(field.kind === "integer" ? { rule: "WHOLE" as const } : {}),
+    })),
+    ...ends.map((end) => ({
+      name: end.name,
+      reading: END_READING[end.kind](keyed(end.name), end.end),
+      rule: END_RULES[end.kind],
+    })),
+  ];
+  const checked = controls.some((control) => control.rule !== undefined);
+  const ruled = (rule: Rule): boolean => controls.some((control) => control.rule === rule);
+  const views = input.details === true;
+  const { sort } = input;
+  const sorts = sort !== undefined;
+  // One statement for each module a type comes from, the client's first: the
+  // filter's and the sort's are among the client's where that is where they
+  // are, and share a statement of their own where they share another module.
+  const typed: readonly Readonly<{ type: string; from: string }>[] = [
+    { type: clientType, from: input.client.from },
+    { type: record, from: input.client.from },
+    ...(filter === undefined ? [] : [{ type: filter.type, from: filter.from }]),
+    ...(sort === undefined ? [] : [{ type: sort.type, from: sort.from }]),
+  ];
+  const typeImports = typed
+    .map(({ from }) => from)
+    .filter((from, at, all) => all.indexOf(from) === at)
+    .map(
+      (from) =>
+        `import type { ${typed
+          .filter((entry) => entry.from === from)
+          .map((entry) => entry.type)
+          .join(", ")} } from ${quoted(from)};`,
+    )
+    .join("\n");
+
+  const save =
+    create !== undefined && update !== undefined
+      ? `const { record } = view.editing;
+    const reply =
+      record === undefined
+        ? await client.${create.name}(data)
+        : await client.${update.name}(${id}, data);`
+      : create !== undefined
+        ? `const reply = await client.${create.name}(data);`
+        : `const { record } = view.editing;
+
+    // Opened by \`edit\` and by nothing else, so there is one. Said for the
+    // compiler, which sees a dialog that starts shut.
+    if (record === undefined) return undefined;
+
+    const reply = await client.${update?.name ?? "update"}(${id}, data);`;
+
+  // What the effect says of a question that is called off, which lists what
+  // can replace one. The first is the text as it was before a list could be
+  // put in order, kept to the letter so that a page with nothing to sort by
+  // is the file it was. With an order among what replaces a question the
+  // list no longer fits the line it was on, so those two are set again.
+  const calledOff = !sorts
+    ? `    // Called off when this question is replaced by another (a different page,
+    // a different size, a different client${when(narrows, ", a list narrowed differently")}) and when the page goes away. Two
+    // questions asked one after the other can be answered in either order,
+    // and the answer to one that was called off is dropped. The request is
+    // not stopped, since the client takes no signal: it is its answer that is
+    // not listened to. A flag would do, and this is the platform's own.`
+    : narrows
+      ? `    // Called off when this question is replaced by another (a different page,
+    // a different size, a different client, a list narrowed differently, a
+    // list in another order) and when the page goes away. Two questions asked
+    // one after the other can be answered in either order, and the answer to
+    // one that was called off is dropped. The request is not stopped, since
+    // the client takes no signal: it is its answer that is not listened to. A
+    // flag would do, and this is the platform's own.`
+      : `    // Called off when this question is replaced by another (a different page,
+    // a different size, a different client, a list in another order) and when
+    // the page goes away. Two questions asked one after the other can be
+    // answered in either order, and the answer to one that was called off is
+    // dropped. The request is not stopped, since the client takes no signal:
+    // it is its answer that is not listened to. A flag would do, and this is
+    // the platform's own.`;
+
+  // What is said over the list of what narrows the list. The first is the
+  // text as it was before a list could be narrowed to a range, kept to the
+  // letter so that a page with no range is the file it was.
+  const narrowedDoc =
+    ends.length === 0
+      ? "/** The fields this list can be narrowed by, in the order their controls are drawn. */"
+      : narrowedBy.length === 0
+        ? `/**
+ * What this list can be narrowed by, in the order the controls are drawn: the
+ * two ends of each range of a field, the least a record may hold and then the
+ * most, by the names the routes take them by.
+ */`
+        : `/**
+ * What this list can be narrowed by, in the order the controls are drawn, each
+ * by the name the routes take it by: the fields, for the records that hold
+ * exactly a value, and then the two ends of each range of a field, the least
+ * a record may hold and then the most.
+ */`;
+
+  // What a date control's text is read with, for a page that has one.
+  const dayReading = when(
+    days,
+    `
+/**
+ * A day a calendar has, as \`YYYY-MM-DD\`: the 30th of February is not one. It
+ * is what a date control holds, whatever it shows, and it is the pattern the
+ * routes read a day by.
+ */
+const ISO_DAY = /${ZOD_DATE}/;
+
+/**
+ * Whether text is a day the list can be asked about: one a calendar has, and
+ * not in the year 0000. ISO text can spell that year and no calendar a
+ * database keeps has it, so the routes refuse it.
+ *
+ * What a date control holds is not always one. A browser lets the year run
+ * to six digits unless it is told the last day there is, which is advice it
+ * may not take; and where a browser has no date control the box is one of
+ * text, and holds whatever was typed.
+ */
+const isDay = (held: string): boolean => ISO_DAY.test(held) && !held.startsWith("0000-");
+${when(
+  instants,
+  `
+/** The first point in time a record can hold, and the last, as the routes spell one. */
+const FIRST_INSTANT = ${quoted(`${LIST_RANGE_DAYS.first}T00:00:00.000Z`)};
+const LAST_INSTANT = ${quoted(`${LIST_RANGE_DAYS.last}T23:59:59.999Z`)};
+
+/**
+ * A day, as the point in time one end of a range is asked at: where the day
+ * starts (\`from\`), or its last millisecond (\`to\`), spelled in UTC as the
+ * routes take one. Both ends of a range are in it, so the last millisecond of
+ * a day is the last thing "to that day" takes in. \`undefined\` for text that
+ * is no day the list can be asked about (\`isDay\`), whoever hands it over:
+ * there is no point in time to give for one, and none is made up.
+ *
+ * A day, and not a time of day: a list is narrowed to what was made since
+ * Monday, or up to the end of March. A control that also asked for the hour
+ * would ask everybody for something almost nobody means.
+ *
+ * The day of whoever is looking, and not UTC's. It is their calendar the day
+ * was picked from, and their clock the table under these controls writes a
+ * time by. Read as UTC's, "from the 4th" would leave out what the table shows
+ * at one in the morning on the 4th to anyone east of Greenwich, and bring in
+ * the evening of the 3rd for anyone west.
+ *
+ * The end of a day is the start of the next less a millisecond, and not its
+ * own 23:59:59.999. Where clocks go back at midnight exactly, the last hour
+ * of a day comes twice, and a time of day names only the first of the two. A
+ * day with no midnight, because clocks went forward over it, starts where
+ * they landed.
+ *
+ * Not covered: clocks that go back over midnight from just after it, so
+ * that a day's last hour comes again once the next day has begun. The next
+ * day is taken to start at the first of its two midnights. St. John's and
+ * Goose Bay went back that way, from a minute past midnight, on the autumn
+ * days of 1987 to 2010: there "to" the day before ends an hour early (two,
+ * in 1988), and what was made in the hour between is in the range "from"
+ * the day after. Nothing is in both and nothing in neither, and neither
+ * place does so now. Clocks that go back to midnight from later in the
+ * night are not this case: the hour that comes twice is all the new day's.
+ * A day a place had twice or not at all when it moved across the date line
+ * (Juneau, 18 October 1867) is out by that day.
+ *
+ * An end that falls outside the years a record can hold, as the start of
+ * year 1 does east of Greenwich, stays at the first point in time there is,
+ * or the last. No record holds anything beyond either, so the range is the
+ * same one, and the routes are sent no year they would refuse.
+ */
+const instantOf = (day: string, end: "from" | "to"): string | undefined => {
+  // Asked first, of whatever this was handed. Everything under it is of a
+  // day a calendar has, in a year of four digits, and none of it can fail.
+  if (!isDay(day)) return undefined;
+
+  // The day after, by the calendar: counted in UTC, where every day is as
+  // long as every other.
+  const after = new Date(Date.parse(\`\${day}T00:00:00.000Z\`) + 86_400_000).toISOString();
+  // ISO text with no zone on it is read in the zone of whoever is looking.
+  const spelled = new Date(
+    end === "from"
+      ? Date.parse(\`\${day}T00:00:00.000\`)
+      : Date.parse(\`\${after.slice(0, after.indexOf("T"))}T00:00:00.000\`) - 1,
+  ).toISOString();
+
+  // Only the first day there is can start in the year before it, and only
+  // the last can end in the year after: that one is spelled with a sign and
+  // two digits more than the twenty-four characters of any other.
+  return end === "from"
+    ? spelled.startsWith("0000-")
+      ? FIRST_INSTANT
+      : spelled
+    : spelled.length === 24
+      ? spelled
+      : LAST_INSTANT;
+};
+`,
+)}`,
+  );
+
+  const readDoc = days
+    ? `/**
+ * What one control holds, read as what the routes compare a record with.
+ * Asked only of a control that holds something. What a date control holds
+ * that is no day is refused before anything is asked (\`wrongIn\`). Read here
+ * all the same, it narrows nothing.
+ */`
+    : `/**
+ * What one control holds, read as what the routes compare a record with.
+ * Asked only of a control that holds something.
+ */`;
+
+  // The routes' rule for a whole number, as an expression of `held`: written
+  // into both forms of the checking below, from the one pattern handed over.
+  const wholeHolds = `/${filter?.rules.whole ?? ""}/.test(held) && Number.isSafeInteger(Number(held))`;
+
+  // What holds a control to what can be asked for. With no range it is the
+  // text as it was, to the letter: one list of the controls that take a whole
+  // number. With one there is more than one way to hold something wrongly,
+  // so each control that can is given the rule it is held to.
+  const rules: Readonly<Record<Rule, string>> = {
+    WHOLE: `/**
+ * A whole number, as the routes read one: digits, with a minus sign or
+ * without, and none that a number cannot hold exactly.
+ */
+const WHOLE: Rule = {
+  holds: (held) => ${wholeHolds},
+  says: ${quoted(filter?.rules.said.integer ?? "")},
+};`,
+    DECIMAL: `/**
+ * A number, as the routes read one: digits, with a minus sign, a fraction or
+ * an exponent, or without. What the pattern takes may still be past what a
+ * number is (\`1e999\`), and is then no finite one.
+ */
+const DECIMAL: Rule = {
+  holds: (held) =>
+    /${filter?.rules.decimal ?? ""}/.test(held) && Number.isFinite(Number(held)),
+  says: ${quoted(filter?.rules.said.number ?? "")},
+};`,
+    DAY: `/**
+ * A day the list can be asked about (\`isDay\`), and nothing else a date
+ * control can come to hold: a year of more than four digits, the year 0000,
+ * or text where the browser drew a plain box. Said beside the control like a
+ * wrong number, and for the same reason. Left unsaid, the list would be
+ * asked for as if the control were empty while it still showed a date.
+ */
+const DAY: Rule = {
+  holds: isDay,
+  says: ${quoted(filter?.rules.said.day ?? "")},
+};`,
+  };
+  const checking =
+    ends.length === 0
+      ? when(
+          numbers.length > 0,
+          `
+/** The controls that take a number, which is all a control here can hold wrongly. */
+const NUMBERS: readonly Narrowed[] = [${numbers.map((field) => quoted(field.name)).join(", ")}];
+
+/**
+ * What is wrong with what one control holds, or \`undefined\`. The routes
+ * would refuse the same thing in the same words, of the whole request; said
+ * here it is said beside the control, and nothing is sent.
+ */
+const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
+  const held = narrowing[name].trim();
+
+  return !NUMBERS.includes(name) ||
+    held === "" ||
+    (${wholeHolds})
+    ? undefined
+    : ${quoted(filter?.rules.said.integer ?? "")};
+};
+`,
+        )
+      : `
+/**
+ * What a control that can hold something wrongly has to hold, and what is
+ * said beside it where it does not: the routes' own rule for that kind of
+ * value, and their own words for one that breaks it.
+ */
+type Rule = Readonly<{ holds: (held: string) => boolean; says: string }>;
+
+${(["WHOLE", "DECIMAL", "DAY"] as const)
+  .filter(ruled)
+  .map((rule) => rules[rule])
+  .join("\n\n")}
+
+/**
+ * The controls that can hold something that cannot be asked for, each with
+ * the rule it is held to. One that is not here takes whatever it holds: any
+ * text is something to look for, and a choice is picked from what there is.
+ */
+const RULES: Readonly<Partial<Record<Narrowed, Rule>>> = {
+${controls
+  .flatMap((control) =>
+    control.rule === undefined ? [] : [`  ${keyed(control.name)}: ${control.rule},`],
+  )
+  .join("\n")}
+};
+
+/**
+ * What is wrong with what one control holds, or \`undefined\`. The routes
+ * would refuse the same thing in the same words, of the whole request; said
+ * here it is said beside the control, and nothing is sent.
+ */
+const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
+  const held = narrowing[name].trim();
+  // Its own, and not one every object has: a field can be called
+  // \`constructor\` or \`toString\`, and what an object answers for a name like
+  // that when it was given no such member is no rule.
+  const rule = Object.hasOwn(RULES, name) ? RULES[name] : undefined;
+
+  return rule === undefined || held === "" || rule.holds(held) ? undefined : rule.says;
+};
+`;
+
+  const content = `import { useEffect, useState } from "react";
+${typeImports}
+${when(
+  form !== undefined && edits,
+  `import { type ${form?.dataType ?? ""}, ${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
+)}
+
+// What the ${noun} page does. What it looks like is ${input.name}ListPage's, which calls
+// the hook at the foot of this file and draws what it returns. Nothing here
+// knows which UI kit that is.
+${when(
+  guarded,
+  `
+/**
+ * What whoever is looking may do here. Each is allowed unless it says \`false\`.
+ *
+ * It decides which buttons are drawn, and nothing else. It is not what keeps
+ * anyone out: the routes' own rules do that, and someone they refuse is told
+ * so on this page whatever this says.
+ */
+export type ${mayType} = Readonly<{
+${when(can.create, "  create?: boolean;\n")}${when(can.edit, "  edit?: boolean;\n")}${when(can.remove, "  remove?: boolean;\n")}}>;
+`,
+)}
+export type ${optionsType} = Readonly<{
+  /**
+   * The routes, called. Make it once, outside the component or in a
+   * \`useMemo\`: a new client is a reason to load the list again, so one made
+   * on every render loads on every render.
+   */
+  client: ${clientType};
+  /** How many records are asked for at a time. */
+  pageSize: number;
+${when(guarded, `  may: ${mayType};\n`)}}>;
+
+/** Every way a call made here can end other than with what it was made for. */
+type Refused = ${refused.map(quoted).join(" | ")};
+
+/**
+ * What is said for each. In one place, so that the same refusal reads the
+ * same whichever button met it. The type is what keeps it whole: a kind of
+ * reply the client gains later is not a key of this, and the line that looks
+ * it up stops compiling until it is given something to say.
+ */
+const SAID: Readonly<Record<Refused, string>> = {
+${refused.map((kind) => `  ${kind}: ${quoted(sayingFor(kind, noun))},`).join("\n")}
+};
+
+${when(
+  narrows,
+  `${narrowedDoc}
+const NARROWED = [${controls.map((control) => quoted(control.name)).join(", ")}] as const;
+
+type Narrowed = (typeof NARROWED)[number];
+
+/**
+ * What the controls over the list hold: text, as a control holds it, and ""
+ * in one the list is not narrowed by.
+ */
+type Narrowing = Readonly<Record<Narrowed, string>>;
+
+const UNNARROWED: Narrowing = { ${controls.map((control) => `${keyed(control.name)}: ""`).join(", ")} };
+${dayReading}
+${readDoc}
+const READ: Readonly<Record<Narrowed, (held: string) => ${filter?.type ?? ""}>> = {
+${controls.map((control) => `  ${keyed(control.name)}: (held) => ${control.reading},`).join("\n")}
+};
+
+/** What the controls hold, as the list is asked for it: one that holds nothing narrows nothing. */
+const filterOf = (narrowing: Narrowing): ${filter?.type ?? ""} =>
+  NARROWED.reduce<${filter?.type ?? ""}>(
+    (filter, name) =>
+      narrowing[name] === "" ? filter : { ...filter, ...READ[name](narrowing[name]) },
+    {},
+  );
+
+/**
+ * What the controls hold with the space around it taken off, which is what is
+ * asked for. A value pasted in often brings some, and the routes look for
+ * exactly what they are sent.
+ */
+const trimmed = (narrowing: Narrowing): Narrowing =>
+  NARROWED.reduce<Narrowing>(
+    (held, name) => ({ ...held, [name]: narrowing[name].trim() }),
+    UNNARROWED,
+  );
+${checking}
+`,
+)}${when(
+    sorts,
+    `/**
+ * What the list is in order of once a column's heading is pressed, given what
+ * it was in order of before. One field at a time, as the routes take one, and
+ * round three: from the smallest where the list was not in order of this
+ * field, from the largest where it was from the smallest, and back to the
+ * list's own order (\`undefined\`, and no \`sort\` sent) where it was from the
+ * largest.
+ */
+const sortedAfter = (
+  sorted: ${sort?.type ?? ""} | undefined,
+  by: ${sort?.type ?? ""}["by"],
+): ${sort?.type ?? ""} | undefined =>
+  sorted === undefined || sorted.by !== by
+    ? { by }
+    : sorted.descending === true
+      ? undefined
+      : { by, descending: true };
+
+`,
+  )}/**
+${ASKED[narrows ? "narrowed" : "whole"][sorts ? "sorted" : "unsorted"]}
+ */
+type Asked = Readonly<{ offset: number${when(narrows, "; narrowed: Narrowing")}${when(sorts, `; sorted: ${sort?.type ?? ""} | undefined`)} }>;
+
+type View = Readonly<{
+  asked: Asked;
+  /** Whether the answer to \`asked\` is still on its way. */
+  loading: boolean;
+  /** The last page that arrived. It stays in view while the next is on its way. */
+  rows: readonly ${record}[];
+  /** Where \`rows\` starts in the whole list. */
+  offset: number;
+  /** How many records there are in all, as of that page. */
+  total: number;
+  /**
+   * The question \`rows\` is the answer to. It is \`asked\` once an answer has
+   * arrived, and after a load that failed it is still the one before: the
+   * rows in view are a page of that list, and not of the one last asked for.
+   * Nothing until a first answer arrives.
+   */
+  answered: Asked | undefined;
+  /**
+   * What went wrong with the last load${when(can.remove, " or removal")}, said over the list.${when(edits, " A save that\n   * fails says so in the form, which is what is in front of the list then.")}
+   */
+  problem: string | undefined;
+${when(
+  narrows,
+  `  /**
+   * What the controls hold now. The list is not narrowed to it until it is
+   * asked for, and \`asked\` is what says what it was last asked for.
+   */
+  narrowing: Narrowing;
+`,
+)}${when(
+    views,
+    `  /**
+   * The record held up to be read on its own, as the list had it when it was
+   * opened: nothing is fetched for it. \`record\` outlives \`open\`, so that a
+   * dialog on its way shut still shows what it was opened on.
+   */
+  viewing: Readonly<{ open: boolean; record: ${record} | undefined }>;
+`,
+  )}${when(
+    edits,
+    `  /**
+   * The form's dialog. \`record\` outlives \`open\`, so that a dialog on its way
+   * shut still says what it was opened on.
+   */
+  editing: Readonly<{ open: boolean; record: ${record} | undefined }>;
+`,
+  )}${when(
+    can.remove,
+    `  /** The record whose removal is being asked about. */
+  removing: ${record} | undefined;
+`,
+  )}}>;
+
+const START: View = {
+  asked: { offset: 0${when(narrows, ", narrowed: UNNARROWED")}${when(sorts, ", sorted: undefined")} },
+  loading: true,
+  rows: [],
+  offset: 0,
+  total: 0,
+  answered: undefined,
+  problem: undefined,
+${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, "  editing: { open: false, record: undefined },\n")}${when(can.remove, "  removing: undefined,\n")}};
+
+/** Where the last page starts. */
+const lastOffset = (total: number, pageSize: number): number =>
+  Math.max(0, Math.ceil(total / pageSize) - 1) * pageSize;
+
+/**
+ * The list the page is showing: the one asked for while its answer is on the
+ * way, so that a press is answered at once, and the one the rows in view are
+ * a page of once nothing is on the way. Those are one list unless a load
+ * failed. Then they are two, and what is pressed next is pressed by someone
+ * looking at the second: another page is another page of it, and not a later
+ * page of a list whose first page never arrived.
+ */
+const shown = (view: View): Asked =>
+  view.loading ? view.asked : (view.answered ?? view.asked);
+
+export const ${hook} = ({ client, pageSize${when(guarded, ", may")} }: ${optionsType}) => {
+${when(edits, `  const form = ${form?.hook ?? ""}();\n`)}  const [view, setView] = useState<View>(START);
+  const { asked } = view;
+  const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
+  /** Asks for another page of the list the page is showing (\`shown\`). */
+  const ask = (offset: number): void =>
+    setView((held) => ({
+      ...held,
+      asked: { ...shown(held), offset },
+      loading: true,
+      problem: undefined,
+    }));
+
+  useEffect(() => {
+${calledOff}
+    const question = new AbortController();
+
+    void client.${calls.list.name}({ limit: pageSize, offset: asked.offset${when(narrows, ", filter: filterOf(asked.narrowed)")}${when(
+      sorts,
+      // Left out, and not sent as `undefined`: under
+      // `exactOptionalPropertyTypes` the client takes a sort or no `sort`.
+      ", ...(asked.sorted === undefined ? {} : { sort: asked.sorted })",
+    )} }).then((reply) =>
+      question.signal.aborted
+        ? undefined
+        : setView((held) =>
+            reply.kind !== ${quoted(calls.list.done)}
+              ? { ...held, loading: false, problem: SAID[reply.kind] }
+              : // Past the end, which is where removing a page's last record
+                // leaves it: ask for the page that is last now. Only ever
+                // backwards, so it cannot go round.
+                reply.page.items.length === 0 &&
+                  lastOffset(reply.page.total, pageSize) < asked.offset
+                ? {
+                    ...held,
+                    asked: { ...held.asked, offset: lastOffset(reply.page.total, pageSize) },
+                  }
+                : {
+                    ...held,
+                    loading: false,
+                    rows: reply.page.items,
+                    offset: asked.offset,
+                    total: reply.page.total,
+                    answered: asked,
+                  },
+          ),
+    );
+
+    return () => question.abort();
+  }, [client, pageSize, asked]);
+${when(
+  narrows,
+  `
+  const hold = (name: Narrowed, value: string): void =>
+    setView((held) => ({ ...held, narrowing: { ...held.narrowing, [name]: value } }));
+
+  /**
+   * Asks for the list as the controls now stand, from its start: a place in
+   * the list as it was is not a place in the list as it will be. It is what
+   * the controls' form does when it is submitted, so it is handed that event
+   * and keeps the browser from sending the form anywhere.${when(checked, "\n   *\n   * Nothing is asked while a control holds something that cannot be asked\n   * for. The control says so itself.")}
+   */
+  const narrow = (event?: Readonly<{ preventDefault: () => void }>): void => {
+    event?.preventDefault();
+    setView((held) => {
+      const narrowed = trimmed(held.narrowing);
+
+      return ${when(checked, "NARROWED.some((name) => wrongIn(narrowed, name) !== undefined)\n        ? held\n        : ")}{
+            ...held,
+            narrowing: narrowed,
+            asked: { ${when(sorts, "...shown(held), ")}offset: 0, narrowed },
+            loading: true,
+            problem: undefined,
+          };
+    });
+  };
+
+${
+  sorts
+    ? `  /** Empties every control and asks for the whole list, in the order it was in. */
+  const showAll = (): void =>
+    setView((held) => ({
+      ...held,
+      narrowing: UNNARROWED,
+      asked: { ...shown(held), offset: 0, narrowed: UNNARROWED },
+      loading: true,
+      problem: undefined,
+    }));`
+    : `  /** Empties every control and asks for the whole list. */
+  const showAll = (): void =>
+    change({
+      narrowing: UNNARROWED,
+      asked: { offset: 0, narrowed: UNNARROWED },
+      loading: true,
+      problem: undefined,
+    });`
+}
+`,
+)}${when(
+    sorts,
+    `
+  /**
+   * What a column's heading calls with its field's name: the list in order of
+   * that field, the other way on a second press, and in its own order on a
+   * third (\`sortedAfter\`). From its start each time: a place in the list in
+   * one order is not a place in it in another.
+   *
+   * Counted from what the heading says (\`shown\`), which after a load that
+   * failed is the order the rows in view are in: a press on a heading that
+   * says nothing asks for the smallest first, whatever was asked for and
+   * never arrived.
+   */
+  const sortBy = (by: ${sort?.type ?? ""}["by"]): void =>
+    setView((held) => ({
+      ...held,
+      asked: { ...shown(held), offset: 0, sorted: sortedAfter(shown(held).sorted, by) },
+      loading: true,
+      problem: undefined,
+    }));
+`,
+  )}${when(
+    views,
+    `
+  const show = (record: ${record}): void => change({ viewing: { open: true, record } });
+
+  const closeDetails = (): void =>
+    setView((held) => ({ ...held, viewing: { ...held.viewing, open: false } }));
+`,
+  )}${when(
+    can.create,
+    `
+  const create = (): void => {
+    // Blank, whatever the form was last open on.
+    form.reset();
+    change({ editing: { open: true, record: undefined } });
+  };
+`,
+  )}${when(
+    can.edit,
+    `
+  const edit = (record: ${record}): void => {
+    form.reset(${form?.valuesFrom ?? ""}(record));
+${
+  views
+    ? `    // The form goes over the list, and not over the record it was opened from.
+    setView((held) => ({
+      ...held,
+      editing: { open: true, record },
+      viewing: { ...held.viewing, open: false },
+    }));`
+    : "    change({ editing: { open: true, record } });"
+}
+  };
+`,
+  )}${when(
+    edits,
+    `
+  const close = (): void =>
+    setView((held) => ({ ...held, editing: { ...held.editing, open: false } }));
+
+  /**
+   * What the form calls with values that passed its own checks. It answers
+   * with what the form should then say: nothing where the ${noun} was saved${when(told, `,\n   * the routes' own issues where it was not valid (the form puts each beside\n   * its field)`)}, and anything else as the form's own error. An issue at
+   * the path "" is one about the form as a whole, and the form is where it has
+   * to be said: the list's banner is behind the dialog.
+   */
+  const save = async (data: ${form?.dataType ?? ""}) => {
+    ${save}
+
+    if (${saved}) {
+      // Shut, and the page in view fetched again: the record may be on it.
+      setView((held) => ({
+        ...held,
+        editing: { ...held.editing, open: false },
+        asked: { ...held.asked },
+        loading: true,
+        problem: undefined,
+      }));
+
+      return undefined;
+    }
+
+    return ${when(told, `reply.kind === ${quoted(INVALID)} ? reply.issues : `)}[{ path: "", message: SAID[reply.kind] }];
+  };
+`,
+  )}${when(
+    remove !== undefined,
+    `
+  const remove = (record: ${record}): void => change({ removing: record });
+
+  const keep = (): void => change({ removing: undefined });
+
+  const confirmRemove = (): void => {
+    const record = view.removing;
+
+    if (record === undefined) return;
+
+    change({ removing: undefined, loading: true });
+    void client.${remove?.name ?? ""}(${id}).then((reply) =>
+      // Fetched again either way. Removed, its row has to go; refused, the
+      // list may be what is out of date.
+      setView((held) => ({
+        ...held,
+        asked: { ...held.asked },
+        loading: true,
+        problem: reply.kind === ${quoted(remove?.done ?? "")} ? undefined : SAID[reply.kind],
+      })),
+    );
+  };
+`,
+  )}${when(
+    views && can.edit,
+    `
+  const { record: viewed } = view.viewing;
+`,
+  )}
+  return {
+    rows: view.rows,
+    loading: view.loading,
+    problem: view.problem,
+${when(
+  narrows,
+  `    /** One handle for each control over the list: what it holds, and what to call when that changes. */
+    narrowing: {
+${controls
+  .map(
+    (control) => `      ${keyed(control.name)}: {
+        value: ${at("view.narrowing", control.name)},
+        setValue: (value: string): void => hold(${quoted(control.name)}, value),${when(control.rule !== undefined, `\n        error: wrongIn(view.narrowing, ${quoted(control.name)}),`)}
+      },`,
+  )
+  .join("\n")}
+    },
+    narrow,
+    // \`undefined\` while no control holds anything and the list is not narrowed:
+    // there is nothing to clear.
+    showAll: NARROWED.some((name) => view.narrowing[name] !== "" || asked.narrowed[name] !== "")
+      ? showAll
+      : undefined,
+    /** Whether the list was asked for narrowed. One that then comes back empty is empty for that reason. */
+    narrowed: NARROWED.some((name) => asked.narrowed[name] !== ""),
+`,
+)}${when(
+    sorts,
+    `    /**
+     * What the list is in order of, for the heading of that column to say:
+     * \`undefined\` while it is in its own order. As it was asked for while the
+     * answer is on its way, so that a heading answers the press and does not
+     * wait on the reply. Once an answer has come, as the rows in view are:
+     * after a load that failed, a heading does not say an order they are not in.
+     */
+    sort: shown(view).sorted,
+    sortBy,
+`,
+  )}${when(
+    views,
+    `    viewing: view.viewing,
+    view: show,
+    closeDetails,
+${when(
+  can.edit,
+  `    /** Opens the form on the record in view. \`undefined\` for someone who may not edit, and while no record is in view. */
+    editViewed:
+      may.edit === false || viewed === undefined ? undefined : (): void => edit(viewed),
+`,
+)}`,
+  )}    /** Where the rows in view are in the whole list: "26 to 50 of 312". Empty while there are none. */
+    range:
+      view.rows.length === 0
+        ? ""
+        : \`\${view.offset + 1} to \${view.offset + view.rows.length} of \${view.total}\`,
+    /**
+     * What was last asked for, asked again: the page in view, or after a load
+     * that failed, the one that did not arrive. What there is to do about a
+     * problem.
+     */
+    reload: (): void =>
+      setView((held) => ({
+        ...held,
+        asked: { ...held.asked },
+        loading: true,
+        problem: undefined,
+      })),
+    // Each is \`undefined\` where there is no such page, and while one is on its
+    // way: a second press would ask for the page after the one not yet seen.
+    previous:
+      view.loading || view.offset === 0
+        ? undefined
+        : (): void => ask(Math.max(0, view.offset - pageSize)),
+    next:
+      view.loading || view.offset + view.rows.length >= view.total
+        ? undefined
+        : (): void => ask(view.offset + view.rows.length),
+${when(
+  guarded,
+  `    // \`undefined\` for someone who may not, which is how a button is left out.
+`,
+)}${when(can.create, "    create: may.create === false ? undefined : create,\n")}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}  };
+};
+`;
+
+  return {
+    binding: {
+      module: hook,
+      hook,
+      ...(guarded ? { mayType } : {}),
+      can,
+      filters: narrowedBy.map((field) => field.name),
+      ranges: filter === undefined ? [] : rangedBy,
+      sorts,
+      details: views,
+    },
+    file: { path: `${hook}.ts`, content },
+  };
+};

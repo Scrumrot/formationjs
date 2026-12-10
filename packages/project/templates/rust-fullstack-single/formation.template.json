@@ -1,0 +1,33 @@
+{
+  "formation": 1,
+  "label": "Rust full stack, one container",
+  "summary": "The Rust service, and a React app that the service itself serves once it is built: one program, one image, a page for every resource, on Vite and MUI",
+  "config": {
+    "server": {
+      "api": "axum",
+      "db": "postgres",
+      "client": "fetch",
+      "auth": "none",
+      "out": "src/resources",
+      "app": "src/app.rs",
+      "migrations": "migrations",
+      "openapi": "/openapi.json",
+      "logs": "tracing"
+    },
+    "web": {
+      "state": "zustand",
+      "ui": "mui",
+      "list": "page",
+      "out": "web/src/resources",
+      "app": "web/src/web/pages.tsx"
+    },
+    "resources": [
+      {
+        "schema": "schemas/task.json"
+      }
+    ]
+  },
+  "options": {
+    "auth": ["none", "oidc", "client-certificate"]
+  }
+}

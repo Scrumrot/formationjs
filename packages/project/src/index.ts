@@ -1,0 +1,45 @@
+export type { ProjectConfig, ResourceEntry, ServerConfig, WebConfig } from "./config.js";
+export {
+  CONFIG_FILE,
+  DEFAULT_OUT,
+  NO_AUTH,
+  STARTER_ACCESS,
+  identifiesCallers,
+  parseConfig,
+  serializeConfig,
+  withResource,
+  sameResource,
+  withStarterAccess,
+} from "./config.js";
+
+export { packageNameProblem } from "./package-name.js";
+
+export type {
+  ChosenOptions,
+  PartId,
+  Status,
+  Template,
+  TemplateBase,
+  TemplateChoices,
+  TemplateId,
+  TemplateOption,
+  TemplateOptions,
+  TemplateSource,
+  TemplateVariables,
+} from "./template.js";
+export {
+  builtIn,
+  chooseOptions,
+  configFor,
+  partIds,
+  parts,
+  readTemplate,
+  slugOf,
+  templateDirectory,
+  templateIds,
+  templateOptionNames,
+  templates,
+} from "./template.js";
+
+export { TEMPLATE_FILE, TEMPLATE_FORMAT, parseTemplate, serializeTemplate } from "./manifest.js";
+export { loadTemplate } from "./load-template.js";

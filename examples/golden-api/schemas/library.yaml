@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: Library
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    Book:
+      type: object
+      description: A book on the shelf.
+      required: [id, title, isbn]
+      properties:
+        id:
+          # The database numbers the books; a client never sends this.
+          type: integer
+          readOnly: true
+        title:
+          type: string
+          minLength: 1
+        isbn:
+          type: string
+          pattern: "^[0-9]{13}$"
+          title: ISBN
+        pages:
+          type: integer
+          minimum: 1
+          nullable: true
+        shelf:
+          allOf:
+            - $ref: "#/components/schemas/Shelf"
+          description: Where it stands.
+    Shelf:
+      type: object
+      required: [aisle]
+      properties:
+        aisle:
+          type: string
+        position:
+          type: integer
+    Unrelated:
+      type: object
+      properties:
+        ignored:
+          type: string

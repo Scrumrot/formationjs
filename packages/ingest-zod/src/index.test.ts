@@ -1,0 +1,170 @@
+import { fileURLToPath } from "node:url";
+
+import type { FieldNode, FormIR } from "@formationjs/core";
+import { describe, expect, it } from "vitest";
+
+import { fromZodModule } from "./index.js";
+
+// The fixtures are the server-side golden project's own schema files: reading
+// a Zod module takes a project with zod installed, and that one is the project
+// whose generated output is typechecked and run. So what is asserted here about
+// `meeting.ts` is the reading its golden routes, table and client are built on.
+const fixture = (name: string): string =>
+  fileURLToPath(new URL(`../../../examples/golden-api/schemas/${name}`, import.meta.url));
+
+const formOf = async (name: string): Promise<FormIR> => {
+  const outcome = await fromZodModule(fixture(name));
+
+  if (outcome.kind === "failed") {
+    throw new Error(outcome.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+  }
+  return outcome.value.form;
+};
+
+const fieldOf = (form: FormIR, name: string): FieldNode => {
+  const field = form.fields.find((candidate) => candidate.path[0] === name);
+
+  if (field === undefined) throw new Error(`no field "${name}"`);
+  return field;
+};
+
+describe("a date held as a Date", () => {
+  it("keeps the reading a form is built on: a date control over a Date value", async () => {
+    const meeting = await formOf("meeting.ts");
+
+    // `time: false` is the date picker. Storage does not read it for a Date
+    // (db-postgres `isInstant`), so it stays what the form lane has always had.
+    expect(fieldOf(meeting, "remindAt").shape).toEqual({
+      kind: "date",
+      time: false,
+      encoding: "date-object",
+    });
+  });
+
+  it("says which ones convert the text a request carries, and which accept a Date only", async () => {
+    const meeting = await formOf("meeting.ts");
+    const coerces = (name: string): boolean => {
+      const shape = fieldOf(meeting, name).shape;
+
+      return shape.kind === "date" && shape.coerce === true;
+    };
+
+    // z.coerce.date(), alone and under .optional().
+    expect(coerces("startsAt")).toBe(true);
+    expect(coerces("endsAt")).toBe(true);
+    // z.date(), as an input and as a read-only stamp.
+    expect(coerces("remindAt")).toBe(false);
+    expect(coerces("createdAt")).toBe(false);
+    expect(fieldOf(meeting, "startsAt").shape).toEqual({
+      kind: "date",
+      time: false,
+      encoding: "date-object",
+      coerce: true,
+    });
+  });
+});
+
+describe("the two sides of a field the validator fills in", () => {
+  const sides = async (): Promise<Readonly<Record<string, readonly [boolean, boolean]>>> => {
+    const form = await formOf("sides.ts");
+
+    return Object.fromEntries(
+      form.fields.map((field) => [
+        field.path[0] ?? "",
+        [field.optional, field.requiredInOutput === true] as const,
+      ]),
+    );
+  };
+
+  it("records a field as optional going in and always there coming out, by asking Zod", async () => {
+    // [optional, requiredInOutput]
+    expect(await sides()).toEqual({
+      required: [false, false],
+      optional: [true, false],
+      defaulted: [true, true],
+      prefaulted: [true, true],
+      optionalThenDefaulted: [true, true],
+      nullByDefault: [true, true],
+      defaultedThenOptional: [true, false],
+      stampedByDefault: [true, true],
+    });
+  });
+
+  it("does not take a default for the answer: one can be stated and the field stay optional", async () => {
+    const form = await formOf("sides.ts");
+    const field = fieldOf(form, "defaultedThenOptional");
+
+    expect(field.defaultValue).toBe(0);
+    expect(field.optional).toBe(true);
+    expect("requiredInOutput" in field).toBe(false);
+  });
+
+  it("leaves what `optional` means alone: it is still the side a form collects", async () => {
+    const meeting = await formOf("meeting.ts");
+
+    expect(fieldOf(meeting, "online")).toMatchObject({ optional: true, defaultValue: false });
+    expect(fieldOf(meeting, "room")).toMatchObject({
+      optional: true,
+      nullable: true,
+      defaultValue: null,
+      requiredInOutput: true,
+    });
+    expect(fieldOf(meeting, "status")).toMatchObject({
+      optional: true,
+      readOnly: true,
+      defaultValue: "scheduled",
+      requiredInOutput: true,
+    });
+    // Optional on both sides, and required on both: neither is marked.
+    expect("requiredInOutput" in fieldOf(meeting, "endsAt")).toBe(false);
+    expect("requiredInOutput" in fieldOf(meeting, "title")).toBe(false);
+  });
+});
+
+describe("the examples a Zod schema gives of a field", () => {
+  it("are read from its metadata, as written", async () => {
+    // `.meta({ examples })` is where Zod keeps them, and it writes them into
+    // the JSON Schema it describes itself as, which is where they are read.
+    const ticket = await formOf("ticket.ts");
+
+    expect(fieldOf(ticket, "subject").examples).toEqual([
+      "Login loops",
+      "The reset email never arrives",
+    ]);
+    expect("examples" in fieldOf(ticket, "email")).toBe(false);
+  });
+});
+
+describe("asking the schema itself about a value", () => {
+  const ask = async (exportName: string, value: unknown) => {
+    const outcome = await fromZodModule(fixture("voucher.ts"), { exportName });
+
+    if (outcome.kind === "failed") throw new Error("the fixture did not load");
+    return outcome.value.askValidator(value);
+  };
+
+  it("says nothing against a value it accepts", async () => {
+    expect(await ask("voucherSchema", { code: "SAVE3", percentOff: 10 })).toEqual([]);
+  });
+
+  it("says what a refinement has against a value every stated rule allows, in its own words", async () => {
+    // The pattern is met. Only the code that works out the check digit knows.
+    expect(await ask("voucherSchema", { code: "SAVE4", percentOff: 10 })).toEqual([
+      { path: ["code"], message: "The check digit is wrong" },
+    ]);
+  });
+
+  it("gives every issue, each at its path", async () => {
+    const issues = await ask("voucherSchema", { code: "SAVE3", percentOff: 0 });
+
+    expect(issues?.map((issue) => issue.path)).toEqual([["percentOff"]]);
+    expect((await ask("voucherSchema", {}))?.map((issue) => issue.path)).toEqual([
+      ["code"],
+      ["percentOff"],
+    ]);
+  });
+
+  it("answers `undefined`, and does not throw, for a schema that only answers asynchronously", async () => {
+    expect(await ask("lookedUpVoucherSchema", { code: "SAVE3", percentOff: 10 })).toBeUndefined();
+  });
+});

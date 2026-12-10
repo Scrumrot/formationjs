@@ -1,0 +1,209 @@
+import { fileURLToPath } from "node:url";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { reportCrash, runProgram } from "./program.js";
+import { reserveStdout, writeStdout } from "./stdout.js";
+
+// What a command line turns into before any command has run: under `--json`,
+// one document whatever was typed. The built binary's own stdout is the golden
+// project's to check (examples/golden-api/src/cli.test.ts); here it is which
+// document, for which command line.
+
+// The document is written through `stdout.ts`, which keeps the real stdout
+// from the moment it is imported and can point the public one elsewhere. That
+// module is what is replaced, so a test neither loses its own output nor has
+// to read it back off the process.
+vi.mock("./stdout.js", () => ({
+  reserveStdout: vi.fn(),
+  writeStdout: vi.fn(() => true),
+  outputFlushed: vi.fn(() => Promise.resolve()),
+}));
+
+type Document = Readonly<{
+  ok: boolean;
+  command: string;
+  problem?: string;
+  files: readonly unknown[];
+  diagnostics: readonly Readonly<{ severity: string; code: string; message: string }>[];
+}>;
+
+const documents = (): readonly Document[] =>
+  vi.mocked(writeStdout).mock.calls.map(([text]) => JSON.parse(String(text)) as Document);
+
+const formation = async (...args: readonly string[]): Promise<readonly Document[]> => {
+  await runProgram(["node", "formation", ...args]);
+
+  return documents();
+};
+
+afterEach(() => {
+  vi.clearAllMocks();
+  // A run reports how it ended by setting the process's exit code, which
+  // would otherwise become the test run's own.
+  process.exitCode = undefined;
+});
+
+describe("a command line commander refuses, under --json", () => {
+  // Each of these used to print one line of text on stderr and leave stdout
+  // empty, to a caller that had been promised a document either way.
+
+  it("answers a missing argument with a usage document", async () => {
+    const printed = await formation("resource", "--api", "hono", "--json");
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({
+      ok: false,
+      command: "resource",
+      problem: "usage",
+      files: [],
+      diagnostics: [{ severity: "error", message: "missing required argument 'schema'" }],
+    });
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("answers a missing required flag the same way", async () => {
+    const printed = await formation("generate", "schemas/task.json", "--json");
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ ok: false, command: "generate", problem: "usage" });
+    expect(printed[0]?.diagnostics[0]?.message).toBe(
+      "required option '--state <id>' not specified",
+    );
+  });
+
+  it("answers a flag that does not exist the same way, wherever --json comes", async () => {
+    const printed = await formation("sync", "--json", "--nope");
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ ok: false, command: "sync", problem: "usage" });
+    expect(printed[0]?.diagnostics[0]?.message).toBe("unknown option '--nope'");
+  });
+
+  it("names check-template too, which generates nothing and is a command all the same", async () => {
+    // Every document printed so far comes back, so the second run's is the second.
+    await formation("check-template", "--json");
+    const [refused, helped] = await formation("check-template", "--help", "--json");
+
+    expect(refused).toMatchObject({ ok: false, command: "check-template", problem: "usage" });
+    expect(refused?.diagnostics[0]?.message).toBe("missing required argument 'template'");
+    expect(helped).toMatchObject({ ok: false, command: "check-template", problem: "usage" });
+    expect(helped?.diagnostics[0]?.message).toContain("Usage: formation check-template");
+  });
+
+  it("names suggest, and under --dry-run prints what it would ask and asks nothing", async () => {
+    await formation("suggest", "--json");
+    const schema = fileURLToPath(
+      new URL("../../../examples/golden-api/schemas/product.json", import.meta.url),
+    );
+    const [refused, dry] = (await formation(
+      "suggest",
+      schema,
+      "--dry-run",
+      "--model",
+      "another-model",
+      "--plural",
+      "Products",
+      "--json",
+    )) as readonly (Document & {
+      suggested?: Readonly<{
+        sent: boolean;
+        questions: number;
+        requests: readonly Readonly<{
+          model: string;
+          questions: Readonly<Record<string, unknown>>;
+        }>[];
+      }>;
+    })[];
+
+    expect(refused).toMatchObject({ ok: false, command: "suggest", problem: "usage" });
+    expect(refused?.diagnostics[0]?.message).toBe("missing required argument 'schema'");
+    // No key is set for a test, and none is needed: nothing is sent.
+    expect(dry).toMatchObject({ ok: true, command: "suggest", files: [], diagnostics: [] });
+    expect(dry?.suggested?.sent).toBe(false);
+    expect(dry?.suggested?.requests[0]?.model).toBe("another-model");
+    // The flags reach the command: a plural that was given is not asked about.
+    expect(
+      Object.keys(dry?.suggested?.requests[0]?.questions ?? {}).filter((id) =>
+        id.startsWith("plural:"),
+      ),
+    ).toEqual([]);
+    expect(dry?.suggested?.questions).toBeGreaterThan(0);
+  });
+
+  it("names no command when the command line named none that exists", async () => {
+    const printed = await formation("frobnicate", "--json");
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ ok: false, command: "formation", problem: "usage" });
+  });
+
+  it("answers --help with the help text inside the document, not beside it", async () => {
+    const printed = await formation("resource", "--help", "--json");
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ ok: false, command: "resource", problem: "usage" });
+    expect(printed[0]?.diagnostics[0]?.message).toContain("Usage: formation resource");
+    expect(printed[0]?.diagnostics[0]?.message).toContain("formation describe");
+  });
+
+  it("answers --version with a document too", async () => {
+    const printed = await formation("--version", "--json");
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ ok: false, command: "formation", problem: "usage" });
+  });
+
+  it("takes stdout for the document before anything is parsed or run", async () => {
+    await formation("resource", "--json");
+
+    expect(vi.mocked(reserveStdout)).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a command line that reaches its command, under --json", () => {
+  it("prints the run's own document, once", async () => {
+    // A dry run, so the command stops at its flags without touching the disk.
+    const printed = await formation(
+      "resource",
+      "schemas/task.json",
+      "--api",
+      "koa",
+      "--dry-run",
+      "--json",
+    );
+
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toMatchObject({ ok: false, command: "resource", problem: "usage" });
+    expect(printed[0]?.diagnostics[0]?.message).toContain('Unknown API framework "koa"');
+  });
+});
+
+describe("an error nothing expected", () => {
+  it("is still one document under --json, and called what it is", () => {
+    const code = reportCrash(new Error("boom"), ["node", "formation", "sync", "--json"]);
+
+    expect(code).toBe(1);
+    expect(documents()).toHaveLength(1);
+    expect(documents()[0]).toMatchObject({
+      ok: false,
+      command: "sync",
+      problem: "bug",
+      diagnostics: [{ code: "run/unexpected" }],
+    });
+    expect(documents()[0]?.diagnostics[0]?.message).toContain("boom");
+  });
+
+  it("is told to a person on stderr, with the stack a report needs", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const code = reportCrash(new Error("boom"), ["node", "formation", "sync"]);
+    const said = error.mock.calls.map((call) => String(call[0])).join("\n");
+
+    error.mockRestore();
+
+    expect(code).toBe(1);
+    expect(documents()).toEqual([]);
+    expect(said).toContain("this is a bug in formation");
+    expect(said).toContain("program.test.ts");
+  });
+});

@@ -1,0 +1,385 @@
+import type { Diagnostic } from "@formationjs/core";
+import { jsonText } from "@formationjs/core";
+import type { TemplateChoices } from "@formationjs/project";
+import pc from "picocolors";
+
+import { messageOf } from "./cause.js";
+import type { DeliveredFile, Delivery } from "./deliver.js";
+import { printDiagnostics } from "./report.js";
+import type { JevRequest, Suggestion } from "./suggest-questions.js";
+import { writeStdout } from "./stdout.js";
+import { complain, say, seen, seenCommand } from "./terminal.js";
+
+/**
+ * One run of a generator command, as data.
+ *
+ * A command has two audiences. A person wants colored lines on a terminal. An
+ * agent, a script or an editor wants one document it can parse, with the
+ * generated files in it. Both are renderings of this one value, so they cannot
+ * disagree about what happened, and adding a third (the MCP server returns
+ * this same value) costs no new logic.
+ */
+
+/**
+ * Why a run that did not succeed did not, in the terms a caller can act on:
+ *
+ * - `usage`    the command cannot run as given: a flag or its value is wrong,
+ *              the project's config or its Prettier setup is, or another run
+ *              holds the project. Fix the command or the project.
+ * - `input`    the schema could not be turned into what was asked for. Fix the schema.
+ * - `blocked`  files edited since formation wrote them stand in the way. Decide about them.
+ * - `io`       the file system refused a read or a write, or the service
+ *              `suggest` asks did not answer. Nothing formation or the schema
+ *              did wrong: fix what the message names and run again.
+ * - `bug`      formation produced output that does not parse, or stopped on an
+ *              error it did not expect. Report it.
+ */
+export type RunProblem = "usage" | "input" | "blocked" | "io" | "bug";
+
+/** One way a template's options combine, and how the project it would make fared. */
+export type CheckedChoices = Readonly<{
+  /** One choice for each option the template leaves open. */
+  choices: TemplateChoices;
+  /** How many files the project would hold. 0 where it could not be put together at all. */
+  files: number;
+  errors: number;
+  warnings: number;
+}>;
+
+/**
+ * What `suggest` asked, and what came of it. The requests are here whole, as
+ * they were sent: what left the machine is not something to take on trust,
+ * and an answer that looks wrong is looked into by sending its request again.
+ */
+export type Suggested = Readonly<{
+  /** Where the questions went, or under `--dry-run` would have. */
+  endpoint: string;
+  /** The model that answered; under `--dry-run`, the one that would be asked. */
+  model: string;
+  /**
+   * Whether the requests left the machine. False under `--dry-run`, and
+   * where a schema left nothing to ask. True on a run that failed for want of
+   * an answer, which carries this too: what was sent was sent.
+   */
+  sent: boolean;
+  requests: readonly JevRequest[];
+  /** How many questions the requests hold between them. */
+  questions: number;
+  /** The yes-or-no questions answered neither way, by id. They suggest nothing. */
+  unsettled: readonly string[];
+  /** What the service counted the requests as, which is what it bills by. */
+  inputTokens: number;
+  suggestions: readonly Suggestion[];
+}>;
+
+export type RunResult = Readonly<{
+  ok: boolean;
+  /**
+   * The command that ran. `formation` when the command line named none of
+   * them: it was refused before any command began.
+   */
+  command:
+    | "generate"
+    | "resource"
+    | "sync"
+    | "add"
+    | "create"
+    | "check-template"
+    | "suggest"
+    | "formation";
+  /** What was generated (`ProfileForm`, `Order`). Absent when the run failed before it had a name. */
+  name?: string;
+  /** The stack it was generated for, as a label for people. */
+  stack?: string;
+  /** Every generated file with its content. Empty unless the run succeeded. */
+  files: readonly DeliveredFile[];
+  /** Everything the run has to say: errors when it failed, approximations when it did not. */
+  diagnostics: readonly Diagnostic[];
+  problem?: RunProblem;
+  /** For `blocked`: the files that were edited, relative to the working directory. */
+  blocked?: readonly string[];
+  /** The command line that reproduces this run. */
+  reproduce?: string;
+  /** What to type next, for a run that leaves the user somewhere new. */
+  next?: readonly string[];
+  /**
+   * For `check-template`: every way the template's options combine, in the
+   * order they were tried. Such a run writes nothing, so `files` is empty.
+   */
+  checked?: readonly CheckedChoices[];
+  /** For `suggest`, which writes nothing either: what it asked and what it suggests. */
+  suggested?: Suggested;
+}>;
+
+type Identity = Pick<RunResult, "command" | "name" | "stack" | "reproduce">;
+
+export const failedRun = (
+  identity: Identity,
+  problem: RunProblem,
+  diagnostics: readonly Diagnostic[],
+): RunResult => ({ ...identity, ok: false, files: [], diagnostics, problem });
+
+/**
+ * A run that ended in an error nothing expected. Every failure with a known
+ * cause is a value long before it gets here, so what is left is formation's
+ * own: `bug`, with the error's message, as a run like any other. Without this
+ * the caller of `--json` got a stack trace and no document, and an MCP client
+ * a bare string where every other result is a run.
+ */
+export const crashedRun = (identity: Identity, cause: unknown): RunResult =>
+  failedRun(identity, "bug", [
+    {
+      severity: "error",
+      code: "run/unexpected",
+      message: `formation stopped on an error it did not expect (this is a bug in formation): ${messageOf(cause)}`,
+    },
+  ]);
+
+/** Folds a delivery into the run it ends, keeping the diagnostics gathered before it. */
+export const deliveredRun = (
+  identity: Identity,
+  delivery: Delivery,
+  diagnostics: readonly Diagnostic[],
+): RunResult => {
+  // No `default` arm: a new way for a delivery to end has to say what kind of
+  // run it makes, or fail to compile.
+  switch (delivery.kind) {
+    case "delivered":
+      return {
+        ...identity,
+        ok: true,
+        files: delivery.files,
+        diagnostics: [...diagnostics, ...delivery.diagnostics],
+      };
+    case "unformattable":
+      return failedRun(identity, "bug", [...diagnostics, ...delivery.diagnostics]);
+    case "misconfigured":
+      // The project's Prettier setup is the project's to fix, like a wrong
+      // flag: calling it a bug sent people to report their own config.
+      return failedRun(identity, "usage", [...diagnostics, ...delivery.diagnostics]);
+    case "blocked":
+      return {
+        ...failedRun(identity, "blocked", diagnostics),
+        blocked: delivery.edited,
+      };
+    case "failed":
+      return failedRun(identity, "io", [
+        ...diagnostics,
+        {
+          severity: "error",
+          code: "run/io",
+          // What the file system said goes last: it is not formation's
+          // sentence, and ends however the platform ends it.
+          message:
+            delivery.replaced.length === 0
+              ? `The file system refused ${delivery.path}. Nothing was written. It said: ${delivery.cause}`
+              : `The file system refused ${delivery.path} after ${delivery.replaced.length === 1 ? "this file" : "these files"} had already been replaced: ${delivery.replaced.join(", ")}. Nothing else was written. Fix the cause and run again to finish. It said: ${delivery.cause}`,
+        },
+      ]);
+  }
+};
+
+// ---- Renderings -------------------------------------------------------------
+
+const statusLine: Readonly<
+  Record<DeliveredFile["status"], (path: string, dryRun: boolean) => string>
+> = {
+  written: (path) => `  ${pc.green("wrote")}  ${path}`,
+  planned: (path) => `  ${pc.dim("write")}  ${path}`,
+  unchanged: (path) => `  ${pc.dim(`same   ${path}`)}`,
+  // The one status a dry run shares with a real one, so the line is where the
+  // two are told apart: nothing has gone yet when nothing was written.
+  removed: (path, dryRun) =>
+    dryRun ? `  ${pc.dim("remove")} ${path}` : `  ${pc.yellow("gone")}   ${path}`,
+};
+
+const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/**
+ * A check's outcome: a line for each way the options combine, then the
+ * verdict. Shown whether it passed or not, unlike a list of files written:
+ * which combinations a fault is in is most of what a failed check has to say.
+ */
+const printChecked = (result: RunResult, checked: readonly CheckedChoices[]): number => {
+  checked.forEach((entry) => {
+    const flags = Object.entries(entry.choices)
+      .map(([option, choice]) => `--${option} ${choice}`)
+      .join(" ");
+    const said = [
+      ...(entry.errors > 0 ? [pc.red(counted(entry.errors, "error"))] : []),
+      ...(entry.warnings > 0 ? [pc.yellow(counted(entry.warnings, "warning"))] : []),
+      ...(entry.files > 0 ? [pc.dim(counted(entry.files, "file"))] : []),
+    ].join(pc.dim(", "));
+
+    say(
+      `  ${entry.errors > 0 ? pc.red("fails ") : pc.green("sound ")} ${flags === "" ? "as it is" : flags}  ${said}`,
+    );
+  });
+
+  const failing = checked.filter((entry) => entry.errors > 0).length;
+  // A check that passed with something to read has not passed in silence: the
+  // warnings are above, on the other stream, and a terminal may have scrolled.
+  const warned = result.diagnostics.filter((entry) => entry.severity === "warning").length;
+
+  say(
+    result.ok
+      ? `${pc.green("Checked")} ${pc.bold(result.name ?? "")}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}${warned === 0 ? "" : pc.yellow(`, with ${counted(warned, "warning")} to read`)}`
+      : pc.red(
+          `${result.name ?? "The template"} would not make a sound project ${failing === checked.length ? "whatever is chosen" : `with ${failing} of the ${checked.length} ways its options combine`}. Nothing was written.`,
+        ),
+  );
+
+  if (result.ok && result.next !== undefined) {
+    say();
+    say(pc.dim("Reading a project is not building it. Create one and run its own tests:"));
+    result.next.forEach((line) => say(`  ${line}`));
+  }
+
+  return result.ok ? 0 : 1;
+};
+
+const SENT =
+  "the record's name and description, and each field's name, what it holds, and the title and description the schema gives it";
+
+const sentLine = (suggested: Suggested): string =>
+  `Sent to ${suggested.endpoint}: ${SENT}. Nothing else.`;
+
+/**
+ * What `suggest` came to. Each suggestion is three lines: what it is about,
+ * what was read and what formation does as things stand, and the change that
+ * would have it otherwise, with the answers it rests on beside it.
+ */
+const printSuggested = (result: RunResult, suggested: Suggested): number => {
+  const about = pc.bold(seen(result.name ?? ""));
+  const count = `${suggested.questions} question${suggested.questions === 1 ? "" : "s"}`;
+
+  if (suggested.questions === 0) {
+    say(
+      `Nothing to ask about ${about}: what the schema and the flags leave open is nothing a name would say more about.`,
+    );
+
+    return 0;
+  }
+
+  if (!suggested.sent) {
+    say(
+      `${pc.green("Would ask")} ${seen(suggested.model)} ${count} about ${about}. Nothing was sent. What would be, to ${seen(suggested.endpoint)}:`,
+    );
+    say(jsonText(suggested.requests, 2));
+
+    return 0;
+  }
+
+  say(
+    `${pc.green("Asked")} ${seen(suggested.model)} ${count} about ${about}${
+      suggested.unsettled.length === 0
+        ? ""
+        : pc.dim(` (${suggested.unsettled.length} answered neither way, which suggests nothing)`)
+    }`,
+  );
+  suggested.suggestions.forEach((suggestion) => {
+    // What a model answered is somebody else's text like any other.
+    const rests = seen(Object.values(suggestion.evidence).join(", "));
+
+    say();
+    say(
+      `  ${pc.bold(suggestion.kind)}${suggestion.field === undefined ? "" : ` ${seen(suggestion.field)}`}`,
+    );
+    say(`    ${seen(suggestion.message)}`);
+    say(`    ${pc.green(seen(suggestion.change))}  ${pc.dim(`(${rests})`)}`);
+  });
+  say();
+  say(
+    suggested.suggestions.length === 0
+      ? "Nothing to suggest: no name here reads as other than what the schema already says."
+      : "These are readings of names, and can be wrong. Nothing was written: a suggestion is taken by passing the flag or editing the schema.",
+  );
+  say(pc.dim(sentLine(suggested)));
+
+  return 0;
+};
+
+/**
+ * For a terminal: diagnostics on stderr, the outcome on stdout. Returns the
+ * exit code. `dryRun` is the caller's own flag: a run that only removes files
+ * has no `planned` file to show that it was one.
+ */
+export const printRun = (result: RunResult, dryRun: boolean = false): number => {
+  printDiagnostics(result.diagnostics);
+
+  if (result.problem === "blocked") {
+    const edited = result.blocked ?? [];
+    const one = edited.length === 1;
+
+    complain(
+      pc.red(
+        `Refusing to overwrite ${one ? "a file" : "files"} changed since formation wrote ${one ? "it" : "them"}:`,
+      ),
+    );
+    edited.forEach((path) => complain(`  ${seen(path)}`));
+    complain(pc.dim(`Nothing was written. Re-run with --force to replace ${one ? "it" : "them"}.`));
+  }
+
+  if (result.checked !== undefined) return printChecked(result, result.checked);
+
+  // A `suggest` that was sent and not answered says what it sent all the
+  // same: that left the machine whether or not anything came back.
+  if (!result.ok && result.suggested?.sent === true) {
+    complain(pc.dim(sentLine(result.suggested)));
+  }
+
+  if (!result.ok) return 1;
+
+  if (result.suggested !== undefined) return printSuggested(result, result.suggested);
+
+  const statuses = result.files.map((file) => file.status);
+  const dry = dryRun || statuses.includes("planned");
+  // "Generated" over untouched files would claim work that did not happen.
+  const verb = statuses.every((status) => status === "unchanged")
+    ? "Up to date:"
+    : dry
+      ? "Would generate"
+      : "Generated";
+
+  say(
+    `${pc.green(verb)} ${pc.bold(seen(result.name ?? ""))}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}`,
+  );
+  // Changed files first, as the old two-list report had them.
+  [
+    ...result.files.filter((file) => file.status !== "unchanged"),
+    ...result.files.filter((file) => file.status === "unchanged"),
+  ].forEach((file) => say(statusLine[file.status](seen(file.path), dry)));
+
+  if (result.reproduce !== undefined) {
+    say();
+    // The line to run again holds the schema's path as it was given, and a
+    // file's name is somebody else's text: on Linux it may hold an escape.
+    say(pc.dim(seenCommand(result.reproduce)));
+  }
+  if (result.next !== undefined) {
+    say();
+    result.next.forEach((line) => say(`  ${line}`));
+  }
+
+  return 0;
+};
+
+/**
+ * For a program: exactly one JSON document on stdout and nothing else there,
+ * whether the run succeeded or not. Returns the exit code.
+ *
+ * Written through `writeStdout`, not `console.log`: under `--json` the
+ * process's ordinary stdout is pointed at stderr, so that nothing a schema
+ * module prints can land beside the document.
+ *
+ * With what cannot be seen escaped (`jsonText` in core). A diagnostic's path
+ * is the schema's own text, and where that holds a zero-width space the
+ * document is the one place it is reported: whoever reads the text of it, a
+ * person or a model, is shown the escape and not a name that looks sound.
+ * It is the same document to anything that parses it.
+ */
+export const printRunJson = (result: RunResult): number => {
+  writeStdout(`${jsonText(result, 2)}\n`);
+
+  return result.ok ? 0 : 1;
+};

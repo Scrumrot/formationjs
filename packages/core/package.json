@@ -1,0 +1,43 @@
+{
+  "name": "@formationjs/core",
+  "version": "0.0.0",
+  "description": "The intermediate representations (FormIR, ComponentIR), the diagnostics, and the contract between state adapters and UI adapters.",
+  "keywords": [
+    "code-generation",
+    "compiler",
+    "formation",
+    "generator",
+    "ir"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

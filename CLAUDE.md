@@ -1,0 +1,144 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Code Style
+
+### Functional / Declarative
+
+- Prefer expressions over statements; describe **what** to compute, not **how** to iterate
+- Compose small, pure functions; data-in → data-out
+- Use `map`, `filter`, `reduce`, `flatMap`, `Object.fromEntries` over loops
+- Derive values instead of storing intermediate state
+- Avoid side effects in core logic; keep them at the edges (I/O, timers)
+- Expected failure is a **return value**, not an exception: a discriminated union (`{ kind: "valid" | "invalid" | "pending" }`) so callers `switch` instead of `try`. Throwing is reserved for operator error at a process boundary (missing config file, refusing to clobber output without `--force`)
+- Named exports only, no default exports (repo-wide, not just components)
+
+### No Mutation
+
+- `const` for all variables; no `let` or `var`. If you need mutation, refactor into pure transformations
+- For arrays: use `concat`, `slice`, `[...arr].sort(...)` — not `push/pop/splice/sort` in place (exception: inside `reduce` with a new accumulator array)
+- For objects: use spreads `{ ...obj, k: v }` — not direct property writes
+- Prefer `readonly` properties, `Readonly<T>`, and `readonly` arrays
+
+### No Classes
+
+- No `class`, `new`, or `this`
+- Use modules of pure functions and plain data
+- Model variants with **discriminated unions** and handle via `switch` on `kind`
+
+### React Components
+
+- Function components with hooks only
+- File order: imports → types → custom hooks → component
+- Avoid early returns in components; use conditional rendering
+- Extract non-rendering logic into custom hooks
+
+### TypeScript
+
+- Props types: `export type ComponentNameProps = Readonly<{...}>`
+- Use discriminated unions for variants
+- Leverage the type system to catch errors early and document intent
+- Make omissions compile errors. Where a `switch` must handle **every** variant, omit the `default` arm so a new `kind` fails to compile; per-variant lookups go through exhaustive `Readonly<Record<K, V>>` maps for the same reason. A `default` is fine where the switch deliberately handles a **subset** (only container kinds, say), but comment which subset and why
+
+### Comments
+
+- Comment the **why**, not the what: the constraint, the rejected alternative, the failure it prevents
+- Comment density here is high on purpose; a bare `// increment counter` is worse than no comment
+
+### Component Naming
+
+Naming rules for components you **create**. This is prescriptive, not a
+description of the repo: most of these shapes don't exist here yet, because
+formstand is a library rather than an app. Their absence is expected and is
+**not** a reason to treat the rules as stale or to delete them. Follow the
+pattern whenever one of these is added.
+
+- `{Entity}ListCards` for card and grid views
+- `{Entity}ListTable` for table views with bulk operations
+- `{Parent}{Children}List` for contextual lists inside detail pages
+- `{Entity}Form` for create and edit forms (Dialog-based)
+- `{Entity}Details` for detail views with structured sections
+- `{Entity}CreateButton` / `{Entity}EditButton` for action triggers
+
+## Working Here
+
+Kept short on purpose: every session and every delegated agent reads this file,
+so a line here is paid for each time. It holds what would otherwise be restated
+in every brief.
+
+### Commands
+
+- Link a checkout or worktree: `pnpm install --offline --frozen-lockfile`
+- Build: `node node_modules/typescript/bin/tsc --build`
+- Format: `node node_modules/prettier/bin/prettier.cjs --check <paths>`
+- Tests, one path: `node node_modules/vitest/vitest.mjs run <path>`
+- Everything CI runs, and whether the base images are current: `pnpm verify`
+  (eleven steps, about an hour; one run at a time on a machine). Before a
+  push, run the fast ones, recreate the examples a template change touches
+  (and typecheck the TypeScript ones: a full-stack example is also checked
+  against the browser's types), run `pnpm golden:server` and
+  `pnpm golden:rust` where an emitter changed (nothing else runs those
+  examples' own tests), `node scripts/golden-app.mjs <example>` where a fault
+  it plants changed, and walk the one journey it touches:
+  `pnpm verify --only build --only format:check --only test --only check:packages`.
+  CI carries the rest, on pull requests only
+- A pull request runs the jobs its paths reach (`scripts/ci-jobs.mjs`, and
+  the run's summary says which were left out and why): `check` alone for
+  docs, everything for a path no rule knows. All of them are 255 job-minutes,
+  about two dollars. So put work that reaches the same jobs in one pull
+  request, push once, and do not add a path to a rule to save a run.
+  `gh workflow run CI --ref <branch>` runs every job for a branch
+- Rust in an example or a created project needs Rust 1.94 or newer (sqlx).
+  Where the default toolchain is older, set `RUSTUP_TOOLCHAIN`
+- A project created outside the repository needs a copy of `.prettierrc.json`
+  in a folder above it
+
+### Rules
+
+- No new dependency, npm or crate, without the owner's yes, by name. One that
+  another template already uses at the same range is not new
+- Nothing formation generates may default to a version with a known
+  vulnerability: `pnpm check:advisories`
+- No downloads, image pulls or tool installs without asking first
+- Nothing about this repository goes to an outside service. Public package
+  names and versions to a registry are fine
+- Touch no container, volume or process you did not start, and remove what you
+  create
+- Examples are generated. Change the generator or the template, regenerate, and
+  commit the regenerated example with the change; never edit one by hand
+- Do not search the whole tree recursively (`node_modules` is huge): search
+  named folders
+
+### Where Things Are
+
+- `packages/core` is the FormIR. `ingest-*` and `schema-zod` read schemas into
+  it; `resource` and `server-kit` are a resource's server side; `api-*`,
+  `db-postgres`, `client-fetch`, `framework-react`, `ui-*` and `state-*` are
+  the emitters; `registry` names the stacks; `cli`, `mcp` and
+  `create-formation` are the ways in
+- `packages/project` creates whole projects. A template is
+  `templates/<id>/{formation.template.json,base/,auth/<choice>/}` and a part is
+  the same under `parts/<id>/`. `LAID_OVER` in `src/template.ts` says what each
+  template stands on. A layer replaces a file whole (`package.json` is merged,
+  and a README may be blocks for places the base marks: `src/blocks.ts`),
+  `_name` is written as `.name`, and template files are written at create, not
+  at sync
+- `examples/golden-*` are made and held by `scripts/golden-*.mjs`. The
+  clean-room journeys are `scripts/clean-room*.mjs`, with `scripts/rollout.mjs`,
+  `scripts/aws-stand-in.mjs` and `scripts/sign-ins.mjs` shared between them
+- A new template or example is also listed in `scripts/verify.mjs`, in
+  `.github/workflows/ci.yml` and `scripts/ci-jobs.mjs`, in the template lists
+  of the `project` and `cli` tests, and in `README.md`, `docs/product.md`,
+  `packages/project/TEMPLATES.md` and `skills/formation/SKILL.md`.
+  `git show f1443e2 --stat` is a whole one
+- The plan, with what is built and what is not, is `docs/product.md`
+
+### Delegated Work
+
+- An agent is for a large piece that stands by itself. A small fix is cheaper
+  made directly than briefed
+- An agent given a brief leaves its work uncommitted, and reports what it ran
+  with the last lines, what it did not run, and what it left on the machine
+- A review is for what the internet, a sign-in or a deployment touches, and
+  reads the named files and the diff, not the repository

@@ -1,0 +1,1241 @@
+import type { FieldNode, FieldShape, FormIR } from "@formationjs/core";
+import { describe, expect, it } from "vitest";
+
+import { RESERVED_NAMES } from "./reserved.js";
+import type { Resource, ResourceOptions } from "./resource.js";
+import {
+  FILTER_MESSAGES,
+  LIST_PARAMETERS,
+  RANGE_FROM,
+  RANGE_TO,
+  defaultedFields,
+  filterFields,
+  holdsNull,
+  inputFields,
+  narrowsList,
+  pluralize,
+  rangeFields,
+  requiredInRecord,
+  resourceFromForm,
+  sortFields,
+  statedDefault,
+  suppliedFields,
+} from "./resource.js";
+
+const field = (
+  name: string,
+  shape: FieldShape,
+  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "requiredInOutput">> = {},
+): FieldNode => ({
+  path: [name],
+  label: name,
+  optional: false,
+  nullable: false,
+  ...extra,
+  shape,
+});
+
+const text: FieldShape = { kind: "string" };
+const uuid: FieldShape = { kind: "string", format: "uuid" };
+const whole: FieldShape = { kind: "number", integer: true };
+const instant: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+
+const form = (fields: readonly FieldNode[], name = "Order"): FormIR => ({
+  name,
+  fields,
+  diagnostics: [],
+});
+
+const derive = (fields: readonly FieldNode[], options: ResourceOptions = {}, name = "Order") =>
+  resourceFromForm(form(fields, name), options);
+
+const resource = (
+  fields: readonly FieldNode[],
+  options: ResourceOptions = {},
+  name = "Order",
+): Resource => {
+  const outcome = derive(fields, options, name);
+
+  if (outcome.kind === "failed") {
+    throw new Error(outcome.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+  }
+  return outcome.value;
+};
+
+/** Some field, for a case that is not about fields: a resource has to have one. */
+const one: readonly FieldNode[] = [field("total", whole)];
+
+describe("a schema with no properties", () => {
+  it("is refused: a record would be a key the schema never mentions and nothing else", () => {
+    // It used to be generated without a word, into modules that did not
+    // compile. The validator's output for no properties is "an object with no
+    // property at all", and no record with a key added to it is one of those.
+    const outcome = derive([], {}, "Nothing");
+
+    expect(outcome.kind).toBe("failed");
+    expect(outcome.diagnostics.map((entry) => [entry.severity, entry.code])).toEqual([
+      ["error", "resource/no-fields"],
+    ]);
+    // What a resource needs, and the way to write the one that was perhaps meant.
+    expect(outcome.diagnostics[0]?.message).toContain('"Nothing"');
+    expect(outcome.diagnostics[0]?.message).toContain("at least one property");
+    expect(outcome.diagnostics[0]?.message).toContain("declare the key");
+  });
+
+  it("says so once, and not again as a key that could not be found", () => {
+    // "No top-level field sku. Top-level fields: ." is the same fact, said worse.
+    const outcome = derive([], { key: "sku" }, "Nothing");
+
+    expect(outcome.diagnostics.map((entry) => entry.code)).toEqual(["resource/no-fields"]);
+  });
+
+  it("is reported beside a reserved name, not one per run", () => {
+    expect(derive([], {}, "Record").diagnostics.map((entry) => entry.code)).toEqual([
+      "resource/name-reserved",
+      "resource/no-fields",
+    ]);
+  });
+
+  it("leaves alone a schema whose one property is its key, whoever mints it", () => {
+    // These generate, compile and run: the record's type is the validator's
+    // own output, with nothing to add to it.
+    expect(derive([field("id", uuid, { readOnly: true })]).kind).toBe("ok");
+    expect(derive([field("id", uuid, { optional: true })]).kind).toBe("ok");
+    expect(derive([field("slug", text)], { key: "slug" }).kind).toBe("ok");
+    expect(derive([field("number", whole)], { key: "number" }).kind).toBe("ok");
+    // And one with a property that is not a key gets its key added, as ever.
+    expect(resource(one).key.origin).toBe("added");
+  });
+});
+
+describe("the key", () => {
+  it("is added as a server-minted uuid when the schema has no id", () => {
+    const order = resource([field("total", whole)]);
+
+    expect(order.key).toEqual({ name: "id", type: "uuid", origin: "added", mintedBy: "server" });
+    // An added key is not one of the schema's fields, so nothing is managed.
+    expect(order.managed).toEqual([]);
+  });
+
+  it("reads a declared id's type from its shape", () => {
+    expect(resource([field("id", uuid)]).key.type).toBe("uuid");
+    expect(resource([field("id", whole)]).key.type).toBe("integer");
+    expect(resource([field("id", text)]).key.type).toBe("string");
+  });
+
+  it("leaves a required, writable key to the client", () => {
+    const product = resource([field("sku", text), field("name", text)], { key: "sku" });
+
+    expect(product.key).toEqual({
+      name: "sku",
+      type: "string",
+      origin: "declared",
+      mintedBy: "client",
+    });
+    expect(inputFields(product).map((entry) => entry.path[0])).toEqual(["sku", "name"]);
+  });
+
+  it("gives a read-only key, and an optional one, to the server", () => {
+    const readOnly = resource([field("id", uuid, { readOnly: true }), field("name", text)]);
+    const optional = resource([field("id", whole, { optional: true }), field("name", text)]);
+
+    expect(readOnly.key.mintedBy).toBe("server");
+    expect(optional.key.mintedBy).toBe("server");
+    expect(inputFields(readOnly).map((entry) => entry.path[0])).toEqual(["name"]);
+    expect(inputFields(optional).map((entry) => entry.path[0])).toEqual(["name"]);
+  });
+
+  it("refuses a requested key the schema does not have, and lists what it has", () => {
+    const outcome = derive([field("name", text)], { key: "sku" });
+
+    expect(outcome.kind).toBe("failed");
+    expect(outcome.diagnostics[0]?.code).toBe("resource/key-unusable");
+    expect(outcome.diagnostics[0]?.message).toContain("name");
+  });
+
+  it("refuses a key that cannot identify a record", () => {
+    const fractional = derive([field("id", { kind: "number", integer: false })]);
+    const nullable = derive([field("id", text, { nullable: true })]);
+    const nested = derive([field("id", { kind: "object", fields: [] })]);
+
+    expect(fractional.kind).toBe("failed");
+    expect(fractional.diagnostics[0]?.message).toContain("--key");
+    expect(nullable.kind).toBe("failed");
+    expect(nested.kind).toBe("failed");
+  });
+
+  describe("that the server mints as a uuid, whatever the schema says it looks like", () => {
+    const ULID = "^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$";
+    const minted = (shape: FieldShape, extra: Parameters<typeof field>[2] = { readOnly: true }) =>
+      derive([field("id", shape, extra), field("name", text)]);
+    const refusal = (shape: FieldShape): string => {
+      const outcome = minted(shape);
+
+      return outcome.kind === "failed" && outcome.diagnostics[0]?.code === "resource/key-unusable"
+        ? (outcome.diagnostics[0]?.message ?? "")
+        : "";
+    };
+
+    it("is refused when a uuid is too long, too short or the wrong shape for the field's own rules", () => {
+      // Each of these was generated without a word. The table's default then
+      // broke the table's own check (every insert a 500), and the in-memory
+      // repository stored ids the API's description called invalid.
+      expect(refusal({ kind: "string", max: { value: 12 } })).toContain("at most 12 characters");
+      expect(refusal({ kind: "string", min: { value: 40 } })).toContain("at least 40 characters");
+      expect(refusal({ kind: "string", pattern: { value: ULID } })).toContain(
+        `the pattern ${ULID}`,
+      );
+      expect(refusal({ kind: "string", format: "email" })).toContain('the format "email"');
+    });
+
+    it("names every rule in the way, and both ways out", () => {
+      const message = refusal({
+        kind: "string",
+        min: { value: 24 },
+        max: { value: 24 },
+        pattern: { value: "^[0-9a-f]{24}$" },
+      });
+
+      expect(message).toContain("at most 24 characters, the pattern ^[0-9a-f]{24}$");
+      // 24 is a minimum a uuid meets, so it is not among the rules in the way.
+      expect(message).not.toContain("at least 24");
+      expect(message).toContain("z.uuid()");
+      expect(message).toContain("required and not read-only");
+    });
+
+    it("is refused for an optional key as for a read-only one, since the server mints both", () => {
+      expect(minted({ kind: "string", max: { value: 12 } }, { optional: true }).kind).toBe(
+        "failed",
+      );
+    });
+
+    it("is left alone wherever a uuid satisfies the rules", () => {
+      const fine: readonly FieldShape[] = [
+        text,
+        uuid,
+        { kind: "string", min: { value: 36 }, max: { value: 36 } },
+        { kind: "string", min: { value: 1 }, max: { value: 64 } },
+        // What document generators write beside `format: uuid`: the format,
+        // spelled out again as a pattern. A minted uuid matches it.
+        { kind: "string", format: "uuid", pattern: { value: "^[0-9a-f-]{36}$" } },
+        // Formats that pick a control and check nothing.
+        { kind: "string", format: "multiline" },
+      ];
+
+      expect(fine.map((shape) => minted(shape).kind)).toEqual(fine.map(() => "ok"));
+    });
+
+    it("is refused for a uuid whose pattern only some uuids match, or that is no pattern at all", () => {
+      // Version 7 only: the server mints version 4.
+      expect(
+        refusal({
+          kind: "string",
+          format: "uuid",
+          pattern: { value: "^[0-9a-f]{8}-[0-9a-f]{4}-7" },
+        }),
+      ).toContain("the pattern");
+      // Upper case only: the server mints lower case.
+      expect(refusal({ kind: "string", pattern: { value: "^[0-9A-F-]{36}$" } })).toContain(
+        "the pattern",
+      );
+      // Not a regular expression. Nothing matches it, a uuid included, and
+      // finding that out is an answer and not an exception.
+      expect(refusal({ kind: "string", pattern: { value: "([" } })).toContain("the pattern ([");
+    });
+
+    it("has nothing to say about a key the client mints, whose rules are the client's to meet", () => {
+      const outcome = derive(
+        [field("sku", { kind: "string", max: { value: 12 }, pattern: { value: "^[A-Z]+$" } })],
+        { key: "sku" },
+      );
+
+      expect(outcome.kind).toBe("ok");
+      expect(outcome.diagnostics).toEqual([]);
+    });
+  });
+});
+
+describe("server-owned fields", () => {
+  it("recognises the two timestamps by name, in any casing, and only when they are dates", () => {
+    const order = resource([
+      field("created_at", instant, { readOnly: true }),
+      field("UpdatedAt", instant, { readOnly: true }),
+      field("modifiedOn", instant, { readOnly: true }),
+      // Named like a timestamp but holds text: nothing can stamp it.
+      field("createdAt", text, { readOnly: true }),
+    ]);
+
+    expect(order.managed.map((entry) => [entry.name, entry.role])).toEqual([
+      ["created_at", "created-at"],
+      ["UpdatedAt", "updated-at"],
+      ["modifiedOn", "updated-at"],
+      ["createdAt", "other"],
+    ]);
+  });
+
+  it("does not take a field named like a timestamp unless the schema marks it read-only", () => {
+    const order = resource([field("createdAt", instant)]);
+
+    expect(order.managed).toEqual([]);
+    expect(inputFields(order)).toHaveLength(1);
+  });
+
+  it("warns about a required read-only field with no source, and not about an optional one", () => {
+    const outcome = derive([
+      field("status", text, { readOnly: true }),
+      field("reviewer", text, { readOnly: true, optional: true }),
+    ]);
+
+    expect(outcome.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.path])).toEqual([
+      ["resource/managed-unfilled", ["status"]],
+    ]);
+  });
+
+  describe("and what fills them", () => {
+    const open = { kind: "enum", options: [{ value: "open", label: "Open" }] } as const;
+    // What the Zod ingest writes for `.default("open").readonly()`: optional to
+    // the validator, in every value it returns.
+    const authored = { optional: true, readOnly: true, requiredInOutput: true } as const;
+    const named = (entries: readonly Readonly<{ name: string }>[]): readonly string[] =>
+      entries.map((entry) => entry.name);
+
+    it("fills one from the default the schema states, on either side of an authored validator", () => {
+      const order = resource([
+        // A document's read-only default: optional in a record too.
+        { ...field("state", open, { optional: true, readOnly: true }), defaultValue: "open" },
+        { ...field("status", open, authored), defaultValue: "open" },
+      ]);
+
+      expect(defaultedFields(order)).toEqual([
+        { name: "state", value: "open" },
+        { name: "status", value: "open" },
+      ]);
+      expect(suppliedFields(order)).toEqual([]);
+    });
+
+    it("fills one with null when null is its default and every record has it", () => {
+      const outcome = derive([
+        // `.nullable().default(null).readonly()`: the server's, and empty until
+        // something happens. A table states this default by saying nothing.
+        { ...field("closedBy", text, { ...authored, nullable: true }), defaultValue: null },
+        // A document's version of the same. A record may lack this one, so null
+        // and left out are one blank, stored left out: there is nothing to fill.
+        {
+          ...field("reviewer", text, { optional: true, readOnly: true, nullable: true }),
+          defaultValue: null,
+        },
+      ]);
+
+      if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+      expect(defaultedFields(outcome.value)).toEqual([{ name: "closedBy", value: null }]);
+      expect(suppliedFields(outcome.value)).toEqual([]);
+      expect(outcome.diagnostics).toEqual([]);
+    });
+
+    it("leaves to the app one every record has and no stated default fills", () => {
+      const outcome = derive([
+        // Required, and silent about its source.
+        field("owner", text, { readOnly: true }),
+        // Filled by the validator with a list, which a table cannot be told to write.
+        { ...field("tags", { kind: "array", of: text }, authored), defaultValue: [] },
+        // Required, so its default is not applied over the schema's "required".
+        { ...field("region", text, { readOnly: true }), defaultValue: "eu" },
+        // Optional everywhere and without a default: nothing fills it, and nothing has to.
+        field("reviewer", text, { optional: true, readOnly: true }),
+      ]);
+
+      if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+      expect(named(suppliedFields(outcome.value))).toEqual(["owner", "tags", "region"]);
+      expect(defaultedFields(outcome.value)).toEqual([]);
+      expect(outcome.diagnostics.map((diagnostic) => [diagnostic.code, diagnostic.path])).toEqual([
+        ["resource/managed-unfilled", ["owner"]],
+        ["resource/managed-unfilled", ["tags"]],
+        ["resource/managed-unfilled", ["region"]],
+      ]);
+      // The sentence for the one the validator fills does not call it required.
+      expect(outcome.diagnostics[1]?.message).toContain("in every record");
+      expect(outcome.diagnostics[0]?.message).toContain("required");
+    });
+
+    it("never asks the app for the key or a timestamp, which have fillers of their own", () => {
+      const order = resource([
+        field("id", uuid, { readOnly: true }),
+        field("createdAt", instant, authored),
+      ]);
+
+      expect(suppliedFields(order)).toEqual([]);
+      expect(defaultedFields(order)).toEqual([]);
+    });
+  });
+
+  it("says that readOnly below the top level is not honored", () => {
+    const customer: FieldNode = {
+      ...field("customer", {
+        kind: "object",
+        fields: [{ ...field("id", uuid, { readOnly: true }), path: ["customer", "id"] }],
+      }),
+    };
+    const outcome = derive([customer]);
+
+    expect(outcome.kind).toBe("ok");
+    expect(outcome.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+      "resource/read-only-nested",
+    ]);
+    expect(outcome.diagnostics[0]?.path).toEqual(["customer", "id"]);
+  });
+});
+
+describe("what a record holds, as against what a request sends", () => {
+  it("has a field the validator fills in, though a client may leave it out", () => {
+    expect(requiredInRecord(field("title", text))).toBe(true);
+    expect(requiredInRecord(field("note", text, { optional: true }))).toBe(false);
+    expect(requiredInRecord(field("done", text, { optional: true, requiredInOutput: true }))).toBe(
+      true,
+    );
+  });
+
+  it("takes a default only when it is a value of the field's own kind that a table can state", () => {
+    const choice: FieldShape = {
+      kind: "enum",
+      options: [
+        { value: "low", label: "Low" },
+        { value: 2, label: "Two" },
+      ],
+    };
+    const stated = (shape: FieldShape, defaultValue: unknown): unknown =>
+      statedDefault({ ...field("value", shape), defaultValue });
+
+    expect(stated(text, "open")).toBe("open");
+    expect(stated(text, "")).toBe("");
+    expect(stated(whole, 0)).toBe(0);
+    expect(stated({ kind: "boolean" }, false)).toBe(false);
+    expect(stated(choice, 2)).toBe(2);
+    // Not of the field's kind, not one of its options, or not a literal at all.
+    expect(stated(whole, "seven")).toBeUndefined();
+    expect(stated(whole, Number.NaN)).toBeUndefined();
+    expect(stated(choice, "high")).toBeUndefined();
+    expect(stated(text, null)).toBeUndefined();
+    expect(stated({ kind: "array", of: text }, [])).toBeUndefined();
+    // A date's default reaches the IR as text, and is whenever the schema ran.
+    expect(stated(instant, "2026-11-27T10:00:00.000Z")).toBeUndefined();
+    expect(statedDefault(field("value", text))).toBeUndefined();
+  });
+
+  describe("a default that breaks the field's own rules", () => {
+    const withDefault = (shape: FieldShape, defaultValue: unknown, name = "value"): FieldNode => ({
+      ...field(name, shape, { optional: true }),
+      defaultValue,
+    });
+    const atLeastFive: FieldShape = { kind: "number", integer: true, min: { value: 5 } };
+
+    it("is not a default any layer applies", () => {
+      // A validator applies a default without checking it and a table checks
+      // every row: the in-memory repository stored 1 and the table refused it.
+      expect(statedDefault(withDefault(atLeastFive, 1))).toBeUndefined();
+      expect(statedDefault(withDefault(atLeastFive, 5))).toBe(5);
+      expect(statedDefault(withDefault({ kind: "number", integer: true }, 1.5))).toBeUndefined();
+      expect(
+        statedDefault(
+          withDefault({ kind: "number", integer: false, min: { value: 0, exclusive: true } }, 0),
+        ),
+      ).toBeUndefined();
+      expect(
+        statedDefault(
+          withDefault({ kind: "number", integer: false, max: { value: 1, exclusive: true } }, 1),
+        ),
+      ).toBeUndefined();
+      expect(statedDefault(withDefault({ kind: "string", min: { value: 1 } }, ""))).toBeUndefined();
+      expect(
+        statedDefault(withDefault({ kind: "string", max: { value: 2 } }, "abc")),
+      ).toBeUndefined();
+      expect(
+        statedDefault(withDefault({ kind: "string", pattern: { value: "^[A-Z]+$" } }, "abc")),
+      ).toBeUndefined();
+      // `uuid default ''` is not DDL a database accepts.
+      expect(statedDefault(withDefault(uuid, ""))).toBeUndefined();
+      expect(statedDefault(withDefault(uuid, "00000000-0000-4000-8000-000000000000"))).toBe(
+        "00000000-0000-4000-8000-000000000000",
+      );
+    });
+
+    it("counts a text's length in characters, as the validator and the table count it", () => {
+      // Two characters, four UTF-16 units.
+      expect(statedDefault(withDefault({ kind: "string", max: { value: 2 } }, "😀😀"))).toBe(
+        "😀😀",
+      );
+    });
+
+    it("is named by the run, with the rule it breaks, and only then", () => {
+      const outcome = derive([
+        withDefault(atLeastFive, 1, "interval"),
+        withDefault(uuid, "", "pairedWith"),
+        withDefault(atLeastFive, 5, "retries"),
+        // Required: nothing fills it in a request, but a table still states it.
+        { ...field("size", atLeastFive), defaultValue: 2 },
+      ]);
+
+      expect(outcome.diagnostics.map((entry) => [entry.severity, entry.code, entry.path])).toEqual([
+        ["warning", "resource/default-ignored", ["interval"]],
+        ["warning", "resource/default-ignored", ["pairedWith"]],
+        ["warning", "resource/default-ignored", ["size"]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain('"interval" a default of 1');
+      expect(outcome.diagnostics[0]?.message).toContain("at least 5");
+      expect(outcome.diagnostics[1]?.message).toContain("being a uuid");
+    });
+
+    it("is one too where it is no value of the field at all, and is named the same way", () => {
+      const choice: FieldShape = {
+        kind: "enum",
+        options: [
+          { value: "a", label: "A" },
+          { value: "b", label: "B" },
+        ],
+      };
+      const pinned: FieldShape = { kind: "enum", options: [{ value: 1, label: "1" }] };
+      const fields = [
+        // Outside its own `enum`, and outside its own `const`.
+        withDefault(choice, "c", "choice"),
+        withDefault(pinned, 2, "pinned"),
+        withDefault(atLeastFive, "none", "limit"),
+        withDefault(text, 7, "label"),
+        withDefault({ kind: "boolean" }, "yes", "flag"),
+        withDefault(text, null, "note"),
+      ];
+      const outcome = derive(fields);
+
+      expect(fields.map(statedDefault)).toEqual(fields.map(() => undefined));
+      expect(outcome.diagnostics.map((entry) => [entry.code, entry.path])).toEqual(
+        fields.map((entry) => ["resource/default-ignored", entry.path]),
+      );
+      expect(
+        outcome.diagnostics.map((entry) => entry.message.split(": ")[1]?.split(".")[0]),
+      ).toEqual([
+        "being one of its options",
+        "being one of its options",
+        "being a number",
+        "being text",
+        "being true or false",
+        "being text",
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain('"choice" a default of "c"');
+    });
+
+    it("says nothing of a default the field does not refuse and no table can state", () => {
+      const outcome = derive([
+        // Null where null is allowed is a default like any other.
+        { ...withDefault(text, null, "room"), nullable: true },
+        withDefault({ kind: "array", of: text }, [], "tags"),
+        withDefault(instant, "2026-11-27T10:00:00.000Z", "seenAt"),
+        withDefault({ kind: "unsupported", reason: "the schema sets no type" }, 1, "anything"),
+      ]);
+
+      expect(outcome.diagnostics).toEqual([]);
+    });
+
+    it("is a whole number no layer holds as one, however whole it is", () => {
+      const anyWhole: FieldShape = { kind: "number", integer: true };
+      // What a parser reads `9007199254740993` as: the nearest double, which
+      // is not the number written.
+      const past = 9007199254740992;
+
+      expect(statedDefault(withDefault(anyWhole, 1e21))).toBeUndefined();
+      expect(statedDefault(withDefault(anyWhole, past))).toBeUndefined();
+      expect(statedDefault(withDefault(anyWhole, -past))).toBeUndefined();
+      expect(statedDefault(withDefault(anyWhole, Number.MAX_SAFE_INTEGER))).toBe(
+        Number.MAX_SAFE_INTEGER,
+      );
+      // A number that need not be whole is a double, and 1e21 is one.
+      expect(statedDefault(withDefault({ kind: "number", integer: false }, 1e21))).toBe(1e21);
+
+      const outcome = derive([withDefault(anyWhole, 1e21, "count")]);
+
+      expect(outcome.diagnostics.map((entry) => [entry.code, entry.path])).toEqual([
+        ["resource/default-ignored", ["count"]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain('"count" a default of 1e+21');
+      expect(outcome.diagnostics[0]?.message).toContain(
+        "being a whole number no further from zero than 9007199254740991",
+      );
+    });
+
+    it("is named in the warning as the number it is, where JSON has no spelling for it", () => {
+      // What a parser reads a document's `1e999` as. Spelled as JSON it is
+      // `null`, and the author is told of a null the schema does not hold.
+      const endless = JSON.parse("1e999") as number;
+      const outcome = derive([withDefault({ kind: "number", integer: true }, endless, "count")]);
+
+      expect(outcome.diagnostics.map((entry) => [entry.code, entry.path])).toEqual([
+        ["resource/default-ignored", ["count"]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain('"count" a default of Infinity,');
+      expect(outcome.diagnostics[0]?.message).not.toContain("null");
+    });
+
+    it("is text no column holds, which a table could not even be told to fill in", () => {
+      // U+0000, and half of a surrogate pair.
+      const unstorable = ["a\0b", `a${String.fromCharCode(0xd800)}b`];
+
+      expect(unstorable.map((value) => statedDefault(withDefault(text, value)))).toEqual([
+        undefined,
+        undefined,
+      ]);
+      // A whole pair is a character like any other.
+      expect(statedDefault(withDefault(text, "😀"))).toBe("😀");
+
+      const outcome = derive([withDefault(text, "a\0b", "label")]);
+
+      expect(outcome.diagnostics.map((entry) => [entry.code, entry.path])).toEqual([
+        ["resource/default-ignored", ["label"]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain(
+        "holding no character that cannot be stored",
+      );
+    });
+
+    it("is not one for being off the field's step, the one rule a default is not held to", () => {
+      // What the README, `docs/product.md` and the skill say of `multipleOf`.
+      // A wrong "no" from a float's arithmetic would drop a default that was
+      // fine, and no table checks a step, so no layer disagrees about it.
+      const quarters: FieldShape = { kind: "number", integer: false, step: 0.25 };
+
+      expect(statedDefault(withDefault(quarters, 0.3))).toBe(0.3);
+      expect(derive([withDefault(quarters, 0.3, "share")]).diagnostics).toEqual([]);
+    });
+
+    it("is text of no format the field checks, by the validator's own test of the format", () => {
+      const email: FieldShape = { kind: "string", format: "email" };
+      const url: FieldShape = { kind: "string", format: "url" };
+
+      expect(statedDefault(withDefault(email, "nobody"))).toBeUndefined();
+      expect(statedDefault(withDefault(email, "nobody@example.com"))).toBe("nobody@example.com");
+      expect(statedDefault(withDefault(url, "www.example.com"))).toBeUndefined();
+      expect(statedDefault(withDefault(url, "https://example.com"))).toBe("https://example.com");
+      // Shaped like a uuid and of no version: the validator refuses it sent,
+      // so it is no value for a record to be given unasked.
+      expect(
+        statedDefault(withDefault(uuid, "11111111-1111-1111-1111-111111111111")),
+      ).toBeUndefined();
+      // A format that only picks a control checks nothing.
+      expect(statedDefault(withDefault({ kind: "string", format: "phone" }, "none"))).toBe("none");
+
+      const outcome = derive([withDefault(email, "nobody", "contact")]);
+
+      expect(outcome.diagnostics.map((entry) => [entry.code, entry.path])).toEqual([
+        ["resource/default-ignored", ["contact"]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain("being an email address");
+    });
+
+    it("is text its format takes and keeps in another spelling, which no request could have stored", () => {
+      const url: FieldShape = { kind: "string", format: "url" };
+      // Sent, it is stored without the spaces. Filled in as a default it is
+      // not put through the validator, and was stored with them.
+      const spaced = " https://example.com ";
+
+      expect(statedDefault(withDefault(url, spaced))).toBeUndefined();
+      expect(statedDefault(withDefault(url, spaced.trim()))).toBe("https://example.com");
+      // Text of no format is kept as it is written, spaces and all.
+      expect(statedDefault(withDefault(text, spaced))).toBe(spaced);
+
+      const outcome = derive([withDefault(url, spaced, "homepage")]);
+
+      expect(outcome.diagnostics.map((entry) => [entry.code, entry.path])).toEqual([
+        ["resource/default-ignored", ["homepage"]],
+      ]);
+      expect(outcome.diagnostics[0]?.message).toContain(
+        'being written the way the field keeps it ("https://example.com")',
+      );
+    });
+
+    it("leaves a server-owned field with nothing to fill it, which the run then also says", () => {
+      const outcome = derive([
+        {
+          ...field("level", atLeastFive, {
+            optional: true,
+            readOnly: true,
+            requiredInOutput: true,
+          }),
+          defaultValue: 1,
+        },
+      ]);
+
+      if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+      // Not filled with a value its own table would refuse: asked of the app.
+      expect(defaultedFields(outcome.value)).toEqual([]);
+      expect(suppliedFields(outcome.value).map((entry) => entry.name)).toEqual(["level"]);
+      expect(outcome.diagnostics.map((entry) => entry.code)).toEqual([
+        "resource/managed-unfilled",
+        "resource/default-ignored",
+      ]);
+    });
+  });
+
+  it("can be null without the schema calling it nullable, where the field has no type", () => {
+    const anything: FieldShape = { kind: "unsupported", reason: "the schema sets no type" };
+
+    expect(holdsNull(field("note", text))).toBe(false);
+    expect(holdsNull(field("note", text, { nullable: true }))).toBe(true);
+    // Validated as `z.unknown()`, which takes null like anything else.
+    expect(holdsNull(field("payload", anything))).toBe(true);
+    expect(holdsNull(field("scan", { kind: "file", multiple: false }))).toBe(true);
+    expect(holdsNull(field("either", { kind: "union", variants: [text, anything] }))).toBe(true);
+    expect(holdsNull(field("either", { kind: "union", variants: [text, whole] }))).toBe(false);
+    expect(holdsNull(field("lines", { kind: "array", of: anything }))).toBe(false);
+  });
+});
+
+describe("names", () => {
+  it("derives the plural and the URL segment from the name", () => {
+    expect(resource(one, {}, "Order")).toMatchObject({ plural: "Orders", slug: "orders" });
+    expect(resource(one, {}, "PurchaseOrder")).toMatchObject({
+      plural: "PurchaseOrders",
+      slug: "purchase-orders",
+    });
+    expect(resource(one, {}, "Category")).toMatchObject({
+      plural: "Categories",
+      slug: "categories",
+    });
+    expect(resource(one, {}, "Box")).toMatchObject({ plural: "Boxes", slug: "boxes" });
+  });
+
+  it("takes an irregular plural from the caller", () => {
+    expect(resource(one, { plural: "People" }, "Person")).toMatchObject({
+      plural: "People",
+      slug: "people",
+    });
+  });
+
+  it("refuses a plural with no letter or digit in it, which names no folder and no path", () => {
+    // The URL segment is the plural's words, and this has none. The resource
+    // was generated all the same: its files went straight into the directory
+    // every resource's folder is created in, and it was mounted at "/".
+    const outcomes = ["!!!", "-", " "].map((plural) => derive(one, { plural }, "Person"));
+
+    expect(outcomes.map((outcome) => outcome.kind)).toEqual(["failed", "failed", "failed"]);
+    expect(outcomes.map((outcome) => outcome.diagnostics.map((entry) => entry.code))).toEqual(
+      outcomes.map(() => ["resource/plural-unusable"]),
+    );
+    expect(outcomes[0]?.diagnostics[0]?.severity).toBe("error");
+    expect(outcomes[0]?.diagnostics[0]?.message).toContain('"!!!"');
+    expect(outcomes[0]?.diagnostics[0]?.message).toContain("--plural");
+  });
+
+  it("refuses a plural with no letter from a to z and no digit, for the same empty folder and path", () => {
+    // It has letters, and a table is named by them (see db-postgres,
+    // `tableName`). A folder and a path are made of ASCII words, though, and
+    // it has none of those: both were "", as for "!!!".
+    const outcomes = ["顧客", "Заказы", "ÄÖÜ"].map((plural) => derive(one, { plural }, "Customer"));
+
+    expect(outcomes.map((outcome) => outcome.kind)).toEqual(["failed", "failed", "failed"]);
+    expect(outcomes.map((outcome) => outcome.diagnostics.map((entry) => entry.code))).toEqual(
+      outcomes.map(() => ["resource/plural-unusable"]),
+    );
+    expect(outcomes[0]?.diagnostics[0]?.severity).toBe("error");
+    expect(outcomes[0]?.diagnostics[0]?.message).toContain('"顧客"');
+    expect(outcomes[0]?.diagnostics[0]?.message).toContain("no letter from a to z and no digit");
+    expect(outcomes[0]?.diagnostics[0]?.message).toContain("--plural");
+    // With ASCII words beside its own letters it names all three.
+    expect(resource(one, { plural: "顧客 Customers" }, "Customer")).toMatchObject({
+      plural: "顧客 Customers",
+      slug: "customers",
+    });
+    expect(resource(one, { plural: "2024" }, "Customer").slug).toBe("2024");
+  });
+
+  it("refuses a plural with a character in it that nobody can see", () => {
+    // It is a flag somebody pasted, and it names a folder, a path and a
+    // table. Made from its number, so that this file holds none.
+    const outcome = derive(one, { plural: `Peo${String.fromCodePoint(0x200b)}ple` }, "Person");
+
+    expect(outcome.kind).toBe("failed");
+    expect(outcome.diagnostics).toEqual([
+      {
+        severity: "error",
+        code: "schema/hidden-character",
+        message:
+          'The plural "Peo<U+200B>ple" holds a character that cannot be seen, or cannot be told from a plain space: U+200B (zero-width space) at character 4. A name is typed by people and compared exactly, so nothing was written. Write it without that character. Where the character was not meant: text like this has often been pasted, or marked by the tool that wrote it, and typing the name by hand leaves it out.',
+      },
+    ]);
+  });
+
+  it("warns of a plural that is not in Unicode's normal form, and uses it as it stands", () => {
+    // An "e" and a combining acute accent, made from their numbers.
+    const loose = `Caf${String.fromCodePoint(0x65, 0x301)}s`;
+    const outcome = derive(one, { plural: loose }, "Cafe");
+
+    expect(outcome.kind).toBe("ok");
+    expect(outcome.kind === "ok" ? outcome.value.plural : "").toBe(loose);
+    expect(
+      outcome.diagnostics
+        .filter((entry) => entry.code === "schema/not-normalized")
+        .map((entry) => `${entry.severity}: ${entry.message}`),
+    ).toEqual([
+      `warning: The plural "${loose}" is not in Unicode's normal form NFC: from character 4 it is U+0065 U+0301 U+0073, where the NFC spelling is U+00E9 U+0073. The two spellings draw alike and do not compare equal, so the name typed somewhere else may not be this one. It is written as it stands. The NFC spelling is "Caf${String.fromCodePoint(0xe9)}s".`,
+    ]);
+  });
+
+  it("refuses an option no record could hold, by the field that lists it", () => {
+    const options = (...values: readonly (string | number)[]): FieldShape => ({
+      kind: "enum",
+      options: values.map((value) => ({ value, label: String(value) })),
+    });
+    const outcome = derive([
+      field("status", options("open", "a\0b")),
+      field("codes", { kind: "array", of: options(`x${String.fromCharCode(0xdc00)}`, 1) }),
+      field("address", {
+        kind: "object",
+        fields: [{ ...field("kind", options("\0")), path: ["address", "kind"] }],
+      }),
+      // A whole surrogate pair is a character, and a number holds none.
+      field("mood", options("😀", 0)),
+    ]);
+
+    expect(outcome.kind).toBe("failed");
+    expect(outcome.diagnostics.map((entry) => [entry.severity, entry.code, entry.path])).toEqual([
+      ["error", "resource/option-unstorable", ["status"]],
+      ["error", "resource/option-unstorable", ["codes"]],
+      ["error", "resource/option-unstorable", ["address", "kind"]],
+    ]);
+    // Named as JSON spells it, since the character itself cannot be shown.
+    expect(outcome.diagnostics[0]?.message).toContain('"status" lists the option "a\\u0000b"');
+    expect(outcome.diagnostics[2]?.message).toContain('"address.kind"');
+  });
+
+  it("pluralizes conservatively", () => {
+    expect(["day", "status", "match", "pet"].map(pluralize)).toEqual([
+      "days",
+      "statuses",
+      "matches",
+      "pets",
+    ]);
+  });
+
+  it("refuses a name the generated modules already use for something else", () => {
+    // `Record` and `Response` are ordinary things to call an entity, and each
+    // used to be generated without a word into modules that did not compile.
+    const refused = ["Record", "Response", "Promise", "Readonly", "Date", "Row", "SqlClient"].map(
+      (name) => derive([field("total", whole)], {}, name),
+    );
+
+    expect(refused.map((outcome) => outcome.kind)).toEqual(refused.map(() => "failed"));
+    expect(refused.map((outcome) => outcome.diagnostics.map((entry) => entry.code))).toEqual(
+      refused.map(() => ["resource/name-reserved"]),
+    );
+    expect(refused[0]?.diagnostics[0]?.severity).toBe("error");
+    expect(refused[0]?.diagnostics[0]?.message).toContain('"Record"');
+    expect(refused[0]?.diagnostics[0]?.message).toContain("--name");
+    expect(refused[0]?.diagnostics[0]?.message).toContain(`"name" in a project's config`);
+  });
+
+  it("refuses every name on the list, and none that only resembles one", () => {
+    const kindOf = (name: string): string => derive([field("total", whole)], {}, name).kind;
+
+    expect(RESERVED_NAMES.map(kindOf)).toEqual(RESERVED_NAMES.map(() => "failed"));
+    // The suffixes the generated names are built with, which are not names
+    // those modules use on their own, and a few near misses.
+    expect(
+      ["Key", "Page", "Input", "Client", "Repository", "Records", "Requests", "Dates", "Reply"].map(
+        kindOf,
+      ),
+    ).toEqual(Array.from({ length: 9 }, () => "ok"));
+    expect(new Set(RESERVED_NAMES).size).toBe(RESERVED_NAMES.length);
+  });
+
+  it("reports a reserved name and an unusable key together, not one per run", () => {
+    const outcome = derive([field("total", whole)], { key: "sku" }, "Record");
+
+    expect(outcome.kind).toBe("failed");
+    expect(outcome.diagnostics.map((entry) => entry.code)).toEqual([
+      "resource/name-reserved",
+      "resource/key-unusable",
+    ]);
+  });
+});
+
+describe("what a list can be narrowed by", () => {
+  const choice = (...values: readonly (string | number)[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: String(value) })),
+  });
+
+  it("is the client's own text, true-or-false and whole-number fields, in schema order", () => {
+    const order = resource([
+      field("id", uuid),
+      field("status", choice("open", "shipped")),
+      field("total", whole),
+      field("gift", { kind: "boolean" }, { optional: true }),
+      field("note", text, { optional: true, nullable: true }),
+    ]);
+
+    expect(filterFields(order)).toEqual([
+      { name: "status", kind: "text" },
+      { name: "total", kind: "integer" },
+      { name: "gift", kind: "boolean" },
+      { name: "note", kind: "text" },
+    ]);
+  });
+
+  it("leaves out what has no plain equal: a fraction, a date, a uuid, a number among choices", () => {
+    const order = resource([
+      field("price", { kind: "number", integer: false }),
+      field("placedOn", { kind: "date", time: false, encoding: "iso-string" }),
+      field("customer", uuid),
+      field("size", choice(1, 2, 3)),
+      field("grade", choice("a", 1)),
+      field("lines", { kind: "array", of: text }),
+      field("address", { kind: "object", fields: [field("city", text)] }),
+      field("code", text),
+    ]);
+
+    expect(filterFields(order)).toEqual([{ name: "code", kind: "text" }]);
+  });
+
+  it("leaves out a secret, which a query string is no place for", () => {
+    const account = resource([
+      field("pin", { kind: "string", format: "password" }),
+      field("email", { kind: "string", format: "email" }),
+    ]);
+
+    // Text like any other to a column, and not something to ask a list about:
+    // the answer would say whether anybody holds that secret.
+    expect(filterFields(account)).toEqual([{ name: "email", kind: "text" }]);
+  });
+
+  it("leaves out what the server owns, and a field named like a parameter the list reads", () => {
+    const order = resource([
+      field("sku", text),
+      field("createdAt", instant, { readOnly: true }),
+      field("limit", whole),
+      field("offset", text),
+      field("sort", text),
+      field("region", text),
+    ]);
+
+    expect(filterFields(order)).toEqual([
+      { name: "sku", kind: "text" },
+      { name: "region", kind: "text" },
+    ]);
+  });
+
+  it("is nothing for a resource that has no list", () => {
+    const order = resource([field("sku", text)], { operations: ["read", "create"] });
+
+    expect(filterFields(order)).toEqual([]);
+  });
+});
+
+describe("what a list can be sorted by", () => {
+  const choice = (...values: readonly (string | number)[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: String(value) })),
+  });
+  const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+
+  it("is every top-level field whose values have an order, the server's own included", () => {
+    const order = resource([
+      field("id", uuid),
+      field("status", choice("open", "shipped")),
+      field("size", choice(1, 2.5)),
+      field("total", whole),
+      field("price", { kind: "number", integer: false }),
+      field("gift", { kind: "boolean" }),
+      field("customer", uuid),
+      field("placedOn", day),
+      field("createdAt", instant, { readOnly: true }),
+    ]);
+
+    expect(sortFields(order)).toEqual([
+      { name: "id", kind: "uuid", blank: false },
+      { name: "status", kind: "text", blank: false },
+      { name: "size", kind: "number", blank: false },
+      { name: "total", kind: "number", blank: false },
+      { name: "price", kind: "number", blank: false },
+      { name: "gift", kind: "boolean", blank: false },
+      { name: "customer", kind: "uuid", blank: false },
+      { name: "placedOn", kind: "date", blank: false },
+      { name: "createdAt", kind: "instant", blank: false },
+    ]);
+  });
+
+  it("puts a key the schema does not have first, by the kind of key it is", () => {
+    expect(sortFields(resource([field("total", whole)]))).toEqual([
+      { name: "id", kind: "uuid", blank: false },
+      { name: "total", kind: "number", blank: false },
+    ]);
+    expect(
+      sortFields(resource([field("sku", text), field("total", whole)], { key: "sku" })),
+    ).toEqual([
+      { name: "sku", kind: "text", blank: false },
+      { name: "total", kind: "number", blank: false },
+    ]);
+  });
+
+  it("says which fields a record may hold nothing in", () => {
+    const order = resource([
+      field("note", text, { optional: true }),
+      field("dueOn", day, { nullable: true }),
+      field("filled", text, { optional: true, requiredInOutput: true }),
+      field("total", whole),
+    ]);
+
+    expect(sortFields(order).map(({ name, blank }) => [name, blank])).toEqual([
+      ["id", false],
+      ["note", true],
+      ["dueOn", true],
+      ["filled", false],
+      ["total", false],
+    ]);
+  });
+
+  it("takes a date held as a Date for a point in time, as storage does", () => {
+    const meeting = resource([
+      field("startsAt", { kind: "date", time: false, encoding: "date-object" }),
+    ]);
+
+    expect(sortFields(meeting)).toContainEqual({ name: "startsAt", kind: "instant", blank: false });
+  });
+
+  it("leaves out what has no order", () => {
+    const order = resource([
+      field("grade", choice("a", 1)),
+      field("lines", { kind: "array", of: text }),
+      field("address", { kind: "object", fields: [field("city", text)] }),
+      field("anything", { kind: "unsupported", reason: "no type" }),
+      // Text, with an order, and not one to show anybody.
+      field("pin", { kind: "string", format: "password" }),
+      field("sort", text),
+      field("limit", whole),
+    ]);
+
+    // `sort` and `limit` are not filters, and are fields a list goes by all
+    // the same: `sort=limit` reads as nothing else.
+    expect(sortFields(order).map((entry) => entry.name)).toEqual(["id", "sort", "limit"]);
+  });
+
+  it("leaves out a name that starts with the sign only where the rest of it is a field too", () => {
+    const names = (
+      fields: readonly FieldNode[],
+      options: ResourceOptions = {},
+    ): readonly string[] => sortFields(resource(fields, options)).map((entry) => entry.name);
+
+    // `sort=-odd` has one reading here, so the field is offered: by its own
+    // name from the bottom, and as `--odd` from the top.
+    expect(names([field("-odd", text)])).toEqual(["id", "-odd"]);
+    // Here it has two, and it is `total` from the top.
+    expect(names([field("-total", whole), field("total", whole)])).toEqual(["id", "total"]);
+    // A field with no order is not one `sort=-lines` could mean.
+    expect(names([field("-lines", text), field("lines", { kind: "array", of: text })])).toEqual([
+      "id",
+      "-lines",
+    ]);
+    // Left out for one that is offered, and not for one that was itself left
+    // out: `sort=--x` has one reading once `-x` has given way to `x`.
+    expect(names([field("--x", text), field("-x", text), field("x", text)])).toEqual([
+      "id",
+      "--x",
+      "x",
+    ]);
+    expect(names([field("---x", text), field("--x", text), field("-x", text)])).toEqual([
+      "id",
+      "---x",
+      "-x",
+    ]);
+  });
+
+  it("always has something for a list to be sorted by", () => {
+    const names = (
+      fields: readonly FieldNode[],
+      options: ResourceOptions = {},
+    ): readonly string[] => sortFields(resource(fields, options)).map((entry) => entry.name);
+
+    // A key that starts with the sign, and nothing else with an order.
+    expect(
+      names([field("-sku", text), field("lines", { kind: "array", of: text })], { key: "-sku" }),
+    ).toEqual(["-sku"]);
+    // The key gives way to the field `sort=-sku` could mean, which stays.
+    expect(names([field("-sku", text), field("sku", text)], { key: "-sku" })).toEqual(["sku"]);
+  });
+
+  it("is nothing for a resource that has no list", () => {
+    expect(sortFields(resource([field("sku", text)], { operations: ["read", "create"] }))).toEqual(
+      [],
+    );
+  });
+});
+
+describe("what a list can be narrowed to a range of", () => {
+  const choice = (...values: readonly (string | number)[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: String(value) })),
+  });
+  const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+  const fraction: FieldShape = { kind: "number", integer: false };
+
+  it("is every top-level whole number, fraction, day and point in time, in schema order", () => {
+    const order = resource([
+      field("status", text),
+      field("total", whole),
+      field("price", fraction),
+      field("dueOn", day, { optional: true, nullable: true }),
+      field("placedAt", instant),
+    ]);
+
+    // Each with the two parameters that ask: its name, and a suffix.
+    expect(rangeFields(order)).toEqual([
+      { name: "total", kind: "integer", from: "total.from", to: "total.to" },
+      { name: "price", kind: "number", from: "price.from", to: "price.to" },
+      { name: "dueOn", kind: "date", from: "dueOn.from", to: "dueOn.to" },
+      { name: "placedAt", kind: "instant", from: "placedAt.from", to: "placedAt.to" },
+    ]);
+    expect([RANGE_FROM, RANGE_TO]).toEqual([".from", ".to"]);
+  });
+
+  it("includes what the server owns, and a key the schema declares as a number", () => {
+    const order = resource([
+      field("id", whole, { readOnly: true }),
+      field("sku", text),
+      field("createdAt", instant, { readOnly: true }),
+      field("updatedAt", instant, { readOnly: true }),
+      field("revision", whole, { readOnly: true, optional: true }),
+    ]);
+
+    // "Made since Monday" is asked of a stamp, which no client sends.
+    expect(rangeFields(order).map(({ name, kind }) => [name, kind])).toEqual([
+      ["id", "integer"],
+      ["createdAt", "instant"],
+      ["updatedAt", "instant"],
+      ["revision", "integer"],
+    ]);
+    // None of them is a filter, which is of what a client sends.
+    expect(filterFields(order).map(({ name }) => name)).toEqual(["sku"]);
+  });
+
+  it("has nothing for a key the schema does not have, which is no number", () => {
+    expect(rangeFields(resource([field("sku", text)]))).toEqual([]);
+  });
+
+  it("takes a date held as a Date for a point in time, as storage does", () => {
+    const meeting = resource([
+      field("startsAt", { kind: "date", time: false, encoding: "date-object" }),
+      field("heldOn", day),
+    ]);
+
+    expect(rangeFields(meeting).map(({ name, kind }) => [name, kind])).toEqual([
+      ["startsAt", "instant"],
+      ["heldOn", "date"],
+    ]);
+  });
+
+  it("leaves out what has no range: text, a choice, a uuid, a list, what is nested", () => {
+    const order = resource([
+      field("code", text),
+      field("customer", uuid),
+      field("status", choice("open", "shipped")),
+      // In an order, and asked for by name: its values are the few listed.
+      field("size", choice(1, 2, 3)),
+      field("gift", { kind: "boolean" }),
+      field("lines", { kind: "array", of: whole }),
+      field("address", { kind: "object", fields: [field("floor", whole)] }),
+      field("anything", { kind: "unsupported", reason: "no type" }),
+      // Text, and so not a range whatever it holds: a secret has none to leave out.
+      field("pin", { kind: "string", format: "password" }),
+    ]);
+
+    expect(rangeFields(order)).toEqual([]);
+  });
+
+  it("leaves out a field named like a parameter the list reads for itself", () => {
+    const order = resource([
+      field("limit", whole),
+      field("offset", whole),
+      field("sort", whole),
+      field("total", whole),
+    ]);
+
+    // `limit.from` beside a `limit` that means something else.
+    expect(LIST_PARAMETERS).toEqual(["limit", "offset", "sort"]);
+    expect(rangeFields(order).map(({ name }) => name)).toEqual(["total"]);
+  });
+
+  it("gives way where a filter already has either of its two names, both ends at once", () => {
+    const names = (fields: readonly FieldNode[]): readonly string[] =>
+      rangeFields(resource(fields)).map(({ name }) => name);
+
+    // `?total.from=5` is already the records that hold exactly 5 there.
+    expect(names([field("total", whole), field("total.from", whole)])).toEqual(["total.from"]);
+    // Half a range is not offered: `total.from` is free here and is not read.
+    expect(names([field("total", whole), field("total.to", text)])).toEqual([]);
+    // The field that took the name keeps its own range, where it has one.
+    expect(rangeFields(resource([field("total", whole), field("total.from", whole)]))).toEqual([
+      {
+        name: "total.from",
+        kind: "integer",
+        from: "total.from.from",
+        to: "total.from.to",
+      },
+    ]);
+    expect(
+      filterFields(resource([field("total", whole), field("total.from", whole)])).map(
+        ({ name }) => name,
+      ),
+    ).toEqual(["total", "total.from"]);
+  });
+
+  it("keeps its range beside a field of that name that is no filter", () => {
+    const names = (fields: readonly FieldNode[]): readonly string[] =>
+      rangeFields(resource(fields)).map(({ name }) => name);
+
+    // No list reads `?placedAt.from=` as anything else: a day is no filter, and
+    // nor is what the server owns or a list.
+    expect(names([field("placedAt", instant), field("placedAt.from", day)])).toEqual([
+      "placedAt",
+      "placedAt.from",
+    ]);
+    expect(
+      names([field("total", whole), field("total.to", text, { readOnly: true, optional: true })]),
+    ).toEqual(["total"]);
+    expect(
+      names([field("total", whole), field("total.from", { kind: "array", of: text })]),
+    ).toEqual(["total"]);
+  });
+
+  it("is nothing for a resource that has no list", () => {
+    const unlisted = resource([field("total", whole), field("placedAt", instant)], {
+      operations: ["read", "create"],
+    });
+
+    expect(rangeFields(unlisted)).toEqual([]);
+  });
+
+  it("says in one place whether anything narrows a list, a range alone included", () => {
+    expect(narrowsList(resource([field("code", text)]))).toBe(true);
+    expect(narrowsList(resource([field("price", fraction)]))).toBe(true);
+    expect(narrowsList(resource([field("lines", { kind: "array", of: text })]))).toBe(false);
+    expect(narrowsList(resource([field("price", fraction)], { operations: ["read"] }))).toBe(false);
+  });
+
+  it("has words for an end of a range that cannot be read, one set for every generator", () => {
+    // A whole number at an end of a range is told what a filter's is.
+    expect(FILTER_MESSAGES.integer).toBe("Must be a whole number");
+    expect(FILTER_MESSAGES.number).toBe("Must be a number");
+    expect(FILTER_MESSAGES.day).toBe("Must be a day, as YYYY-MM-DD");
+    expect(FILTER_MESSAGES.instant).toBe("Must be a date and time in UTC, as 2030-01-21T09:30:00Z");
+  });
+});
+
+describe("operations", () => {
+  it("defaults to all five", () => {
+    expect(resource(one).operations).toEqual(["list", "read", "create", "update", "delete"]);
+  });
+
+  it("keeps the canonical order whatever order was asked for", () => {
+    expect(resource(one, { operations: ["create", "list"] }).operations).toEqual([
+      "list",
+      "create",
+    ]);
+  });
+});

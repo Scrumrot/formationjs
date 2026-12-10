@@ -1,0 +1,10 @@
+# What cargo sets for whatever it runs here: `cargo run`, `cargo test`. Not
+# for the program started any other way: not the image, not a deploy, not
+# `target/release/...` run by hand. A variable that is already set wins over
+# its line here, so `HOST=0.0.0.0 cargo run` still does what it says.
+
+[env]
+# This machine alone. A server that is being worked on is not one to offer
+# to whatever network the machine is on, and left unset it would listen on
+# every address the machine has (`src/settings.rs`).
+HOST = "127.0.0.1"

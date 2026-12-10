@@ -1,0 +1,289 @@
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+import type { AppPageInput } from "./app-pages.js";
+import { emitAppPages } from "./app-pages.js";
+
+/**
+ * The module that lists an app's pages, as text. That an app drawn from it
+ * *works* is the golden full-stack project's to say: it draws the app and
+ * presses its navigation. What is pinned here is what varies with the project
+ * and that one project cannot show: who a page is shown to, and which of its
+ * buttons a rule can withhold.
+ */
+
+const page = (extra: Partial<AppPageInput> = {}): AppPageInput => ({
+  name: "PurchaseOrder",
+  title: "Purchase orders",
+  slug: "purchase-orders",
+  client: { from: "../resources/purchase-orders/client", factory: "createPurchaseOrderClient" },
+  page: {
+    from: "../resources/purchase-orders/PurchaseOrderListPage",
+    component: "PurchaseOrderListPage",
+    can: { create: true, edit: true, remove: true },
+  },
+  ...extra,
+});
+
+const guarded = page({
+  access: {
+    list: { kind: "signed-in" },
+    create: { kind: "roles", roles: ["buyer", "admin"] },
+    update: { kind: "roles", roles: ["buyer", "admin"] },
+    delete: { kind: "roles", roles: ["admin"] },
+  },
+});
+
+const record: NonNullable<AppPageInput["record"]> = {
+  from: "../resources/purchase-orders/PurchaseOrderDetailsPage",
+  component: "PurchaseOrderDetailsPage",
+  key: "id",
+};
+
+/** Everything on one line with single spaces, so a pinned phrase does not depend on where a line breaks. */
+const flat = (source: string): string => source.replace(/\s+/g, " ");
+
+/** What the compiler's parser makes of it: a module that does not parse is not one. */
+const syntaxErrors = (source: string): readonly string[] =>
+  (
+    ts.transpileModule(source, {
+      fileName: "pages.tsx",
+      reportDiagnostics: true,
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX },
+    }).diagnostics ?? []
+  ).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+
+describe("the module that lists an app's pages", () => {
+  it("parses, whatever it is asked to list", () => {
+    [
+      { pages: [] },
+      { pages: [page()] },
+      { authentication: "oidc", pages: [guarded, page({ name: "Note", slug: "notes" })] },
+      { pages: [page({ record })] },
+      { authentication: "oidc", pages: [{ ...guarded, record: { ...record, key: "order-no" } }] },
+    ].forEach((input) => expect(syntaxErrors(emitAppPages(input))).toEqual([]));
+  });
+
+  it("has a page where its resource is served, called what its heading says", () => {
+    const source = flat(emitAppPages({ pages: [page()] }));
+
+    expect(source).toContain(
+      'path: "/purchase-orders", title: "Purchase orders", shownTo: () => true, Page: PurchaseOrderPage,',
+    );
+    // The same segment under the API: the page's client is told where.
+    expect(source).toContain(
+      "createPurchaseOrderClient({ url: `${api.url}/purchase-orders`, fetch: api.fetch })",
+    );
+  });
+
+  it("makes a page's client when the API it calls changes, and not on every render", () => {
+    expect(flat(emitAppPages({ pages: [page()] }))).toContain("[api.url, api.fetch], );");
+  });
+
+  it("lists pages in the order it was given them, and imports in one order whatever that was", () => {
+    const of = (name: string, slug: string): AppPageInput =>
+      page({
+        name,
+        slug,
+        title: name,
+        client: { from: `../resources/${slug}/client`, factory: `create${name}Client` },
+        page: {
+          from: `../resources/${slug}/${name}ListPage`,
+          component: `${name}ListPage`,
+          can: { create: true, edit: true, remove: true },
+        },
+      });
+    const source = emitAppPages({ pages: [of("Zebra", "zebras"), of("Ant", "ants")] });
+    // The resources' own, which are the ones that vary.
+    const imports = source.split("\n").filter((line) => line.includes("../resources/"));
+
+    expect(source.indexOf('path: "/zebras"')).toBeLessThan(source.indexOf('path: "/ants"'));
+    expect(imports).toHaveLength(4);
+    expect(imports).toEqual([...imports].sort());
+  });
+
+  describe("in a project whose routes are open", () => {
+    const source = flat(emitAppPages({ pages: [page()] }));
+
+    it("shows every page to everybody and withholds no button", () => {
+      expect(source).toContain("shownTo: () => true,");
+      expect(source).toContain("return <PurchaseOrderListPage client={client} />;");
+      expect(source).not.toContain("may=");
+    });
+
+    it("has no rules, and nothing that reads one", () => {
+      expect(source).not.toContain("_OPEN_TO");
+      expect(source).not.toContain("const allows");
+      // Nor a prop its component would not use: the project compiles with
+      // unused parameters refused.
+      expect(source).toContain("({ api }: PageProps)");
+    });
+
+    it("says that nobody is asked who they are, and that there is nowhere to ask", () => {
+      expect(source).toContain("export const authentication: string | undefined = undefined;");
+      expect(source).toContain("export const callerPath: string | undefined = undefined;");
+    });
+  });
+
+  describe("in a project that identifies its callers", () => {
+    const source = flat(
+      emitAppPages({ authentication: "oidc", callerPath: "/whoami", pages: [guarded] }),
+    );
+
+    it("says where the service answers who is looking", () => {
+      expect(source).toContain('export const callerPath: string | undefined = "/whoami";');
+    });
+
+    it("says how, for the app's own sign-in to be held against", () => {
+      expect(source).toContain('export const authentication: string | undefined = "oidc";');
+    });
+
+    it("writes the resource's rules down once, as the config has them", () => {
+      expect(source).toContain(
+        'const PURCHASE_ORDER_OPEN_TO = { list: "signed-in", create: ["buyer", "admin"], update: ["buyer", "admin"], delete: ["admin"], } as const',
+      );
+    });
+
+    it("shows the page to whoever may list what it lists", () => {
+      expect(source).toContain("shownTo: (viewer) => allows(viewer, PURCHASE_ORDER_OPEN_TO.list),");
+    });
+
+    it("draws each button for whoever its own operation is open to", () => {
+      expect(source).toContain("create: allows(viewer, PURCHASE_ORDER_OPEN_TO.create),");
+      expect(source).toContain("edit: allows(viewer, PURCHASE_ORDER_OPEN_TO.update),");
+      expect(source).toContain("remove: allows(viewer, PURCHASE_ORDER_OPEN_TO.delete),");
+    });
+
+    it("counts somebody nobody knows as holding no role, and anyone as anyone", () => {
+      expect(source).toContain(
+        'grant === "anyone" || (viewer.kind === "signed-in" && (grant === "signed-in" || grant.some((role) => viewer.roles.includes(role))));',
+      );
+    });
+
+    it("withholds only the buttons the page can draw", () => {
+      // A page written with no form has no New and no Edit to withhold, and
+      // `may` takes no key for a button that is not there.
+      const listsAndRemoves = flat(
+        emitAppPages({
+          authentication: "oidc",
+          pages: [
+            {
+              ...guarded,
+              page: { ...guarded.page, can: { create: false, edit: false, remove: true } },
+            },
+          ],
+        }),
+      );
+
+      expect(listsAndRemoves).toContain("may={{ remove: allows(");
+      expect(listsAndRemoves).not.toContain("create: allows(");
+      expect(listsAndRemoves).not.toContain("edit: allows(");
+    });
+
+    it("hands a page that can draw no button no `may` at all", () => {
+      const listsOnly = flat(
+        emitAppPages({
+          authentication: "oidc",
+          pages: [
+            {
+              ...guarded,
+              page: { ...guarded.page, can: { create: false, edit: false, remove: false } },
+              access: { list: { kind: "anyone" } },
+            },
+          ],
+        }),
+      );
+
+      expect(listsOnly).toContain("return <PurchaseOrderListPage client={client} />;");
+      expect(listsOnly).toContain('list: "anyone",');
+    });
+  });
+
+  describe("for a resource with a page for one record", () => {
+    const source = flat(emitAppPages({ pages: [page({ record })] }));
+
+    it("lists that page under the list's, for an app to draw at a record's address", () => {
+      expect(source).toContain("record: { shownTo: () => true, Page: PurchaseOrderRecordPage, },");
+      expect(source).toContain(
+        'import { PurchaseOrderDetailsPage } from "../resources/purchase-orders/PurchaseOrderDetailsPage";',
+      );
+    });
+
+    it("hands it the key from the address, and a link back to the list", () => {
+      expect(source).toContain(
+        "const PurchaseOrderRecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {",
+      );
+      expect(source).toContain(
+        '<PurchaseOrderDetailsPage client={client} id={id} back={navigation?.linkTo("/purchase-orders")} />',
+      );
+    });
+
+    it("sends the list's View to the record's address, where the app can go anywhere", () => {
+      expect(source).toContain("({ api, navigation }: PageProps)");
+      expect(source).toContain(
+        "onView={ navigation === undefined ? undefined : (record) => navigation.go(`/purchase-orders/${encodeURIComponent(String(record.id))}`) }",
+      );
+    });
+
+    it("makes the address from the record's key, whatever that is called", () => {
+      expect(
+        flat(emitAppPages({ pages: [page({ record: { ...record, key: "order-no" } })] })),
+      ).toContain('encodeURIComponent(String(record["order-no"]))');
+    });
+
+    it("shows it to whoever may read one, which is not whoever may list them", () => {
+      const ruled = flat(
+        emitAppPages({
+          authentication: "oidc",
+          pages: [
+            {
+              ...guarded,
+              record,
+              access: { ...guarded.access, read: { kind: "roles", roles: ["auditor"] } },
+            },
+          ],
+        }),
+      );
+
+      expect(ruled).toContain('read: ["auditor"],');
+      expect(ruled).toContain("shownTo: (viewer) => allows(viewer, PURCHASE_ORDER_OPEN_TO.read),");
+      expect(ruled).toContain("shownTo: (viewer) => allows(viewer, PURCHASE_ORDER_OPEN_TO.list),");
+    });
+
+    it("shows it to everybody where reading has no rule, even beside rules for the rest", () => {
+      expect(
+        flat(emitAppPages({ authentication: "oidc", pages: [{ ...guarded, record }] })),
+      ).toContain("record: { shownTo: () => true, Page: PurchaseOrderRecordPage, },");
+    });
+  });
+
+  describe("for a resource with no page for one record", () => {
+    const source = flat(emitAppPages({ pages: [page()] }));
+
+    it("has nothing at a record's address, and the list's View stays over the list", () => {
+      expect(source).not.toContain("RecordPage =");
+      expect(source).not.toContain("onView");
+      expect(source).not.toContain("record:");
+    });
+  });
+
+  it("says what an app hands a page to let it change page, whether or not any page does", () => {
+    // The app's frame is written once and passes its router to every page. A
+    // module whose pages took none would not compile under that frame.
+    [{ pages: [] }, { pages: [page()] }, { pages: [page({ record })] }].forEach((input) => {
+      const source = flat(emitAppPages(input));
+
+      expect(source).toContain("export type Navigation = Readonly<{ go: (path: string) => void;");
+      expect(source).toContain("navigation?: Navigation | undefined;");
+      expect(source).toContain("record?: Readonly<{");
+    });
+  });
+
+  it("is a module with no page in it, for a project that has none yet", () => {
+    const source = emitAppPages({ pages: [] });
+
+    expect(flat(source)).toContain("export const pages: readonly AppPage[] = [ ];");
+    // Nothing imported that nothing uses.
+    expect(source).not.toContain("useMemo");
+  });
+});

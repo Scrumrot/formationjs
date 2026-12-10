@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Nothing",
+  "description": "A schema with no properties. It is not generated from: it is here to be refused.",
+  "type": "object",
+  "properties": {}
+}

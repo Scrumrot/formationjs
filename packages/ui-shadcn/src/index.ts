@@ -1,0 +1,1378 @@
+import type {
+  ComponentIR,
+  ControlKind,
+  DetailsPart,
+  DetailsSite,
+  ElementNode,
+  Expr,
+  FieldNode,
+  ImportMap,
+  ListPageSite,
+  ListRangeControl,
+  ListRangeEndSite,
+  ListRangeSite,
+  PropBinding,
+  SetupBinding,
+  StateBinding,
+  TableColumn,
+  TableSite,
+  UiAdapter,
+} from "@formationjs/core";
+import {
+  arrow,
+  binary,
+  call,
+  cond,
+  element,
+  eventProp,
+  exprNode,
+  exprProp,
+  isDefined,
+  lit,
+  member,
+  mustBeFilled,
+  ref,
+  staticProp,
+  text,
+  undefinedExpr,
+  when,
+} from "@formationjs/core";
+import { bind, controlNames, controlProps, controlSite, field, unbound } from "@formationjs/ui-kit";
+
+/**
+ * The shadcn/ui adapter: controls and chrome built from shadcn's `Field`
+ * family, the layout components it ships for forms that are not tied to any
+ * one form library.
+ *
+ * Two things set this kit apart from MUI, and both show in the output.
+ *
+ * It is not a dependency. shadcn components are source files copied into the
+ * app, so there is no package to import from: the specifier is the app's own
+ * alias for the folder they were copied to (`aliases.ui` in components.json),
+ * and each component comes from its own file.
+ *
+ * And nothing labels itself. A MUI `TextField` takes `label` and wires the
+ * `<label>`, the helper text and the ARIA attributes on its own; here the
+ * generated control does that wiring, with an id from `useId`.
+ *
+ * Verified against the Radix-based components (shadcn's default primitives).
+ */
+
+export type ShadcnOptions = Readonly<{
+  /** Import specifier of the folder holding the app's shadcn components. */
+  ui: string;
+}>;
+
+/** What `shadcn init` writes as `aliases.ui` unless the app says otherwise. */
+export const DEFAULT_UI_ALIAS = "@/components/ui";
+
+// Which file each tag lives in. The keys are also the names `shadcn add`
+// takes, which is how the CLI can tell a user what a generated form needs.
+const FILES: Readonly<Record<string, readonly string[]>> = {
+  alert: ["Alert", "AlertDescription"],
+  button: ["Button"],
+  dialog: [
+    "Dialog",
+    "DialogContent",
+    "DialogDescription",
+    "DialogFooter",
+    "DialogHeader",
+    "DialogTitle",
+  ],
+  field: [
+    "Field",
+    "FieldContent",
+    "FieldDescription",
+    "FieldError",
+    "FieldGroup",
+    "FieldLabel",
+    "FieldLegend",
+    "FieldSet",
+  ],
+  input: ["Input"],
+  select: ["Select", "SelectContent", "SelectItem", "SelectTrigger", "SelectValue"],
+  switch: ["Switch"],
+  table: ["Table", "TableBody", "TableCell", "TableHead", "TableHeader", "TableRow"],
+  textarea: ["Textarea"],
+};
+
+const importsFor = (ui: string): ImportMap => ({
+  ...Object.fromEntries(
+    Object.entries(FILES).flatMap(([file, tags]) =>
+      tags.map((tag) => [tag, { from: `${ui}/${file}`, typeOnly: false }]),
+    ),
+  ),
+  useId: { from: "react", typeOnly: false },
+});
+
+/**
+ * The shadcn components a set of generated files imports, as `shadcn add`
+ * names them. Read back from the output rather than predicted from the form,
+ * so it cannot disagree with what was written.
+ */
+export const componentsUsed = (
+  files: readonly Readonly<{ content: string }>[],
+  ui: string,
+): readonly string[] =>
+  Object.keys(FILES).filter((file) =>
+    files.some((entry) => entry.content.includes(JSON.stringify(`${ui}/${file}`))),
+  );
+
+// ---- Labelling --------------------------------------------------------------
+
+const id = ref("id");
+const helpId = ref("helpId");
+
+/**
+ * One id per control, and a second derived from it for the line under the
+ * control. `useId`, not the field's path: two forms on one page may both have
+ * a `name`, and a label pointing at the other form's input is worse than none.
+ */
+const labelling: readonly SetupBinding[] = [
+  { name: "id", init: call(ref("useId")) },
+  { name: "helpId", init: { kind: "template", parts: [id, "-help"] } },
+];
+
+// Hidden from assistive technology: `required` on the control already says it.
+const requiredMark: ElementNode = element(
+  "span",
+  [staticProp("aria-hidden", "true"), staticProp("className", "text-destructive")],
+  [text("*")],
+);
+
+const describedLine = (tag: string, content: ElementNode): ElementNode =>
+  element(tag, [exprProp("id", helpId)], [content]);
+
+/**
+ * The line under a control. Error first, then the description: one slot, and
+ * the problem outranks the hint — the same rule the MUI output follows, so a
+ * form reads the same after a change of kit.
+ */
+const helperLine = (error: Expr, description: ElementNode | undefined): ElementNode =>
+  when(isDefined(error), describedLine("FieldError", exprNode(error)), description);
+
+/** `aria-describedby`, present only while the line it points at is. */
+const describedWhen = (present: Expr): Expr => cond(present, helpId, undefinedExpr);
+
+// ---- Bound controls ---------------------------------------------------------
+
+const error = member(field, "error");
+const description = ref("description");
+
+const controlHelper = helperLine(
+  error,
+  when(isDefined(description), describedLine("FieldDescription", exprNode(description))),
+);
+
+const controlDescribedBy = describedWhen(isDefined(binary("??", error, description)));
+
+const invalid = exprProp("data-invalid", isDefined(error));
+
+const controlLabel: ElementNode = element(
+  "FieldLabel",
+  [exprProp("htmlFor", id)],
+  [exprNode(ref("label")), when(ref("required"), requiredMark)],
+);
+
+/**
+ * The props `Input` and `Textarea` share. Enumerated rather than spread from a
+ * helper, for the reason the MUI adapter gives: no adapter layer left in the
+ * generated file, and nothing special asked of a printer that cannot spread.
+ */
+const inputProps = (): readonly PropBinding[] => [
+  exprProp("id", id),
+  exprProp("name", member(field, "name")),
+  exprProp("required", ref("required")),
+  exprProp("value", member(field, "value")),
+  exprProp("aria-invalid", isDefined(error)),
+  exprProp("aria-describedby", controlDescribedBy),
+  eventProp(
+    "change",
+    arrow(
+      ["event"],
+      call(member(field, "setValue"), [member(member(ref("event"), "target"), "value")]),
+    ),
+  ),
+  eventProp("blur", member(field, "onBlur")),
+];
+
+const fieldOf = (control: ElementNode): ElementNode =>
+  element("Field", [invalid], [controlLabel, control, controlHelper]);
+
+const textControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.text,
+  props: controlProps.text(state),
+  setup: [...bind(state.hooks.text.name), ...labelling],
+  root: fieldOf(
+    when(
+      ref("multiline"),
+      element("Textarea", [...inputProps(), staticProp("rows", 3)]),
+      element("Input", [...inputProps(), exprProp("type", ref("type"))]),
+    ),
+  ),
+});
+
+const numberControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.number,
+  props: controlProps.number(state),
+  setup: [...bind(state.hooks.number.name), ...labelling],
+  // A text input, not type="number": the browser reports "" for a half-typed
+  // number, which would erase "1." and "-" as they are typed. `inputMode`
+  // still brings up the numeric keypad on touch devices.
+  root: fieldOf(element("Input", [...inputProps(), exprProp("inputMode", ref("inputMode"))])),
+});
+
+const dateControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.date,
+  props: controlProps.date(state),
+  setup: [...bind(state.hooks.date.name), ...labelling],
+  root: fieldOf(element("Input", [...inputProps(), exprProp("type", ref("type"))])),
+});
+
+/**
+ * Radix refuses a `SelectItem` whose value is the empty string: it keeps ""
+ * for "nothing chosen, show the placeholder". So the choice that means "none"
+ * carries this value in the menu and is mapped back to "" on the way out.
+ */
+const NONE = "__none__";
+
+const noneItem: ElementNode = element("SelectItem", [staticProp("value", NONE)], [text("None")]);
+
+const clearing = (handle: Expr): Expr =>
+  arrow(
+    ["value"],
+    call(member(handle, "setValue"), [
+      cond(binary("===", ref("value"), lit(NONE)), lit(""), ref("value")),
+    ]),
+  );
+
+/**
+ * A Radix select moves focus into its menu when it opens, so the trigger blurs
+ * while the user is still choosing. Passing that on as the field's blur would
+ * show "Required" beside a menu that has only just opened. The trigger's
+ * `data-state` is already "open" by then, so the blur counts only while closed.
+ */
+const blurWhileClosed = (handle: Expr): Expr =>
+  arrow(
+    ["event"],
+    binary(
+      "&&",
+      binary(
+        "===",
+        call(member(member(ref("event"), "currentTarget"), "getAttribute"), [lit("data-state")]),
+        lit("closed"),
+      ),
+      call(member(handle, "onBlur")),
+    ),
+  );
+
+const select = (
+  args: Readonly<{
+    handle: Expr;
+    required: PropBinding | undefined;
+    describedBy: Expr;
+    onValueChange: Expr;
+    items: readonly ElementNode[];
+  }>,
+): ElementNode =>
+  element(
+    "Select",
+    [
+      exprProp("name", member(args.handle, "name")),
+      exprProp("value", member(args.handle, "value")),
+      ...(args.required === undefined ? [] : [args.required]),
+      eventProp("valueChange", args.onValueChange),
+    ],
+    [
+      element(
+        "SelectTrigger",
+        [
+          exprProp("id", id),
+          // shadcn's trigger is as wide as its text; a form's is as wide as the form.
+          staticProp("className", "w-full"),
+          exprProp("aria-invalid", isDefined(member(args.handle, "error"))),
+          exprProp("aria-describedby", args.describedBy),
+          eventProp("blur", blurWhileClosed(args.handle)),
+        ],
+        [element("SelectValue", [staticProp("placeholder", "Select…")])],
+      ),
+      element("SelectContent", [], args.items),
+    ],
+  );
+
+const choiceControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.choice,
+  doc: "Opening the menu is not leaving the field: the trigger's blur counts only while closed.",
+  props: controlProps.choice(state),
+  setup: [...bind(state.hooks.choice.name, [ref("options")]), ...labelling],
+  root: fieldOf(
+    select({
+      handle: field,
+      required: exprProp("required", ref("required")),
+      describedBy: controlDescribedBy,
+      onValueChange: clearing(field),
+      items: [
+        when(ref("clearable"), noneItem),
+        {
+          kind: "each",
+          items: ref("options"),
+          item: "option",
+          key: member(ref("option"), "value"),
+          // Item values are text; the hook maps the text back to the option's
+          // own value, so a numeric enum is not submitted as a string.
+          body: element(
+            "SelectItem",
+            [exprProp("value", call(ref("String"), [member(ref("option"), "value")]))],
+            [exprNode(member(ref("option"), "label"))],
+          ),
+        },
+      ],
+    }),
+  ),
+});
+
+const booleanControl = (state: StateBinding): ComponentIR => ({
+  name: controlNames.boolean,
+  props: controlProps.boolean(state),
+  setup: [...bind(state.hooks.boolean.name), ...labelling],
+  // Switch first, text beside it: the horizontal Field is shadcn's own layout
+  // for a toggle, with the label and its helper line stacked in FieldContent.
+  root: element(
+    "Field",
+    [staticProp("orientation", "horizontal"), invalid],
+    [
+      element("Switch", [
+        exprProp("id", id),
+        exprProp("name", member(field, "name")),
+        exprProp("checked", member(field, "value")),
+        exprProp("aria-invalid", isDefined(error)),
+        exprProp("aria-describedby", controlDescribedBy),
+        // Radix hands over the new state itself, not an event.
+        eventProp("checkedChange", member(field, "setValue")),
+        eventProp("blur", member(field, "onBlur")),
+      ]),
+      element(
+        "FieldContent",
+        [],
+        [element("FieldLabel", [exprProp("htmlFor", id)], [exprNode(ref("label"))]), controlHelper],
+      ),
+    ],
+  ),
+});
+
+const CONTROLS: Readonly<Record<ControlKind, (state: StateBinding) => ComponentIR>> = {
+  text: textControl,
+  number: numberControl,
+  boolean: booleanControl,
+  choice: choiceControl,
+  date: dateControl,
+};
+
+// ---- Chrome -----------------------------------------------------------------
+
+const group = (children: readonly ElementNode[]): ElementNode =>
+  element("FieldGroup", [], children);
+
+const legend = (node: FieldNode, props: readonly PropBinding[] = []): readonly ElementNode[] => [
+  element("FieldLegend", props, [text(node.label)]),
+  ...(node.description === undefined
+    ? []
+    : [element("FieldDescription", [], [text(node.description)])]),
+];
+
+const section: UiAdapter["section"] = ({ field: node, children }) =>
+  element("FieldSet", [], [...legend(node), group(children)]);
+
+const list: UiAdapter["list"] = ({ field: node, rowLabel, handle, index, row }) =>
+  element(
+    "FieldSet",
+    [],
+    [
+      // A list's heading sits among fields, so it is set at a label's size.
+      ...legend(node, [staticProp("variant", "label")]),
+      {
+        kind: "each",
+        items: member(handle, "ids"),
+        item: "rowId",
+        index,
+        key: ref("rowId"),
+        // Bottom-aligned, so the button sits level with a row's last input
+        // rather than with the label above its first.
+        body: element(
+          "div",
+          [staticProp("className", "flex items-end gap-3")],
+          [
+            group(row),
+            element(
+              "Button",
+              [
+                staticProp("type", "button"),
+                staticProp("variant", "ghost"),
+                eventProp("click", arrow([], call(member(handle, "remove"), [ref(index)]))),
+              ],
+              [text("Remove")],
+            ),
+          ],
+        ),
+      },
+      when(
+        isDefined(member(handle, "error")),
+        element("FieldError", [], [exprNode(member(handle, "error"))]),
+      ),
+      element(
+        "Button",
+        [
+          staticProp("type", "button"),
+          staticProp("variant", "outline"),
+          // A FieldSet is a column, and a column stretches its children.
+          staticProp("className", "self-start"),
+          eventProp("click", member(handle, "append")),
+        ],
+        [text(`Add ${rowLabel.toLowerCase()}`)],
+      ),
+    ],
+  );
+
+const variants: UiAdapter["variants"] = ({ field: node, handle, branches }) => {
+  const required = mustBeFilled(node);
+  const variantError = member(handle, "error");
+
+  return group([
+    // The same select a choice field gets, bound straight to the variant
+    // handle. Its options are fixed by the schema, so they are written out
+    // rather than mapped from a prop.
+    element(
+      "Field",
+      [exprProp("data-invalid", isDefined(variantError))],
+      [
+        element(
+          "FieldLabel",
+          [exprProp("htmlFor", id)],
+          [text(node.label), ...(required ? [requiredMark] : [])],
+        ),
+        select({
+          handle,
+          required: required ? staticProp("required") : undefined,
+          // With a description there is always a line to point at.
+          describedBy:
+            node.description === undefined ? describedWhen(isDefined(variantError)) : helpId,
+          // A union the schema lets stay unset needs a way back to unset.
+          onValueChange: required ? member(handle, "setValue") : clearing(handle),
+          items: [
+            ...(required ? [] : [noneItem]),
+            ...branches.map((branch) =>
+              element(
+                "SelectItem",
+                [staticProp("value", String(branch.tag))],
+                [text(branch.label)],
+              ),
+            ),
+          ],
+        }),
+        helperLine(
+          variantError,
+          node.description === undefined
+            ? undefined
+            : describedLine("FieldDescription", text(node.description)),
+        ),
+      ],
+    ),
+    // A branch that is only its tag has nothing more to show.
+    ...branches
+      .filter((branch) => branch.children.length > 0)
+      .map((branch) =>
+        when(
+          binary("===", member(handle, "value"), lit(String(branch.tag))),
+          group(branch.children),
+        ),
+      ),
+  ]);
+};
+
+const form: UiAdapter["form"] = ({ handle, onSubmit, submitLabel, onCancel, children }) =>
+  element(
+    "form",
+    [
+      // The schema validates; the browser's own bubbles would only race it.
+      staticProp("noValidate"),
+      eventProp("submit", call(member(handle, "handleSubmit"), [onSubmit])),
+    ],
+    [
+      group([
+        ...children,
+        when(
+          isDefined(member(handle, "error")),
+          element(
+            "Alert",
+            [staticProp("variant", "destructive")],
+            [element("AlertDescription", [], [exprNode(member(handle, "error"))])],
+          ),
+        ),
+        // Horizontal, so the button keeps its own width instead of the form's.
+        element(
+          "Field",
+          [staticProp("orientation", "horizontal")],
+          [
+            element(
+              "Button",
+              [staticProp("type", "submit"), exprProp("disabled", member(handle, "submitting"))],
+              [exprNode(submitLabel)],
+            ),
+            // Not disabled while a submit is on its way: walking away from a
+            // slow save is allowed, and the save is not undone by it.
+            when(
+              isDefined(onCancel),
+              element(
+                "Button",
+                [
+                  staticProp("type", "button"),
+                  staticProp("variant", "outline"),
+                  eventProp("click", onCancel),
+                ],
+                [text("Cancel")],
+              ),
+            ),
+          ],
+        ),
+      ]),
+    ],
+  );
+
+/** The cell a button is drawn in for each action a caller was handed, or nothing. */
+const actionCells = (
+  actions: TableSite["actions"],
+  draw: (present: Expr) => ElementNode,
+): readonly ElementNode[] =>
+  actions.length === 0
+    ? []
+    : [
+        draw(
+          actions
+            .map((action) => isDefined(action.handler))
+            .reduce((any, present) => binary("||", any, present)),
+        ),
+      ];
+
+const END = staticProp("className", "text-right");
+
+/** A column's heading as its words and nothing else. */
+const plainHeading = (column: TableColumn): ElementNode =>
+  element("TableHead", column.numeric ? [END] : [], [text(column.header)]);
+
+/**
+ * The arrows a heading that sorts is drawn with: up for from the smallest,
+ * down for from the largest, and both for a column the rows could be put in
+ * order of and are not. Written into the component as the characters
+ * themselves.
+ */
+const ARROWS = { ascending: "↑", descending: "↓", either: "↕" } as const;
+
+/**
+ * What stands beside the words of a heading that sorts: which way the rows
+ * are in order of it, or that they could be. A character and not an icon,
+ * because an icon is a package (shadcn's own tables draw theirs with
+ * lucide-react) and a table should not be what makes a project install one.
+ * Hidden from a screen reader, which is told by the cell's `aria-sort` and
+ * would otherwise read out the name of an arrow.
+ */
+const sortGlyph = (sort: NonNullable<TableColumn["sort"]>): ElementNode =>
+  element(
+    "span",
+    [staticProp("aria-hidden", "true")],
+    [
+      exprNode(
+        cond(
+          sort.active,
+          cond(sort.descending, lit(ARROWS.descending), lit(ARROWS.ascending)),
+          lit(ARROWS.either),
+        ),
+      ),
+    ],
+  );
+
+/**
+ * A column's heading. Where the list can be put in order of the column and
+ * the table was handed something to sort with, the words are a button: the
+ * kit's own, which the table already draws a row's actions with, as a ghost
+ * so that it reads as a heading that can be pressed and not as a control set
+ * down in one. `type="button"`, for the reason the actions have it.
+ *
+ * The button's own padding would set its words in from the column they head,
+ * so it is pulled back by that much, on the side the column's values sit on.
+ */
+const columnHeading = (column: TableColumn): ElementNode =>
+  column.sort === undefined
+    ? plainHeading(column)
+    : when(
+        column.sort.offered,
+        element(
+          "TableHead",
+          [...(column.numeric ? [END] : []), exprProp("aria-sort", column.sort.direction)],
+          [
+            element(
+              "Button",
+              [
+                staticProp("type", "button"),
+                staticProp("variant", "ghost"),
+                staticProp("size", "sm"),
+                staticProp("className", column.numeric ? "-mr-3" : "-ml-3"),
+                eventProp("click", column.sort.press),
+              ],
+              [text(column.header), sortGlyph(column.sort)],
+            ),
+          ],
+        ),
+        plainHeading(column),
+      );
+
+const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, empty }) =>
+  element(
+    "Table",
+    [staticProp("aria-label", label)],
+    [
+      element(
+        "TableHeader",
+        [],
+        [
+          element(
+            "TableRow",
+            [],
+            [
+              ...columns.map(columnHeading),
+              ...actionCells(actions, (present) =>
+                when(present, element("TableHead", [END], [text("Actions")])),
+              ),
+            ],
+          ),
+        ],
+      ),
+      element(
+        "TableBody",
+        [],
+        [
+          // In the table and not in place of it: the headings still say what
+          // would be here, and a screen reader still finds a table.
+          when(
+            binary("===", member(rows, "length"), lit(0)),
+            element(
+              "TableRow",
+              [],
+              [
+                element(
+                  "TableCell",
+                  [staticProp("colSpan", columns.length + (actions.length === 0 ? 0 : 1))],
+                  [exprNode(empty)],
+                ),
+              ],
+            ),
+          ),
+          {
+            kind: "each",
+            items: rows,
+            item: row,
+            key,
+            body: element(
+              "TableRow",
+              [],
+              [
+                ...columns.map((column) =>
+                  element("TableCell", column.numeric ? [END] : [], [exprNode(column.cell)]),
+                ),
+                ...actionCells(actions, (present) =>
+                  when(
+                    present,
+                    element(
+                      "TableCell",
+                      [END],
+                      [
+                        element(
+                          "div",
+                          [staticProp("className", "flex justify-end gap-2")],
+                          actions.map((action) =>
+                            when(
+                              isDefined(action.handler),
+                              element(
+                                "Button",
+                                [
+                                  staticProp("type", "button"),
+                                  staticProp("variant", "outline"),
+                                  staticProp("size", "sm"),
+                                  // Which row a button is for is in its name,
+                                  // for whoever cannot see which row it is in.
+                                  exprProp("aria-label", {
+                                    kind: "template",
+                                    parts: [`${action.label} `, key],
+                                  }),
+                                  eventProp("click", arrow([], call(action.handler, [ref(row)]))),
+                                ],
+                                [text(action.label)],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          },
+        ],
+      ),
+    ],
+  );
+
+// ---- One record ---------------------------------------------------------------
+
+/** Said where something is not there: quieter than a value, so it is not taken for one. */
+const quiet = (words: string): ElementNode =>
+  element("p", [staticProp("className", "text-muted-foreground text-sm")], [text(words)]);
+
+/**
+ * A group's name, or a list's. A level under the dialog's title where it is
+ * the record's own, and one further in for a group inside a list. Fixed, and
+ * not a prop: the place this is drawn by what is generated is a dialog, whose
+ * title is the level above.
+ */
+const partHeading = (words: string, depth: number): ElementNode =>
+  element(
+    depth === 0 ? "h3" : "h4",
+    [staticProp("className", depth === 0 ? "text-base font-medium" : "text-sm font-medium")],
+    [text(words)],
+  );
+
+const under = (children: readonly ElementNode[]): ElementNode =>
+  element("div", [staticProp("className", "flex flex-col gap-2")], children);
+
+const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementNode => {
+  // No `default`: a new kind of part has to be given a look here.
+  switch (part.kind) {
+    case "entries":
+      return element(
+        "dl",
+        // Names in one column, as wide as the longest of them, and values in
+        // the rest. A description list, which is what it is: a screen reader
+        // then says which value goes with which name.
+        [
+          staticProp(
+            "className",
+            "grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm",
+          ),
+        ],
+        part.entries.flatMap((entry) => [
+          element("dt", [staticProp("className", "text-muted-foreground")], [text(entry.term)]),
+          element(
+            "dd",
+            // A value keeps the line breaks it was written with, and breaks
+            // inside a word where it must: one long address with no space in
+            // it would otherwise push the dialog wider than the window.
+            [staticProp("className", "whitespace-pre-wrap break-words")],
+            [exprNode(entry.value)],
+          ),
+        ]),
+      );
+    case "group": {
+      const parts = part.parts.map((inner) => drawPart(site, inner, depth + 1));
+
+      return under([
+        partHeading(part.heading, depth),
+        // One thing to choose between where the group may not be there, and
+        // nothing wrapped round its parts where it always is.
+        ...(part.present === undefined
+          ? parts
+          : [when(part.present, under(parts), quiet(site.absent))]),
+      ]);
+    }
+    case "list":
+      return under([
+        partHeading(part.heading, depth),
+        when(
+          binary("===", member(part.items, "length"), lit(0)),
+          quiet(site.none),
+          part.each.kind === "value"
+            ? element(
+                "ul",
+                [staticProp("className", "list-disc pl-6 text-sm")],
+                [
+                  {
+                    kind: "each",
+                    items: part.items,
+                    item: part.item,
+                    index: part.index,
+                    key: ref(part.index),
+                    body: element("li", [], [exprNode(part.each.value)]),
+                  },
+                ],
+              )
+            : element(
+                "ol",
+                // Numbered: an item has no name of its own, and "the third
+                // line" is how one is pointed at.
+                [staticProp("className", "flex list-decimal flex-col gap-2 pl-6 text-sm")],
+                [
+                  {
+                    kind: "each",
+                    items: part.items,
+                    item: part.item,
+                    index: part.index,
+                    key: ref(part.index),
+                    body: element(
+                      "li",
+                      [],
+                      part.each.parts.map((inner) => drawPart(site, inner, depth + 1)),
+                    ),
+                  },
+                ],
+              ),
+        ),
+      ]);
+  }
+};
+
+const details: UiAdapter["details"] = (site) =>
+  element(
+    "div",
+    [staticProp("className", "flex flex-col gap-4")],
+    site.parts.map((part) => drawPart(site, part, 0)),
+  );
+
+// ---- A page of records ----------------------------------------------------------
+
+type ListFilters = NonNullable<ListPageSite["filters"]>;
+
+/**
+ * What "not narrowed by this" is called in a menu. Radix keeps "" for
+ * "nothing chosen", as `NONE` says of a form's own select, so the choice that
+ * means every record carries this in the menu and is "" everywhere else.
+ */
+const ANY = "__any__";
+
+/**
+ * An id for one control over the list, for its label to point at. Fixed text
+ * built on the page's own prefix, and not `useId`: these are drawn in the
+ * page's markup, where there is one of each, and a hook for each would be a
+ * line of setup per field.
+ */
+const filterId = (page: string, name: string): string =>
+  `${page}-filter-${name.replace(/[^A-Za-z0-9]+/g, "-")}`;
+
+const filterField = (page: string, field: ListFilters["fields"][number]): ElementNode => {
+  const id = filterId(page, field.name);
+  const { control, error } = field;
+
+  return element(
+    "Field",
+    // As wide as a short value needs, and all the same, so that the row reads
+    // as a row. A `Field` is as wide as what holds it unless told.
+    [
+      staticProp("className", "w-48"),
+      ...(error === undefined ? [] : [exprProp("data-invalid", isDefined(error))]),
+    ],
+    [
+      element("FieldLabel", [staticProp("htmlFor", id)], [text(field.label)]),
+      control.kind === "choice"
+        ? element(
+            "Select",
+            [
+              exprProp("value", cond(binary("===", field.value, lit("")), lit(ANY), field.value)),
+              eventProp(
+                "valueChange",
+                arrow(
+                  ["value"],
+                  call(field.change, [
+                    cond(binary("===", ref("value"), lit(ANY)), lit(""), ref("value")),
+                  ]),
+                ),
+              ),
+            ],
+            [
+              element(
+                "SelectTrigger",
+                [staticProp("id", id), staticProp("className", "w-full")],
+                [element("SelectValue")],
+              ),
+              element(
+                "SelectContent",
+                [],
+                [
+                  element("SelectItem", [staticProp("value", ANY)], [text("Any")]),
+                  ...control.options.map((option) =>
+                    element(
+                      "SelectItem",
+                      [staticProp("value", option.value)],
+                      [text(option.label)],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          )
+        : element("Input", [
+            staticProp("id", id),
+            // Text, and not type="number": see the form's own number control.
+            ...(control.kind === "number" ? [staticProp("inputMode", "numeric")] : []),
+            exprProp("value", field.value),
+            ...(error === undefined
+              ? []
+              : [
+                  exprProp("aria-invalid", isDefined(error)),
+                  exprProp(
+                    "aria-describedby",
+                    cond(isDefined(error), lit(`${id}-help`), undefinedExpr),
+                  ),
+                ]),
+            eventProp(
+              "change",
+              arrow(
+                ["event"],
+                call(field.change, [member(member(ref("event"), "target"), "value")]),
+              ),
+            ),
+          ]),
+      ...(error === undefined
+        ? []
+        : [
+            when(
+              isDefined(error),
+              element("FieldError", [staticProp("id", `${id}-help`)], [exprNode(error)]),
+            ),
+          ]),
+    ],
+  );
+};
+
+/**
+ * What makes an `Input` the control for one end of each kind of range.
+ *
+ * A number is typed into a box of text, and not one of type="number", for the
+ * reason the form's own number control gives. What differs between the two is
+ * the keypad a touch device brings up: one with a decimal point for a number
+ * that may have a fraction.
+ *
+ * A day is the browser's own date control, which `Input` passes its `type`
+ * to: no calendar is added to the project for it. It is told the first day
+ * there is to ask about and the last, so that it offers no year the routes do
+ * not read: left to itself a browser lets the year run to six digits. That is
+ * advice to the browser, and the state still checks what the control comes
+ * to hold.
+ *
+ * No `default` arm: a new kind of control has to say here how it is drawn.
+ */
+const rangeInput = (control: ListRangeControl): readonly PropBinding[] => {
+  switch (control.kind) {
+    case "whole":
+      return [staticProp("inputMode", "numeric")];
+    case "decimal":
+      return [staticProp("inputMode", "decimal")];
+    case "day":
+      return [
+        staticProp("type", "date"),
+        staticProp("min", control.first),
+        staticProp("max", control.last),
+      ];
+  }
+};
+
+/**
+ * An id for one end of a range, for its label and its error to point at. By
+ * the range's place among the ranges, and not by its field's name as a
+ * field's own control is: a name is whatever the schema called it, and the
+ * end of a range called `total` would otherwise share an id with a field
+ * called `total-from`.
+ */
+const rangeId = (page: string, place: number, end: "from" | "to"): string =>
+  `${page}-range-${place + 1}-${end}`;
+
+/**
+ * One end of a range: a label that says the field and which end of it, the
+ * box, and under it what is wrong with what the box holds. The box points at
+ * that by id while there is something wrong, and says it is invalid.
+ */
+const rangeEnd = (id: string, control: ListRangeControl, end: ListRangeEndSite): ElementNode =>
+  element(
+    "Field",
+    // Narrower than a field's own control, and both ends the same: the two
+    // are read as a pair.
+    [staticProp("className", "w-40"), exprProp("data-invalid", isDefined(end.error))],
+    [
+      element("FieldLabel", [staticProp("htmlFor", id)], [text(end.label)]),
+      element("Input", [
+        staticProp("id", id),
+        ...rangeInput(control),
+        exprProp("value", end.value),
+        exprProp("aria-invalid", isDefined(end.error)),
+        exprProp("aria-describedby", cond(isDefined(end.error), lit(`${id}-help`), undefinedExpr)),
+        eventProp(
+          "change",
+          arrow(["event"], call(end.change, [member(member(ref("event"), "target"), "value")])),
+        ),
+      ]),
+      when(
+        isDefined(end.error),
+        element("FieldError", [staticProp("id", `${id}-help`)], [exprNode(end.error)]),
+      ),
+    ],
+  );
+
+/**
+ * The two ends of a range, side by side and closer together than the fields
+ * are, as one group that is named for the field. A `div` with the role, and
+ * not the kit's `FieldSet`: its legend would be a third line of text over two
+ * labels that each already say the field's name.
+ *
+ * The pair wraps, as the row it is in does: side by side the two are wider
+ * than a narrow phone, and would push the page sideways there.
+ */
+const rangeGroup = (page: string, range: ListRangeSite, place: number): ElementNode =>
+  element(
+    "div",
+    [
+      staticProp("role", "group"),
+      staticProp("aria-label", range.label),
+      staticProp("className", "flex flex-wrap items-start gap-2"),
+    ],
+    [
+      rangeEnd(rangeId(page, place, "from"), range.control, range.from),
+      rangeEnd(rangeId(page, place, "to"), range.control, range.to),
+    ],
+  );
+
+/**
+ * The controls over the list, as a form of their own: Enter in any of them
+ * asks, and so does the button. Named as a search, which is the landmark a
+ * screen reader's user goes to for this. The buttons stand at the top of the
+ * row, a label's height down, so that a line of help under one field does not
+ * move them.
+ */
+const filterBar = (page: string, filters: ListFilters): ElementNode =>
+  element(
+    "form",
+    [
+      staticProp("role", "search"),
+      staticProp("aria-label", "Narrow the list"),
+      staticProp("className", "flex flex-wrap items-start gap-3"),
+      eventProp("submit", filters.apply),
+    ],
+    [
+      ...filters.fields.map((field) => filterField(page, field)),
+      ...filters.ranges.map((range, place) => rangeGroup(page, range, place)),
+      element(
+        "Button",
+        [
+          staticProp("type", "submit"),
+          staticProp("variant", "outline"),
+          staticProp("className", "mt-7"),
+        ],
+        [text("Apply")],
+      ),
+      element(
+        "Button",
+        [
+          staticProp("type", "button"),
+          staticProp("variant", "ghost"),
+          staticProp("className", "mt-7"),
+          exprProp("disabled", binary("===", filters.clear, undefinedExpr)),
+          eventProp("click", filters.clear),
+        ],
+        [text("Clear")],
+      ),
+    ],
+  );
+
+/** Shut by whatever the kit shuts a dialog with (Escape, its own close button), which reports it as "no longer open". */
+const onShut = (shut: Expr): PropBinding =>
+  eventProp("openChange", arrow(["open"], cond(ref("open"), undefinedExpr, call(shut))));
+
+/** Drawn whether or not there is such a page, and disabled where there is not. */
+const pageButton = (label: string, handler: Expr): ElementNode =>
+  element(
+    "Button",
+    [
+      staticProp("type", "button"),
+      staticProp("variant", "outline"),
+      staticProp("size", "sm"),
+      exprProp("disabled", binary("===", handler, undefinedExpr)),
+      eventProp("click", handler),
+    ],
+    [text(label)],
+  );
+
+/** What went wrong, and the one thing to do about it. Nothing where nothing has. */
+const problemBanner = (problem: Expr, reload: Expr): ElementNode =>
+  when(
+    isDefined(problem),
+    element(
+      "Alert",
+      [staticProp("variant", "destructive")],
+      [
+        // The button inside the description: an Alert is a grid that has a
+        // place for a title and a description and for nothing else.
+        element(
+          "AlertDescription",
+          [],
+          [
+            element("p", [], [exprNode(problem)]),
+            element(
+              "Button",
+              [
+                staticProp("type", "button"),
+                staticProp("variant", "outline"),
+                staticProp("size", "sm"),
+                eventProp("click", reload),
+              ],
+              [text("Load again")],
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, reload, body }) =>
+  element(
+    "div",
+    [staticProp("className", "flex flex-col gap-4")],
+    [
+      when(
+        back.given,
+        // An anchor of the page's own and not the kit's Button: it leads to an
+        // address, and is to be opened in a tab or copied like any other link.
+        element(
+          "a",
+          [
+            exprProp("href", back.href),
+            eventProp("click", back.follow),
+            staticProp(
+              "className",
+              "text-muted-foreground self-start text-sm underline-offset-4 hover:underline",
+            ),
+          ],
+          [text(back.label)],
+        ),
+      ),
+      element(
+        "h1",
+        [staticProp("className", "text-2xl font-semibold tracking-tight")],
+        [text(title)],
+      ),
+      problemBanner(problem, reload),
+      when(
+        loading.shown,
+        // A status, so that a screen reader is told the page is not empty but waiting.
+        element(
+          "p",
+          [staticProp("className", "text-muted-foreground text-sm"), staticProp("role", "status")],
+          [text(loading.label)],
+        ),
+      ),
+      body,
+    ],
+  );
+
+const listPage: UiAdapter["listPage"] = ({
+  title,
+  id,
+  problem,
+  reload,
+  create,
+  filters,
+  table: records,
+  pager,
+  details: viewer,
+  editor,
+  removal,
+}) =>
+  element(
+    "div",
+    [staticProp("className", "flex flex-col gap-4")],
+    [
+      element(
+        "div",
+        [staticProp("className", "flex items-center justify-between gap-4")],
+        [
+          element(
+            "h1",
+            [staticProp("className", "text-2xl font-semibold tracking-tight")],
+            [text(title)],
+          ),
+          ...(create === undefined
+            ? []
+            : [
+                when(
+                  isDefined(create.handler),
+                  element(
+                    "Button",
+                    [staticProp("type", "button"), eventProp("click", create.handler)],
+                    [text(create.label)],
+                  ),
+                ),
+              ]),
+        ],
+      ),
+      ...(filters === undefined ? [] : [filterBar(id, filters)]),
+      problemBanner(problem, reload),
+      records,
+      element(
+        "div",
+        [staticProp("className", "flex items-center justify-end gap-2")],
+        [
+          // A status, so that a screen reader is told where a new page starts
+          // without the table being read to it again.
+          element(
+            "p",
+            [
+              staticProp("className", "text-muted-foreground text-sm"),
+              staticProp("role", "status"),
+            ],
+            [exprNode(pager.range)],
+          ),
+          pageButton("Previous", pager.previous),
+          pageButton("Next", pager.next),
+        ],
+      ),
+      ...(viewer === undefined
+        ? []
+        : [
+            element(
+              "Dialog",
+              [exprProp("open", viewer.open), onShut(viewer.close)],
+              [
+                element(
+                  "DialogContent",
+                  [
+                    // A record can be taller than the window, and a dialog
+                    // does not scroll unless it is told to.
+                    staticProp("className", "max-h-[85vh] overflow-y-auto"),
+                    // Said out loud that there is no description, which is
+                    // otherwise taken for one that was forgotten.
+                    exprProp("aria-describedby", undefinedExpr),
+                  ],
+                  [
+                    element("DialogHeader", [], [element("DialogTitle", [], [text(viewer.title)])]),
+                    viewer.body,
+                    // No button to shut it: the kit's dialog draws its own in
+                    // the corner, named "Close", and a second of that name
+                    // would be two things called the same to a screen reader.
+                    ...(viewer.edit === undefined
+                      ? []
+                      : [
+                          when(
+                            isDefined(viewer.edit),
+                            element(
+                              "DialogFooter",
+                              [],
+                              [
+                                element(
+                                  "Button",
+                                  [
+                                    staticProp("type", "button"),
+                                    staticProp("variant", "outline"),
+                                    eventProp("click", viewer.edit),
+                                  ],
+                                  [text("Edit")],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ]),
+                  ],
+                ),
+              ],
+            ),
+          ]),
+      ...(editor === undefined
+        ? []
+        : [
+            element(
+              "Dialog",
+              [exprProp("open", editor.open), onShut(editor.close)],
+              [
+                element(
+                  "DialogContent",
+                  [
+                    // A form can be taller than the window, and a dialog does
+                    // not scroll unless it is told to.
+                    staticProp("className", "max-h-[85vh] overflow-y-auto"),
+                    // Said out loud that there is no description, which is
+                    // otherwise taken for one that was forgotten.
+                    exprProp("aria-describedby", undefinedExpr),
+                  ],
+                  [
+                    element(
+                      "DialogHeader",
+                      [],
+                      [element("DialogTitle", [], [exprNode(editor.title)])],
+                    ),
+                    editor.form,
+                  ],
+                ),
+              ],
+            ),
+          ]),
+      ...(removal === undefined
+        ? []
+        : [
+            element(
+              "Dialog",
+              [exprProp("open", removal.open), onShut(removal.cancel)],
+              [
+                element(
+                  "DialogContent",
+                  [],
+                  [
+                    element(
+                      "DialogHeader",
+                      [],
+                      [
+                        element("DialogTitle", [], [text(removal.title)]),
+                        element("DialogDescription", [], [text(removal.warning)]),
+                      ],
+                    ),
+                    element(
+                      "DialogFooter",
+                      [],
+                      [
+                        element(
+                          "Button",
+                          [
+                            staticProp("type", "button"),
+                            staticProp("variant", "outline"),
+                            eventProp("click", removal.cancel),
+                          ],
+                          [text("Cancel")],
+                        ),
+                        element(
+                          "Button",
+                          [
+                            staticProp("type", "button"),
+                            staticProp("variant", "destructive"),
+                            eventProp("click", removal.confirm),
+                          ],
+                          [text("Remove")],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ]),
+    ],
+  );
+
+export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS }): UiAdapter => ({
+  imports: importsFor(options.ui),
+  controlNames,
+  controls: (kinds, state) => kinds.map((kind) => CONTROLS[kind](state)),
+  control: controlSite,
+  section,
+  list,
+  variantSetup: labelling,
+  variants,
+  form,
+  unbound,
+  table,
+  details,
+  listPage,
+  detailsPage,
+});

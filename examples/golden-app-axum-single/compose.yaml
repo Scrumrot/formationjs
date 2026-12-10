@@ -1,0 +1,166 @@
+# The project beside a Postgres server, for running the whole of it on one
+# machine the way it is deployed:
+#
+#   docker compose up --build
+#
+#   http://localhost:3000                      the app, with the API under /api
+#
+# One image is built, from the Dockerfile beside this file: the program, and
+# the built web app it serves. `npm run dev` (in web/) needs none of this.
+#
+# Migrations are a step of their own, which runs to its end before the API
+# starts. That is the shape a deploy should keep: the server itself only ever
+# sets up a database with nothing in it, and refuses to start over one with
+# migrations pending.
+#
+# Postgres is not published to the host: one already listening on 5432 would
+# stop this from starting. To reach it:
+#
+#   docker compose exec db psql --username app
+services:
+  db:
+    # Docker Hub's, unless POSTGRES_IMAGE says where else (in the environment,
+    # or in a file called .env beside this one): a mirror, or a registry of
+    # your own. Postgres 18 either way: the settings below are that version's.
+    image: ${POSTGRES_IMAGE:-postgres:18}
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    # TLS on, and only with a key exchange that holds against a quantum
+    # computer as well as against today's (X25519MLKEM768: one of each kind,
+    # together). PostgreSQL accepts only classical ones unless it is told to.
+    # The API asks for nothing in its DATABASE_URL: it encrypts whenever the
+    # server can, and its first line says what was agreed. To let in a client
+    # that cannot do this exchange (one built on OpenSSL older than 3.5), add
+    # `:X25519` to the list.
+    #
+    # The certificate is the one the image ships, the same in every copy of
+    # it. It keeps what is sent from being read on the way and proves nothing
+    # about who answers. A database across a network you do not own has a
+    # certificate of its own, and its clients use `sslmode=verify-full`.
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem
+      - -c
+      - ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key
+      - -c
+      - ssl_groups=X25519MLKEM768
+    volumes:
+      # Where the image keeps its data from Postgres 18 on.
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username app --dbname app"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["golden-app-axum-single", "migrate"]
+    environment:
+      # The password is in the URL here, which is the first of the two ways the
+      # service takes one and is kept on purpose: this file is what still runs
+      # it. On Kubernetes the URL has none, and the password is a file that is
+      # mounted (DATABASE_PASSWORD_FILE, in deploy/kubernetes/base/api.yaml).
+      DATABASE_URL: postgres://app:app@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # The whole project: the program, serving the built app at the root and its
+  # API under /api (`src/web.rs`). The image tells it where the app is
+  # (`WEB_ROOT`, in the Dockerfile). It is the one of these a browser is
+  # pointed at. Called `api` here because that is what it is called on a
+  # cluster (deploy/kubernetes/base/api.yaml), where it is the same image.
+  api:
+    build: .
+    # How long `docker compose stop` waits before it kills. Docker's own ten
+    # seconds is less than this takes at the longest to finish what it has in
+    # hand, which README.md adds up; the number is the one in
+    # deploy/kubernetes/base/api.yaml. With nothing in hand it stops at once.
+    stop_grace_period: 80s
+    environment:
+      DATABASE_URL: postgres://app:app@db:5432/app
+      PORT: "3000"
+      # Who is calling: read only by a project whose formation.config.json
+      # says callers are identified ("auth": "oidc"), and handed on from your
+      # shell or a .env file beside this one. Such a project does not start
+      # without the first three. README.md says what each one is.
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      # For development only, and empty unless you set it: the host of an
+      # http:// OIDC_JWKS_URL in another container, said again. README.md.
+      OIDC_JWKS_UNENCRYPTED: ${OIDC_JWKS_UNENCRYPTED:-}
+      # Where in a token the roles are. Empty unless you set it, and they are
+      # then the roles a caller has at this service alone: `roles`, under the
+      # name OIDC_AUDIENCE holds, under `resource_access`. A realm's roles
+      # are every service's at once and are read only when this says so. It
+      # was the default once: a project that goes by them keeps them with
+      # OIDC_ROLES_CLAIM=realm_access.roles. README.md.
+      OIDC_ROLES_CLAIM: ${OIDC_ROLES_CLAIM:-}
+      # Empty unless you set them. With the first, which can only be at+jwt,
+      # a token is taken only when its header says it is an access token.
+      # With the second, only when it was issued to one of the clients it
+      # lists, with commas between. README.md.
+      OIDC_TOKEN_TYPE: ${OIDC_TOKEN_TYPE:-}
+      OIDC_AUTHORIZED_PARTIES: ${OIDC_AUTHORIZED_PARTIES:-}
+      # Empty unless you set it. A file of the authorities believed about the
+      # provider's own certificate when its keys are fetched, in place of
+      # the public ones: for a provider whose certificate your
+      # organisation's own authority signed. It is a path inside this
+      # container, so the container has to be given the file as well:
+      # `volumes`, below. README.md.
+      OIDC_CA_FILE: ${OIDC_CA_FILE:-}
+      # The same, for a project that goes by a certificate
+      # ("auth": "client-certificate"), which does not start without the
+      # first. Nothing in this file is the proxy that checks one: README.md.
+      # The two about the issuer go together: set both, or neither.
+      CLIENT_CERT_SUBJECT_HEADER: ${CLIENT_CERT_SUBJECT_HEADER:-}
+      CLIENT_CERT_ISSUER_HEADER: ${CLIENT_CERT_ISSUER_HEADER:-}
+      CLIENT_CERT_ISSUERS: ${CLIENT_CERT_ISSUERS:-}
+      CLIENT_CERT_VERIFIED_HEADER: ${CLIENT_CERT_VERIFIED_HEADER:-}
+      CLIENT_CERT_VERIFIED_VALUE: ${CLIENT_CERT_VERIFIED_VALUE:-}
+      CLIENT_CERT_ROLES: ${CLIENT_CERT_ROLES:-}
+      # Other origins the app may send requests to, with spaces between.
+      # Empty unless you set it: the app then speaks to its own origin alone.
+      # Read by `src/web.rs`.
+      WEB_CONNECT: ${WEB_CONNECT:-}
+      # What the app is told about signing in, in a project whose callers
+      # sign in at a provider: the name the app goes by there, and what it
+      # asks for. Where it signs in is OIDC_ISSUER, above, which is read once
+      # for the service and for the app. Empty unless you set them, and read
+      # by `src/told.rs`, which in a project nobody signs in to reads
+      # neither.
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_SCOPE: ${OIDC_SCOPE:-}
+    # The file OIDC_CA_FILE names, for a project that sets it. Put the
+    # authority's certificate, as PEM, at deploy/identity-ca.pem (nothing
+    # under deploy/ is sent to a build), take the `#` off these lines, and
+    # set OIDC_CA_FILE=/etc/identity-ca/ca.pem. Written out in full, and not
+    # as one line, so that with no file there this does not start and says
+    # so: the short way of writing it makes a folder of that name and mounts
+    # the folder. The server reads it as a user that is not yours, so it
+    # has to be a file anybody may read, which a certificate is.
+    # volumes:
+    #   - type: bind
+    #     source: ./deploy/identity-ca.pem
+    #     target: /etc/identity-ca/ca.pem
+    #     read_only: true
+    # On this machine alone: the address in front is what keeps it there. A
+    # bare "3000:3000" publishes it at every address the machine has, to
+    # whatever network that is on, and Docker opens the way through the
+    # machine's own firewall as it does. To have other machines reach it, on
+    # purpose, take the address off.
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  db:

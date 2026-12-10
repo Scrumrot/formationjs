@@ -1,0 +1,17 @@
+{
+  "server": {
+    "api": "axum",
+    "db": "postgres",
+    "auth": "none",
+    "out": "src/resources",
+    "app": "src/app.rs",
+    "migrations": "migrations",
+    "openapi": "/openapi.json",
+    "logs": "tracing"
+  },
+  "resources": [
+    {
+      "schema": "schemas/task.json"
+    }
+  ]
+}

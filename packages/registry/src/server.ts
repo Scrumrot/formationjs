@@ -1,0 +1,299 @@
+import type { Diagnostic } from "@formationjs/core";
+
+import type { Status } from "./catalog.js";
+
+/**
+ * The server half of the registry: what can answer HTTP for a resource, and
+ * what can store it. Same rules as the front-end half in `catalog.ts`: one
+ * declarative list, `planned` entries named on purpose, and an entry marked
+ * available only when an adapter exists (a test in the CLI fails if the two
+ * disagree).
+ *
+ * The two axes are independent by construction. An API adapter is written
+ * against the repository contract and a database adapter implements it
+ * (`@formationjs/server-kit`), so no combination needs to be listed as
+ * compatible: every available API framework works with every available
+ * database.
+ *
+ * Within one language, that is. A framework is written in a language, and a
+ * repository for a database has to be written in the same one. So a database
+ * says which languages it has a repository in, and `resolveServer` says so by
+ * name when a framework is asked for beside something its language lacks.
+ *
+ * A client is on neither side of that line. It runs in a browser and speaks
+ * HTTP, so it goes with every available framework, in whatever language.
+ */
+
+export type ApiFrameworkId = "hono" | "express" | "fastify" | "axum";
+
+/**
+ * The language a framework's services are written in. Choosing a framework
+ * chooses it, so there is no flag for it and no way to ask for Hono in Rust.
+ */
+export type ServerLanguage = "typescript" | "rust";
+
+export type DatabaseId = "postgres" | "sqlite" | "mysql";
+
+/** What calls the routes from the other side: a generated, typed client. */
+export type ApiClientId = "fetch" | "tanstack-query";
+
+export type ApiFramework = Readonly<{
+  label: string;
+  status: Status;
+  /** The package the generated routes import: from npm, or for Rust from crates.io. */
+  package: string;
+  language: ServerLanguage;
+}>;
+
+export type Database = Readonly<{
+  label: string;
+  status: Status;
+  /** The languages a repository for it is generated in. A table is SQL, and is in none. */
+  languages: readonly ServerLanguage[];
+}>;
+
+export const apiFrameworks: Readonly<Record<ApiFrameworkId, ApiFramework>> = {
+  hono: { label: "Hono", status: "available", package: "hono", language: "typescript" },
+  express: { label: "Express", status: "available", package: "express", language: "typescript" },
+  fastify: { label: "Fastify", status: "available", package: "fastify", language: "typescript" },
+  axum: { label: "axum (Rust)", status: "available", package: "axum", language: "rust" },
+};
+
+export const databases: Readonly<Record<DatabaseId, Database>> = {
+  postgres: { label: "Postgres", status: "available", languages: ["typescript", "rust"] },
+  sqlite: { label: "SQLite", status: "planned", languages: [] },
+  mysql: { label: "MySQL", status: "planned", languages: [] },
+};
+
+export type ApiClient = Readonly<{
+  label: string;
+  status: Status;
+}>;
+
+export const apiClients: Readonly<Record<ApiClientId, ApiClient>> = {
+  fetch: { label: "fetch", status: "available" },
+  "tanstack-query": { label: "TanStack Query", status: "planned" },
+};
+
+/**
+ * How a service finds out who is calling. `none` is a choice like the others
+ * and not the absence of one: a project whose routes are open says so, in its
+ * config, in a word somebody reviewing it can search for.
+ */
+export type AuthId = "none" | "oidc" | "client-certificate";
+
+/** A way of identifying callers that has callers to identify: every one but `none`. */
+export type CallerAuthId = Exclude<AuthId, "none">;
+
+export type Auth = Readonly<{
+  label: string;
+  status: Status;
+  /** The languages whose generated handlers ask who is calling. */
+  languages: readonly ServerLanguage[];
+  /**
+   * The scheme a 401 names in `WWW-Authenticate`: what a caller who could not
+   * be identified is told to come back with. `none` has no such answer to give.
+   */
+  challenge?: string;
+}>;
+
+export const auths: Readonly<Record<AuthId, Auth>> = {
+  none: {
+    label: "None: every route is open",
+    status: "available",
+    languages: ["typescript", "rust"],
+  },
+  // A token from an identity provider, checked against that provider's keys.
+  // It is also how a smart-card login reaches an API: the provider reads the
+  // card's certificate and issues the token, and the API never sees the card.
+  oidc: {
+    label: "OpenID Connect: a signed token from an identity provider",
+    status: "available",
+    languages: ["typescript", "rust"],
+    challenge: "Bearer",
+  },
+  // The other way a certificate login arrives: a proxy in front of the service
+  // ends the TLS connection and passes on whose certificate it was.
+  //
+  // No scheme is registered for it: a certificate is shown while a connection
+  // is made, and `WWW-Authenticate` is about what to send in a request. A 401
+  // still has to name one (RFC 9110, 15.5.2), so it names this, which says in
+  // a word what would have been accepted and which no browser acts on.
+  "client-certificate": {
+    label: "A client certificate, checked by a proxy in front of the service",
+    status: "available",
+    languages: ["typescript", "rust"],
+    challenge: "ClientCertificate",
+  },
+};
+
+export const apiFrameworkIds = Object.keys(apiFrameworks) as readonly ApiFrameworkId[];
+export const authIds = Object.keys(auths) as readonly AuthId[];
+export const apiClientIds = Object.keys(apiClients) as readonly ApiClientId[];
+export const databaseIds = Object.keys(databases) as readonly DatabaseId[];
+
+export type ServerSelection = Readonly<{
+  api?: string;
+  database?: string;
+  client?: string;
+  auth?: string;
+}>;
+
+/**
+ * What to generate for a resource's server side. At least one of `api` and
+ * `database` is set, and a `client` is only ever set beside an `api`. So is
+ * `auth`, which is set only when callers are identified: asking for `none`
+ * and asking for nothing resolve to the same stack.
+ */
+export type ServerStack = Readonly<{
+  api?: ApiFrameworkId;
+  database?: DatabaseId;
+  client?: ApiClientId;
+  auth?: CallerAuthId;
+}>;
+
+export type ServerResolution =
+  | Readonly<{ kind: "valid"; server: ServerStack }>
+  | Readonly<{ kind: "invalid"; diagnostics: readonly Diagnostic[] }>;
+
+type Lookup<Id extends string> =
+  | Readonly<{ kind: "absent" }>
+  | Readonly<{ kind: "found"; id: Id }>
+  | Readonly<{ kind: "problem"; problem: Diagnostic }>;
+
+// The wording matches `resolve-stack.ts` word for word, so "unknown" and
+// "planned" read the same whichever half of a stack they are about.
+const pick = <Id extends string>(
+  kind: string,
+  value: string | undefined,
+  ids: readonly Id[],
+  statusOf: (id: Id) => Status,
+): Lookup<Id> => {
+  if (value === undefined) return { kind: "absent" };
+
+  const match = ids.find((id) => id === value);
+
+  if (match === undefined) {
+    return {
+      kind: "problem",
+      problem: {
+        severity: "error",
+        code: "stack/unknown-option",
+        message: `Unknown ${kind} "${value}". Known: ${ids.join(", ")}.`,
+      },
+    };
+  }
+
+  return statusOf(match) === "available"
+    ? { kind: "found", id: match }
+    : {
+        kind: "problem",
+        problem: {
+          severity: "error",
+          code: "stack/incompatible",
+          message: `${kind} "${value}" is on the roadmap but not implemented yet.`,
+        },
+      };
+};
+
+export const resolveServer = (selection: ServerSelection): ServerResolution => {
+  const api = pick(
+    "API framework",
+    selection.api,
+    apiFrameworkIds,
+    (id) => apiFrameworks[id].status,
+  );
+  const database = pick("database", selection.database, databaseIds, (id) => databases[id].status);
+  const client = pick("client", selection.client, apiClientIds, (id) => apiClients[id].status);
+  const auth = pick("auth", selection.auth, authIds, (id) => auths[id].status);
+  const problems = [api, database, client, auth].flatMap((lookup) =>
+    lookup.kind === "problem" ? [lookup.problem] : [],
+  );
+
+  if (problems.length > 0) return { kind: "invalid", diagnostics: problems };
+
+  // Checked only once each option is known on its own, for the reason
+  // `resolveStack` gives: one wrong flag should read as one problem.
+  if (client.kind === "found" && api.kind !== "found") {
+    return {
+      kind: "invalid",
+      diagnostics: [
+        {
+          severity: "error",
+          code: "stack/incompatible",
+          message: `A client calls routes, so --client needs --api (${apiFrameworkIds.join(", ")}) beside it.`,
+        },
+      ],
+    };
+  }
+
+  // It is the routes that ask who is calling. With none generated there is
+  // nothing for a way of identifying callers to be generated into.
+  if (auth.kind === "found" && auth.id !== "none" && api.kind !== "found") {
+    return {
+      kind: "invalid",
+      diagnostics: [
+        {
+          severity: "error",
+          code: "stack/incompatible",
+          message: `It is the routes that ask who is calling, so --auth ${auth.id} needs --api (${apiFrameworkIds.join(", ")}) beside it.`,
+        },
+      ],
+    };
+  }
+
+  // What exists for TypeScript and not yet for another language is said here,
+  // by name, so that it reads as one missing piece and not as a failed run.
+  const language = api.kind === "found" ? apiFrameworks[api.id].language : "typescript";
+  const lacking = [
+    ...(database.kind === "found" && !databases[database.id].languages.includes(language)
+      ? [`--db ${database.id}`]
+      : []),
+    // A client is not among them, whatever the language. It is TypeScript
+    // and calls routes over HTTP, which are the same routes whichever language
+    // answers: beside a service in another one it is typed by a module of
+    // types written for it and not by the server's own. Where it is written
+    // there is the command's to settle (`--web-out`) or the project's config
+    // (`out` under `web`), since a folder of Rust is no place for it, and not
+    // a question of what exists.
+    ...(auth.kind === "found" && !auths[auth.id].languages.includes(language)
+      ? [`--auth ${auth.id}`]
+      : []),
+  ];
+
+  if (api.kind === "found" && lacking.length > 0) {
+    return {
+      kind: "invalid",
+      diagnostics: [
+        {
+          severity: "error",
+          code: "stack/incompatible",
+          message: `${apiFrameworks[api.id].label} services do not have ${lacking.join(" or ")} yet.`,
+        },
+      ],
+    };
+  }
+
+  if (api.kind !== "found" && database.kind !== "found") {
+    return {
+      kind: "invalid",
+      diagnostics: [
+        {
+          severity: "error",
+          code: "stack/unknown-option",
+          message: `Nothing to generate: pass --api (${apiFrameworkIds.join(", ")}), --db (${databaseIds.join(", ")}), or both.`,
+        },
+      ],
+    };
+  }
+
+  return {
+    kind: "valid",
+    server: {
+      ...(api.kind === "found" ? { api: api.id } : {}),
+      ...(database.kind === "found" ? { database: database.id } : {}),
+      ...(client.kind === "found" ? { client: client.id } : {}),
+      ...(auth.kind === "found" && auth.id !== "none" ? { auth: auth.id } : {}),
+    },
+  };
+};

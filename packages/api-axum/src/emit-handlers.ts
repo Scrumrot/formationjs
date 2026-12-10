@@ -1,0 +1,1582 @@
+import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
+import type {
+  Audited,
+  FilterField,
+  Operation,
+  RangeField,
+  RangeKind,
+  Resource,
+} from "@formationjs/resource";
+import {
+  FILTER_MESSAGES,
+  LIST_PARAMETERS,
+  RANGE_FROM,
+  RANGE_TO,
+  SORT_DESCENDING,
+  SORT_MESSAGES,
+  SORT_PARAMETER,
+  fieldName,
+  filterFields,
+  holdsNull,
+  inputFields,
+  narrowsList,
+  rangeFields,
+  requiredInRecord,
+  supports,
+} from "@formationjs/resource";
+import { DECIMAL_PATTERN, DEFAULT_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "@formationjs/server-kit";
+
+import type { AccessSource } from "./emit-access.js";
+import { ACCESS_NAMES, grantSource, grantsOf, guards, mayName } from "./emit-access.js";
+import type { AuditSource } from "./emit-audit.js";
+import { AUDIT_NAMES, auditDeclarations, keepsReads, putsOnRecord } from "./emit-audit.js";
+import type { ModelPlan } from "./emit-model.js";
+import { readsBody, refusesRequests } from "./emit-model.js";
+import type { RustNames } from "./names.js";
+import { rustString } from "./rust.js";
+
+/**
+ * The handlers module: what each operation means over HTTP, with no web
+ * framework in it.
+ *
+ * It is the module of the same name in the TypeScript output, in Rust: which
+ * status answers a missing record, what a rejected body looks like, how a key
+ * is read out of a URL, what a list does with a nonsense limit. An answer is
+ * an enum, and a binding for a web framework turns it into that framework's
+ * response and decides nothing.
+ *
+ * The numbers are the same numbers (a list of 50, at most 200; a body of at
+ * most 100 kB; 64 levels of nesting). The first three are the TypeScript
+ * emitter's own, taken from it, since a description of these routes states
+ * them from there. The golden project holds the two outputs to each other, so
+ * the fourth changed in one place and not the other is a failing test and
+ * not a difference somebody finds in production.
+ */
+
+const MAX_DEPTH = 64;
+
+/** Whether any operation addresses one record, and so reads a key out of the URL. */
+export const addressesOne = (resource: Resource): boolean =>
+  supports(resource, "read") || supports(resource, "update") || supports(resource, "delete");
+
+/** Whether a create can find its key already taken: only where a client mints it. */
+export const conflicts = (resource: Resource): boolean =>
+  supports(resource, "create") && resource.key.mintedBy === "client";
+
+/**
+ * Whether a create has to look at the key before storing under it. A key the
+ * client mints is the last segment of its record's address, and text or a
+ * number can be something no address carries. A uuid cannot.
+ */
+const checksKey = (resource: Resource): boolean =>
+  conflicts(resource) && resource.key.type !== "uuid";
+
+/** The client's own fields a table holds in a `date` or `timestamptz` column. */
+const storedDates = (resource: Resource, plan: ModelPlan): ModelPlan["input"] => {
+  const dated = new Set(
+    inputFields(resource)
+      .filter((field) => field.shape.kind === "date" && field.shape.encoding === "iso-string")
+      .map(fieldName),
+  );
+
+  return plan.input.filter((field) => dated.has(field.name));
+};
+
+const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
+
+/** Whether any operation has a failure to answer with. */
+export const refuses = (resource: Resource, guarded = false): boolean =>
+  guarded || refusesRequests(resource) || addressesOne(resource);
+
+const problem = (resource: Resource, names: RustNames, guarded: boolean): readonly string[] =>
+  !refuses(resource, guarded)
+    ? []
+    : [
+        "/// What an answer that is not a success carries.",
+        "#[derive(Debug, Clone, PartialEq, Serialize)]",
+        `#[serde(tag = "error", rename_all = "snake_case")]`,
+        `pub enum ${names.problem} {`,
+        ...(guarded ? ["Unauthenticated,", "Forbidden,"] : []),
+        ...(readsBody(resource) ? ["Malformed,", "TimedOut,", "TooLarge,"] : []),
+        ...(refusesRequests(resource) ? [`Invalid { issues: Vec<${names.issue}> },`] : []),
+        ...(addressesOne(resource) ? ["NotFound,"] : []),
+        ...(conflicts(resource) ? ["Conflict,"] : []),
+        "}",
+        "",
+      ];
+
+const answer = (resource: Resource, names: RustNames, guarded: boolean): readonly string[] => {
+  const found = supports(resource, "read") || supports(resource, "update");
+
+  return [
+    "/// An HTTP answer, as data. A binding for a web framework turns this into that",
+    "/// framework's response and decides nothing: not the status, not the body.",
+    "///",
+    "/// A record is held as it is, beside variants that hold next to nothing: an",
+    "/// answer is made once per request and handed straight to a response, so a",
+    "/// `Box` around the record would buy an allocation and save no copy.",
+    "#[allow(clippy::large_enum_variant)]",
+    "#[derive(Debug, Clone, PartialEq)]",
+    `pub enum ${names.answer} {`,
+    ...(supports(resource, "list")
+      ? ["/// 200, with a page of records.", `Listed(${names.page}),`]
+      : []),
+    ...(found ? ["/// 200, with the record.", `Found(${names.record}),`] : []),
+    ...(supports(resource, "create")
+      ? [
+          "/// 201. `location` is the new record's key, as the last segment of its address.",
+          `Created { record: ${names.record}, location: String },`,
+        ]
+      : []),
+    ...(supports(resource, "delete") ? ["/// 204: done, with nothing to say.", "Removed,"] : []),
+    ...(refuses(resource, guarded)
+      ? ["/// Anything else: see `status`.", `Refused(${names.problem}),`]
+      : []),
+    "}",
+    "",
+    `impl ${names.answer} {`,
+    "pub fn status(&self) -> u16 {",
+    "match self {",
+    ...(supports(resource, "list") || found
+      ? [
+          `${[
+            ...(supports(resource, "list") ? [`${names.answer}::Listed(_)`] : []),
+            ...(found ? [`${names.answer}::Found(_)`] : []),
+          ].join(" | ")} => 200,`,
+        ]
+      : []),
+    ...(supports(resource, "create") ? [`${names.answer}::Created { .. } => 201,`] : []),
+    ...(supports(resource, "delete") ? [`${names.answer}::Removed => 204,`] : []),
+    ...(readsBody(resource)
+      ? [`${names.answer}::Refused(${names.problem}::Malformed) => 400,`]
+      : []),
+    ...(guarded
+      ? [
+          `${names.answer}::Refused(${names.problem}::Unauthenticated) => 401,`,
+          `${names.answer}::Refused(${names.problem}::Forbidden) => 403,`,
+        ]
+      : []),
+    ...(addressesOne(resource)
+      ? [`${names.answer}::Refused(${names.problem}::NotFound) => 404,`]
+      : []),
+    ...(readsBody(resource)
+      ? [`${names.answer}::Refused(${names.problem}::TimedOut) => 408,`]
+      : []),
+    ...(conflicts(resource)
+      ? [`${names.answer}::Refused(${names.problem}::Conflict) => 409,`]
+      : []),
+    ...(readsBody(resource)
+      ? [`${names.answer}::Refused(${names.problem}::TooLarge) => 413,`]
+      : []),
+    ...(refusesRequests(resource)
+      ? [`${names.answer}::Refused(${names.problem}::Invalid { .. }) => 422,`]
+      : []),
+    "}",
+    "}",
+    "}",
+    "",
+  ];
+};
+
+const body = (names: RustNames): readonly string[] => [
+  "/// A request body, as a binding hands it over: the JSON it held, or what was",
+  "/// wrong with it. A bad request is an ordinary value, so that it is answered",
+  "/// here and in these words, whatever framework read it.",
+  "///",
+  "/// A handler is handed one still to be read, as a future, and waits for it",
+  "/// only once nothing else about the request settles the answer. So a request",
+  "/// refused for who sent it, or for a key that names no record, is answered",
+  "/// without a byte of what came with it being read.",
+  "#[derive(Debug, Clone, PartialEq)]",
+  `pub enum ${names.body} {`,
+  "Json(Value),",
+  "/// It was not JSON.",
+  "Malformed,",
+  "/// It was more than `MAX_BODY_BYTES`.",
+  "TooLarge,",
+  "/// It had not all arrived when the time the request was given was up.",
+  "/// Nothing was read of it, so nothing is known of what it would have said,",
+  "/// and the request is answered as one that ran out of time (408) and put on",
+  "/// record as that: it is what whoever sent it was told.",
+  "TimedOut,",
+  "}",
+  "",
+  "/// The most bytes a body may be (100 kB). A handler does not read a body",
+  "/// itself and cannot count it, so the binding that reads it does, and stops",
+  "/// reading there. The number is declared here, beside the answer, so that",
+  "/// whatever binds these handlers refuses at the same size.",
+  `pub const MAX_BODY_BYTES: usize = ${MAX_BODY_BYTES.toLocaleString("en-US").replace(/,/g, "_")};`,
+  "",
+];
+
+const listing: readonly string[] = [
+  `const DEFAULT_LIMIT: usize = ${DEFAULT_LIMIT};`,
+  `const MAX_LIMIT: usize = ${MAX_LIMIT};`,
+  "",
+  "/// The largest whole number a query parameter is read as: 2^53 - 1.",
+  "const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;",
+  "",
+  "/// A whole number from a query parameter, or the fallback when it is absent or",
+  "/// not one. Read as generously as the TypeScript output reads it (`2.0`, `2e0`",
+  "/// and `0x2` are all two), so that one URL means one page on either.",
+  "fn whole_number(raw: Option<&str>, fallback: usize) -> usize {",
+  "let raw = raw.map(str::trim).unwrap_or_default();",
+  "let radix = match raw.get(..2).map(str::to_ascii_lowercase).as_deref() {",
+  'Some("0x") => Some(16),',
+  'Some("0o") => Some(8),',
+  'Some("0b") => Some(2),',
+  "_ => None,",
+  "};",
+  "let parsed = match radix {",
+  "Some(radix) => raw",
+  ".get(2..)",
+  ".filter(|digits| digits.bytes().all(|digit| digit.is_ascii_alphanumeric()))",
+  ".and_then(|digits| u64::from_str_radix(digits, radix).ok())",
+  ".map(|parsed| parsed as f64),",
+  "None => Some(raw)",
+  ".filter(|raw| {",
+  "raw.bytes()",
+  ".all(|digit| digit.is_ascii_digit() || matches!(digit, b'.' | b'e' | b'E' | b'+' | b'-'))",
+  "})",
+  ".and_then(|raw| raw.parse::<f64>().ok()),",
+  "};",
+  "",
+  "parsed",
+  ".filter(|parsed| parsed.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(parsed))",
+  ".map_or(fallback, |parsed| parsed as usize)",
+  "}",
+  "",
+];
+
+// The parameters a list reads for itself, which are not asked of its filters:
+// the two that page, and the one that says what order it is in.
+const ownPattern = LIST_PARAMETERS.map((name) => rustString(name)).join(" | ");
+
+/** The statements that read one parameter's text as its field's value. */
+const narrowing = ({ name, kind }: FilterField, ident: string): readonly string[] => {
+  // No `default` arm: a new kind of filter has to say how it is read from text.
+  switch (kind) {
+    case "text":
+      return [`${rustString(name)} => filter.${ident} = Some(value.to_string()),`];
+    case "boolean":
+      return [
+        `${rustString(name)} => match value {`,
+        `"true" => filter.${ident} = Some(true),`,
+        `"false" => filter.${ident} = Some(false),`,
+        `_ => return Some(${rustString(FILTER_MESSAGES.boolean)}),`,
+        "},",
+      ];
+    case "integer":
+      return [
+        `${rustString(name)} => match whole(value) {`,
+        `Some(value) => filter.${ident} = Some(value),`,
+        `None => return Some(${rustString(FILTER_MESSAGES.integer)}),`,
+        "},",
+      ];
+  }
+};
+
+/**
+ * The function that reads an end of a range from text, and what a value it
+ * cannot read is told. The functions are `rangeReading`'s, each emitted where
+ * some range is of its kind.
+ */
+// Exhaustive on purpose: a new kind of range has to say how an end of one is read from text.
+const BOUND_READERS: Readonly<Record<RangeKind, Readonly<{ reader: string; message: string }>>> = {
+  // As a filter reads a whole number, by the same function: `quantity=7` and
+  // `quantity.from=7` are one reading of `7`.
+  integer: { reader: "whole", message: FILTER_MESSAGES.integer },
+  number: { reader: "decimal", message: FILTER_MESSAGES.number },
+  date: { reader: "day", message: FILTER_MESSAGES.day },
+  instant: { reader: "instant", message: FILTER_MESSAGES.instant },
+};
+
+/** The statements that read the two ends of one range, each from its own parameter. */
+const bounding = ({ kind, from, to }: RangeField, ident: string): readonly string[] =>
+  [
+    { parameter: from, end: "from" },
+    { parameter: to, end: "to" },
+  ].flatMap(({ parameter, end }) => [
+    `${rustString(parameter)} => match ${BOUND_READERS[kind].reader}(value) {`,
+    `Some(value) => ranges.${ident}.${end} = Some(value),`,
+    `None => return Some(${rustString(BOUND_READERS[kind].message)}),`,
+    "},",
+  ]);
+
+/** A pattern as a Rust raw string. None written here holds `"#`, which is what would end one early. */
+const rawPattern = (source: string): string => `r#"${source}"#`;
+
+/**
+ * What the ends of a range are read with, for the kinds of range this list
+ * has and no others: a function nothing calls is a warning, and a warning is
+ * an error where this code is checked.
+ *
+ * The patterns are the TypeScript handlers' own, matched by the crate the
+ * model matches a schema's patterns with (`regress`, which reads a pattern as
+ * JavaScript does), over the text as it is: the two services take the same
+ * text and refuse the same text, and nothing here restates what a day or a
+ * number is in a second way that could come apart from the first.
+ */
+const rangeReading = (ranges: readonly RangeField[]): readonly string[] => {
+  const reads = (kind: RangeKind): boolean => ranges.some((range) => range.kind === kind);
+  const pattern = (name: string, source: string): string =>
+    `static ${name}: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(${rawPattern(source)}).ok());`;
+
+  return [
+    ...(reads("number") || reads("date") || reads("instant")
+      ? [
+          "/// Whether text is what a pattern says it is. A pattern that does not compile",
+          "/// is held as nothing, and nothing is what it says.",
+          "fn reads_as(pattern: &Option<Regex>, text: &str) -> bool {",
+          "pattern",
+          ".as_ref()",
+          ".is_some_and(|pattern| pattern.find(text).is_some())",
+          "}",
+          "",
+        ]
+      : []),
+    ...(reads("number")
+      ? [
+          "/// A number as a query spells one: digits, with a minus sign, a fraction or an",
+          "/// exponent, or without.",
+          pattern("DECIMAL_NUMBER", DECIMAL_PATTERN),
+          "",
+          "/// An end of a range of numbers, or `None` for text that is no number: anything",
+          "/// the pattern does not take, and one past what a number is (`1e999`).",
+          "fn decimal(raw: &str) -> Option<f64> {",
+          "reads_as(&DECIMAL_NUMBER, raw)",
+          ".then(|| raw.parse::<f64>().ok())",
+          ".flatten()",
+          ".filter(|value| value.is_finite())",
+          "}",
+          "",
+        ]
+      : []),
+    ...(reads("date")
+      ? [
+          "/// A day a calendar has, as `YYYY-MM-DD`: the 30th of February is not one. It is",
+          "/// the pattern a record's own days are validated by.",
+          pattern("ISO_DAY", ZOD_DATE),
+          "",
+          "/// An end of a range of days, or `None` for text that is no day.",
+          "///",
+          "/// Nor is one in the year 0000. ISO text can spell that year and no calendar a",
+          "/// database keeps has it, so no record holds such a day, and a database asked",
+          "/// about one answers with an error where it should find nothing.",
+          "fn day(raw: &str) -> Option<String> {",
+          '(reads_as(&ISO_DAY, raw) && !raw.starts_with("0000-")).then(|| raw.to_string())',
+          "}",
+          "",
+        ]
+      : []),
+    ...(reads("instant")
+      ? [
+          "/// A point in time as ISO text in UTC: a day a calendar has, a time to the",
+          "/// second or finer, and `Z`. It is the pattern a record's own date-times are",
+          "/// validated by.",
+          pattern("ISO_INSTANT", ZOD_DATE_TIME),
+          "",
+          "/// An end of a range of points in time, or `None` for text that is none, the",
+          "/// year 0000 included: no calendar a database keeps has it.",
+          "///",
+          "/// To the millisecond, in the one spelling a record holds a point in time in,",
+          "/// and read as a record's own is when it is stored: rounded to the",
+          "/// microsecond, which is what a database keeps, and then cut to the",
+          "/// millisecond, which is what a record shows. So a record is in the range",
+          "/// written with the very text it was sent as. Cut at the third digit instead,",
+          "/// `.1239995` would be an end at `.123` for a record held at `.124`.",
+          "///",
+          "/// Rounded through a double, as a database rounds: `.1259995` is a little",
+          "/// under the half there, and is `.125` to all of them. Read here, and not by",
+          "/// each repository, so that every one of them is asked the same instant.",
+          "fn instant(raw: &str) -> Option<String> {",
+          'if !reads_as(&ISO_INSTANT, raw) || raw.starts_with("0000-") {',
+          "return None;",
+          "}",
+          "",
+          "// The pattern leaves only ASCII, the seconds ending at the 19th byte, and",
+          "// after them `Z` alone or a point, digits and `Z`.",
+          "let seconds = raw.get(..19)?;",
+          "let fraction = raw.get(20..raw.len() - 1).unwrap_or_default();",
+          'let micros = format!("0.{fraction}0")',
+          ".parse::<f64>()",
+          ".map_or(0.0, |part| (part * 1_000_000.0).round());",
+          "let millis = (micros / 1000.0).floor();",
+          "",
+          "Some(if millis < 1000.0 {",
+          'format!("{seconds}.{millis:03}Z")',
+          "} else {",
+          "// Rounded up into the next second, which only a calendar can name.",
+          "// Out of the year 9999 there is none to name in a spelling every",
+          "// repository reads, and the end stays at that year's last millisecond.",
+          'OffsetDateTime::parse(&format!("{seconds}Z"), &Rfc3339)',
+          ".ok()",
+          ".and_then(|whole| whole.checked_add(Duration::SECOND))",
+          ".and_then(|next| next.format(&Rfc3339).ok())",
+          '.and_then(|next| next.get(..19).map(|next| format!("{next}.000Z")))',
+          '.unwrap_or_else(|| format!("{seconds}.999Z"))',
+          "})",
+          "}",
+          "",
+        ]
+      : []),
+  ];
+};
+
+/** The parameters a query was sent with, each once, the ones a list reads for itself apart. */
+const asked: readonly string[] = [
+  "let mut asked: Vec<&str> = Vec::new();",
+  "",
+  "for (name, _) in query {",
+  `if !matches!(name.as_str(), ${ownPattern}) && !asked.contains(&name.as_str()) {`,
+  "asked.push(name);",
+  "}",
+  "}",
+  "",
+];
+
+/**
+ * Reading what order a list was asked for.
+ *
+ * `sort` is read like a filter and not like `limit`: one that makes no sense
+ * is refused, where a limit that makes none falls back to its default. A list
+ * in an order nobody asked for looks exactly like an answer, as a list that
+ * was not narrowed does.
+ *
+ * The field's name is looked for among the list's own (the repository's enum
+ * of them, which hands each one's name back) and nowhere else. There is no
+ * second list of names here to fall out of step with it.
+ *
+ * What is wrong is the `Err`, as one issue: a `sort` has one thing wrong
+ * with it or nothing. Given twice is said before what it was given as, which
+ * is the order a filter is asked in.
+ */
+const sorting = (names: RustNames): readonly string[] => [
+  "/// The order a list's query asks for: none, one of this list's, or what is wrong",
+  `/// with the asking. \`${SORT_PARAMETER}\` names one field, with a \`${SORT_DESCENDING}\` before it for the largest`,
+  "/// first. One that names anything else is refused and not passed over: a list in",
+  "/// an order nobody asked for looks exactly like an answer.",
+  `fn sort_of(query: &[(String, String)]) -> Result<Option<${names.sort}>, ${names.issue}> {`,
+  "let mut values = query",
+  ".iter()",
+  `.filter(|(name, _)| name == ${rustString(SORT_PARAMETER)})`,
+  ".map(|(_, value)| value.as_str());",
+  "let Some(value) = values.next() else {",
+  "return Ok(None);",
+  "};",
+  `let refused = |message: &str| ${names.issue} {`,
+  `path: ${rustString(SORT_PARAMETER)}.to_string(),`,
+  "message: message.to_string(),",
+  "};",
+  "",
+  "if values.next().is_some() {",
+  `return Err(refused(${rustString(FILTER_MESSAGES.repeated)}));`,
+  "}",
+  "",
+  `let named = |name: &str| ${names.sortBy}::ALL.into_iter().find(|by| by.name() == name);`,
+  "",
+  "// As it is spelled, and then without the sign. A field's own name may start",
+  "// with the sign, and where one does no field has the rest of it for a name,",
+  "// so at most one of the two finds a field.",
+  "named(value)",
+  `.map(|by| ${names.sort} { by, descending: false })`,
+  ".or_else(|| {",
+  "value",
+  `.strip_prefix(${rustString(SORT_DESCENDING)})`,
+  ".and_then(named)",
+  `.map(|by| ${names.sort} { by, descending: true })`,
+  "})",
+  ".map(Some)",
+  `.ok_or_else(|| refused(${rustString(SORT_MESSAGES.unknown)}))`,
+  "}",
+  "",
+];
+
+/**
+ * Reading a list's query: the same reading the TypeScript handlers give it,
+ * parameter for parameter and word for word, which the golden project holds
+ * the two outputs to. Every parameter is accounted for, the two that page
+ * apart: a filter that was misspelled and passed over would be answered with
+ * every record, which looks exactly like an answer. `sort` is accounted for
+ * too, by a reader of its own (`sorting`), and is passed over here so that it
+ * is not also refused as a filter the list does not have.
+ *
+ * What narrows a list and what orders it are read apart, each saying what is
+ * wrong with its own part of the query, and the handler puts the two together
+ * in that order. Read as one, a list that nothing narrows and one that
+ * something does would each need a reading of `sort` of their own.
+ */
+const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readonly string[] => {
+  const filters = filterFields(resource);
+  const ranges = rangeFields(resource);
+  const identOf = (name: string): string =>
+    plan.input.find((field) => field.name === name)?.ident ?? name;
+  // A range may be of a field the server owns, which the input does not have.
+  const rangeIdentOf = (name: string): string =>
+    plan.record.find((field) => field.name === name)?.ident ?? name;
+  const parameters = [
+    ...filters.map(({ name }) => name),
+    ...ranges.flatMap(({ from, to }) => [from, to]),
+  ];
+  // What a query is read into: the filter, the ranges, or both, each where
+  // the list has any. Named in that order wherever they are named together.
+  const read = narrowedParts(resource, names);
+
+  return [
+    "/// A query parameter as text. Given more than once, the first is the one that counts.",
+    "fn first<'a>(query: &'a [(String, String)], name: &str) -> Option<&'a str> {",
+    "query",
+    ".iter()",
+    ".find(|(key, _)| key == name)",
+    ".map(|(_, value)| value.as_str())",
+    "}",
+    "",
+    `const UNKNOWN: &str = ${rustString(FILTER_MESSAGES.unknown)};`,
+    "",
+    ...sorting(names),
+    ...(!narrowsList(resource)
+      ? [
+          "/// What is wrong with a list's query. Nothing narrows this list, so any",
+          "/// parameter but the ones that page and sort it is a question it cannot answer,",
+          "/// and one passed over would be answered with every record, as if it had been.",
+          `fn unanswerable(query: &[(String, String)]) -> Vec<${names.issue}> {`,
+          ...asked,
+          "asked",
+          ".into_iter()",
+          `.map(|name| ${names.issue} {`,
+          "path: name.to_string(),",
+          "message: UNKNOWN.to_string(),",
+          "})",
+          ".collect()",
+          "}",
+          "",
+        ]
+      : [
+          "/// The parameters this list is narrowed by.",
+          ...(ranges.length === 0
+            ? []
+            : [
+                "///",
+                `/// One that ends \`${RANGE_FROM}\` or \`${RANGE_TO}\` is an end of a range: the least a record may`,
+                "/// hold in the field named before it, or the most, that value included. A field",
+                "/// that has no range has no such parameter here, and one sent is refused like",
+                "/// any other name this list does not have.",
+              ]),
+          `const FILTERS: [&str; ${parameters.length}] = [${parameters.map((name) => rustString(name)).join(", ")}];`,
+          "",
+          ...(filters.some(({ kind }) => kind === "integer") ||
+          ranges.some(({ kind }) => kind === "integer")
+            ? [
+                "/// A whole number as a query spells one: digits, with a minus sign or without,",
+                "/// and no further from zero than a JSON number holds exactly (2^53 - 1).",
+                "fn whole(raw: &str) -> Option<i64> {",
+                "let digits = raw.strip_prefix('-').unwrap_or(raw);",
+                "",
+                "if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {",
+                "return None;",
+                "}",
+                "",
+                "raw.parse::<i64>()",
+                ".ok()",
+                ".filter(|value| value.unsigned_abs() <= 9_007_199_254_740_991)",
+                "}",
+                "",
+              ]
+            : []),
+          ...rangeReading(ranges),
+          ...read.reads,
+          `fn narrow(${read.parts.map(({ local, type }) => `${local}: &mut ${type}, `).join("")}name: &str, value: &str) -> Option<&'static str> {`,
+          "match name {",
+          ...filters.flatMap((filter) => narrowing(filter, identOf(filter.name))),
+          ...ranges.flatMap((range) => bounding(range, rangeIdentOf(range.name))),
+          "_ => return Some(UNKNOWN),",
+          "}",
+          "",
+          "None",
+          "}",
+          "",
+          "/// What a list's query narrows it to, and what is wrong with the query: a",
+          "/// parameter this list does not have, one given more than once, a value its",
+          "/// field could not hold. Every parameter but the ones that page and sort is",
+          "/// accounted for, because a filter that was misspelled and passed over is",
+          "/// answered with every record, as if it had been asked for.",
+          `fn narrowed(query: &[(String, String)]) -> (${read.parts.map(({ type }) => `${type}, `).join("")}Vec<${names.issue}>) {`,
+          ...asked,
+          ...read.parts.map(({ local, type }) => `let mut ${local} = ${type}::default();`),
+          "let mut issues = Vec::new();",
+          "",
+          "for name in asked {",
+          "let mut values = query",
+          ".iter()",
+          ".filter(|(other, _)| other == name)",
+          ".map(|(_, value)| value.as_str());",
+          "let value = values.next().unwrap_or_default();",
+          "let refused = if !FILTERS.contains(&name) {",
+          "Some(UNKNOWN)",
+          "} else if values.next().is_some() {",
+          `Some(${rustString(FILTER_MESSAGES.repeated)})`,
+          "} else if value.contains('\\0') {",
+          "// No column holds U+0000, so no record holds this value, and a database",
+          "// asked for it answers with an error where it should find nothing.",
+          `Some(${rustString(FILTER_MESSAGES.unstorable)})`,
+          "} else {",
+          `narrow(${read.parts.map(({ local }) => `&mut ${local}, `).join("")}name, value)`,
+          "};",
+          "",
+          "if let Some(message) = refused {",
+          `issues.push(${names.issue} {`,
+          "path: name.to_string(),",
+          "message: message.to_string(),",
+          "});",
+          "}",
+          "}",
+          "",
+          // Both, and not one or the other: what is wrong with the order is added
+          // to these, and a query is answered with everything wrong with it.
+          `(${read.parts.map(({ local }) => `${local}, `).join("")}issues)`,
+          "}",
+          "",
+        ]),
+  ];
+};
+
+/**
+ * What a list's query narrows it to, as the handlers hold it between reading
+ * the query and asking the repository: the filter, the ranges, or both, each
+ * where the list has any. A local for each, named as the member of the list
+ * query it becomes, and what the two are called together in a sentence.
+ */
+const narrowedParts = (
+  resource: Resource,
+  names: RustNames,
+): Readonly<{
+  parts: readonly Readonly<{ local: string; type: string }>[];
+  /** The comment above the function that reads one parameter into them. */
+  reads: readonly string[];
+}> => {
+  const exact = filterFields(resource).length > 0;
+  const ranged = rangeFields(resource).length > 0;
+
+  return {
+    parts: [
+      ...(exact ? [{ local: "filter", type: names.filter }] : []),
+      ...(ranged ? [{ local: "ranges", type: names.ranges }] : []),
+    ],
+    // Each written out whole, so that each is laid out as a comment is.
+    reads:
+      exact && ranged
+        ? [
+            "/// Reads one parameter into the filter or the ranges, or says why its value is",
+            "/// not one its field could hold.",
+          ]
+        : exact
+          ? [
+              "/// Reads one parameter into the filter, or says why its value is not one its",
+              "/// field could hold.",
+            ]
+          : [
+              "/// Reads one parameter into the ranges, or says why its value is not one its",
+              "/// field could hold.",
+            ],
+  };
+};
+
+// Exhaustive on purpose: a new kind of key has to say here how its text is
+// read out of a URL, or fail to compile.
+const keyOf = (resource: Resource, names: RustNames): readonly string[] => {
+  switch (resource.key.type) {
+    case "uuid":
+      return [
+        "/// A key as the text in a URL, or `None` for text that is no key at all.",
+        "///",
+        "/// Lower case, whatever case the URL spelled it in. A uuid is a number, and a",
+        "/// database compares the number and returns it in lower case, so that is the",
+        "/// one spelling every repository is asked by.",
+        `fn key_of(raw: &str) -> Option<${names.key}> {`,
+        "let is_uuid = raw.len() == 36",
+        "&& raw.bytes().enumerate().all(|(at, byte)| match at {",
+        "8 | 13 | 18 | 23 => byte == b'-',",
+        "_ => byte.is_ascii_hexdigit(),",
+        "});",
+        "",
+        "is_uuid.then(|| raw.to_ascii_lowercase())",
+        "}",
+        "",
+      ];
+    case "integer":
+      return [
+        "/// A key as the text in a URL, or `None` for text that is no key at all:",
+        "/// anything but digits, and a number too large to be held exactly.",
+        `fn key_of(raw: &str) -> Option<${names.key}> {`,
+        "let digits = !raw.is_empty() && raw.bytes().all(|digit| digit.is_ascii_digit());",
+        "",
+        "digits",
+        ".then_some(raw)",
+        ".and_then(|raw| raw.parse::<f64>().ok())",
+        ".filter(|parsed| *parsed <= 9_007_199_254_740_991.0)",
+        ".map(|parsed| parsed as i64)",
+        "}",
+        "",
+      ];
+    case "string":
+      return [
+        "/// A key as the text in a URL, or `None` for text that is no key at all.",
+        "///",
+        "/// No text column holds U+0000, so no record has a key with one in it, and a",
+        "/// database asked for such a key answers with an error where it should miss.",
+        `fn key_of(raw: &str) -> Option<${names.key}> {`,
+        "(!raw.contains('\\0')).then(|| raw.to_string())",
+        "}",
+        "",
+      ];
+  }
+};
+
+const encoded: readonly string[] = [
+  "/// A key as the last segment of an address: every byte a URL does not take as",
+  "/// it is, percent-encoded.",
+  "fn encoded(key: &str) -> String {",
+  "key.bytes()",
+  ".map(|byte| match byte {",
+  "b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\\'' | b'(' | b')' => char::from(byte).to_string(),",
+  'byte => format!("%{byte:02X}"),',
+  "})",
+  ".collect()",
+  "}",
+  "",
+];
+
+const storable = (names: RustNames): readonly string[] => [
+  "/// How deep a body may nest, the record itself being the first level. More than",
+  "/// a real record needs and far less than what breaks things: a database reading",
+  "/// a document recurses once per level.",
+  `const MAX_DEPTH: usize = ${MAX_DEPTH};`,
+  "",
+  "fn under(path: &str, key: &str) -> String {",
+  "if path.is_empty() {",
+  "key.to_string()",
+  "} else {",
+  'format!("{path}.{key}")',
+  "}",
+  "}",
+  "",
+  "/// A property's name, or a value.",
+  "enum Held<'a> {",
+  "Name(&'a str),",
+  "Value(&'a Value),",
+  "}",
+  "",
+  "/// What a list or an object holds, each value at its dotted path. A property's",
+  "/// name is held beside its value, at the same path: it is text a document",
+  "/// stores too, and is checked the way a value's text is.",
+  "fn contents<'a>(path: &str, value: &'a Value) -> Vec<(String, Held<'a>)> {",
+  "match value {",
+  "Value::Array(items) => items",
+  ".iter()",
+  ".enumerate()",
+  ".map(|(index, item)| (under(path, &index.to_string()), Held::Value(item)))",
+  ".collect(),",
+  "Value::Object(fields) => fields",
+  ".iter()",
+  ".flat_map(|(key, item)| {",
+  "[(under(path, key), Held::Name(key)), (under(path, key), Held::Value(item))]",
+  "})",
+  ".collect(),",
+  "_ => Vec::new(),",
+  "}",
+  "}",
+  "",
+  "/// What is wrong with a body the validator accepted and no storage could hold:",
+  "/// text with a character no column takes (U+0000), and a value nested deeper",
+  "/// than anything downstream can read. Each is answered like any other invalid",
+  "/// value, at its path, before a repository is asked to store it.",
+  "///",
+  "/// It goes down one level per turn, for a fixed number of turns, and never",
+  "/// calls itself: a walk that recursed would run out of stack on the very input",
+  "/// it is here to stop.",
+  `fn unstorable(input: &Value) -> Vec<${names.issue}> {`,
+  "let mut issues = Vec::new();",
+  "let mut level = vec![(String::new(), input)];",
+  "",
+  "for _ in 0..MAX_DEPTH {",
+  "let held: Vec<(String, Held)> = level",
+  ".iter()",
+  ".flat_map(|(path, value)| contents(path, value))",
+  ".collect();",
+  "",
+  "issues.extend(held.iter().filter_map(|(path, held)| {",
+  "let text = match held {",
+  "Held::Name(name) => Some(*name),",
+  "Held::Value(Value::String(text)) => Some(text.as_str()),",
+  "Held::Value(_) => None,",
+  "};",
+  "",
+  `text.filter(|text| text.contains('\\0')).map(|_| ${names.issue} {`,
+  "path: path.clone(),",
+  'message: "Holds a character that cannot be stored".to_string(),',
+  "})",
+  "}));",
+  "level = held",
+  ".into_iter()",
+  ".filter_map(|(path, held)| match held {",
+  "Held::Value(value) if value.is_array() || value.is_object() => Some((path, value)),",
+  "_ => None,",
+  "})",
+  ".collect();",
+  "}",
+  "",
+  "// Whatever is still a list or an object after the last turn is one level too deep.",
+  `issues.extend(level.into_iter().map(|(path, _)| ${names.issue} {`,
+  "path,",
+  'message: format!("Nested more than {MAX_DEPTH} levels deep"),',
+  "}));",
+  "issues",
+  "}",
+  "",
+];
+
+const undatable = (resource: Resource, names: RustNames, plan: ModelPlan): readonly string[] => {
+  const dates = storedDates(resource, plan);
+
+  return dates.length === 0
+    ? []
+    : [
+        "/// No calendar a database keeps has a year 0000, though ISO text can spell one",
+        "/// and the validator lets it through.",
+        `fn undatable(input: &${names.input}) -> Vec<${names.issue}> {`,
+        "[",
+        ...dates.map(
+          (field) =>
+            `(${rustString(field.name)}, ${field.type.startsWith("Option<") ? `input.${field.ident}.as_deref()` : `Some(input.${field.ident}.as_str())`}),`,
+        ),
+        "]",
+        ".into_iter()",
+        '.filter(|(_, value)| value.is_some_and(|value| value.starts_with("0000-")))',
+        `.map(|(path, _)| ${names.issue} {`,
+        "path: path.to_string(),",
+        'message: "Must not be in the year 0000".to_string(),',
+        "})",
+        ".collect()",
+        "}",
+        "",
+      ];
+};
+
+const unaddressable = (resource: Resource, names: RustNames): readonly string[] => {
+  if (!checksKey(resource)) return [];
+
+  const path = rustString(resource.key.name);
+
+  return resource.key.type === "string"
+    ? [
+        "/// A key the client mints is the last segment of its record's address, and",
+        "/// these three cannot be one. The empty text is the collection's own address.",
+        "/// `.` and `..` are resolved away by every URL parser, percent-encoded or not,",
+        "/// so a request for them arrives somewhere else. A record stored under any of",
+        "/// them could never be read, replaced or deleted.",
+        `fn unaddressable(key: &str) -> Vec<${names.issue}> {`,
+        'if matches!(key, "" | "." | "..") {',
+        `vec![${names.issue} {`,
+        `path: ${path}.to_string(),`,
+        'message: "Cannot be the last part of a URL".to_string(),',
+        "}]",
+        "} else {",
+        "Vec::new()",
+        "}",
+        "}",
+        "",
+      ]
+    : [
+        "/// A key the client mints is the last segment of its record's address, which",
+        "/// is read as digits and nothing else (see `key_of`). A record stored under a",
+        "/// negative number could never be read, replaced or deleted.",
+        `fn unaddressable(key: i64) -> Vec<${names.issue}> {`,
+        "if key < 0 {",
+        `vec![${names.issue} {`,
+        `path: ${path}.to_string(),`,
+        'message: "Must not be negative".to_string(),',
+        "}]",
+        "} else {",
+        "Vec::new()",
+        "}",
+        "}",
+        "",
+      ];
+};
+
+const accepted = (resource: Resource, names: RustNames, plan: ModelPlan): readonly string[] => {
+  const keyed = checksKey(resource);
+  const dated = storedDates(resource, plan).length > 0;
+  const key =
+    resource.key.type === "string" ? `&input.${plan.key.ident}` : `input.${plan.key.ident}`;
+
+  return [
+    "/// A body as an input every storage can hold, or what is wrong with it.",
+    ...(keyed
+      ? [
+          "/// The key is looked at when a record is being created under it; on a",
+          "/// replace the address has already named the record.",
+        ]
+      : []),
+    `fn accepted(body: ${names.body}${keyed ? ", creating: bool" : ""}) -> Result<${names.input}, ${names.problem}> {`,
+    "// The size is asked about first: a binding that stopped reading at the",
+    "// limit has no way to know whether the rest would have been JSON.",
+    "let body = match body {",
+    `${names.body}::TimedOut => return Err(${names.problem}::TimedOut),`,
+    `${names.body}::TooLarge => return Err(${names.problem}::TooLarge),`,
+    `${names.body}::Malformed => return Err(${names.problem}::Malformed),`,
+    `${names.body}::Json(body) => body,`,
+    "};",
+    `let input = ${names.parse}(&body).map_err(|issues| ${names.problem}::Invalid { issues })?;`,
+    "// The input as the JSON a record holds, which is what a column is handed.",
+    "let held = serde_json::to_value(&input).unwrap_or(Value::Null);",
+    ...(keyed || dated
+      ? [
+          `let refused: Vec<${names.issue}> = ${
+            keyed
+              ? `(if creating { unaddressable(${key}) } else { Vec::new() }).into_iter().chain(unstorable(&held))`
+              : "unstorable(&held).into_iter()"
+          }${dated ? ".chain(undatable(&input))" : ""}.collect();`,
+        ]
+      : ["let refused = unstorable(&held);"]),
+    "",
+    "if refused.is_empty() {",
+    "Ok(input)",
+    "} else {",
+    `Err(${names.problem}::Invalid { issues: refused })`,
+    "}",
+    "}",
+    "",
+  ];
+};
+
+/**
+ * What a revise validates: the same thing the TypeScript handlers put
+ * together, by the same rule, which the golden project holds the two to. The
+ * record's own fields as it holds them, with the fields the body names in
+ * their place; a field sent as null blanked; only top-level fields put in
+ * place. The whole is then read as any replace is.
+ */
+const revising = (resource: Resource, names: RustNames): readonly string[] => {
+  const sent = inputFields(resource).map(fieldName);
+  const owned = [
+    ...(resource.key.origin === "added" ? [resource.key.name] : []),
+    ...resource.managed.map((entry) => entry.name),
+  ].filter((name) => !sent.includes(name));
+  const keepsNull = inputFields(resource)
+    .filter((field) => holdsNull(field) && requiredInRecord(field))
+    .map(fieldName);
+  const client = resource.key.mintedBy === "client";
+
+  return [
+    ...(owned.length === 0
+      ? []
+      : [
+          "/// What a record holds that no body sets, and so no revise starts from.",
+          `const OWNED: [&str; ${owned.length}] = [${owned.map((name) => rustString(name)).join(", ")}];`,
+          "",
+        ]),
+    "/// What a revise validates: the record's own fields as it holds them, with the",
+    "/// fields the body names put in their place. A field the body leaves out is",
+    "/// kept. One it sends as null is blanked: left out where a record may leave it",
+    keepsNull.length === 0
+      ? "/// out, which is refused where every record has to have it."
+      : "/// out, and null where every record has it and null is one of its values.",
+    "///",
+    "/// Only top-level fields are put in place: an object the body names replaces",
+    "/// the one held, whole.",
+    `fn revised_by(current: &${names.record}, body: &Value) -> Value {`,
+    "// A body that is not an object is handed over as it is, and the reader says",
+    "// what a replace would have been told.",
+    "let (Value::Object(named), Ok(Value::Object(mut fields))) = (body, serde_json::to_value(current))",
+    "else {",
+    "return body.clone();",
+    "};",
+    ...(client
+      ? [
+          "// The address names the record: whatever key a body carries, the record's",
+          "// own is the one that is validated and written.",
+          `let key = fields.get(${rustString(resource.key.name)}).cloned();`,
+        ]
+      : []),
+    "",
+    ...(owned.length === 0 ? [] : ["for name in OWNED {", "fields.remove(name);", "}"]),
+    "for (name, value) in named {",
+    "fields.insert(name.clone(), value.clone());",
+    "}",
+    keepsNull.length === 0
+      ? "fields.retain(|_, value| !value.is_null());"
+      : `fields.retain(|name, value| !value.is_null() || matches!(name.as_str(), ${keepsNull.map((name) => rustString(name)).join(" | ")}));`,
+    ...(client
+      ? [
+          "if let Some(key) = key {",
+          `fields.insert(${rustString(resource.key.name)}.to_string(), key);`,
+          "}",
+        ]
+      : []),
+    "",
+    "Value::Object(fields)",
+    "}",
+    "",
+  ];
+};
+
+/**
+ * What the handlers ask a caller by: who may do each thing, the two refusals,
+ * and the one function that decides between them.
+ *
+ * Each grant is a constant read by name (`MAY_CREATE`), and not a condition
+ * folded into its handler, for the reason the TypeScript output gives:
+ * whoever reviews a generated service for who can reach what reads one table
+ * per resource, and it is the table the config file holds.
+ */
+const guarding = (
+  resource: Resource,
+  names: RustNames,
+  access: AccessSource,
+): readonly string[] => {
+  const grants = grantsOf(resource, access);
+  // By its whole path, and not imported: see `ACCESS_NAMES`.
+  const grant = `${access.from}::Grant`;
+
+  return [
+    `// Who may do each thing to ${article(names.noun)} ${names.noun}, as formation.config.json says: anyone,`,
+    "// whoever the app could identify, or the roles any one of which is enough.",
+    "// It is generated from that file, so a rule is changed there and not here.",
+    ...resource.operations.map(
+      (operation) =>
+        `const ${mayName(operation)}: ${grant} = ${grantSource(grants[operation], grant)};`,
+    ),
+    "",
+    "/// What a caller who could not be identified is told to come back with: it",
+    "/// goes out as the `WWW-Authenticate` header of a 401.",
+    `pub const CHALLENGE: &str = ${rustString(access.challenge)};`,
+    "",
+    `const UNAUTHENTICATED: ${names.answer} = ${names.answer}::Refused(${names.problem}::Unauthenticated);`,
+    `const FORBIDDEN: ${names.answer} = ${names.answer}::Refused(${names.problem}::Forbidden);`,
+    "",
+    "/// What a caller is refused with, or `None` when they may go on. Someone the",
+    "/// app could not identify is told to come back identified (401), whatever",
+    "/// roles the operation asks for: which roles those are is not theirs to learn.",
+    "/// Someone it could, who holds none of them, is told they may not (403).",
+    `fn refusal(caller: &Caller, grant: ${grant}) -> Option<${names.answer}> {`,
+    "match (grant, caller) {",
+    `(${grant}::Anyone, _) => None,`,
+    "(_, Caller::Anonymous) => Some(UNAUTHENTICATED),",
+    `(${grant}::SignedIn, Caller::Identified { .. }) => None,`,
+    `(${grant}::Roles(enough), Caller::Identified { roles, .. }) => {`,
+    "if enough.iter().any(|role| roles.iter().any(|held| held == role)) {",
+    "None",
+    "} else {",
+    "Some(FORBIDDEN)",
+    "}",
+    "}",
+    "}",
+    "}",
+    "",
+  ];
+};
+
+/**
+ * A handler that asks whether the caller may, before anything else is looked
+ * at: it takes the caller first, and its first lines are the question. A
+ * caller who may not is told nothing else about the request or the record,
+ * not even whether the record is there.
+ */
+const asking = (lines: readonly string[], operation: Operation): readonly string[] =>
+  lines.flatMap((line) =>
+    line.startsWith("pub async fn ")
+      ? [
+          line.replace("(repository: &R, ", "(caller: &Caller, repository: &R, "),
+          `if let Some(denied) = refusal(caller, ${mayName(operation)}) {`,
+          "return Ok(denied);",
+          "}",
+          "",
+        ]
+      : [line],
+  );
+
+const readKey: readonly string[] = [
+  "let Some(key) = key_of(raw) else {",
+  "return Ok(NOT_FOUND);",
+  "};",
+];
+
+const operations = (
+  resource: Resource,
+  names: RustNames,
+  plan: ModelPlan,
+): Readonly<Record<Operation, readonly string[]>> => {
+  const result = `Result<${names.answer}, ${names.storageError}>`;
+  const generic = `<R: ${names.repository}>`;
+  const keyed = checksKey(resource);
+  const keyText =
+    resource.key.type === "integer"
+      ? `&record.${plan.key.ident}.to_string()`
+      : `&record.${plan.key.ident}`;
+  const keyValue = resource.key.type === "integer" ? "key" : "key.clone()";
+
+  return {
+    list: [
+      "/// `query` is the request's query as it was sent: each parameter decoded, in",
+      "/// order, a repeated one as often as it was given.",
+      "///",
+      ...narrowedBy(resource),
+      `/// \`${SORT_PARAMETER}\` names one of the fields in \`${names.sortBy}::ALL\`, with a \`${SORT_DESCENDING}\` before it`,
+      "/// for the largest first, and is a 422 where it names anything else.",
+      `pub async fn list${generic}(repository: &R, query: &[(String, String)]) -> ${result} {`,
+      ...(!narrowsList(resource)
+        ? ["let mut issues = unanswerable(query);"]
+        : [
+            `let (${narrowedParts(resource, names)
+              .parts.map(({ local }) => `${local}, `)
+              .join("")}mut issues) = narrowed(query);`,
+          ]),
+      "// What is wrong with what narrows the list, then what is wrong with its order.",
+      "let sort = sort_of(query).unwrap_or_else(|unsorted| {",
+      "issues.push(unsorted);",
+      "None",
+      "});",
+      "",
+      "if !issues.is_empty() {",
+      `return Ok(${names.answer}::Refused(${names.problem}::Invalid { issues }));`,
+      "}",
+      "",
+      "let page = repository",
+      `.list(${names.listQuery} {`,
+      `limit: whole_number(first(query, "limit"), DEFAULT_LIMIT).clamp(1, MAX_LIMIT),`,
+      `offset: whole_number(first(query, "offset"), 0),`,
+      ...narrowedParts(resource, names).parts.map(({ local }) => `${local},`),
+      // `None` where no order was asked for: the list is then in the
+      // repository's own.
+      "sort,",
+      "})",
+      ".await?;",
+      "",
+      `Ok(${names.answer}::Listed(page))`,
+      "}",
+      "",
+    ],
+    read: [
+      `pub async fn read${generic}(repository: &R, raw: &str) -> ${result} {`,
+      ...readKey,
+      "",
+      `Ok(repository.read(key).await?.map_or(NOT_FOUND, ${names.answer}::Found))`,
+      "}",
+      "",
+    ],
+    create: [
+      `pub async fn create${generic}(repository: &R, body: impl Future<Output = ${names.body}>) -> ${result} {`,
+      `let input = match accepted(body.await${keyed ? ", true" : ""}) {`,
+      "Ok(input) => input,",
+      `Err(problem) => return Ok(${names.answer}::Refused(problem)),`,
+      "};",
+      "",
+      "Ok(match repository.create(input).await? {",
+      ...(conflicts(resource)
+        ? [`${names.created}::Conflict => ${names.answer}::Refused(${names.problem}::Conflict),`]
+        : []),
+      `${names.created}::Created(record) => ${names.answer}::Created {`,
+      `location: encoded(${keyText}),`,
+      "record,",
+      "},",
+      "})",
+      "}",
+      "",
+    ],
+    update: [
+      `pub async fn update${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>) -> ${result} {`,
+      ...readKey,
+      ...(resource.key.mintedBy === "client"
+        ? [
+            "// The address names the record. The key is written into the body before it",
+            "// is validated, so a body may leave it out and cannot contradict the URL.",
+            "let body = match body.await {",
+            `${names.body}::Json(Value::Object(mut fields)) => {`,
+            `fields.insert(${rustString(resource.key.name)}.to_string(), Value::from(${keyValue}));`,
+            `${names.body}::Json(Value::Object(fields))`,
+            "}",
+            "body => body,",
+            "};",
+          ]
+        : []),
+      // Where the key was written into it above, the body has been read
+      // already and is a value. Anywhere else it is read here.
+      `let input = match accepted(body${resource.key.mintedBy === "client" ? "" : ".await"}${keyed ? ", false" : ""}) {`,
+      "Ok(input) => input,",
+      `Err(problem) => return Ok(${names.answer}::Refused(problem)),`,
+      "};",
+      "",
+      `Ok(repository.update(key, input).await?.map_or(NOT_FOUND, ${names.answer}::Found))`,
+      "}",
+      "",
+      `pub async fn revise${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>) -> ${result} {`,
+      ...readKey,
+      "// What can be said of the request alone is said before the record is asked",
+      "// for, as on a replace.",
+      "let body = match body.await {",
+      `${names.body}::TimedOut => return Ok(${names.answer}::Refused(${names.problem}::TimedOut)),`,
+      `${names.body}::TooLarge => return Ok(${names.answer}::Refused(${names.problem}::TooLarge)),`,
+      `${names.body}::Malformed => return Ok(${names.answer}::Refused(${names.problem}::Malformed)),`,
+      `${names.body}::Json(body) => body,`,
+      "};",
+      "// The repository shows this the record as it is held, and writes what it",
+      "// makes over that record and no other.",
+      "let revised = repository",
+      `.revise(key, |current| accepted(${names.body}::Json(revised_by(current, &body))${keyed ? ", false" : ""}))`,
+      ".await?;",
+      "",
+      "Ok(match revised {",
+      `${names.revised}::Revised(record) => ${names.answer}::Found(record),`,
+      `${names.revised}::Refused(problem) => ${names.answer}::Refused(problem),`,
+      `${names.revised}::Missing => NOT_FOUND,`,
+      "})",
+      "}",
+      "",
+    ],
+    delete: [
+      `pub async fn remove${generic}(repository: &R, raw: &str) -> ${result} {`,
+      ...readKey,
+      "",
+      "Ok(if repository.remove(key).await? {",
+      `${names.answer}::Removed`,
+      "} else {",
+      "NOT_FOUND",
+      "})",
+      "}",
+      "",
+    ],
+  };
+};
+
+/**
+ * What the list handler's own comment says a list is narrowed by: nothing, a
+ * value a field holds, a range of one, or both. Said for what this list has,
+ * so that the comment describes no parameter `FILTERS` lacks.
+ */
+const narrowedBy = (resource: Resource): readonly string[] => {
+  const exact = filterFields(resource).length > 0;
+  const ranged = rangeFields(resource).length > 0;
+  const ends = `\`${RANGE_FROM}\` or \`${RANGE_TO}\``;
+
+  // Each of the four written out whole: a sentence put together from halves
+  // reads like one in none of them.
+  return exact && ranged
+    ? [
+        "/// A parameter in `FILTERS` named for a field narrows the list to the records",
+        `/// that hold exactly the value given. One that ends ${ends} narrows it to`,
+        "/// the records that hold at least, or at most, the value given in the field",
+        "/// named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+      ]
+    : exact
+      ? [
+          "/// Each parameter in `FILTERS` narrows the list to the records that hold exactly",
+          "/// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+        ]
+      : ranged
+        ? [
+            `/// Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
+            "/// narrows the list to the records that hold at least, or at most, the value",
+            "/// given in the field named before it. Any other, `limit`, `offset` and `sort`",
+            "/// apart, is a 422.",
+          ]
+        : [
+            "/// The list is narrowed by nothing, so any parameter but `limit`, `offset` and",
+            "/// `sort` is a 422.",
+          ];
+};
+
+const summary = (resource: Resource): Readonly<Record<Operation, string>> => ({
+  list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}) and offset${
+    narrowsList(resource) ? ", narrowed by its filters" : ""
+  }, in the order \`${SORT_PARAMETER}\` asks for; 422 for a parameter it does not have`,
+  read: "read     200 with the record, or 404",
+  // A 409 is said only where one can be answered: a key the server mints is
+  // never found taken, and `Created` is then the only way a create ends.
+  create: conflicts(resource)
+    ? "create   201 with the record and its location, 422 with issues, or 409"
+    : "create   201 with the record and its location, or 422 with issues",
+  update: [
+    "update   replaces: 200 with the record, 422 with issues, or 404",
+    "//   revise   replaces the fields a body names: 200 with the record, 422 with issues, or 404",
+  ].join("\n"),
+  delete: "remove   204, or 404",
+});
+
+/**
+ * What puts an attempt on record. It is handed the attempt already made, as
+ * the answer it came to, and reads the entry off that: what is on record
+ * cannot then say anything the answer did not.
+ *
+ * It is a function beside the operations and not a second set of them, as the
+ * TypeScript output has. There the handlers are an object, and the recording
+ * ones are that object with four of its functions wrapped. Here they are free
+ * functions, and what calls one is three lines away from where it would call
+ * the other.
+ */
+const recording = (
+  resource: Resource,
+  names: RustNames,
+  plan: ModelPlan,
+  // Whether an entry has a place for a caller, which one declared by a
+  // project's app has, and whether this resource asks who is calling. Where
+  // the first is so and the second is not, it has nobody to put there.
+  identified: boolean,
+  guarded: boolean,
+  // What the project puts on record. It changes what is said of this function
+  // and nothing of what it does: a read is put on record by the lines a write
+  // is, which is what makes an entry for one the same shape as for the other.
+  audited: Audited | undefined,
+): readonly string[] => {
+  const made =
+    resource.key.type === "integer"
+      ? `record.${plan.key.ident}.to_string()`
+      : `record.${plan.key.ident}.clone()`;
+  // Whether an entry can say how many records a list handed over: there is a
+  // list, and the project keeps its reads. Nowhere else is a list put on
+  // record at all.
+  const counts = keepsReads(audited) && supports(resource, "list");
+
+  return [
+    ...(keepsReads(audited)
+      ? [
+          `/// Puts a request about ${article(names.noun)} ${names.noun} on record, one that only reads as much as`,
+          "/// one that changes something, and then answers it as it was going to be",
+          "/// answered. What is on record is read off the answer, so it cannot say",
+          "/// anything the answer did not.",
+          "///",
+          ...(supports(resource, "create")
+            ? [
+                "/// `key` is the record as the address named it, and `None` for a list, which",
+                "/// names none. A create is told its record's key by nobody: what goes on",
+                "/// record is the one the record got.",
+              ]
+            : [
+                "/// `key` is the record as the address named it, and `None` for a list, which",
+                "/// names none.",
+              ]),
+          "///",
+          "/// `arrived` is how the request arrived, as the routes found out: which",
+          "/// request it was and where it came from. It goes on record as it is.",
+          "///",
+          "/// A request that failed here, and not for anything that was sent, is on",
+          "/// record too, as the 500 it is answered with. Whether it changed anything",
+          "/// before it failed is then somebody's to find out, and they know to look.",
+          ...(guarded
+            ? [
+                "///",
+                "/// A request that was refused for who made it is on record as much as any",
+                "/// other, with who that was: nobody, for a caller the app could not identify.",
+              ]
+            : []),
+        ]
+      : [
+          `/// Puts an attempt to change ${article(names.noun)} ${names.noun} on record, and then answers it as it`,
+          "/// was going to be answered. What is on record is read off the answer, so it",
+          "/// cannot say anything the answer did not.",
+          "///",
+          "/// `key` is the record as the address named it. A create is told its record's",
+          "/// key by nobody: what goes on record is the one the record got.",
+          "///",
+          "/// `arrived` is how the request arrived, as the routes found out: which",
+          "/// request it was and where it came from. It goes on record as it is.",
+          "///",
+          "/// An attempt that failed here, and not for anything that was sent, is on",
+          "/// record too, as the 500 it is answered with. Whether it changed anything",
+          "/// before it failed is then somebody's to find out, and they know to look.",
+          ...(guarded
+            ? [
+                "///",
+                "/// An attempt that was refused for who made it is on record as much as any",
+                "/// other, with who that was: nobody, for a caller the app could not identify.",
+              ]
+            : []),
+        ]),
+    "pub async fn recorded<A: Audit>(",
+    "audit: &A,",
+    "operation: AuditOperation,",
+    ...(guarded ? ["caller: &Caller,"] : []),
+    "key: Option<&str>,",
+    "arrived: &Arrived,",
+    `attempt: Result<${names.answer}, ${names.storageError}>,`,
+    `) -> Result<${names.answer}, ${names.storageError}> {`,
+    ...(supports(resource, "create")
+      ? [
+          "let made = match &attempt {",
+          `Ok(${names.answer}::Created { record, .. }) => Some(${made}),`,
+          "_ => None,",
+          "};",
+        ]
+      : []),
+    ...(counts
+      ? [
+          "// How many records a list handed over. Which they were is not said, nor",
+          "// what was asked of the list: an entry holds nothing of what the records",
+          "// hold, and a filter's value is a record's value.",
+          "let returned = match &attempt {",
+          `Ok(${names.answer}::Listed(page)) => Some(page.items.len()),`,
+          "_ => None,",
+          "};",
+        ]
+      : []),
+    ...(supports(resource, "create") || counts ? [""] : []),
+    "audit",
+    ".record(AuditEntry {",
+    `resource: ${rustString(resource.slug)},`,
+    "operation,",
+    supports(resource, "create")
+      ? "key: made.or_else(|| key.map(str::to_string)),"
+      : "key: key.map(str::to_string),",
+    ...(identified ? [guarded ? "caller: Some(caller.clone())," : "caller: None,"] : []),
+    `status: attempt.as_ref().map_or(500, ${names.answer}::status),`,
+    counts ? "returned," : "returned: None,",
+    "arrived: arrived.clone(),",
+    "})",
+    ".await?;",
+    "",
+    "attempt",
+    "}",
+    "",
+  ];
+};
+
+/**
+ * Whether the handlers match text against a pattern: only an end of a range is
+ * read by one, and a whole number's is read without.
+ */
+const matchesPatterns = (resource: Resource): boolean =>
+  rangeFields(resource).some(({ kind }) => kind !== "integer");
+
+export const emitHandlers = (
+  resource: Resource,
+  names: RustNames,
+  plan: ModelPlan,
+  audit?: AuditSource,
+  access?: AccessSource,
+  // What the project puts on record: see `@formationjs/resource`'s `audit.ts`.
+  // Left out, its writes, and the module is the one written before there was
+  // a choice, to the character.
+  audited?: Audited,
+): string => {
+  const reads = readsBody(resource);
+  const records = putsOnRecord(resource, audited);
+  const guarded = guards(access);
+  // Declared here, for a resource that has nothing over it to take them from.
+  const declares = records && audit === undefined;
+  const found = supports(resource, "read") || supports(resource, "update");
+  const plain = operations(resource, names, plan);
+  const emitted: Readonly<Record<Operation, readonly string[]>> = guarded
+    ? {
+        list: asking(plain.list, "list"),
+        read: asking(plain.read, "read"),
+        create: asking(plain.create, "create"),
+        // A revise is asked by the grant a replace is: both are an update.
+        update: asking(plain.update, "update"),
+        delete: asking(plain.delete, "delete"),
+      }
+    : plain;
+  const modelImports = [
+    ...(found || supports(resource, "create") ? [names.record] : []),
+    ...(reads ? [names.input] : []),
+    ...(refusesRequests(resource) ? [names.issue] : []),
+    ...(addressesOne(resource) ? [names.key] : []),
+    ...(reads ? [names.parse] : []),
+  ];
+  const repositoryImports = [
+    ...(supports(resource, "create") ? [names.created] : []),
+    ...(filterFields(resource).length > 0 ? [names.filter] : []),
+    ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
+    ...(rangeFields(resource).length > 0 ? [names.ranges] : []),
+    names.repository,
+    ...(supports(resource, "update") ? [names.revised] : []),
+    ...(supports(resource, "list") ? [names.sort, names.sortBy] : []),
+    names.storageError,
+  ];
+
+  /** Whether an end of a range of points in time is read here: see the emitted `instant`. */
+  const rounds = rangeFields(resource).some(({ kind }) => kind === "instant");
+
+  return [
+    // `Future` is named, as the repository names it: it is in the prelude
+    // from the 2024 edition on, and a module is also built by older crates.
+    // A handler that takes a body takes it as a future, too.
+    ...(declares || reads ? ["use std::future::Future;"] : []),
+    ...(declares ? ["use std::io::Write;"] : []),
+    // What an end of a range is read by: a pattern, compiled once.
+    ...(matchesPatterns(resource) ? ["use std::sync::LazyLock;"] : []),
+    ...(declares || reads || matchesPatterns(resource) ? [""] : []),
+    ...(matchesPatterns(resource) ? ["use regress::Regex;"] : []),
+    ...(refuses(resource, guarded) ? ["use serde::Serialize;"] : []),
+    ...(reads ? ["use serde_json::Value;"] : []),
+    // A stamp in the audit log is spelled with the first and the last. An end
+    // of a range of points in time is rounded with the first three: into the
+    // next second is a question for a calendar.
+    ...(rounds ? ["use time::Duration;"] : []),
+    ...(declares || rounds ? ["use time::OffsetDateTime;"] : []),
+    ...(rounds ? ["use time::format_description::well_known::Rfc3339;"] : []),
+    ...(declares ? ["use time::macros::format_description;"] : []),
+    "",
+    // Not every name is used in here, and each is one a binding or an app asks
+    // this module for: re-exported, so that they have one place to ask.
+    ...(records && audit !== undefined
+      ? [`pub use ${audit.from}::{${AUDIT_NAMES.join(", ")}};`]
+      : []),
+    ...(guarded ? [`pub use ${access.from}::{${ACCESS_NAMES.join(", ")}};`] : []),
+    ...((records && audit !== undefined) || guarded ? [""] : []),
+    ...(modelImports.length > 0 ? [`use super::model::{${modelImports.join(", ")}};`] : []),
+    `use super::repository::{${repositoryImports.join(", ")}};`,
+    "",
+    ...(declares ? auditDeclarations(`${article(names.noun)} ${names.noun}`, false, audited) : []),
+    ...problem(resource, names, guarded),
+    ...answer(resource, names, guarded),
+    ...(guarded ? guarding(resource, names, access) : []),
+    ...(reads ? body(names) : []),
+    ...(supports(resource, "list") ? [...listing, ...querying(resource, names, plan)] : []),
+    ...(addressesOne(resource)
+      ? [
+          ...keyOf(resource, names),
+          `const NOT_FOUND: ${names.answer} = ${names.answer}::Refused(${names.problem}::NotFound);`,
+          "",
+        ]
+      : []),
+    ...(supports(resource, "create") ? encoded : []),
+    ...(reads
+      ? [
+          ...storable(names),
+          ...undatable(resource, names, plan),
+          ...unaddressable(resource, names),
+          ...accepted(resource, names, plan),
+          ...(supports(resource, "update") ? revising(resource, names) : []),
+        ]
+      : []),
+    `// What each operation on ${article(names.noun)} ${names.noun} answers, with no web framework in it:`,
+    "//",
+    ...resource.operations.map((operation) => `//   ${summary(resource)[operation]}`),
+    "//",
+    ...(reads
+      ? [
+          "// Each takes a request's parts as plain values (a key as the text in the URL,",
+          `// a body as a \`${names.body}\` still to be read) and resolves an answer. An \`Err\``,
+          "// is storage failing, never something a client sent.",
+          "//",
+          "// A body is waited for last: after the key is known to be one, and before",
+          "// anything is asked of the repository. What refuses a request without its",
+          "// body does so without the body being read.",
+        ]
+      : [
+          "// Each takes a request's parts as plain values and resolves an answer. An",
+          "// `Err` is storage failing, never something a client sent.",
+        ]),
+    ...(guarded
+      ? [
+          "//",
+          "// Each takes the caller first, and asks whether that caller may before it",
+          "// looks at anything else. A caller who may not is told nothing else about",
+          "// the request or the record.",
+        ]
+      : []),
+    "",
+    ...resource.operations.flatMap((operation) => emitted[operation]),
+    ...(records ? recording(resource, names, plan, audit !== undefined, guarded, audited) : []),
+  ].join("\n");
+};

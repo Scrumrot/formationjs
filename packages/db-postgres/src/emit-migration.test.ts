@@ -1,0 +1,1128 @@
+import { PGlite } from "@electric-sql/pglite";
+import type { FieldNode, FieldShape } from "@formationjs/core";
+import type { ResourceOptions } from "@formationjs/resource";
+import { resourceFromForm } from "@formationjs/resource";
+import type { MigrationOutput } from "@formationjs/server-kit";
+import { afterAll, describe, expect, it } from "vitest";
+
+import { planMigration } from "./emit-migration.js";
+import type { TableDefinition } from "./emit-table.js";
+import { emitTable, tableDefinition } from "./emit-table.js";
+
+// A migration is right when a database that was migrated ends up exactly like
+// one created fresh from the same schema. That is checked here the only way it
+// can be: both are built in a real Postgres (PGlite, in process) and their
+// catalogs are compared, column by column and constraint by constraint.
+
+type Extra = Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue">>;
+
+const field = (name: string, shape: FieldShape, extra: Extra = {}): FieldNode => ({
+  path: [name],
+  label: name,
+  optional: false,
+  nullable: false,
+  ...extra,
+  shape,
+});
+
+const text: FieldShape = { kind: "string" };
+const whole: FieldShape = { kind: "number", integer: true };
+const instant: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+
+type Version = Readonly<{
+  fields: readonly FieldNode[];
+  options?: ResourceOptions;
+  name?: string;
+}>;
+
+const resourceOf = (version: Version) => {
+  const outcome = resourceFromForm(
+    { name: version.name ?? "Order", fields: version.fields, diagnostics: [] },
+    version.options ?? {},
+  );
+
+  if (outcome.kind === "failed") throw new Error("resource did not derive");
+  return outcome.value;
+};
+
+const tableOf = (version: Version): TableDefinition => tableDefinition(resourceOf(version));
+
+/** The migrations directory as a series of runs left it: each file written, and the snapshot. */
+const directoryAfter = (planned: readonly MigrationOutput[]): readonly string[] => [
+  ...planned.flatMap((output) => (output.migration === undefined ? [] : [output.migration.path])),
+  ...(planned.length === 0 ? [] : ["snapshot.json"]),
+];
+
+/** Plans one migration after another, each from the snapshot the last one left. */
+const plan = (steps: readonly (readonly Version[])[]): readonly MigrationOutput[] =>
+  steps.reduce<readonly MigrationOutput[]>((planned, versions) => {
+    const previous = planned[planned.length - 1]?.snapshot?.content;
+
+    return [
+      ...planned,
+      planMigration({
+        previous,
+        existing: directoryAfter(planned),
+        tables: versions.map(tableOf),
+      }),
+    ];
+  }, []);
+
+const sqlOf = (output: MigrationOutput | undefined): string => output?.migration?.content ?? "";
+
+/** The statements a file runs: every line that is not a comment. */
+const liveSql = (output: MigrationOutput | undefined): string =>
+  sqlOf(output)
+    .split("\n")
+    .filter((line) => !line.startsWith("--"))
+    .join("\n");
+
+/**
+ * The statements a file holds commented out, for a person to run by hand: a
+ * rename in place of a drop and an add, or the rest of a change it did not
+ * attempt. They are indented under the comment that explains them, which is
+ * how they are told from prose here (and, being statements, from the list of
+ * what a file destroys, which is indented the same way).
+ */
+const recipeOf = (output: MigrationOutput | undefined): string =>
+  sqlOf(output)
+    .split("\n")
+    .filter((line) => line.startsWith("--   alter table "))
+    .map((line) => line.slice("--   ".length))
+    .join("\n");
+
+const codesOf = (output: MigrationOutput | undefined): readonly string[] =>
+  (output?.diagnostics ?? []).map((entry) => entry.code);
+
+type Catalog = Readonly<{ columns: readonly unknown[]; constraints: readonly unknown[] }>;
+
+/** Everything Postgres knows about the tables, in an order that does not depend on how they got there. */
+const catalogOf = async (database: PGlite): Promise<Catalog> => ({
+  columns: (
+    await database.query(
+      `select table_name, column_name, udt_name, is_nullable, column_default, is_identity
+       from information_schema.columns where table_schema = 'public'
+       order by table_name, column_name`,
+    )
+  ).rows,
+  constraints: (
+    await database.query(
+      `select conrelid::regclass::text as on_table, conname, pg_get_constraintdef(oid) as definition
+       from pg_constraint where connamespace = 'public'::regnamespace
+       order by 1, 2`,
+    )
+  ).rows,
+});
+
+/**
+ * Migrates one database through every step and creates another from the last
+ * step's `table.sql`, then hands back both catalogs.
+ */
+const evolve = async (
+  steps: readonly (readonly Version[])[],
+  between: readonly string[] = [],
+): Promise<Readonly<{ migrated: Catalog; fresh: Catalog }>> => {
+  const migrated = new PGlite();
+  const fresh = new PGlite();
+
+  try {
+    await plan(steps).reduce<Promise<void>>(async (previous, output, index) => {
+      await previous;
+      await migrated.exec(sqlOf(output));
+      // Rows written between two migrations, so the later one meets real data.
+      if (between[index] !== undefined) await migrated.exec(between[index]);
+    }, Promise.resolve());
+
+    await (steps[steps.length - 1] ?? []).reduce<Promise<void>>(async (previous, version) => {
+      await previous;
+      await fresh.exec(emitTable(resourceOf(version)).content);
+    }, Promise.resolve());
+
+    return { migrated: await catalogOf(migrated), fresh: await catalogOf(fresh) };
+  } finally {
+    await migrated.close();
+    await fresh.close();
+  }
+};
+
+const v1: Version = {
+  fields: [
+    field("title", { kind: "string", min: { value: 1 }, max: { value: 80 } }),
+    field("quantity", { kind: "number", integer: true, min: { value: 0 }, max: { value: 100 } }),
+    field("status", {
+      kind: "enum",
+      options: [
+        { value: "open", label: "Open" },
+        { value: "closed", label: "Closed" },
+      ],
+    }),
+    field("notes", text, { optional: true }),
+    field("createdAt", instant, { readOnly: true }),
+  ],
+};
+
+describe("a migrated database is the database a fresh one would be", () => {
+  it("after the first migration, which creates every table", async () => {
+    const { migrated, fresh } = await evolve([[v1]]);
+
+    expect(migrated).toEqual(fresh);
+    expect(migrated.columns.length).toBeGreaterThan(0);
+  });
+
+  it("after columns are added, with a default, as optional, and as a list", async () => {
+    const v2: Version = {
+      fields: [
+        ...v1.fields,
+        field("priority", whole, { optional: true, defaultValue: 3 }),
+        field("reviewer", text, { optional: true }),
+        field("tags", { kind: "array", of: text, max: { value: 5 } }, { optional: true }),
+        field("express", { kind: "boolean" }, { optional: true, defaultValue: false }),
+      ],
+    };
+    const { migrated, fresh } = await evolve(
+      [[v1], [v2]],
+      [`insert into "orders" ("title", "quantity", "status") values ('Row', 1, 'open')`],
+    );
+
+    expect(migrated).toEqual(fresh);
+  });
+
+  it("after rules change: a bound moved, an enum grown, a length dropped", async () => {
+    const v2: Version = {
+      fields: [
+        field("title", { kind: "string", min: { value: 1 } }),
+        field("quantity", { kind: "number", integer: true, min: { value: 1 }, max: { value: 50 } }),
+        field("status", {
+          kind: "enum",
+          options: [
+            { value: "open", label: "Open" },
+            { value: "closed", label: "Closed" },
+            { value: "archived", label: "Archived" },
+          ],
+        }),
+        field("notes", { kind: "string", max: { value: 500 } }, { optional: true }),
+        field("createdAt", instant, { readOnly: true }),
+      ],
+    };
+    const { migrated, fresh } = await evolve(
+      [[v1], [v2]],
+      [`insert into "orders" ("title", "quantity", "status") values ('Row', 5, 'open')`],
+    );
+
+    expect(migrated).toEqual(fresh);
+  });
+
+  it("after a type, a nullability and a default change", async () => {
+    const v2: Version = {
+      fields: [
+        field("title", { kind: "string", min: { value: 1 }, max: { value: 80 } }),
+        // The bounds that proved it fit in 32 bits are gone, so it is a bigint now.
+        field("quantity", whole, { defaultValue: 1 }),
+        field("status", text, { optional: true }),
+        // Was optional; every stored row has a value, so it can become required.
+        field("notes", text),
+        field("createdAt", instant, { readOnly: true }),
+      ],
+    };
+    const { migrated, fresh } = await evolve(
+      [[v1], [v2]],
+      [
+        `insert into "orders" ("title", "quantity", "status", "notes") values ('Row', 5, 'open', 'n')`,
+      ],
+    );
+
+    expect(migrated).toEqual(fresh);
+  });
+
+  it("after a column is dropped, a table is added and a table is dropped", async () => {
+    const product: Version = {
+      name: "Product",
+      fields: [field("sku", text), field("name", text)],
+      options: { key: "sku" },
+    };
+    const customer: Version = { name: "Customer", fields: [field("email", text)] };
+    const slimmer: Version = {
+      fields: v1.fields.filter((entry) => entry.path[0] !== "notes"),
+    };
+    const { migrated, fresh } = await evolve([
+      [v1, product],
+      [slimmer, customer],
+    ]);
+
+    expect(migrated).toEqual(fresh);
+    expect(JSON.stringify(migrated.columns)).not.toContain('"products"');
+  });
+
+  it("across several migrations in a row", async () => {
+    const v2: Version = { fields: [...v1.fields, field("reviewer", text, { optional: true })] };
+    const v3: Version = {
+      fields: [
+        ...v2.fields.filter((entry) => entry.path[0] !== "status"),
+        field("total", { kind: "number", integer: false, min: { value: 0 } }, { optional: true }),
+      ],
+    };
+    const { migrated, fresh } = await evolve([[v1], [v2], [v3]]);
+
+    expect(migrated).toEqual(fresh);
+  });
+});
+
+describe("what a migration refuses to paper over", () => {
+  it("fails, as a whole, when a required column is added to a table with rows", async () => {
+    const v2: Version = {
+      fields: [...v1.fields, field("reviewer", text, { optional: true }), field("owner", text)],
+    };
+    const [create, change] = plan([[v1], [v2]]);
+    const database = new PGlite();
+
+    try {
+      await database.exec(sqlOf(create));
+      await database.exec(
+        `insert into "orders" ("title", "quantity", "status") values ('Row', 1, 'open')`,
+      );
+
+      const outcome = await database.exec(sqlOf(change)).then(
+        () => "applied",
+        () => "refused",
+      );
+      const columns = (await catalogOf(database)).columns as readonly Readonly<{
+        column_name: string;
+      }>[];
+
+      // Strict on purpose: a migration that added it nullable would succeed
+      // and leave the table disagreeing with the schema.
+      expect(outcome).toBe("refused");
+      // And atomic: the optional column added before the one that failed is
+      // not there either. A file is one transaction's worth of change.
+      expect(columns.map((column) => column.column_name)).not.toContain("reviewer");
+    } finally {
+      await database.close();
+    }
+  });
+
+  it("says in the file what to do about it", () => {
+    const v2: Version = { fields: [...v1.fields, field("owner", text)] };
+
+    expect(sqlOf(plan([[v1], [v2]])[1])).toContain(
+      '-- Fails if the table has rows: they have no value for this column.\n-- Give it a default here, or add it nullable, fill it, then set not null.\nalter table "orders" add column "owner" text not null;',
+    );
+  });
+});
+
+describe("what a migration says before it runs", () => {
+  it("lists, at the top, everything it deletes for good, and warns about each", () => {
+    const slimmer: Version = { fields: v1.fields.filter((entry) => entry.path[0] !== "notes") };
+    const [, change] = plan([[v1], [slimmer]]);
+
+    expect(sqlOf(change)).toContain(
+      "-- DESTROYS DATA:\n--   column orders.notes and everything in it",
+    );
+    expect(change?.diagnostics.map((entry) => entry.code)).toEqual(["migration/destructive"]);
+  });
+
+  it("does not attempt a change of key, and says so in the file and on the run", () => {
+    const numbered: Version = { fields: [field("id", whole, { readOnly: true }), ...v1.fields] };
+    const [, change] = plan([[v1], [numbered]]);
+
+    expect(sqlOf(change)).toContain("TODO(formation): how orders.id is keyed or numbered changed.");
+    expect(change?.diagnostics.map((entry) => entry.code)).toContain("migration/not-attempted");
+  });
+
+  it("adds a new key as an ordinary column, since the table still has its old key", async () => {
+    const keyed: Version = {
+      fields: [field("code", text), ...v1.fields],
+      options: { key: "code" },
+    };
+    const [create, change] = plan([[v1], [keyed]]);
+    const database = new PGlite();
+
+    try {
+      // `add column "code" text primary key` can never run: a table has one
+      // primary key, and the old one is only dropped further down the file.
+      expect(liveSql(change)).toContain('alter table "orders" add column "code" text not null;');
+      expect(liveSql(change)).not.toContain("primary key");
+      expect(sqlOf(change)).toContain("TODO(formation): orders.code is the key now.");
+      expect(sqlOf(change)).toContain('alter table "orders" add primary key ("code");');
+      expect(codesOf(change)).toContain("migration/not-attempted");
+
+      await database.exec(sqlOf(create));
+      await database.exec(sqlOf(change));
+    } finally {
+      await database.close();
+    }
+  });
+});
+
+describe("a column that may have been renamed", () => {
+  const titled = (name: string, max: number): FieldNode =>
+    field(name, { kind: "string", min: { value: 1 }, max: { value: max } });
+
+  const withTitleAs = (name: string, max: number, more: readonly FieldNode[] = []): Version => ({
+    fields: [
+      ...v1.fields.map((entry) => (entry.path[0] === "title" ? titled(name, max) : entry)),
+      ...more,
+    ],
+  });
+
+  /**
+   * Runs `create`, a row, then each script, and hands back the catalog beside
+   * a fresh database's and the row as it ended up.
+   */
+  const followed = async (
+    create: MigrationOutput | undefined,
+    scripts: readonly string[],
+    last: Version,
+  ): Promise<Readonly<{ migrated: Catalog; fresh: Catalog; rows: readonly unknown[] }>> => {
+    const migrated = new PGlite();
+    const fresh = new PGlite();
+
+    try {
+      await migrated.exec(sqlOf(create));
+      await migrated.exec(
+        `insert into "orders" ("title", "quantity", "status") values ('Row', 1, 'open')`,
+      );
+      await scripts.reduce<Promise<void>>(async (previous, script) => {
+        await previous;
+        await migrated.exec(script);
+      }, Promise.resolve());
+      await fresh.exec(emitTable(resourceOf(last)).content);
+
+      return {
+        migrated: await catalogOf(migrated),
+        fresh: await catalogOf(fresh),
+        rows: (await migrated.query(`select * from "orders"`)).rows,
+      };
+    } finally {
+      await migrated.close();
+      await fresh.close();
+    }
+  };
+
+  it("is written as a drop and an add, with the whole rename beside them to use instead", () => {
+    const [, change] = plan([[v1], [withTitleAs("name", 80)]]);
+
+    expect(liveSql(change)).toContain('alter table "orders" add column "name" text not null');
+    expect(liveSql(change)).toContain('alter table "orders" drop column "title";');
+    // Every statement of the rename, under its real names: the column, and
+    // each check that is named after it.
+    expect(recipeOf(change).split("\n")).toEqual([
+      'alter table "orders" rename column "title" to "name";',
+      'alter table "orders" rename constraint "orders_title_min_length" to "orders_name_min_length";',
+      'alter table "orders" rename constraint "orders_title_max_length" to "orders_name_max_length";',
+    ]);
+  });
+
+  it("keeps its data when the rename is run instead, and later migrations still apply", async () => {
+    // Renamed, then one of its rules moved, then a new column under the old
+    // name: the two things a rename that left the checks under their old
+    // names would break.
+    const last = withTitleAs("name", 120, [{ ...titled("title", 40), optional: true }]);
+    const [create, rename, widen, reuse] = plan([
+      [v1],
+      [withTitleAs("name", 80)],
+      [withTitleAs("name", 120)],
+      [last],
+    ]);
+    const { migrated, fresh, rows } = await followed(
+      create,
+      [recipeOf(rename), sqlOf(widen), sqlOf(reuse)],
+      last,
+    );
+
+    expect(rows).toMatchObject([{ name: "Row", title: null }]);
+    expect(migrated).toEqual(fresh);
+    expect(JSON.stringify(migrated.constraints)).toContain("orders_title_max_length");
+  });
+
+  it("covers a rule that changed along with the name", async () => {
+    const [create, change] = plan([[v1], [withTitleAs("name", 120)]]);
+    const { migrated, fresh, rows } = await followed(
+      create,
+      [recipeOf(change)],
+      withTitleAs("name", 120),
+    );
+
+    expect(recipeOf(change).split("\n")).toEqual([
+      'alter table "orders" rename column "title" to "name";',
+      'alter table "orders" rename constraint "orders_title_min_length" to "orders_name_min_length";',
+      'alter table "orders" drop constraint "orders_title_max_length";',
+      'alter table "orders" add constraint "orders_name_max_length" check (char_length("name") <= 120);',
+    ]);
+    expect(rows).toMatchObject([{ name: "Row" }]);
+    expect(migrated).toEqual(fresh);
+  });
+
+  it("is offered only between columns that hold the same kind of value", () => {
+    const [, change] = plan([
+      [v1],
+      [
+        {
+          fields: [
+            ...v1.fields.filter((entry) => entry.path[0] !== "notes"),
+            field("remarks", text, { optional: true }),
+            field("weight", { kind: "number", integer: false }, { optional: true }),
+          ],
+        },
+      ],
+    ]);
+
+    expect(recipeOf(change).split("\n")).toEqual([
+      'alter table "orders" rename column "notes" to "remarks";',
+    ]);
+  });
+});
+
+describe("files and the snapshot", () => {
+  it("numbers migrations in order and names each for what it does", () => {
+    const product: Version = { name: "Product", fields: [field("name", text)] };
+    const outputs = plan([
+      [v1, product],
+      [{ fields: [...v1.fields, field("reviewer", text, { optional: true })] }, product],
+      [
+        { fields: v1.fields },
+        { name: "Product", fields: [field("name", text), field("price", whole)] },
+      ],
+    ]);
+
+    expect(outputs.map((output) => output.migration?.path)).toEqual([
+      "0001_create_tables.sql",
+      "0002_alter_orders.sql",
+      "0003_update.sql",
+    ]);
+  });
+
+  it("writes nothing when nothing changed, and leaves the snapshot as it was", () => {
+    const [first, second] = plan([[v1], [v1]]);
+
+    expect(second?.migration).toBeUndefined();
+    expect(second?.snapshot?.content).toBe(first?.snapshot?.content);
+    expect(second?.diagnostics).toEqual([]);
+  });
+
+  it("does not depend on the order resources are listed in", () => {
+    const product: Version = { name: "Product", fields: [field("name", text)] };
+    const [first] = plan([[v1, product]]);
+    const reordered = planMigration({
+      previous: first?.snapshot?.content,
+      existing: directoryAfter([first].flatMap((output) => (output === undefined ? [] : [output]))),
+      tables: [product, v1].map(tableOf),
+    });
+
+    expect(reordered.migration).toBeUndefined();
+    expect(reordered.snapshot?.content).toBe(first?.snapshot?.content);
+  });
+
+  it("refuses a snapshot it cannot read, instead of creating every table again", () => {
+    const existing = ["0001_create_orders.sql", "snapshot.json"];
+    const broken = planMigration({ previous: "{ not json", existing, tables: [tableOf(v1)] });
+    const wrongShape = planMigration({
+      previous: '{"version":1}',
+      existing,
+      tables: [tableOf(v1)],
+    });
+
+    expect(broken.migration).toBeUndefined();
+    expect(broken.snapshot).toBeUndefined();
+    expect(broken.diagnostics[0]).toMatchObject({
+      severity: "error",
+      code: "migration/snapshot-invalid",
+    });
+    expect(wrongShape.diagnostics[0]?.code).toBe("migration/snapshot-invalid");
+  });
+
+  it("refuses a snapshot that is gone while the migrations it described are there", () => {
+    // Read as "never migrated", this would plan 0001 again, from today's
+    // tables, over the 0001 that databases have already run.
+    const lost = planMigration({
+      previous: undefined,
+      existing: ["0001_create_orders.sql", "0002_alter_orders.sql"],
+      tables: [tableOf(v1)],
+    });
+
+    expect(lost.migration).toBeUndefined();
+    expect(lost.snapshot).toBeUndefined();
+    expect(lost.diagnostics).toHaveLength(1);
+    expect(lost.diagnostics[0]).toMatchObject({
+      severity: "error",
+      code: "migration/snapshot-invalid",
+    });
+    // It says which file it found, and both ways back.
+    expect(lost.diagnostics[0]?.message).toContain("0002_alter_orders.sql");
+    expect(lost.diagnostics[0]?.message).toContain("Restore it from version control");
+    expect(lost.diagnostics[0]?.message).toContain("If it was never committed");
+  });
+
+  it("starts at 0001 when there is no snapshot and nothing numbered beside it", () => {
+    const first = planMigration({
+      previous: undefined,
+      existing: ["README.md", "seed.sql"],
+      tables: [tableOf(v1)],
+    });
+
+    expect(first.migration?.path).toBe("0001_create_orders.sql");
+    expect(first.diagnostics).toEqual([]);
+  });
+
+  it("numbers after the highest file in the directory, whatever the snapshot counts", () => {
+    const [first] = plan([[v1]]);
+    const grown: Version = { fields: [...v1.fields, field("reviewer", text, { optional: true })] };
+    // A migration written by hand, one merged in from another branch, and one
+    // whose name the runner would not accept: each still holds its number.
+    const next = planMigration({
+      previous: first?.snapshot?.content,
+      existing: [
+        "0001_create_orders.sql",
+        "0002_add_index.sql",
+        "0003_alter_orders.sql",
+        "0004_Back-Fill.SQL",
+        "snapshot.json",
+      ],
+      tables: [tableOf(grown)],
+    });
+
+    expect(next.migration?.path).toBe("0005_alter_orders.sql");
+  });
+
+  it("numbers after the snapshot's highest too, when a file it lists is gone", () => {
+    const [, second] = plan([
+      [v1],
+      [{ fields: [...v1.fields, field("reviewer", text, { optional: true })] }],
+    ]);
+    const next = planMigration({
+      previous: second?.snapshot?.content,
+      existing: ["0001_create_orders.sql", "snapshot.json"],
+      tables: [tableOf(v1)],
+    });
+
+    expect(next.migration?.path).toBe("0003_alter_orders.sql");
+  });
+
+  it("never names a migration after a file that is already there", () => {
+    const steps: readonly (readonly Version[])[] = [
+      [v1],
+      [{ fields: [...v1.fields, field("reviewer", text, { optional: true })] }],
+      [v1],
+      [{ fields: [...v1.fields, field("reviewer", text, { optional: true })] }],
+    ];
+    const names = plan(steps).map((output) => output.migration?.path);
+
+    // The second and the fourth are the same change to the same table, which
+    // is the same name but for the number.
+    expect(new Set(names).size).toBe(names.length);
+    expect(names[3]).toBe("0004_alter_orders.sql");
+  });
+});
+
+// ---- Changing a column's type --------------------------------------------------
+
+type Sample = Readonly<{
+  /** The column type the table emitter gives it. */
+  type: string;
+  /** The simplest field that is stored as that type: optional, no default, the fewest rules. */
+  plain: FieldNode;
+  /** The same type as a required field with every rule and default it can carry. */
+  ruled: FieldNode;
+}>;
+
+const sample = (
+  type: string,
+  plain: FieldShape,
+  ruled: FieldShape,
+  defaultValue?: string | number | boolean,
+): Sample => ({
+  type,
+  plain: field("value", plain, { optional: true }),
+  ruled: field("value", ruled, defaultValue === undefined ? {} : { defaultValue }),
+});
+
+const small: FieldShape = { kind: "number", integer: true, min: { value: 0 }, max: { value: 100 } };
+const decimal: FieldShape = { kind: "number", integer: false };
+const flag: FieldShape = { kind: "boolean" };
+const uuid: FieldShape = { kind: "string", format: "uuid" };
+const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+const nested: FieldShape = { kind: "object", fields: [field("label", text)] };
+const listOf = (of: FieldShape, max?: number): FieldShape => ({
+  kind: "array",
+  of,
+  ...(max === undefined ? {} : { min: { value: 1 }, max: { value: max } }),
+});
+
+/** Every column type the table emitter can produce: eight scalars, an array of each but the dates, and a document. */
+const SAMPLES: readonly Sample[] = [
+  sample("text", text, { kind: "string", min: { value: 1 }, max: { value: 80 } }, "3"),
+  sample("uuid", uuid, uuid, "00000000-0000-4000-8000-000000000000"),
+  sample(
+    "integer",
+    small,
+    {
+      kind: "enum",
+      options: [
+        { value: 1, label: "One" },
+        { value: 2, label: "Two" },
+      ],
+    },
+    1,
+  ),
+  sample("bigint", whole, { kind: "number", integer: true, min: { value: 0 } }, 3),
+  sample(
+    "double precision",
+    decimal,
+    { kind: "number", integer: false, min: { value: 0 }, max: { value: 100 } },
+    1.5,
+  ),
+  sample("boolean", flag, flag, true),
+  sample("timestamptz", instant, instant),
+  sample("date", day, day),
+  sample("text[]", listOf(text), listOf(text, 5)),
+  sample("uuid[]", listOf(uuid), listOf(uuid, 5)),
+  sample("integer[]", listOf(small), listOf(small, 5)),
+  sample("bigint[]", listOf(whole), listOf(whole, 5)),
+  sample("double precision[]", listOf(decimal), listOf(decimal, 5)),
+  sample("boolean[]", listOf(flag), listOf(flag, 5)),
+  sample("jsonb", nested, listOf(nested, 5)),
+];
+
+const TYPES = SAMPLES.map((entry) => entry.type);
+
+describe("a change of type", () => {
+  // One database for the cases that each move one row: starting Postgres costs
+  // more than everything a case then asks of it. Each drops its table after.
+  const database = new PGlite();
+
+  afterAll(() => database.close());
+
+  /** One row holding `value`, moved from one field to another; what the migration said and what the row holds after. */
+  const converting = async (
+    from: FieldNode,
+    to: FieldNode,
+    value: string,
+  ): Promise<
+    Readonly<{ change: MigrationOutput | undefined; outcome: string; rows: readonly unknown[] }>
+  > => {
+    const [create, change] = plan([[{ fields: [from] }], [{ fields: [to] }]]);
+
+    try {
+      await database.exec(sqlOf(create));
+      await database.exec(`insert into "orders" ("value") values (${value})`);
+
+      const outcome = await database.exec(sqlOf(change)).then(
+        () => "applied",
+        (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+      );
+
+      return {
+        change,
+        outcome,
+        rows: (
+          await database.query(`select "value", pg_typeof("value")::text as "type" from "orders"`)
+        ).rows,
+      };
+    } finally {
+      await database.exec(`drop table if exists "orders"`);
+    }
+  };
+
+  it("covers every type a table can hold", () => {
+    expect(
+      SAMPLES.flatMap((entry) => [entry.plain, entry.ruled]).map(
+        (entry) =>
+          tableOf({ fields: [entry] }).columns.find((column) => column.name === "value")?.type,
+      ),
+    ).toEqual(TYPES.flatMap((type) => [type, type]));
+  });
+
+  it("runs on an empty table for every pair of types, and ends where a fresh table starts", async () => {
+    const variants = SAMPLES.flatMap((entry) => [
+      { label: entry.type, field: entry.plain },
+      { label: `${entry.type} with rules`, field: entry.ruled },
+    ]);
+    const pairs = variants.flatMap((from, left) =>
+      variants.flatMap((to, right) => {
+        if (left === right) return [];
+
+        // A table of its own for each pair, so one database holds them all.
+        const options = { plural: `pair_${left}_${right}` };
+        const [create, change] = plan([
+          [{ fields: [from.field], options }],
+          [{ fields: [to.field], options }],
+        ]);
+
+        return [
+          {
+            label: `${from.label} -> ${to.label}`,
+            table: `pair_${left}_${right}`,
+            create: sqlOf(create),
+            change: sqlOf(change),
+            // What a person runs after doing what a TODO says. On an empty
+            // table any value converts, so `null` stands in for the answer.
+            rest: recipeOf(change).split(" using ...;").join(" using null;"),
+            fresh: emitTable(resourceOf({ fields: [to.field], options })).content,
+          },
+        ];
+      }),
+    );
+    const migrated = new PGlite();
+    const fresh = new PGlite();
+
+    try {
+      await migrated.exec(pairs.map((pair) => pair.create).join("\n"));
+      await fresh.exec(pairs.map((pair) => pair.fresh).join("\n"));
+
+      const refused = await pairs.reduce<Promise<readonly string[]>>(async (previous, pair) => {
+        const failures = await previous;
+        const outcome = await migrated
+          .exec(pair.change)
+          .then(() => migrated.exec(pair.rest))
+          .then(
+            () => undefined,
+            (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+          );
+
+        return outcome === undefined ? failures : [...failures, `${pair.label}: ${outcome}`];
+      }, Promise.resolve([]));
+      const tablesOf = (catalog: Catalog): Readonly<Record<string, string>> =>
+        Object.fromEntries(
+          pairs.map((pair) => [
+            pair.label,
+            JSON.stringify([
+              (catalog.columns as readonly Readonly<{ table_name: string }>[]).filter(
+                (row) => row.table_name === pair.table,
+              ),
+              (catalog.constraints as readonly Readonly<{ on_table: string }>[]).filter(
+                (row) => row.on_table === pair.table,
+              ),
+            ]),
+          ]),
+        );
+      const arrived = tablesOf(await catalogOf(migrated));
+      const expected = tablesOf(await catalogOf(fresh));
+
+      expect(refused).toEqual([]);
+      expect(pairs.filter((pair) => arrived[pair.label] !== expected[pair.label])).toEqual([]);
+      expect(pairs).toHaveLength(variants.length * (variants.length - 1));
+    } finally {
+      await migrated.close();
+      await fresh.close();
+    }
+  }, 300_000);
+
+  it("is converted only where no stored value can quietly become another", () => {
+    const convertedTo = (from: Sample): readonly string[] =>
+      SAMPLES.filter(
+        (to) =>
+          to.type !== from.type &&
+          !codesOf(plan([[{ fields: [from.plain] }], [{ fields: [to.plain] }]])[1]).includes(
+            "migration/not-attempted",
+          ),
+      ).map((to) => to.type);
+    const scalars = ["uuid", "integer", "bigint", "double precision", "boolean"];
+    const arrays = scalars.map((type) => `${type}[]`);
+
+    expect(Object.fromEntries(SAMPLES.map((from) => [from.type, convertedTo(from)]))).toEqual({
+      // Text reads as anything but a date, which Postgres reads too generously.
+      text: [...scalars, "jsonb"],
+      uuid: ["text", "jsonb"],
+      integer: ["text", "bigint", "double precision", "boolean", "jsonb"],
+      bigint: ["text", "integer", "double precision", "boolean", "jsonb"],
+      // Not to a whole number: 1.5 would be rounded, not refused.
+      "double precision": ["text", "boolean", "jsonb"],
+      boolean: ["text", "integer", "bigint", "double precision", "jsonb"],
+      // Not to each other: a date has no time of day, and an instant no one day.
+      timestamptz: ["text", "jsonb"],
+      date: ["text", "jsonb"],
+      // Item by item, as the scalars do, and to a document.
+      "text[]": [...arrays, "jsonb"],
+      "uuid[]": ["text[]", "jsonb"],
+      "integer[]": ["text[]", "bigint[]", "double precision[]", "boolean[]", "jsonb"],
+      "bigint[]": ["text[]", "integer[]", "double precision[]", "boolean[]", "jsonb"],
+      "double precision[]": ["text[]", "boolean[]", "jsonb"],
+      "boolean[]": ["text[]", "integer[]", "bigint[]", "double precision[]", "jsonb"],
+      // A document reads as whatever its text reads as, and as a list of that.
+      jsonb: ["text", ...scalars, "text[]", ...arrays],
+    });
+  });
+
+  it("drops the old default before the type changes and sets the new one after", async () => {
+    // Postgres refuses to change the type of a column whose default it cannot
+    // cast by itself, with or without rows: '3' is not a bigint to it.
+    const { change, outcome, rows } = await converting(
+      field("value", text, { defaultValue: "3" }),
+      field("value", whole, { defaultValue: 3 }),
+      "'7'), (default",
+    );
+
+    expect(
+      liveSql(change)
+        .split("\n")
+        .filter((line) => line !== ""),
+    ).toEqual([
+      'alter table "orders" alter column "value" drop default;',
+      'alter table "orders" alter column "value" type bigint using "value"::bigint;',
+      'alter table "orders" alter column "value" set default 3;',
+    ]);
+    expect(outcome).toBe("applied");
+    expect(rows).toEqual([
+      { value: 7, type: "bigint" },
+      { value: 3, type: "bigint" },
+    ]);
+  });
+
+  it("drops a default the new type has none of, such as a text one on what becomes a document", async () => {
+    const { outcome } = await converting(
+      field("value", text, { defaultValue: "x" }),
+      field("value", nested),
+      "default",
+    );
+
+    expect(outcome).toBe("applied");
+  });
+
+  it("turns a list into a document, and a document into a list, item for item", async () => {
+    const dates = listOf(instant);
+    const out = await converting(
+      field("value", listOf(text)),
+      field("value", dates),
+      `'{a,"b c"}'`,
+    );
+    const back = await converting(
+      field("value", dates),
+      field("value", listOf(text)),
+      `'["2026-01-02T03:04:05.000Z", "it''s \\"quoted\\""]'`,
+    );
+    const counted = await converting(
+      field("value", dates),
+      field("value", listOf(whole)),
+      `'[1, 2]'`,
+    );
+
+    expect(out.outcome).toBe("applied");
+    expect(out.rows).toEqual([{ value: ["a", "b c"], type: "jsonb" }]);
+    expect(back.outcome).toBe("applied");
+    expect(back.rows).toEqual([
+      { value: ["2026-01-02T03:04:05.000Z", 'it\'s "quoted"'], type: "text[]" },
+    ]);
+    expect(counted.rows).toEqual([{ value: [1, 2], type: "bigint[]" }]);
+  });
+
+  it("refuses a document that is not a list, or holds an item the new list cannot", async () => {
+    const dates = listOf(instant);
+    const object = await converting(
+      field("value", dates),
+      field("value", listOf(text)),
+      `'{"a": 1}'`,
+    );
+    const fraction = await converting(
+      field("value", dates),
+      field("value", listOf(whole)),
+      `'[1.5]'`,
+    );
+
+    expect(object.outcome).toContain("cannot extract elements from an object");
+    expect(fraction.outcome).toContain("invalid input syntax for type bigint");
+    expect(sqlOf(object.change)).toContain("-- Fails if a stored document is not a list.");
+  });
+
+  it("unwraps a document that held text, where a cast would have kept the quotes", async () => {
+    const either: FieldShape = {
+      kind: "enum",
+      options: [
+        { value: "a", label: "A" },
+        { value: 1, label: "One" },
+      ],
+    };
+    const word = await converting(field("value", either), field("value", text), `'"a"'`);
+    const number = await converting(field("value", either), field("value", text), `'1'`);
+    const wrapped = await converting(field("value", text), field("value", either), `'123'`);
+
+    expect(word.rows).toEqual([{ value: "a", type: "text" }]);
+    expect(number.rows).toEqual([{ value: "1", type: "text" }]);
+    // And the other way a string stays a string: '123' is not read as a number.
+    expect(wrapped.rows).toEqual([{ value: "123", type: "jsonb" }]);
+  });
+
+  it("goes through integer where Postgres has no direct cast", async () => {
+    const { change, outcome, rows } = await converting(
+      field("value", flag),
+      field("value", whole),
+      "true",
+    );
+
+    expect(liveSql(change)).toContain('using "value"::integer::bigint;');
+    expect(sqlOf(change)).toContain("-- true becomes 1 and false becomes 0.");
+    expect(outcome).toBe("applied");
+    expect(rows).toEqual([{ value: 1, type: "bigint" }]);
+  });
+
+  it("reads only 1 and 0 back as booleans, where Postgres's cast calls every other number true", async () => {
+    const one = await converting(field("value", whole), field("value", flag), "1");
+    const two = await converting(field("value", whole), field("value", flag), "2");
+
+    expect(liveSql(one.change)).toContain('using "value"::text::boolean;');
+    expect(one.rows).toEqual([{ value: true, type: "boolean" }]);
+    // Refused, not turned into `true`: the 2 is still there to be decided on.
+    expect(two.outcome).toContain("invalid input syntax for type boolean");
+    expect(two.rows).toEqual([{ value: 2, type: "bigint" }]);
+  });
+
+  it("writes an instant as the text the API returns for it, whatever the session's zone", async () => {
+    try {
+      // `::text` would have written 2026-11-27 21:00:00.123+09 here.
+      await database.exec(`set time zone 'Asia/Tokyo'`);
+
+      const { outcome, rows } = await converting(
+        field("value", instant),
+        field("value", text),
+        `'2026-11-27T12:00:00.123Z'`,
+      );
+
+      expect(outcome).toBe("applied");
+      expect(rows).toEqual([{ value: "2026-11-27T12:00:00.123Z", type: "text" }]);
+    } finally {
+      await database.exec("reset time zone");
+    }
+  });
+
+  it("does not attempt one that would round, and leaves the column as it was", async () => {
+    const { change, outcome, rows } = await converting(
+      field("value", { kind: "number", integer: false, min: { value: 0 } }, { defaultValue: 1.5 }),
+      field("value", { kind: "number", integer: true, min: { value: 1 } }, { defaultValue: 2 }),
+      "2.5",
+    );
+
+    // Nothing about the column runs: its new rules and default are written
+    // for a type it does not have yet.
+    expect(liveSql(change).trim()).toBe("");
+    expect(sqlOf(change)).toContain(
+      "TODO(formation): orders.value changes type, from double precision to bigint",
+    );
+    expect(sqlOf(change)).toContain("a stored fraction would be rounded, not refused");
+    expect(recipeOf(change).split("\n")).toEqual([
+      'alter table "orders" drop constraint "orders_value_min";',
+      'alter table "orders" alter column "value" drop default;',
+      'alter table "orders" alter column "value" type bigint using ...;',
+      'alter table "orders" alter column "value" set default 2;',
+      'alter table "orders" add constraint "orders_value_min" check ("value" >= 1);',
+    ]);
+    expect(codesOf(change)).toEqual(["migration/not-attempted"]);
+    expect(change?.diagnostics[0]?.message).toContain(
+      "the change of orders.value from double precision to bigint",
+    );
+    expect(outcome).toBe("applied");
+    expect(rows).toEqual([{ value: 2.5, type: "double precision" }]);
+  });
+
+  it("says, above the statement, what can happen to a stored value", () => {
+    const noteFor = (from: FieldShape, to: FieldShape): string =>
+      sqlOf(plan([[{ fields: [field("value", from)] }], [{ fields: [field("value", to)] }]])[1]);
+
+    expect(noteFor(text, whole)).toContain(
+      "-- Fails if a stored value does not read as a whole number.",
+    );
+    expect(noteFor(whole, small)).toContain(
+      "-- Fails if a stored value does not fit in an integer.",
+    );
+    expect(noteFor(listOf(text), listOf(whole))).toContain(
+      "-- Item by item. Fails if a stored value does not read as a whole number.",
+    );
+    // The one sentence the old planner wrote for every change of type.
+    expect(noteFor(nested, text)).not.toContain("Fails if a stored value cannot be read as");
+  });
+
+  it("changes a key's type with the default that mints it", async () => {
+    const product = (key: FieldShape): Version => ({
+      name: "Product",
+      fields: [field("id", key, { readOnly: true }), field("name", text)],
+    });
+    const { migrated, fresh } = await evolve([[product(uuid)], [product(text)]]);
+
+    expect(migrated).toEqual(fresh);
+  });
+});
+
+describe("a change of key", () => {
+  const code = field("code", text);
+  const counted: FieldShape = { kind: "number", integer: true, min: { value: 1 } };
+  const short: FieldShape = { kind: "string", min: { value: 1 }, max: { value: 40 } };
+
+  /** Every way a table's key column can be written, and the key on another column altogether. */
+  const keys: readonly Readonly<{ label: string; version: Version }>[] = [
+    { label: "an added uuid", version: { fields: [code] } },
+    { label: "a minted uuid", version: { fields: [field("id", uuid, { readOnly: true }), code] } },
+    { label: "a client's uuid", version: { fields: [field("id", uuid), code] } },
+    { label: "minted text", version: { fields: [field("id", text, { readOnly: true }), code] } },
+    { label: "a client's text", version: { fields: [field("id", short), code] } },
+    {
+      label: "a number the table counts",
+      version: { fields: [field("id", whole, { readOnly: true }), code] },
+    },
+    { label: "a client's number", version: { fields: [field("id", counted), code] } },
+    { label: "another column", version: { fields: [code], options: { key: "code" } } },
+    {
+      label: "another column, beside an optional id",
+      version: { fields: [field("id", uuid, { optional: true }), code], options: { key: "code" } },
+    },
+    {
+      label: "another column, beside a counted id",
+      version: { fields: [field("id", counted), code], options: { key: "code" } },
+    },
+  ];
+
+  it("writes no statement that cannot run, whichever key becomes whichever", async () => {
+    const pairs = keys.flatMap((from, left) =>
+      keys.flatMap((to, right) => {
+        if (left === right) return [];
+
+        const plural = `keyed_${left}_${right}`;
+        const [create, change] = plan([
+          [{ ...from.version, options: { ...from.version.options, plural } }],
+          [{ ...to.version, options: { ...to.version.options, plural } }],
+        ]);
+
+        return [{ label: `${from.label} -> ${to.label}`, create: sqlOf(create), change }];
+      }),
+    );
+    const database = new PGlite();
+
+    try {
+      await database.exec(pairs.map((pair) => pair.create).join("\n"));
+
+      // Postgres will not drop `not null` from a primary key, nor change the
+      // type or the default of a column the table numbers. A key change is
+      // not attempted, so until it is done by hand the column is still both.
+      const refused = await pairs.reduce<Promise<readonly string[]>>(async (previous, pair) => {
+        const failures = await previous;
+        const outcome = await database.exec(sqlOf(pair.change)).then(
+          () => undefined,
+          (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
+        );
+
+        return outcome === undefined ? failures : [...failures, `${pair.label}: ${outcome}`];
+      }, Promise.resolve([]));
+
+      expect(refused).toEqual([]);
+      expect(pairs).toHaveLength(keys.length * (keys.length - 1));
+    } finally {
+      await database.close();
+    }
+  }, 120_000);
+
+  it("leaves everything else about the column for after the key, in order", () => {
+    // The key moves from a text id the server minted to another column, and
+    // the id it leaves behind becomes an optional uuid: a type, a default and
+    // `not null` to change on what is, until someone says otherwise, the key.
+    const [, change] = plan([
+      [{ fields: [field("id", text, { readOnly: true }), code] }],
+      [{ fields: [field("id", uuid, { optional: true }), code], options: { key: "code" } }],
+    ]);
+
+    expect(liveSql(change).trim()).toBe("");
+    expect(sqlOf(change)).toContain("TODO(formation): how orders.id is keyed or numbered changed.");
+    expect(sqlOf(change)).toContain("The rest of what changed about orders.id waits for that");
+    expect(recipeOf(change).split("\n")).toEqual([
+      'alter table "orders" alter column "id" drop default;',
+      'alter table "orders" alter column "id" type uuid using "id"::uuid;',
+      'alter table "orders" alter column "id" drop not null;',
+    ]);
+    expect(codesOf(change)).toEqual(["migration/not-attempted", "migration/not-attempted"]);
+  });
+});

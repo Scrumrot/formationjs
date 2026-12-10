@@ -1,0 +1,279 @@
+import type { Diagnostic, Outcome } from "@formationjs/core";
+import { describe, expect, it } from "vitest";
+
+import { fromJsonSchema } from "./from-json-schema.js";
+
+// Built from its number and never written: a character nobody can see is
+// one nobody can check in this file either.
+const HIDDEN = String.fromCodePoint(0x200b);
+const OVERRIDE = String.fromCodePoint(0x202e);
+const NO_BREAK = String.fromCodePoint(0xa0);
+const NON_JOINER = String.fromCodePoint(0x200c);
+const JOINER = String.fromCodePoint(0x200d);
+
+const at = (...points: readonly number[]): string => String.fromCodePoint(...points);
+
+const object = (properties: Record<string, unknown>, rest: Record<string, unknown> = {}) => ({
+  title: "Thing",
+  type: "object",
+  properties,
+  ...rest,
+});
+
+const errorsOf = (outcome: Outcome<unknown>): readonly Diagnostic[] =>
+  outcome.diagnostics.filter((entry) => entry.severity === "error");
+
+/**
+ * Asks that a document is refused in the words given, and for nothing else.
+ *
+ * Each refusal as its code, whose name it is about and what is wrong with
+ * it: as much of each as the test wrote. The rest of the sentence is pinned
+ * once, in the first test.
+ */
+const refusedAs = (document: unknown, expected: readonly string[]): void =>
+  expect(
+    errorsOf(fromJsonSchema(document)).map((entry, at) =>
+      `${entry.code}: ${entry.message}`.slice(0, expected[at]?.length),
+    ),
+  ).toEqual(expected);
+
+describe("the names a document is written in", () => {
+  it("an entry of required that hides a character is refused, and not read as naming nothing", () => {
+    // What it was read as before: no property is called that, so nothing
+    // was required, and the field came out optional and nullable.
+    const read = fromJsonSchema(
+      object({ email: { type: "string" } }, { required: [`email${HIDDEN}`] }),
+    );
+
+    expect(read.kind).toBe("failed");
+    expect(errorsOf(read).map((entry) => entry.message)).toEqual([
+      `The name "email<U+200B>" in "required" of the schema holds a character that cannot be seen, or cannot be told from a plain space: U+200B (zero-width space) at character 6. A name is typed by people and compared exactly, so nothing was written. Write it without that character. Where the character was not meant: text like this has often been pasted, or marked by the tool that wrote it, and typing the name by hand leaves it out.`,
+    ]);
+  });
+
+  it("an entry of required that is a property's own name is the property's to be told of, once", () => {
+    // The property is refused, by the message that says what to do about
+    // it. Said again of the entry, every such property was two refusals,
+    // and for a schema that came from Zod the second was about a list
+    // nobody wrote.
+    const read = fromJsonSchema(
+      object(
+        { [`email${HIDDEN}`]: { type: "string" }, name: { type: "string" } },
+        { required: [`email${HIDDEN}`, "name"] },
+      ),
+    );
+
+    expect(errorsOf(read).map((entry) => entry.message.split(" holds ")[0])).toEqual([
+      'The property name "email<U+200B>"',
+    ]);
+  });
+
+  it("so is one in what a nested object, or a list's items, require", () => {
+    refusedAs(
+      object({
+        address: {
+          type: "object",
+          properties: { street: { type: "string" } },
+          required: [`street${HIDDEN}`],
+        },
+        lines: {
+          type: "array",
+          items: { type: "object", properties: {}, required: [`sku${HIDDEN}`] },
+        },
+      }),
+      [
+        'schema/hidden-character: The name "street<U+200B>" in "required" of "address" holds a character',
+        'schema/hidden-character: The name "sku<U+200B>" in "required" of "lines" holds a character',
+      ],
+    );
+  });
+
+  it("a keyword that hides a character is refused, and not passed over as one nobody knows", () => {
+    // `maxLength` with a zero-width space in it is no keyword, so the limit
+    // it was written to set was not set, and nothing said so.
+    refusedAs(
+      object(
+        { code: { type: "string", [`max${HIDDEN}Length`]: 5 } },
+        { [`additional${OVERRIDE}Properties`]: false },
+      ),
+      [
+        'schema/hidden-character: The keyword "additional<U+202E>Properties" of the schema holds a character',
+        'schema/hidden-character: The keyword "max<U+200B>Length" of "code" holds a character',
+      ],
+    );
+  });
+
+  it("only a key that would be a keyword without the character: any other is the document's own", () => {
+    // What was refused once, and with it the whole schema: an extension
+    // keyword in French with a no-break space, one in Persian and one in
+    // Hindi with the joiners those are spelled with, and a key nobody
+    // defines. None is read, so none can be quietly dropped.
+    const kept = fromJsonSchema(
+      object(
+        {
+          code: {
+            type: "string",
+            [`x-libell${at(0xe9)}${NO_BREAK}court`]: "Code",
+            [`x-${at(0x645, 0x6cc)}${NON_JOINER}${at(0x62e, 0x648, 0x627, 0x647, 0x645)}`]: true,
+            [`x-${at(0x915, 0x94d)}${JOINER}${at(0x937)}`]: true,
+            [`note${HIDDEN}s`]: "nobody's keyword",
+          },
+        },
+        { [`x-owner${NO_BREAK}team`]: "billing" },
+      ),
+    );
+
+    expect(kept.diagnostics).toEqual([]);
+    expect(kept.kind).toBe("ok");
+
+    // And what is still refused: a keyword of JSON Schema this generator
+    // does not read, one of OpenAPI's, and the ones that are its own.
+    refusedAs(
+      object({
+        tags: { type: "array", [`unique${HIDDEN}Items`]: true, [`write${HIDDEN}Only`]: true },
+        status: { enum: ["a", "b"], [`x-enum${HIDDEN}Names`]: ["A", "B"] },
+        on: { type: "string", format: "date", [`x-formation-${HIDDEN}date`]: "object" },
+      }),
+      [
+        'schema/hidden-character: The keyword "unique<U+200B>Items" of "tags" holds a character',
+        'schema/hidden-character: The keyword "write<U+200B>Only" of "tags" holds a character',
+        'schema/hidden-character: The keyword "x-enum<U+200B>Names" of "status" holds a character',
+        'schema/hidden-character: The keyword "x-formation-<U+200B>date" of "on" holds a character',
+      ],
+    );
+  });
+
+  it("wherever a schema may stand: behind a pointer, in a list of alternatives, under a condition", () => {
+    const marked = { type: "string", [`min${HIDDEN}Length`]: 1 };
+    const places: readonly unknown[] = [
+      object({ a: { $ref: "#/$defs/A" } }, { $defs: { A: marked } }),
+      object({ a: { anyOf: [marked, { type: "null" }] } }),
+      object({ a: { allOf: [marked] } }),
+      object({ a: { type: "array", items: marked } }),
+      object({ a: { type: "object", additionalProperties: marked } }),
+      object({}, { if: marked, then: {} }),
+      object({ a: { not: marked } }),
+    ];
+
+    places.forEach((document) =>
+      refusedAs(document, ['schema/hidden-character: The keyword "min<U+200B>Length" of ']),
+    );
+  });
+
+  it("a schema that is in the document and that nothing points at is not asked about", () => {
+    // Only what is read is held to anything: a definition this schema never
+    // uses is somebody else's, and refusing for it would refuse a document
+    // for a part of it that is not being generated from.
+    const read = fromJsonSchema(
+      object(
+        { a: { type: "string" } },
+        { $defs: { Unused: { type: "string", [`min${HIDDEN}Length`]: 1 } } },
+      ),
+    );
+
+    expect(errorsOf(read)).toEqual([]);
+  });
+
+  const card = { type: "object", properties: { type: { const: "card" } } };
+  const bank = { type: "object", properties: { type: { const: "bank" } } };
+  const paidBy = (discriminator: Record<string, unknown>): unknown =>
+    object({ pay: { oneOf: [card, bank], discriminator } });
+
+  it("the property a union is told apart by, and a keyword of its discriminator", () => {
+    refusedAs(paidBy({ propertyName: `type${HIDDEN}`, [`map${HIDDEN}ping`]: {} }), [
+      'schema/hidden-character: The keyword "map<U+200B>ping" of the discriminator of "pay" holds a character',
+      'schema/hidden-character: The discriminator\'s property name "type<U+200B>" of "pay" holds a character',
+    ]);
+  });
+
+  it("but not a key of what its values map to: that is a value, and a value is kept", () => {
+    // A Persian word with its non-joiner, as a union's variants are named
+    // in a schema written in Persian.
+    const persian = `${at(0x645, 0x6cc)}${NON_JOINER}${at(0x62e, 0x648, 0x627, 0x647, 0x645)}`;
+    const read = fromJsonSchema(
+      paidBy({
+        propertyName: "type",
+        mapping: { [persian]: "#/$defs/Card", [`bank${NO_BREAK}transfer`]: "#/$defs/Bank" },
+      }),
+    );
+
+    expect(errorsOf(read)).toEqual([]);
+  });
+
+  it("and two such keys that are drawn alike are told of and read, as two sibling values are anywhere", () => {
+    const read = fromJsonSchema(
+      paidBy({
+        propertyName: "type",
+        mapping: { card: "#/$defs/Card", [`card${HIDDEN}`]: "#/$defs/Bank" },
+      }),
+    );
+
+    // Read all the same: the warning is beside a form, and on it.
+    expect(read.kind).toBe("ok");
+    expect(
+      read.diagnostics
+        .filter((entry) => entry.code.startsWith("schema/look-alike"))
+        .map((entry) => [entry.severity, entry.code, entry.path, entry.message]),
+    ).toEqual([
+      [
+        "warning",
+        "schema/look-alike-values",
+        ["pay"],
+        '"card" and "card<U+200B>" are two keys of the discriminator\'s mapping of "pay" that are different values and are drawn alike: with what leaves no mark taken out, every blank read as one space and none counted at either end, they are equal in Unicode\'s normal form (NFC), and they differ as written ("card" is U+0063 U+0061 U+0072 U+0064; "card<U+200B>" is U+0063 U+0061 U+0072 U+0064 U+200B). Both are written as given, and they stay two values: whatever sends one has to send it character for character. If one of them was not meant, take it out of the schema.',
+      ],
+    ]);
+    expect(read.kind === "ok" ? read.value.diagnostics : []).toEqual(read.diagnostics);
+    // Two honest ones are two, and so are two of plain text however they
+    // are spaced: nothing is said of either.
+    expect(
+      [
+        { [at(0xff76)]: "#/$defs/Card", [at(0x30ab)]: "#/$defs/Bank" },
+        { card: "#/$defs/Card", "card ": "#/$defs/Bank" },
+      ].flatMap((mapping) => fromJsonSchema(paidBy({ propertyName: "type", mapping })).diagnostics),
+    ).toEqual([]);
+  });
+
+  it("and such a warning does not go out beside a refusal", () => {
+    expect(
+      fromJsonSchema(
+        paidBy({
+          propertyName: `ty${HIDDEN}pe`,
+          mapping: { card: "#/$defs/Card", [`card${HIDDEN}`]: "#/$defs/Bank" },
+        }),
+      ).diagnostics.map((entry) => `${entry.severity} ${entry.code}`),
+    ).toEqual(["error schema/hidden-character"]);
+  });
+
+  it("a name that begins with a combining mark is refused as one nobody can see the start of", () => {
+    refusedAs(object({}, { required: [`${String.fromCodePoint(0x301)}name`] }), [
+      'schema/hidden-character: The name "<U+0301>name" in "required" of the schema begins with a combining mark, U+0301.',
+    ]);
+  });
+
+  it("a document that points at itself is walked once, and ten thousand faults are twenty and a count", () => {
+    const looped = object(
+      { next: { $ref: "#" } },
+      { required: Array.from({ length: 10_000 }, (_, index) => `x${index}${HIDDEN}`) },
+    );
+    const errors = errorsOf(fromJsonSchema(looped));
+
+    expect(errors).toHaveLength(21);
+    expect(errors[20]?.message).toBe(
+      "9980 more like the 20 above (schema/hidden-character) are not listed: 10000 in all. Each says the same about another text. Put these right and run again to be shown the next.",
+    );
+  });
+
+  it("nothing is said of a document whose names are plain, in any alphabet", () => {
+    const read = fromJsonSchema(
+      object(
+        { 名前: { type: "string", minLength: 1 }, имя: { type: "string" } },
+        { required: ["名前", "имя"], additionalProperties: false },
+      ),
+    );
+
+    expect(read.diagnostics.filter((entry) => entry.code === "schema/hidden-character")).toEqual(
+      [],
+    );
+    expect(read.kind).toBe("ok");
+  });
+});

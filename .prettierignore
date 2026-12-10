@@ -1,0 +1,12 @@
+# Written by pnpm in its own style; reformatting it would be undone on the next install.
+pnpm-lock.yaml
+
+dist/
+coverage/
+
+# Built by cargo.
+target/
+
+# shadcn/ui components, exactly as its CLI wrote them. Kept verbatim so a refresh is a
+# clean diff against upstream rather than against our formatting of it.
+examples/golden/src/components/ui/

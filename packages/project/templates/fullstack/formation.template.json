@@ -1,0 +1,32 @@
+{
+  "formation": 1,
+  "label": "Full stack",
+  "summary": "The service, and a React app in front of it: a page for every resource, on Vite and MUI",
+  "config": {
+    "server": {
+      "api": "hono",
+      "db": "postgres",
+      "client": "fetch",
+      "auth": "none",
+      "out": "src/resources",
+      "app": "src/app.ts",
+      "migrations": "migrations",
+      "openapi": "/openapi.json"
+    },
+    "web": {
+      "state": "zustand",
+      "ui": "mui",
+      "list": "page",
+      "app": "src/web/pages.tsx"
+    },
+    "resources": [
+      {
+        "schema": "schemas/task.json"
+      }
+    ]
+  },
+  "options": {
+    "api": ["hono", "express", "fastify"],
+    "auth": ["none", "oidc", "client-certificate"]
+  }
+}

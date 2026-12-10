@@ -1,0 +1,103 @@
+name: CI
+
+# What `cargo test` checks on your machine, checked for every push and pull
+# request, with three things more: the Postgres repositories against a
+# Postgres server, that the image still builds, and that no crate it is built
+# from has a known vulnerability.
+#
+# This file is the project's own. Nothing regenerates it.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # And once a week with nothing pushed. A crate is found to be bad after it
+  # was built with, not before, and a project nobody is changing is the one
+  # nobody would otherwise hear about.
+  schedule:
+    - cron: "17 6 * * 1"
+
+# A newer push to the same branch makes the older run's answer irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The database the tests set a schema up in, with this project's own
+    # migrations, and take every resource through.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runner's own Rust, brought up to date: sqlx needs 1.94 or newer.
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+
+      # Every resource is written to and read back, in memory and in Postgres.
+      - name: Test
+        run: cargo test
+        env:
+          TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
+
+  # Whether any crate in Cargo.lock has since been found to have a
+  # vulnerability. Its own job, so that a finding does not hide whether the
+  # tests pass, and a failing test does not hide a finding.
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      # cargo-audit is the RustSec project's reader of its own advisory
+      # database, which is where a vulnerability in a crate is filed. Cargo
+      # has no such command of its own, so it is built here, from the versions
+      # its own lock file holds.
+      - name: cargo-audit
+        run: cargo install cargo-audit --locked
+
+      # It reads Cargo.lock, and a project that has not committed one yet is
+      # asked about what Cargo would choose today. It fails on a
+      # vulnerability. A crate that is no longer maintained, or a version its
+      # author withdrew, is said and does not fail it.
+      - name: Known vulnerabilities
+        run: |
+          [ -f Cargo.lock ] || cargo generate-lockfile
+          cargo audit
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built and thrown away: this says the Dockerfile still works, and
+      # publishes nothing. Pushing an image to a registry is a decision about
+      # where this runs, which is yours to add.
+      - name: Build the image
+        run: docker build --tag api .

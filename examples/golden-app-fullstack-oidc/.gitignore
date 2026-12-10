@@ -1,0 +1,12 @@
+node_modules/
+dist/
+
+# The embedded database a local run keeps its data in.
+.data/
+
+# What Terraform keeps beside its files. The state holds the database's
+# password: deploy/terraform/aws/versions.tf says where it should live once
+# more than one person applies it.
+.terraform/
+*.tfstate
+*.tfstate.*

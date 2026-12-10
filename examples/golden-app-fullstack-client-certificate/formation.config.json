@@ -1,0 +1,27 @@
+{
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "client": "fetch",
+    "auth": "client-certificate",
+    "out": "src/resources",
+    "app": "src/app.ts",
+    "migrations": "migrations",
+    "openapi": "/openapi.json"
+  },
+  "web": {
+    "state": "zustand",
+    "ui": "mui",
+    "list": "page",
+    "app": "src/web/pages.tsx"
+  },
+  "resources": [
+    {
+      "schema": "schemas/task.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      }
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+# The identity provider, for a server that asks who is calling.
+#
+# This project's server asks nobody, so there is nowhere outside the cluster
+# it goes of its own accord, and nothing here but what to do when that
+# changes. A server that checks tokens fetches the keys they are signed with
+# from the provider, over HTTPS, and ./network.yaml lets it reach nothing. On
+# the day this server starts to ask, take the `#` off what is below. Left as
+# it is, the keys cannot be fetched, no token can be checked, and every
+# request that carries one is answered 500.
+#
+# A policy names addresses and cannot name a host, and which addresses a
+# provider answers at is yours to say: put them in place of the `cidr`
+# below, one `ipBlock` for each range. As it is written it holds a sentence
+# and no addresses, which a cluster refuses by name, so that with the `#`
+# taken off the project is not applied until somebody has said where. For a
+# provider whose addresses cannot be listed, the widest thing to write is
+# the public internet with every private range, and the range a machine's
+# metadata is served in, taken out of it: `cidr: 0.0.0.0/0` with an
+# `except` of 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+# 172.16.0.0/12 and 192.168.0.0/16.
+#
+# apiVersion: networking.k8s.io/v1
+# kind: NetworkPolicy
+# metadata:
+#   name: "{{slug}}-identity-provider"
+#   labels:
+#     app.kubernetes.io/name: "{{slug}}"
+# spec:
+#   podSelector:
+#     matchLabels:
+#       app.kubernetes.io/name: "{{slug}}"
+#       app.kubernetes.io/component: api
+#   policyTypes:
+#     - Egress
+#   egress:
+#     - to:
+#         - ipBlock:
+#             cidr: "say where the identity provider is: see deploy/kubernetes/base/identity.yaml"
+#       ports:
+#         - protocol: TCP
+#           port: 443

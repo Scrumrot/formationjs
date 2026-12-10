@@ -1,0 +1,42 @@
+{
+  "name": "@formationjs/example-golden",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Golden project: generated forms for every supported stack, typechecked and run against the real libraries.",
+  "scripts": {
+    "generate": "node ./generate.mjs",
+    "typecheck": "tsc -p tsconfig.zustand-mui9.json && tsc -p tsconfig.zustand-mui7.json && tsc -p tsconfig.formstand-mui9.json && tsc -p tsconfig.react-hook-form-mui9.json && tsc -p tsconfig.tanstack-form-mui9.json && tsc -p tsconfig.zustand-shadcn.json && tsc -p tsconfig.zustand-mui9-axum.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@hookform/resolvers": "^5.0.0",
+    "@mui/material": "^9.6.0",
+    "@tanstack/react-form": "^1.33.6",
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
+    "formstand": "^0.26.1",
+    "lucide-react": "^1.81.0",
+    "mui7": "npm:@mui/material@^7.3.11",
+    "radix-ui": "^1.8.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-hook-form": "^7.55.0",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@formationjs/cli": "workspace:*",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "hono": "^4.13.23",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

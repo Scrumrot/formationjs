@@ -1,0 +1,47 @@
+{
+  "name": "@formationjs/ingest-zod",
+  "version": "0.0.0",
+  "description": "Reads a Zod schema module into FormIR, through the project's own copy of zod.",
+  "keywords": [
+    "code-generation",
+    "formation",
+    "generator",
+    "zod"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/ingest-zod"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*",
+    "@formationjs/ingest-json-schema": "workspace:*",
+    "jiti": "^2.7.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

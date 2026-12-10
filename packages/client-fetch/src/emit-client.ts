@@ -1,0 +1,885 @@
+import type { KeyType, Operation, Resource } from "@formationjs/resource";
+import { SORT_DESCENDING, SORT_PARAMETER, narrowsList, supports } from "@formationjs/resource";
+import type {
+  ClientAdapter,
+  ClientAdapterInput,
+  ClientAdapterOutput,
+  ServerBinding,
+} from "@formationjs/server-kit";
+import { nounOf } from "@formationjs/server-kit";
+import { tsString } from "@formationjs/core";
+
+/**
+ * A typed caller for a resource's routes, on `fetch`.
+ *
+ * The client is the routes read from the other side. It imports only *types*
+ * from the modules beside it (the record and key from the model, the page from
+ * the repository, an issue from the routes), so a bundler takes nothing of the
+ * server into a browser build, and the two sides cannot disagree about a
+ * shape: they are read off the same declarations.
+ *
+ * Read off them, and not the same, in one respect. A reply has been through
+ * JSON, and the server's record type is what its validator holds in process,
+ * which JSON does not always carry: a `Date` arrives as text. So every reply
+ * that holds a record, a page of them included, is typed through `OnTheWire`, which
+ * says what arrived. Handing a caller the server's own type would let
+ * `record.createdAt.getTime()` compile and then throw.
+ *
+ * Every call resolves to a value and never rejects. The answers a route is
+ * designed to give (`not_found`, `invalid`, `too_large`, `conflict`, and
+ * `unauthenticated` and `forbidden` where the route asks who is calling) are
+ * kinds of reply, and so are the two things no route chose: the network failing
+ * (`unreachable`) and an answer the routes do not give (`unexpected`: a proxy's
+ * 502, a login page). A caller switches on `kind` and the compiler checks that
+ * every case is handled, which a thrown error would not let it do.
+ *
+ * Two things make that promise more than a comment, and both were missing.
+ *
+ * "Never rejects" has to cover everything a method does before an answer
+ * arrives, not only the network. The caller's own `headers` function can throw
+ * (no token yet), a body can hold what JSON cannot write, a key can be text no
+ * URL carries, and a `fetch` can throw where it should reject. So the request
+ * is built and sent inside one `try`, address included, and each of those is
+ * `unreachable`: the request never arrived.
+ *
+ * One kind of key is answered without a request at all. The empty text, `.`
+ * and `..` cannot be the last segment of an address: the first is the
+ * collection's own address, and every URL parser resolves the other two away,
+ * percent-encoded or not. A request for a record under one of them was sent
+ * all the same, and arrived somewhere else. `read(".")` asked for the list,
+ * which Express served, and the page came back typed as a record that had been
+ * found; `remove("..")` sent its DELETE to the path above the routes' own.
+ * The routes never store a record under such a key (a create that names one is
+ * refused, and no uuid is one), so `not_found` is the true answer, and it is
+ * given before anything is built or sent.
+ *
+ * And a reply has to be what its type says. The types come from the server,
+ * but the bytes come from whatever answered, which is not always these routes:
+ * a gateway answers 422 too, and a `200` can carry `null`. A reply is therefore
+ * looked at before it is typed, as far as that can be done without the
+ * validator, which stays on the server. A record must be an object, a page a
+ * list of them with a count, a 422 these routes' own shape. Anything else is
+ * `unexpected`, which is exactly what it is.
+ */
+
+/** The module this emitter writes, relative to the resource's folder, without extension. */
+export const CLIENT_MODULE = "client";
+
+type ClientNames = Readonly<{
+  factory: string;
+  clientType: string;
+  optionsType: string;
+  bodyType: string;
+  /** What a revise sends, and what it is answered; only declared with an update. */
+  changesType: string;
+  reviseReply: string;
+  /** A record as a reply carries it; only declared when some reply carries one. */
+  wireType: string;
+  failureType: string;
+  replies: Readonly<Record<Operation, string>>;
+}>;
+
+const clientNames = (resource: Resource): ClientNames => {
+  const name = resource.name;
+
+  return {
+    factory: `create${name}Client`,
+    clientType: `${name}Client`,
+    optionsType: `${name}ClientOptions`,
+    bodyType: `${name}Body`,
+    // The name the description gives the same body (`serverNames.patchType`).
+    changesType: `${name}Patch`,
+    reviseReply: `${name}ReviseReply`,
+    wireType: `${name}Wire`,
+    failureType: `${name}Failure`,
+    replies: {
+      list: `${name}ListReply`,
+      read: `${name}ReadReply`,
+      create: `${name}CreateReply`,
+      update: `${name}UpdateReply`,
+      delete: `${name}RemoveReply`,
+    },
+  };
+};
+
+const writes = (resource: Resource): boolean =>
+  supports(resource, "create") || supports(resource, "update");
+
+const addressesOne = (resource: Resource): boolean =>
+  supports(resource, "read") || supports(resource, "update") || supports(resource, "delete");
+
+// Exhaustive on purpose: a new kind of key has to say here whether a value of
+// it can be written as text a URL rewrites, or fail to compile. A uuid is text
+// to the compiler, so a caller can pass anything. A whole number cannot be
+// such text: no number is written as nothing, or as dots alone.
+const KEY_IS_TEXT: Readonly<Record<KeyType, boolean>> = {
+  string: true,
+  uuid: true,
+  integer: false,
+};
+
+/**
+ * Whether the client looks at a key before asking for its record: where some
+ * method addresses one record, and the key is text. The check is not emitted
+ * otherwise, because where nothing calls it, it is an unused declaration, and
+ * against a number it is a comparison that does not compile.
+ */
+const guardsKey = (resource: Resource): boolean =>
+  addressesOne(resource) && KEY_IS_TEXT[resource.key.type];
+
+/**
+ * What a method that addresses one record does first, where the key is
+ * guarded: nothing is built and nothing is sent for a key no address ends in.
+ * `not_found` and not `unreachable`, because it is what the routes would say
+ * of such a key could they be asked, and they say it before they look at a
+ * body, so a replace is answered the same way.
+ */
+const keyGuard = (resource: Resource): readonly string[] =>
+  guardsKey(resource) ? [`if (unaddressable(id)) return { kind: "not_found" };`, ""] : [];
+
+/** Whether any method asks the collection's own address: a list, and a create. */
+const asksCollection = (resource: Resource): boolean =>
+  supports(resource, "list") || supports(resource, "create");
+
+/**
+ * Whether a list can be narrowed, and so can be told a value is not one its
+ * field holds. By a value a field holds or by a range of one: both are members
+ * of the one filter type the repository module declares, an end of a range
+ * under its parameter's own name (`"total.from"`). So the list writes every
+ * member into the query under its own name, and has no rule of its own for
+ * which is which.
+ */
+const narrows = (resource: Resource): boolean => narrowsList(resource);
+
+/** Whether any reply can carry issues: a body the routes rejected, or a filter. */
+const carriesIssues = (resource: Resource): boolean => writes(resource) || narrows(resource);
+
+/** Whether any reply carries one record, as opposed to a page of them. */
+const carriesRecord = (resource: Resource): boolean =>
+  supports(resource, "read") || writes(resource);
+
+const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
+
+/**
+ * Whether any method reads a JSON body out of a response, and so needs
+ * `decode`. Every operation but delete does, and what each reads is a record
+ * or a page of them, so this is also whether the record's wire type is needed.
+ */
+const decodes = (resource: Resource): boolean =>
+  resource.operations.some((operation) => operation !== "delete");
+
+/**
+ * The record as it travels, and the mapping that says so.
+ *
+ * A mapped type and not a list of the schema's date fields: the type is right
+ * for a date nested in a list or an object, and for one a transform produces,
+ * neither of which the generator can see from here. It is homomorphic, so
+ * `readonly` and `?` are kept as the server declared them, and arrays and
+ * tuples stay arrays and tuples.
+ *
+ * Primitives are answered first, before `object` is asked about, because a
+ * branded string (`string & { ... }`) also extends `object`, and mapping over
+ * it would turn it into a bag of string methods.
+ *
+ * The mapping is `OnTheWire` and not the shorter `Wire`, because it is declared
+ * beside the record type this module imports, and a record can be called
+ * `Wire` (a wire transfer). No resource is named `OnTheWire`.
+ */
+const wireTypes = (names: ClientNames, record: string, noun: string): readonly string[] => [
+  "/**",
+  " * A value as it reaches a caller: written out as JSON by the server and read",
+  " * back here. JSON has no word for a `Date`, so one arrives as the ISO text it",
+  " * was written as, and is typed as that text however deep in the value it is.",
+  " * Everything else arrives as it was held.",
+  " */",
+  "type OnTheWire<T> = T extends string | number | boolean | bigint | symbol | null | undefined",
+  "  ? T",
+  "  : T extends Date",
+  "    ? string",
+  "    : T extends object",
+  "      ? { [Key in keyof T]: OnTheWire<T[Key]> }",
+  "      : T;",
+  "",
+  "/**",
+  ` * How a reply carries ${article(noun)} ${noun}. Where the server holds a \`Date\`, this holds`,
+  " * its ISO text: `new Date(text)` gives the same instant back.",
+  " */",
+  `export type ${names.wireType} = OnTheWire<${record}>;`,
+  "",
+];
+
+/** One way a method can answer: the word a caller switches on, and its type as it is written out. */
+type Reply = Readonly<{ kind: string; type: string }>;
+
+/** A reply that is its `kind` and nothing more. */
+const bare = (kind: string): Reply => ({ kind, type: `Readonly<{ kind: "${kind}" }>` });
+
+/** What a method was called for, and every other answer its route can choose. */
+type Replies = Readonly<{ done: Reply; others: readonly Reply[] }>;
+
+/**
+ * Each method's answers, as data. The reply types are written from this, and
+ * so is what the adapter tells a generated page it has to be ready for, which
+ * is why it is one list and not two: a page that had a sentence for every
+ * reply but one would be the bug.
+ *
+ * `update` is two methods, so there is one more entry here than there are
+ * operations.
+ */
+const repliesOf = (
+  { resource, server }: ClientAdapterInput,
+  names: ClientNames,
+): Readonly<Record<Operation | "revise", Replies>> => {
+  const record = names.wireType;
+  const invalid: Reply = {
+    kind: "invalid",
+    type: `Readonly<{ kind: "invalid"; issues: readonly ${server.names.issueType}[] }>`,
+  };
+  // Only a method that sends a body can be told it sent too much of one.
+  const tooLarge = bare("too_large");
+  const holding = (kind: string): Reply => ({
+    kind,
+    type: `Readonly<{ kind: "${kind}"; record: ${record} }>`,
+  });
+
+  return {
+    list: {
+      done: {
+        kind: "ok",
+        type: `Readonly<{ kind: "ok"; page: OnTheWire<${server.names.pageType}> }>`,
+      },
+      others: [
+        ...refusals(server, "list"),
+        // Only a list that can be narrowed can be told that what it was narrowed
+        // to is not a value: this client sends no parameter the routes lack.
+        ...(narrows(resource) ? [invalid] : []),
+      ],
+    },
+    read: {
+      done: holding("found"),
+      others: [...refusals(server, "read"), bare("not_found")],
+    },
+    create: {
+      done: holding("created"),
+      others: [
+        ...refusals(server, "create"),
+        invalid,
+        tooLarge,
+        // Only a key the client mints can already be taken.
+        ...(resource.key.mintedBy === "client" ? [bare("conflict")] : []),
+      ],
+    },
+    update: {
+      done: holding("replaced"),
+      others: [...refusals(server, "update"), invalid, tooLarge, bare("not_found")],
+    },
+    revise: {
+      done: holding("revised"),
+      others: [
+        ...refusals(server, "update"),
+        invalid,
+        tooLarge,
+        bare("not_found"),
+        // The record was written to every time the routes were about to write:
+        // nothing was written, and the same call can be made again.
+        bare("conflict"),
+      ],
+    },
+    delete: {
+      done: bare("removed"),
+      others: [...refusals(server, "delete"), bare("not_found")],
+    },
+  };
+};
+
+const replyTypes = (
+  input: ClientAdapterInput,
+  names: ClientNames,
+): Readonly<Record<Operation, readonly string[]>> => {
+  const replies = repliesOf(input, names);
+  const union = (name: string, { done, others }: Replies): readonly string[] => [
+    `export type ${name} =`,
+    ...[...[done, ...others].map((reply) => reply.type), names.failureType].map(
+      (kind) => `  | ${kind}`,
+    ),
+    ";",
+    "",
+  ];
+
+  return {
+    list: union(names.replies.list, replies.list),
+    read: union(names.replies.read, replies.read),
+    create: union(names.replies.create, replies.create),
+    update: [
+      ...union(names.replies.update, replies.update),
+      ...union(names.reviseReply, replies.revise),
+    ],
+    delete: union(names.replies.delete, replies.delete),
+  };
+};
+
+const members = (
+  { resource, server }: ClientAdapterInput,
+  names: ClientNames,
+): Readonly<Record<Operation, string>> => ({
+  list: `list: (query?: Readonly<{ limit?: number; offset?: number${
+    narrows(resource) ? `; filter?: ${server.names.filterType}` : ""
+  }; sort?: ${server.names.sortType} }>) => Promise<${names.replies.list}>;`,
+  read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
+  create: `create: (body: ${names.bodyType}) => Promise<${names.replies.create}>;`,
+  update: [
+    `update: (id: ${server.names.keyType}, body: ${names.bodyType}) => Promise<${names.replies.update}>;`,
+    `revise: (id: ${server.names.keyType}, changes: ${names.changesType}) => Promise<${names.reviseReply}>;`,
+  ].join("\n"),
+  delete: `remove: (id: ${server.names.keyType}) => Promise<${names.replies.delete}>;`,
+});
+
+/**
+ * Reading a reply, emitted reader by reader: only the ones some method of
+ * this client calls, because one declared and never called does not compile
+ * where this code lands.
+ *
+ * Each reader looks before it types. The check is shallow on purpose. To know
+ * a record's fields are right takes the validator, and importing that here
+ * would pull the server's schema, and zod, into every browser bundle that
+ * calls an API. What can be told for nothing is told: `null` is not a record,
+ * and another server's 422 is not a list of issues.
+ */
+const readers = (
+  { resource, server }: ClientAdapterInput,
+  names: ClientNames,
+): readonly string[] => [
+  ...(decodes(resource)
+    ? [
+        "// A body that is not JSON is not something these routes send, so it is a",
+        "// value to test for rather than an exception to catch.",
+        `const UNDECODED = Symbol("undecoded");`,
+        "",
+        "const decode = async (response: Response): Promise<unknown> => {",
+        "try {",
+        "return (await response.json()) as unknown;",
+        "} catch {",
+        "return UNDECODED;",
+        "}",
+        "};",
+        "",
+        "// The one place a reply's untyped JSON is given the type its route answers",
+        "// with. Every reader below has looked at the value before it says so.",
+        "const typed = <T>(value: unknown): T => value as T;",
+        "",
+        "/** Whether a decoded value is an object, and not a list or null: the least a record is. */",
+        "const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>",
+        `  typeof value === "object" && value !== null && !Array.isArray(value);`,
+        "",
+      ]
+    : []),
+  ...(carriesRecord(resource)
+    ? [
+        "/**",
+        " * A record out of a response, or `UNDECODED` when what came back is not one.",
+        " * That it is an object is all that is asked. Whether its fields are right is",
+        " * the validator's question, and the validator stays on the server: this",
+        " * module takes nothing from there but types.",
+        " */",
+        `const recordIn = async (response: Response): Promise<${names.wireType} | typeof UNDECODED> => {`,
+        "const value = await decode(response);",
+        "",
+        `return isObject(value) ? typed<${names.wireType}>(value) : UNDECODED;`,
+        "};",
+        "",
+      ]
+    : []),
+  ...(supports(resource, "list")
+    ? [
+        "/**",
+        " * A page out of a response, held to the same standard: a list of objects, and",
+        " * how many there are in all.",
+        " */",
+        `const pageIn = async (response: Response): Promise<OnTheWire<${server.names.pageType}> | typeof UNDECODED> => {`,
+        "const value = await decode(response);",
+        "",
+        "return isObject(value) &&",
+        `Array.isArray(value["items"]) &&`,
+        `value["items"].every(isObject) &&`,
+        `typeof value["total"] === "number"`,
+        `? typed<OnTheWire<${server.names.pageType}>>(value)`,
+        ": UNDECODED;",
+        "};",
+        "",
+      ]
+    : []),
+  ...(carriesIssues(resource)
+    ? [
+        "const isIssue = (value: unknown): boolean =>",
+        `  isObject(value) && typeof value["path"] === "string" && typeof value["message"] === "string";`,
+        "",
+        "/**",
+        " * The issues out of a 422, or `UNDECODED` when the body is not these routes'",
+        " * own. A 422 is not theirs alone: a gateway on the way can answer one too, and",
+        " * what it says is not a list of issues.",
+        " */",
+        `const issuesIn = async (response: Response): Promise<readonly ${server.names.issueType}[] | typeof UNDECODED> => {`,
+        "const value = await decode(response);",
+        "",
+        "return isObject(value) &&",
+        `value["error"] === "invalid" &&`,
+        `Array.isArray(value["issues"]) &&`,
+        `value["issues"].every(isIssue)`,
+        `? typed<readonly ${server.names.issueType}[]>(value["issues"])`,
+        ": UNDECODED;",
+        "};",
+        "",
+      ]
+    : []),
+];
+
+/**
+ * The answers a body can get before a record comes into it. A 413 is taken by
+ * its status alone, as a 404 and a 409 are: whichever server on the way said
+ * the body was too large, it was. A 422 is not, because `invalid` carries
+ * issues, and only these routes' own 422 has any.
+ */
+const invalidReply: readonly string[] = [
+  "if (reply.response.status === 422) {",
+  "const issues = await issuesIn(reply.response);",
+  "",
+  `return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };`,
+  "}",
+];
+
+const bodyReplies: readonly string[] = [
+  `if (reply.response.status === 413) return { kind: "too_large" };`,
+  ...invalidReply,
+];
+
+/**
+ * What a route asks of whoever calls it, which decides what it can refuse
+ * them with: nothing, that they be somebody, or that they hold a role.
+ */
+type Asked = "nothing" | "identity" | "role";
+
+/**
+ * What the routes ask for an operation, read off the same rules the handlers
+ * are generated from. A resource that has rules and none for this operation
+ * is one whose operation is shut (`closedWhereUnstated`), so it is read here
+ * as asking for a role: the answer to somebody known is 403.
+ */
+const asked = (server: ServerBinding, operation: Operation): Asked => {
+  const grant = server.guard?.access[operation];
+
+  return server.guard === undefined || grant?.kind === "anyone"
+    ? "nothing"
+    : grant?.kind === "signed-in"
+      ? "identity"
+      : "role";
+};
+
+/**
+ * The kinds of reply a method gains from what its route asks. Only the ones
+ * the route can give: a caller who switches on `kind` is not made to handle a
+ * `forbidden` that an operation open to whoever is signed in never answers.
+ */
+const REFUSALS: Readonly<Record<Asked, readonly Reply[]>> = {
+  nothing: [],
+  identity: [bare("unauthenticated")],
+  role: [bare("unauthenticated"), bare("forbidden")],
+};
+
+/**
+ * Reading those replies. By status alone, as `not_found` is: neither kind
+ * carries anything a wrong body could mistype, and a 401 from a gateway in
+ * front of the routes means what theirs does, that the caller has to come
+ * back identified. They are read first, before the body's own answers, which
+ * is the order the handlers give them in.
+ */
+const REFUSAL_REPLIES: Readonly<Record<Asked, readonly string[]>> = {
+  nothing: [],
+  identity: [`if (reply.response.status === 401) return { kind: "unauthenticated" };`],
+  role: [
+    `if (reply.response.status === 401) return { kind: "unauthenticated" };`,
+    `if (reply.response.status === 403) return { kind: "forbidden" };`,
+  ],
+};
+
+const refusals = (server: ServerBinding, operation: Operation): readonly Reply[] =>
+  REFUSALS[asked(server, operation)];
+
+const refusalReplies = (server: ServerBinding, operation: Operation): readonly string[] =>
+  REFUSAL_REPLIES[asked(server, operation)];
+
+const methods = ({
+  resource,
+  server,
+}: ClientAdapterInput): Readonly<Record<Operation, readonly string[]>> => ({
+  list: [
+    "list: async (query = {}) => {",
+    // One way for every list, narrowed or not: the name of a field to sort by
+    // is text a schema chose, and has to be encoded like any other.
+    "// Written by `URLSearchParams`, which encodes a name and a value as a query",
+    "// carries them and never throws: half a surrogate pair becomes U+FFFD, where",
+    "// `encodeURIComponent` would throw out of a method that is not meant to.",
+    "const pair = (name: string, value: string | number | boolean): [string, string] => [",
+    "name,",
+    "String(value),",
+    "];",
+    "const params = new URLSearchParams([",
+    `...(query.limit === undefined ? [] : [pair("limit", query.limit)]),`,
+    `...(query.offset === undefined ? [] : [pair("offset", query.offset)]),`,
+    ...(narrows(resource)
+      ? [
+          "...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>",
+          "value === undefined ? [] : [pair(name, value)],",
+          "),",
+        ]
+      : []),
+    "// The field's name, with the sign before it that asks for the largest first.",
+    "...(query.sort === undefined",
+    "  ? []",
+    `  : [pair(${tsString(SORT_PARAMETER)}, \`\${query.sort.descending === true ? ${tsString(SORT_DESCENDING)} : ""}\${query.sort.by}\`)]),`,
+    "]).toString();",
+    'const reply = await call(() => (params === "" ? collection : `${collection}?${params}`), "GET");',
+    "",
+    `if (reply.kind === "unreachable") return reply;`,
+    ...refusalReplies(server, "list"),
+    ...(narrows(resource) ? invalidReply : []),
+    "if (reply.response.status !== 200) return unexpected(reply.response);",
+    "",
+    "const page = await pageIn(reply.response);",
+    "",
+    `return page === UNDECODED ? unexpected(reply.response) : { kind: "ok", page };`,
+    "},",
+  ],
+  read: [
+    "read: async (id) => {",
+    ...keyGuard(resource),
+    `const reply = await call(() => one(id), "GET");`,
+    "",
+    `if (reply.kind === "unreachable") return reply;`,
+    ...refusalReplies(server, "read"),
+    `if (reply.response.status === 404) return { kind: "not_found" };`,
+    "if (reply.response.status !== 200) return unexpected(reply.response);",
+    "",
+    "const record = await recordIn(reply.response);",
+    "",
+    `return record === UNDECODED ? unexpected(reply.response) : { kind: "found", record };`,
+    "},",
+  ],
+  create: [
+    "create: async (body) => {",
+    `const reply = await call(() => collection, "POST", body);`,
+    "",
+    `if (reply.kind === "unreachable") return reply;`,
+    ...refusalReplies(server, "create"),
+    ...bodyReplies,
+    ...(resource.key.mintedBy === "client"
+      ? [`if (reply.response.status === 409) return { kind: "conflict" };`]
+      : []),
+    "if (reply.response.status !== 201) return unexpected(reply.response);",
+    "",
+    "const record = await recordIn(reply.response);",
+    "",
+    `return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };`,
+    "},",
+  ],
+  update: [
+    "update: async (id, body) => {",
+    ...keyGuard(resource),
+    `const reply = await call(() => one(id), "PUT", body);`,
+    "",
+    `if (reply.kind === "unreachable") return reply;`,
+    ...refusalReplies(server, "update"),
+    ...bodyReplies,
+    `if (reply.response.status === 404) return { kind: "not_found" };`,
+    "if (reply.response.status !== 200) return unexpected(reply.response);",
+    "",
+    "const record = await recordIn(reply.response);",
+    "",
+    `return record === UNDECODED ? unexpected(reply.response) : { kind: "replaced", record };`,
+    "},",
+    "revise: async (id, changes) => {",
+    ...keyGuard(resource),
+    `const reply = await call(() => one(id), "PATCH", changes);`,
+    "",
+    `if (reply.kind === "unreachable") return reply;`,
+    // A revise is an update to whoever wrote the rules, as it is to the handlers.
+    ...refusalReplies(server, "update"),
+    ...bodyReplies,
+    `if (reply.response.status === 404) return { kind: "not_found" };`,
+    `if (reply.response.status === 409) return { kind: "conflict" };`,
+    "if (reply.response.status !== 200) return unexpected(reply.response);",
+    "",
+    "const record = await recordIn(reply.response);",
+    "",
+    `return record === UNDECODED ? unexpected(reply.response) : { kind: "revised", record };`,
+    "},",
+  ],
+  delete: [
+    "remove: async (id) => {",
+    ...keyGuard(resource),
+    `const reply = await call(() => one(id), "DELETE");`,
+    "",
+    `if (reply.kind === "unreachable") return reply;`,
+    ...refusalReplies(server, "delete"),
+    `if (reply.response.status === 404) return { kind: "not_found" };`,
+    "",
+    `return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);`,
+    "},",
+  ],
+});
+
+export const emitClient = (input: ClientAdapterInput): string => {
+  const { resource, server } = input;
+  const names = clientNames(resource);
+  const noun = nounOf(resource);
+  const replies = replyTypes(input, names);
+  const signatures = members(input, names);
+  const bodies = methods(input);
+  const modelTypes = [
+    // For the wire type, which a list needs as much as a read does: the page it
+    // imports is typed by the server, and is mapped the same way.
+    ...(decodes(resource) ? [server.names.recordType] : []),
+    ...(addressesOne(resource) ? [server.names.keyType] : []),
+    ...(writes(resource) ? [server.names.inputSchema] : []),
+  ];
+  // What is taken from the two modules a binding names beside the model's,
+  // each with where it is.
+  const taken: readonly Readonly<{ module: string; types: readonly string[] }>[] = [
+    {
+      module: server.repositoryModule,
+      types: supports(resource, "list")
+        ? [
+            ...(narrows(resource) ? [server.names.filterType] : []),
+            server.names.pageType,
+            server.names.sortType,
+          ]
+        : [],
+    },
+    // The one thing taken from the handlers module: the shape of an issue,
+    // which is declared there because that is where a request is rejected.
+    {
+      module: server.handlersModule,
+      types: carriesIssues(resource) ? [server.names.issueType] : [],
+    },
+  ];
+
+  return [
+    ...(writes(resource) ? [`import type { z } from "zod";`, ""] : []),
+    ...(modelTypes.length > 0
+      ? [`import type { ${modelTypes.join(", ")} } from "./${server.modelModule}";`]
+      : []),
+    // One statement for each module, in the order they are first named. Two
+    // beside TypeScript routes. One where a binding names a single module for
+    // both, as the web side of routes in another language does: written as
+    // two it would import from one module twice, which compiles, and which
+    // the first lint rule a project turns on then reports in a generated file.
+    ...taken
+      .filter(({ module }, at) => taken.findIndex((other) => other.module === module) === at)
+      .map(({ module }) => ({
+        module,
+        types: taken.filter((other) => other.module === module).flatMap((other) => other.types),
+      }))
+      .filter(({ types }) => types.length > 0)
+      .map(({ module, types }) => `import type { ${types.join(", ")} } from "./${module}";`),
+    "",
+    ...(writes(resource)
+      ? [
+          "/**",
+          ` * What a caller sends to create or replace ${article(noun)} ${noun}: the *input* side of the`,
+          " * input validator, so a field the schema gives a default may be left out.",
+          " */",
+          `export type ${names.bodyType} = z.input<typeof ${server.names.inputSchema}>;`,
+          "",
+        ]
+      : []),
+    ...(supports(resource, "update")
+      ? [
+          "/**",
+          ` * What a caller sends to revise ${article(noun)} ${noun}: any of its fields. One left out is kept`,
+          " * as it is, and one sent as null is blanked. Only the record's own fields are",
+          " * put in place: an object named here replaces the one held, whole.",
+          " */",
+          `export type ${names.changesType} = { readonly [Field in keyof ${names.bodyType}]?: ${names.bodyType}[Field] | null };`,
+          "",
+        ]
+      : []),
+    ...(decodes(resource) ? wireTypes(names, server.names.recordType, noun) : []),
+    `export type ${names.optionsType} = Readonly<{`,
+    `  /** Where the routes are mounted: \`/${resource.slug}\`, or \`https://api.example.com/${resource.slug}\`. */`,
+    "  url: string;",
+    "  /** Default: the global `fetch`. A test can pass the app's own request handler. */",
+    "  fetch?: (url: string, init?: RequestInit) => Promise<Response>;",
+    "  /** Sent with every request, an `Authorization` header for one. A function is called per request. */",
+    "  headers?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);",
+    "}>;",
+    "",
+    "/**",
+    " * The two outcomes no route chose: the request never arrived, or what came",
+    " * back is not an answer these routes give (a proxy's 502, a login page).",
+    " */",
+    `export type ${names.failureType} =`,
+    `  | Readonly<{ kind: "unreachable"; cause: unknown }>`,
+    `  | Readonly<{ kind: "unexpected"; status: number }>;`,
+    "",
+    ...resource.operations.flatMap((operation) => replies[operation]),
+    "/**",
+    ` * The ${noun} routes, called. Every method resolves to a reply to switch on;`,
+    " * none of them rejects.",
+    " */",
+    `export type ${names.clientType} = Readonly<{`,
+    ...resource.operations.map((operation) => signatures[operation]),
+    "}>;",
+    "",
+    ...readers(input, names),
+    `const unexpected = (response: Response): ${names.failureType} => ({`,
+    `  kind: "unexpected",`,
+    "  status: response.status,",
+    "});",
+    "",
+    ...(guardsKey(resource)
+      ? [
+          "/**",
+          " * Whether a key is text no address can end in. The empty text is the",
+          " * collection's own address, and every URL parser resolves `.` and `..` away,",
+          " * percent-encoded or not, so a request for a record under one of them would",
+          " * arrive somewhere else: at the collection, or at whatever is mounted above",
+          " * it. The routes never store a record under such a key, so the answer is",
+          " * known, and it is given without sending a request that would go astray.",
+          " */",
+          `const unaddressable = (id: ${server.names.keyType}): boolean => id === "" || id === "." || id === "..";`,
+          "",
+        ]
+      : []),
+    `export const ${names.factory} = (options: ${names.optionsType}): ${names.clientType} => {`,
+    `const base = options.url.replace(/\\/$/, "");`,
+    ...(asksCollection(resource)
+      ? [
+          `// A resource mounted at the root has an empty base; the collection is then "/".`,
+          `const collection = base === "" ? "/" : base;`,
+        ]
+      : []),
+    "const send = options.fetch ?? ((url, init) => fetch(url, init));",
+    ...(addressesOne(resource)
+      ? [
+          `const one = (id: ${server.names.keyType}): string => \`\${base}/\${encodeURIComponent(String(id))}\`;`,
+        ]
+      : []),
+    "",
+    "/**",
+    " * Makes one request. Everything that can go wrong before an answer arrives is",
+    " * inside the `try`, so that it is a reply and never a rejection: the caller's",
+    " * own `headers` function throwing, an address or a body that cannot be",
+    " * written down, a `fetch` that throws where it should reject, and the network.",
+    " * The address is passed as a function for that reason: working it out can",
+    " * throw too.",
+    " */",
+    "const call = async (",
+    "  address: () => string,",
+    "  method: string,",
+    "  body?: unknown,",
+    "): Promise<",
+    `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
+    "> => {",
+    "try {",
+    "const response = await send(address(), {",
+    "method,",
+    "headers: {",
+    `...(typeof options.headers === "function" ? options.headers() : options.headers),`,
+    `...(body === undefined ? {} : { "content-type": "application/json" }),`,
+    "},",
+    "...(body === undefined ? {} : { body: JSON.stringify(body) }),",
+    "});",
+    "",
+    `return { kind: "answered", response };`,
+    "} catch (cause) {",
+    `return { kind: "unreachable", cause };`,
+    "}",
+    "};",
+    "",
+    "return {",
+    ...resource.operations.flatMap((operation) => bodies[operation]),
+    "};",
+    "};",
+    "",
+  ].join("\n");
+};
+
+/**
+ * The two ways any method can end that no route chose (see the failure type).
+ * Last among a method's answers here, as they are last in its reply type.
+ */
+const FAILURES: readonly string[] = ["unreachable", "unexpected"];
+
+/** What the method for each operation is called. `delete` is not a name a method can be given gracefully. */
+const METHODS: Readonly<Record<Operation, string>> = {
+  list: "list",
+  read: "read",
+  create: "create",
+  update: "update",
+  delete: "remove",
+};
+
+const callsOf = (
+  input: ClientAdapterInput,
+  names: ClientNames,
+): NonNullable<ClientAdapterOutput["calls"]> => {
+  const replies = repliesOf(input, names);
+
+  return {
+    clientType: names.clientType,
+    factory: names.factory,
+    ...(narrows(input.resource)
+      ? {
+          filter: {
+            type: input.server.names.filterType,
+            module: input.server.repositoryModule,
+          },
+        }
+      : {}),
+    // Every list takes an order, narrowed or not, so this goes with the list
+    // and with nothing else about the resource.
+    ...(supports(input.resource, "list")
+      ? {
+          sort: {
+            type: input.server.names.sortType,
+            module: input.server.repositoryModule,
+          },
+        }
+      : {}),
+    methods: Object.fromEntries(
+      input.resource.operations.map((operation) => [
+        operation,
+        {
+          name: METHODS[operation],
+          done: replies[operation].done.kind,
+          others: [...replies[operation].others.map((reply) => reply.kind), ...FAILURES],
+        },
+      ]),
+    ),
+  };
+};
+
+export const fetchAdapter: ClientAdapter = (input) => {
+  const names = clientNames(input.resource);
+
+  return {
+    module: CLIENT_MODULE,
+    files: [{ path: `${CLIENT_MODULE}.ts`, content: emitClient(input) }],
+    diagnostics: [],
+    ...(decodes(input.resource) ? { recordType: names.wireType } : {}),
+    calls: callsOf(input, names),
+    publicValues: [names.factory],
+    publicTypes: [
+      names.clientType,
+      names.optionsType,
+      ...(writes(input.resource) ? [names.bodyType] : []),
+      ...(supports(input.resource, "update") ? [names.changesType] : []),
+      ...(decodes(input.resource) ? [names.wireType] : []),
+      names.failureType,
+      ...input.resource.operations.flatMap((operation) =>
+        operation === "update"
+          ? [names.replies[operation], names.reviseReply]
+          : [names.replies[operation]],
+      ),
+    ],
+  };
+};

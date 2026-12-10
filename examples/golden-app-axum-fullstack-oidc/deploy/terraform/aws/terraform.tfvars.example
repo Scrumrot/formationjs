@@ -1,0 +1,80 @@
+# What this has to be told before it will plan anything, and what it is most
+# often told besides. Copy it to terraform.tfvars, which Terraform reads
+# without being asked, and fill it in:
+#
+#   cp terraform.tfvars.example terraform.tfvars
+#
+# The first two are left empty here on purpose, and an empty one is refused:
+# where a deployment is, and who may reach its cluster, are written by
+# whoever applies it and are not something that happens when nothing is
+# said. Nothing that belongs in this file is a secret. Commit it, so that
+# the next apply is told the same. variables.tf has every variable, and says
+# more about each.
+
+# Where all of it is made: us-gov-west-1 or us-gov-east-1 on GovCloud, with
+# credentials for a GovCloud account. us-east-1 and the like anywhere else.
+region = ""
+
+# Who may reach the cluster's API server, as IPv4 ranges: the addresses the
+# people and pipelines that run the cluster reach AWS from, which are public
+# ones. EKS may refuse a private or reserved range here.
+#
+#   one machine         ["203.0.113.7/32"]   (`curl https://checkip.amazonaws.com`)
+#   behind a boundary   the ranges it sends from: ask whoever runs it
+#   anyone              ["0.0.0.0/0"], written out
+api_access_cidrs = []
+
+# ---- A way in from outside the cluster. All three, or none.
+#
+# The name people reach it by, the Route 53 zone the name is in (or
+# `certificate_arn`, for a certificate you bring), and who may reach it, as
+# IPv4 ranges. The last is asked for as soon as there is a domain, for the
+# same reason as the cluster's: for anyone, write ["0.0.0.0/0"].
+
+# domain            = "app.example.com"
+# zone_id           = "Z0123456789ABCDEFGHIJ"
+# door_access_cidrs = []
+
+# ---- Callers who sign in with a certificate (a smart card's, say).
+#
+# The authorities whose certificates are let in, and the issuers whose
+# certificates sign somebody in. Setting these where they were not set, or
+# taking them away, is more than an apply: the lines are at the top of
+# ../../kubernetes/aws-door/kustomization.yaml.
+
+# client_ca_bundle        = "authorities.pem"
+# client_issuers          = ["CN=EXAMPLE ID CA-59,OU=PKI,OU=Example,O=Example Agency,C=US"]
+# client_revocation_lists = ["revoked.pem"]
+
+# ---- The rest, at what each is when nothing is said.
+
+# Terraform's own calls, and the way in's TLS, through what AWS has had
+# validated under FIPS 140.
+# fips = false
+
+# How long every log is kept, in days. A year is this project's default:
+# the baseline your program is held to decides, and some ask for longer.
+# log_retention_days = 365
+
+# Which statements the database writes down (pgAudit): changes to its shape
+# and to who may do what in it. Add `write` or `read` and the text of every
+# such statement is in the log, kept as long as the logs are: variables.tf
+# says what that costs. A database that was there before pgAudit was
+# loaded records nothing until it is rebooted: the README has the line.
+# database_audit = "ddl,role"
+
+# Whether `terraform destroy` may take the database, the registry and the
+# logs with what they hold. The key they are encrypted with is deleted by
+# KMS seven days after such a destroy, and no sooner.
+# disposable = false
+
+# The authorities that sign RDS's certificates, from a file, where the
+# apply cannot reach the web address AWS publishes them at. The region's
+# bundle, downloaded outside and carried in.
+# database_ca_file = ""
+
+# A key of your own in KMS to encrypt all of it with, by its full ARN, in
+# place of the one made here. Before the first apply, or never: keys.tf
+# says what changing it afterwards does, and what the key's policy has to
+# let in.
+# key_arn = ""

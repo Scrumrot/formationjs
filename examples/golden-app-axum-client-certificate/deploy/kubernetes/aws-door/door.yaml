@@ -1,0 +1,61 @@
+# The server's pods, bound to the load balancer ../../terraform/aws makes
+# (door.tf), and let in from it.
+#
+# The cluster keeps the load balancer's list of targets the same as the pods
+# behind the Service: a pod that is ready is added, one that is leaving is
+# taken off before it stops. The load balancer sends to the pods' own
+# addresses, so the Service here is how the pods are found and is not on the
+# request's way.
+#
+# Deleting this takes the pods off the load balancer's list and leaves the
+# load balancer answering with nothing behind it. AWS's documentation goes
+# further, and says the cluster deletes the target group with its binding.
+# Applied once, it did not: the target group stayed, with no targets. Were
+# it to go, Terraform made it and makes it again on its next apply, and
+# door.env is then written again with the new one's name.
+#
+# Which target group is not changed on a binding that exists. When Terraform
+# makes another (it does when what the load balancer checks changes), this
+# is deleted and applied again: ./kustomization.yaml has the lines.
+apiVersion: eks.amazonaws.com/v1
+kind: TargetGroupBinding
+metadata:
+  name: "golden-app-axum-client-certificate-door"
+  namespace: "golden-app-axum-client-certificate"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-client-certificate"
+spec:
+  # Written over from door.env when the overlay is built.
+  targetGroupARN: from-terraform
+  targetType: ip
+  serviceRef:
+    name: "golden-app-axum-client-certificate"
+    port: http
+---
+# ../base lets nothing in to the server. This lets in the load balancer, by
+# the only thing it can be told apart by: the addresses it sends from, which
+# are the public subnets', where nothing else is that starts a connection.
+# Its checks of whether a pod is up come from the same addresses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: "golden-app-axum-client-certificate-from-door"
+  namespace: "golden-app-axum-client-certificate"
+  labels:
+    app.kubernetes.io/name: "golden-app-axum-client-certificate"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: "golden-app-axum-client-certificate"
+      app.kubernetes.io/component: api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - ipBlock:
+            # Written over from door.env when the overlay is built. As it
+            # stands it is an address nothing has.
+            cidr: 192.0.2.0/32
+      ports:
+        - protocol: TCP
+          port: 3000

@@ -1,0 +1,229 @@
+# The server: two of it, so that one can be replaced while the other answers.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: "formationjs-example-golden-app"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app"
+    app.kubernetes.io/component: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "formationjs-example-golden-app"
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "formationjs-example-golden-app"
+        app.kubernetes.io/component: api
+    spec:
+      # A server never asks the cluster anything, so it is given no way to:
+      # mounted, the token is a credential for the cluster's own API, sitting
+      # in a file that anything that got into the container could read.
+      automountServiceAccountToken: false
+      # How long the pod is given to stop before it is killed, which is 30
+      # seconds unless it is set, and has to cover everything a server does
+      # once it is told to stop: go on answering for DRAIN_SECONDS (5, below),
+      # answer what it was asked and close on what never arrived
+      # (REQUEST_TIMEOUT_SECONDS and a tenth: 33), and wait as long again for
+      # work nobody is waiting for before it lets go of the database (30).
+      # That is 68 seconds at the outside, and this is that and a margin.
+      # Raise it by as much as DRAIN_SECONDS is raised, and by twice as much
+      # as REQUEST_TIMEOUT_SECONDS is: a pod that is killed says nothing of
+      # what it was in the middle of.
+      terminationGracePeriodSeconds: 75
+      securityContext:
+        # Refused by the cluster if the image would run as root. The
+        # Dockerfile names its user by number for this: a cluster cannot
+        # tell that a user called by a name is not root.
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        # The authorities believed about an identity provider's certificate,
+        # for a project that checks tokens (`--auth oidc`) against a
+        # provider its organisation's own authority vouches for. Such a
+        # project's ./identity.yaml describes the ConfigMap, and an overlay
+        # makes it. Its keys are files under /etc/identity-ca, which is
+        # where OIDC_CA_FILE then points (/etc/identity-ca/ca.pem). What it
+        # holds is certificates, which are public. Optional, because most
+        # projects have no such ConfigMap: without one this is a folder
+        # with nothing in it, and nothing reads it.
+        - name: identity-ca
+          configMap:
+            name: "formationjs-example-golden-app-identity-ca"
+            optional: true
+        # The database's password. The whole folder and not the one file
+        # (`subPath`): a folder is brought up to date when the Secret
+        # changes, and a file mounted by itself never is.
+        - name: database-password
+          secret:
+            secretName: "formationjs-example-golden-app-database"
+            items:
+              - key: password
+                path: password
+      containers:
+        - name: api
+          # A name and no more: an overlay says which image this is.
+          image: "formationjs-example-golden-app"
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            # How long a server goes on answering after it is told to stop.
+            # A pod that is being replaced is told to stop at the moment the
+            # cluster starts telling everything that sends it requests, and
+            # requests keep arriving until that has got round. A server that
+            # stopped at once would refuse them. Five seconds is enough for
+            # a cluster's own Service. Something in front of the cluster (a
+            # cloud's load balancer) can take longer to stop sending: raise
+            # this in the overlay that adds one, and
+            # `terminationGracePeriodSeconds` above by as much, which has to
+            # cover this and everything the server does after it.
+            - name: DRAIN_SECONDS
+              value: "5"
+            # How long a database that does not answer is waited for. A pod's first
+            # connection can be refused for a reason that passes: the database is
+            # still starting, or the cluster's network has not yet learned that
+            # this new pod is one ./network.yaml's policies let through.
+            - name: DATABASE_WAIT_SECONDS
+              value: "30"
+            # Where the database is and who to sign in as, with no password
+            # in it: `postgres://user@host/database`.
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: "formationjs-example-golden-app-database"
+                  key: url
+            # The password, as a file and not as a variable: the server
+            # reads it again for the connections it opens later, so a
+            # password that is changed where it is kept is followed without
+            # a restart, and it is in no process's environment. The file is
+            # the Secret's `password`, mounted below. An overlay whose
+            # password is kept somewhere else mounts that there instead
+            # (../aws does), and this line stays as it is.
+            - name: DATABASE_PASSWORD_FILE
+              value: /etc/database-password/password
+          # Who is calling, for a project whose formation.config.json says
+          # callers are identified: OIDC_ISSUER, OIDC_AUDIENCE, OIDC_JWKS_URL
+          # and, where they are wanted, OIDC_ROLES_CLAIM (left out, the roles
+          # are the ones a caller has at this service alone, and not the
+          # realm's), OIDC_TOKEN_TYPE, OIDC_AUTHORIZED_PARTIES and
+          # OIDC_CA_FILE (the file under `volumeMounts`, below), as the keys
+          # of a ConfigMap an overlay makes. Or,
+          # where a proxy in front checks a certificate,
+          # CLIENT_CERT_SUBJECT_HEADER and the rest (./identity.yaml).
+          # None of them is a secret: they say whose word is believed.
+          # Optional, because a project that asks nobody has no such
+          # ConfigMap. One that does ask and is not told does not start, and
+          # says which setting it lacks.
+          envFrom:
+            - configMapRef:
+                name: "formationjs-example-golden-app-identity"
+                optional: true
+          volumeMounts:
+            # The database's password, where DATABASE_PASSWORD_FILE above
+            # says it is.
+            - name: database-password
+              mountPath: /etc/database-password
+              readOnly: true
+            # See `volumes` above. Read when the server starts and not
+            # again: after a change to the ConfigMap, start the servers
+            # again (`kubectl rollout restart`).
+            - name: identity-ca
+              mountPath: /etc/identity-ca
+              readOnly: true
+          # Sent requests only once it answers, and restarted if it stops.
+          # A server that finds a migration pending does not start at all,
+          # so a pod of a new image waits here, restarting, until the
+          # migrate Job has run, and the pods of the old image keep
+          # answering meanwhile.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            # The server writes nothing to its own disk: what it keeps, it
+            # keeps in the database.
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # What it is promised, and what it may not pass. Both are a place
+          # to start from and not a measurement: watch what a server uses
+          # under the load it is given (`kubectl top pod`), and change them
+          # in an overlay.
+          #
+          # The requests are what the cluster sets aside, and what a busy
+          # machine shares its processor out by. The memory limit is a
+          # ceiling: a server that passes it is killed and started again
+          # (`OOMKilled`), which is a server with a leak, or a ceiling that
+          # is too low for what it is asked to do. Without one, the pod that
+          # is killed when a machine runs out is whichever the machine
+          # picks, and may be somebody else's.
+          #
+          # There is no limit on the processor, on purpose. A server over
+          # such a limit is not killed, it is stopped, for the rest of each
+          # tenth of a second, in the middle of whatever request it was
+          # answering, and that happens while the machine has processor to
+          # spare. The request already promises it its share when the
+          # machine has none. A cluster with a quota that counts limits will
+          # ask for one all the same, and says so when this is applied.
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: "formationjs-example-golden-app"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app"
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    app.kubernetes.io/name: "formationjs-example-golden-app"
+    app.kubernetes.io/component: api
+  ports:
+    # Plain HTTP, inside the cluster. What is in front of this (an Ingress,
+    # a gateway, a load balancer) is where TLS to the outside ends.
+    - name: http
+      port: 80
+      targetPort: http
+---
+# How many of the servers may be taken away on purpose at one time: one. A
+# machine that is being emptied (to be replaced, upgraded, or because the
+# cluster found a cheaper one) asks before it removes each pod, and with
+# nothing here it is told yes for both servers in the same moment. With
+# this, the second is refused until the first one's replacement is ready.
+# It never holds a machine back for good: one server may always go.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: "formationjs-example-golden-app"
+  labels:
+    app.kubernetes.io/name: "formationjs-example-golden-app"
+    app.kubernetes.io/component: api
+spec:
+  maxUnavailable: 1
+  # A server that is not ready is answering nobody, so it may be removed
+  # whatever the count: one stuck restarting must not be what keeps a
+  # machine from being replaced. (Kubernetes 1.31 and later; on an older
+  # cluster, take this line out.)
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: "formationjs-example-golden-app"
+      app.kubernetes.io/component: api

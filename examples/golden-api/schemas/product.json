@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Product",
+  "description": "A catalogue entry, identified by the SKU the warehouse already uses.",
+  "type": "object",
+  "required": ["sku", "name", "price", "status", "tags", "createdAt", "updatedAt"],
+  "properties": {
+    "sku": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 32,
+      "pattern": "^[A-Z0-9-]+$",
+      "title": "SKU"
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "price": { "type": "number", "minimum": 0 },
+    "stock": { "type": "integer", "minimum": 0, "maximum": 100000, "default": 0 },
+    "status": { "type": "string", "enum": ["draft", "live", "retired"], "default": "draft" },
+    "tags": { "type": "array", "items": { "type": "string" }, "maxItems": 5 },
+    "releasedOn": { "type": ["string", "null"], "format": "date" },
+    "createdAt": { "type": "string", "format": "date-time", "readOnly": true },
+    "updatedAt": { "type": "string", "format": "date-time", "readOnly": true }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@generated/*": ["./src/generated/zustand-shadcn/*"],
+      "@harness": ["./src/harness/zustand.ts"],
+      "@kit": ["./src/kit/shadcn.ts"],
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "schemas",
+    "src/generated/zustand-shadcn",
+    "src/*.tsx",
+    "src/harness/zustand.ts",
+    "src/kit/shadcn.ts",
+    "src/kit/shadcn.setup.ts"
+  ]
+}

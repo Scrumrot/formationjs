@@ -1,0 +1,26 @@
+{
+  "name": "@formationjs/example-golden-rust",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Golden project for the Rust target: generated axum resources compiled under clippy, and held to the answers the TypeScript ones give.",
+  "scripts": {
+    "generate": "node ./generate.mjs",
+    "check": "cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && cargo build",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hono": "^4.13.23",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@formationjs/api-axum": "workspace:*",
+    "@formationjs/cli": "workspace:*",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

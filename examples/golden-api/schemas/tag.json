@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tag",
+  "description": "A tag, known by the text someone typed for it.",
+  "type": "object",
+  "required": ["slug"],
+  "properties": {
+    "slug": { "type": "string" },
+    "名前": {
+      "type": "string",
+      "description": "Its name in Japanese. A column keeps the letters of any alphabet."
+    },
+    "displayName": { "type": "string" },
+    "display_name": {
+      "type": "string",
+      "description": "The old spelling, kept beside the new one. Both fold to one column name."
+    }
+  }
+}

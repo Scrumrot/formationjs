@@ -1,0 +1,19 @@
+# What an image is built from is the source. These are made again inside it:
+# what cargo builds, what npm installs for the app, and what the app's build
+# leaves.
+target/
+web/node_modules/
+web/dist/
+
+.git/
+.github/
+.formation/lock
+
+# How it is deployed, which no image is built from. Terraform also keeps its
+# providers here (hundreds of megabytes) and its state, which holds the
+# database's password, and neither should be sent to a build.
+deploy/
+
+# What starts the image, which no image is built from, and which a build
+# should not be started again by a change to.
+compose.yaml

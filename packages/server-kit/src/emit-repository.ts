@@ -1,0 +1,1099 @@
+import type { FieldNode } from "@formationjs/core";
+import { jsonText, tsString } from "@formationjs/core";
+import type {
+  FilterKind,
+  ManagedField,
+  Operation,
+  RangeField,
+  RangeKind,
+  Resource,
+  SortField,
+  SortKind,
+} from "@formationjs/resource";
+import {
+  RANGE_FROM,
+  RANGE_TO,
+  defaultedFields,
+  fieldName,
+  filterFields,
+  holdsNull,
+  inputFields,
+  managedWith,
+  narrowsList,
+  rangeFields,
+  requiredInRecord,
+  sortFields,
+  statedDefault,
+  suppliedFields,
+  supports,
+} from "@formationjs/resource";
+
+import type { ServerNames } from "./names.js";
+import { MODEL_MODULE, access, keyText, nounOf } from "./names.js";
+
+/**
+ * The repository module: the type the routes call, and an in-memory
+ * implementation of it.
+ *
+ * The type is the contract a database adapter implements (see `adapters.ts`).
+ * The in-memory repository is not a stand-in for one: it is what makes the
+ * generated routes runnable and testable on their own, and what an app's own
+ * tests can hand the routes instead of a database.
+ *
+ * That second use is why it copies a database in the things a test can see: a
+ * test written against it describes production only as far as the two answer
+ * alike. So it holds one blank where a schema has two, spells a date-time the
+ * way a database reads one back, never hands a number out twice, treats a
+ * uuid's letters as having no case, and lists in the order the database
+ * adapter's query asks for. Each of those was once left to "however a `Map`
+ * does it", and each was a request the two answered differently.
+ */
+
+// Exhaustive on purpose: a new kind of filter has to say what TypeScript calls it.
+const FILTER_TYPES: Readonly<Record<FilterKind, string>> = {
+  text: "string",
+  boolean: "boolean",
+  integer: "number",
+};
+
+/**
+ * What an end of a range is, to TypeScript. A day and a point in time are
+ * their ISO text, and not a `Date`, whatever the record holds its own as: it
+ * is the text a query carries, so a client writes an end of a range into a
+ * URL as it has it, and a repository is asked in the one spelling the
+ * handlers read.
+ */
+// Exhaustive on purpose: a new kind of range has to say what TypeScript calls an end of one.
+const RANGE_TYPES: Readonly<Record<RangeKind, string>> = {
+  integer: "number",
+  number: "number",
+  date: "string",
+  instant: "string",
+};
+
+/**
+ * Whether a record is in one range, as an expression over `record` and
+ * `filter`.
+ *
+ * A whole number and a fraction compare as numbers. A day compares as its ISO
+ * text, which is in the calendar's order for every year a record can hold. A
+ * point in time compares as the millisecond it is at, both the record's and
+ * the range's: text would be told apart by how many digits each happened to
+ * be written with, and a `Date` has no text.
+ */
+const inRange = ({ name, kind, from, to }: RangeField): string => {
+  const held = access("record", name);
+  const least = access("filter", from);
+  const most = access("filter", to);
+
+  // No `default` arm: a new kind of range has to say what it is compared by.
+  switch (kind) {
+    case "integer":
+    case "number":
+    case "date":
+      return `within(${held}, ${least}, ${most})`;
+    case "instant":
+      return `within(momentOf(${held}), momentOf(${least}), momentOf(${most}))`;
+  }
+};
+
+/**
+ * The question the in-memory list asks of each record. Nothing for a resource
+ * whose list nothing narrows: its list query has no `filter` to carry, so
+ * there is no member here for a caller to wonder about.
+ *
+ * "Holds" is exact equality, which is what a database's `=` is for a filter's
+ * three kinds of value, and a range is a database's `>=` and `<=`. A record
+ * that leaves the field out, or holds null, holds no value at all: `=` never
+ * matches a NULL, and nothing is at least or at most one.
+ */
+const filterFunctions = (resource: Resource, names: ServerNames): readonly string[] => {
+  const filters = filterFields(resource);
+  const ranges = rangeFields(resource);
+  // What `within` is given, for the kinds of range this resource has and no
+  // others: a comparison of text in a module with no day to compare is a
+  // branch nothing reaches.
+  const compared = [
+    ...(ranges.some(({ kind }) => RANGE_TYPES[kind] === "number" || kind === "instant")
+      ? ["number"]
+      : []),
+    ...(ranges.some(({ kind }) => kind === "date") ? ["string"] : []),
+  ].join(" | ");
+
+  return !narrowsList(resource)
+    ? []
+    : [
+        ...(ranges.length === 0
+          ? []
+          : [
+              "/**",
+              " * Whether what a record holds is in a range: at least `from` and at most",
+              " * `to`, each of them where it was given, and both of them in the range. A",
+              " * record that holds nothing there is in no range, as in a database, where",
+              " * nothing is at least or at most a blank. A `from` above its `to` is not",
+              " * an error: it is the range nothing is in.",
+              " */",
+              "const within = (",
+              `  held: ${compared} | null | undefined,`,
+              `  from: ${compared} | undefined,`,
+              `  to: ${compared} | undefined,`,
+              "): boolean =>",
+              "  (from === undefined && to === undefined) ||",
+              "  (held !== null &&",
+              "    held !== undefined &&",
+              "    (from === undefined || held >= from) &&",
+              "    (to === undefined || held <= to));",
+              "",
+            ]),
+        "/**",
+        ...(filters.length === 0
+          ? [
+              " * Whether a record is in every range a list was narrowed to. A record that",
+              " * leaves the field out is in none, as in a database, where nothing is at least",
+              " * or at most a blank.",
+            ]
+          : [
+              " * Whether a record holds every value a list was narrowed to. Exactly that",
+              " * value: a record that leaves the field out holds none, as in a database, where",
+              " * nothing is equal to a blank.",
+              ...(ranges.length === 0
+                ? []
+                : [" * And whether it is in every range the list was narrowed to, likewise."]),
+            ]),
+        " */",
+        "const holds =",
+        `  (filter: ${names.filterType}) =>`,
+        `  (record: ${names.recordType}): boolean =>`,
+        `  ${[
+          ...filters.map(
+            ({ name }) =>
+              `(${access("filter", name)} === undefined || ${access("record", name)} === ${access("filter", name)})`,
+          ),
+          ...ranges.map(inRange),
+        ].join(" && ")};`,
+        "",
+      ];
+};
+
+/**
+ * The filter's declaration, beside the list query that carries it.
+ *
+ * Exported with the two below for the types module (`emit-types.ts`), which
+ * declares the same three for a browser: one function writes each, so the
+ * type a client is compiled against cannot come to differ from the one the
+ * routes read a query into.
+ */
+export const filterType = (resource: Resource, names: ServerNames): readonly string[] => {
+  const filters = filterFields(resource);
+  const ranges = rangeFields(resource);
+
+  return !narrowsList(resource)
+    ? []
+    : [
+        "/**",
+        ...(filters.length === 0
+          ? [" * What a list is narrowed to. A member left out here narrows nothing."]
+          : [
+              " * What a list is narrowed to: the records that hold exactly these values. A",
+              " * field left out here narrows nothing.",
+            ]),
+        ...(ranges.length === 0
+          ? []
+          : [
+              " *",
+              ` * A member that ends \`${RANGE_FROM}\` or \`${RANGE_TO}\` is an end of a range: the least a record`,
+              " * may hold in the field named before it, or the most, that value included. A",
+              " * day is its ISO text (`2030-01-21`), and a point in time is its ISO text in",
+              " * UTC (`2030-01-21T09:30:00.000Z`), compared to the millisecond. A record",
+              " * that holds nothing in the field is in no range.",
+            ]),
+        " */",
+        `export type ${names.filterType} = Readonly<{ ${[
+          ...filters.map(({ name, kind }) => `${keyText(name)}?: ${FILTER_TYPES[kind]};`),
+          ...ranges.flatMap(({ kind, from, to }) =>
+            [from, to].map((parameter) => `${keyText(parameter)}?: ${RANGE_TYPES[kind]};`),
+          ),
+        ].join(" ")} }>;`,
+        "",
+      ];
+};
+
+const quote = (value: string): string => tsString(value);
+
+/** The sort's declaration, beside the list query that carries it. */
+export const sortType = (resource: Resource, names: ServerNames): readonly string[] => [
+  "/**",
+  " * What a list is in order of: one field, smallest first, or largest first with",
+  " * `descending`. Records that are equal in it come in the order of their keys,",
+  " * and a record that holds nothing in it comes after every record that does,",
+  " * whichever way the rest are going.",
+  " */",
+  `export type ${names.sortType} = Readonly<{ by: ${sortFields(resource)
+    .map(({ name }) => quote(name))
+    .join(" | ")}; descending?: boolean }>;`,
+  "",
+];
+
+/** A page's declaration: what a list answers with. */
+export const pageType = (names: ServerNames): readonly string[] => [
+  "/** One slice, with the count of the records it was taken from, so a caller can page. */",
+  `export type ${names.pageType} = Readonly<{ items: readonly ${names.recordType}[]; total: number }>;`,
+  "",
+];
+
+/**
+ * Whether a create needs something only the app can give: a read-only field
+ * every record must have, that is neither the key nor a timestamp and has no
+ * default to fill it (`suppliedFields`). The schema does not say where its
+ * value comes from, so the repository asks its caller: one function, typed to
+ * return exactly those fields.
+ */
+export const needsManaged = (resource: Resource): boolean =>
+  supports(resource, "create") && suppliedFields(resource).length > 0;
+
+/**
+ * The input fields that have two ways to be blank: left out, or null.
+ *
+ * To a schema those are different values. To storage they are not: a SQL
+ * column has one NULL, so a database reads both back the same way. If the
+ * in-memory repository kept the distinction, the routes would answer
+ * differently depending on which repository they were handed, which is the one
+ * thing the contract exists to prevent. So the contract picks: such a field is
+ * stored left out, by every implementation.
+ *
+ * "Or null" is asked of the resource (`holdsNull`), not read off `nullable`.
+ * A field with no type is validated as anything, null included, and the IR
+ * never calls it nullable: read off the flag, an optional one sent as null was
+ * kept as null here and left out by a database.
+ *
+ * A field the validator always fills (`.nullable().default(null)`) is not one
+ * of them, though a client may leave it out or send null: by the time it is
+ * stored it has a value, and its one blank is the null the record's type
+ * requires it to hold. Leaving it out would not even compile.
+ */
+const twoBlanks = (resource: Resource): readonly FieldNode[] =>
+  inputFields(resource).filter((field) => !requiredInRecord(field) && holdsNull(field));
+
+/**
+ * The input fields a record holds as ISO date-time text. A database keeps an
+ * instant, not the text it arrived as, and reads it back in one spelling; so
+ * these are respelled on the way in (see the emitted `asStored`). A date
+ * without a time has one spelling already, and a `Date` object has none.
+ */
+const instants = (resource: Resource): readonly FieldNode[] =>
+  inputFields(resource).filter(
+    (field) =>
+      field.shape.kind === "date" && field.shape.encoding === "iso-string" && field.shape.time,
+  );
+
+const holdsUuids = (field: FieldNode): boolean =>
+  (field.shape.kind === "string" && field.shape.format === "uuid") ||
+  (field.shape.kind === "array" &&
+    field.shape.of.kind === "string" &&
+    field.shape.of.format === "uuid");
+
+/**
+ * The input fields a record holds as a uuid, or as a list of them, the key
+ * apart (a repository settles its key where it mints or looks it up).
+ *
+ * A uuid is a number, and its letters are digits. A database keeps the number
+ * and hands it back in lower case, whatever case it was sent in. Held here as
+ * it arrived, a record created with `ABCDEF12-...` read back in capitals from
+ * memory and in lower case from a table: the first difference a comparison of
+ * two repositories found that no case written by hand had looked for.
+ *
+ * Only a record's own fields. A uuid deeper down is text inside a document,
+ * and is kept as the text it is by a database too.
+ */
+const uuids = (resource: Resource): readonly FieldNode[] =>
+  inputFields(resource).filter(
+    (field) => fieldName(field) !== resource.key.name && holdsUuids(field),
+  );
+
+const writes = (resource: Resource): boolean =>
+  supports(resource, "create") || supports(resource, "update");
+
+/** Whether an input has to be reshaped at all before it is a record's fields. */
+const settles = (resource: Resource): boolean =>
+  writes(resource) &&
+  twoBlanks(resource).length + instants(resource).length + uuids(resource).length > 0;
+
+/** The module-level helper that puts a uuid in the case a database returns it in. */
+const uuidFunctions = (resource: Resource): readonly string[] =>
+  !writes(resource) || uuids(resource).length === 0
+    ? []
+    : [
+        "/**",
+        " * A uuid as a database hands it back: in lower case, whatever case it was sent",
+        " * in. A list of them, each. A blank is left alone.",
+        " */",
+        "const lowered = <T>(value: T): T =>",
+        `  typeof value === "string"`,
+        "    ? (value.toLowerCase() as T & string)",
+        "    : Array.isArray(value)",
+        "      ? (value.map((item: unknown) => lowered(item)) as T)",
+        "      : value;",
+        "",
+      ];
+
+/** The module-level helpers that respell a date-time, when a field needs it. */
+const instantFunctions = (resource: Resource): readonly string[] =>
+  !writes(resource) || instants(resource).length === 0
+    ? []
+    : [
+        "const SUB_SECOND = /\\.\\d+/;",
+        "",
+        "/**",
+        " * A date-time as a database reads it back: in UTC, to the millisecond, however",
+        " * it was spelled when it was sent (`10:00:00Z`, `.123456Z`, `+01:00`).",
+        " *",
+        " * Postgres keeps microseconds, rounding to them, and its repository selects the",
+        " * first three digits of what was kept. So the fraction is rounded to",
+        " * microseconds here too, before the milliseconds are taken: cutting at the",
+        " * third digit would part ways with a database on `.1239995`.",
+        " *",
+        " * Text that is no date-time is left as it is. Nothing here throws.",
+        " */",
+        "const asStored = (text: string): string => {",
+        'const micros = Math.round(Number(`0${SUB_SECOND.exec(text)?.[0] ?? ".0"}`) * 1_000_000);',
+        "const stored = new Date(",
+        '  Date.parse(text.replace(SUB_SECOND, "")) + Math.floor(micros / 1000),',
+        ");",
+        "",
+        "return Number.isNaN(stored.getTime()) ? text : stored.toISOString();",
+        "};",
+        "",
+        "/** `asStored`, for a field typed as its schema types it: text is respelled, a blank left alone. */",
+        "const instant = <T>(value: T): T =>",
+        `  typeof value === "string" ? (asStored(value) as T & string) : value;`,
+        "",
+      ];
+
+/** The module-level function that turns an input into what a record holds of it. */
+/**
+ * What `settled` gives back: the input, with one difference. A blank field the
+ * schema states a default for is always there in the input, because the
+ * validator fills it in when a body leaves it out, and it is still not always
+ * there in the record: sent as null, it is the record's blank, and left out.
+ * Typed as the input, the function would promise a field it has just dropped,
+ * and the compiler says so.
+ */
+const settledType = (blanks: readonly FieldNode[], names: ServerNames): string => {
+  const filled = blanks.filter((field) => field.optional && statedDefault(field) !== undefined);
+  const keys = filled.map((field) => quote(fieldName(field))).join(" | ");
+
+  return filled.length === 0
+    ? names.inputType
+    : `Omit<${names.inputType}, ${keys}> & Partial<Pick<${names.inputType}, ${keys}>>`;
+};
+
+const settledFunction = (resource: Resource, names: ServerNames): readonly string[] => {
+  const blanks = twoBlanks(resource);
+  const moments = instants(resource);
+  const numbers = uuids(resource);
+  // The fields a record holds otherwise than they arrived, and how each is
+  // made into what it holds. No field is both.
+  const respelled = [...moments, ...numbers];
+  const held = (field: FieldNode, value: string): string =>
+    moments.includes(field)
+      ? `instant(${value})`
+      : numbers.includes(field)
+        ? `lowered(${value})`
+        : value;
+  const source = blanks.length === 0 ? "input" : "rest";
+
+  return !settles(resource)
+    ? []
+    : [
+        "/**",
+        " * An input as a record holds it, which is as a database would read it back.",
+        ...(blanks.length > 0
+          ? [
+              " *",
+              " * Storage has one blank. A field that may be left out or null means the same",
+              " * thing either way, and a record holds it left out: that is what a database,",
+              " * with its single NULL, reads back.",
+            ]
+          : []),
+        ...(moments.length > 0
+          ? [
+              " *",
+              " * A date-time is an instant, not the text it arrived as: it is held in the one",
+              " * spelling a database returns.",
+            ]
+          : []),
+        ...(numbers.length > 0
+          ? [
+              " *",
+              " * A uuid is a number, not the letters it arrived as: it is held in lower case,",
+              " * which is how a database returns one.",
+            ]
+          : []),
+        " */",
+        ...(blanks.length === 0
+          ? [`const settled = (input: ${names.inputType}): ${names.inputType} => ({`]
+          : [
+              `const settled = (input: ${names.inputType}): ${settledType(blanks, names)} => {`,
+              `const { ${blanks.map((field, index) => `${keyText(fieldName(field))}: blank${index}`).join(", ")}, ...rest } = input;`,
+              "",
+              "return {",
+            ]),
+        `...${source},`,
+        ...respelled
+          .filter((field) => !blanks.includes(field))
+          .map((field) => {
+            const name = fieldName(field);
+            const value = access(source, name);
+
+            // Under `exactOptionalPropertyTypes` a field a record may lack
+            // cannot be written as `undefined`: it is written or it is not.
+            return requiredInRecord(field)
+              ? `${keyText(name)}: ${held(field, value)},`
+              : `...(${value} === undefined ? {} : { ${keyText(name)}: ${held(field, value)} }),`;
+          }),
+        ...blanks.map(
+          (field, index) =>
+            `...(blank${index} === null || blank${index} === undefined ? {} : { ${keyText(fieldName(field))}: ${held(field, `blank${index}`)} }),`,
+        ),
+        ...(blanks.length === 0 ? ["});"] : ["};", "};"]),
+        "",
+      ];
+};
+
+/** `...input`, or the input as a record holds it. */
+const spreadInput = (resource: Resource): string =>
+  settles(resource) ? "...settled(input)," : "...input,";
+
+/**
+ * The current time as the field stores it. `now` is bound once per write, so
+ * a record's created and updated stamps are the same instant on create rather
+ * than a millisecond apart.
+ */
+const stampOf = (field: FieldNode): string =>
+  field.shape.kind === "date" && field.shape.encoding === "date-object"
+    ? "now"
+    : field.shape.kind === "date" && !field.shape.time
+      ? "now.toISOString().slice(0, 10)"
+      : "now.toISOString()";
+
+const stamps = (entries: readonly ManagedField[]): readonly string[] =>
+  entries.map((entry) => `${keyText(entry.name)}: ${stampOf(entry.field)},`);
+
+/**
+ * A server-owned field's default as a literal, for the fields a create fills
+ * from one. The resource decides both the list and the values, and the table
+ * declares its column defaults from the same decision, so a record is filled
+ * alike in memory and in a database. Before this, a database filled such a
+ * field and this repository left it out, and for an authored schema (whose
+ * record type requires it) did not compile.
+ */
+const defaults = (resource: Resource): readonly string[] =>
+  defaultedFields(resource).map((entry) => `${keyText(entry.name)}: ${jsonText(entry.value)},`);
+
+/**
+ * Copies a server-owned value from the stored record onto its replacement.
+ * One a record may lack is spread in only when present: under
+ * `exactOptionalPropertyTypes` an absent key and a key holding `undefined`
+ * are different things, and only the first is allowed.
+ *
+ * "May lack" is asked of the record, not of the request: a field an authored
+ * validator always fills is required by the record's type, and spreading it
+ * conditionally would make it optional there.
+ */
+const carried = (entry: ManagedField): string =>
+  requiredInRecord(entry.field)
+    ? `${keyText(entry.name)}: ${access("existing", entry.name)},`
+    : `...(${access("existing", entry.name)} === undefined ? {} : { ${keyText(entry.name)}: ${access("existing", entry.name)} }),`;
+
+/**
+ * Whether the repository numbers its own records. It then counts, in a
+ * variable, and does not work the next number out from the records it holds:
+ * a database's identity column never hands a number out twice, and "one more
+ * than the highest stored" hands the newest record's number out again as soon
+ * as that record is deleted. (It also spread every key into one `Math.max`
+ * call, which is a `RangeError` at a couple of hundred thousand records.)
+ */
+const numbers = (resource: Resource): boolean =>
+  supports(resource, "create") &&
+  resource.key.mintedBy === "server" &&
+  resource.key.type === "integer";
+
+// No `default` arm: a new key type has to say how the in-memory store mints it.
+const mintOf = (resource: Resource): string => {
+  switch (resource.key.type) {
+    case "uuid":
+    case "string":
+      return "crypto.randomUUID()";
+    // The counter, moved on by the statement before the record is built.
+    case "integer":
+      return "numbered.last";
+  }
+};
+
+/**
+ * Whether the client mints a uuid. Its letters carry no case, so the same key
+ * sent in another case is the same key: a database's uuid column answers a
+ * second create with a conflict and returns the key in lower case. A `Map`
+ * keyed by the text as sent held two records.
+ */
+const mintsUuid = (resource: Resource): boolean =>
+  resource.key.mintedBy === "client" && resource.key.type === "uuid";
+
+// ---- The order of a list ----------------------------------------------------
+
+/**
+ * Whether a sort compares its field as text. The rest compare as numbers: a
+ * number is one, a point in time is the milliseconds it is at, and false and
+ * true are 0 and 1.
+ */
+// Exhaustive on purpose: a new kind of sort has to say which it is.
+const SORTS_AS_TEXT: Readonly<Record<SortKind, boolean>> = {
+  text: true,
+  uuid: true,
+  date: true,
+  number: false,
+  boolean: false,
+  instant: false,
+};
+
+/**
+ * What a record holds in a field, as the text or the number two records are
+ * compared by, and `undefined` where it holds nothing.
+ *
+ * A uuid goes in lower case, which is the one spelling whose order is the
+ * order of the number a `uuid` column compares. A day is its ISO text, which
+ * is in the calendar's order for every year a record can hold. A point in
+ * time is a number and not its text: text would put `+010000-01-01` before
+ * year 2000, and a `Date` has no text to compare.
+ */
+const sortKey = ({ name, kind, blank }: SortField): string => {
+  const held = access("record", name);
+
+  // No `default` arm: a new kind of sort has to say what it is compared by.
+  switch (kind) {
+    case "text":
+    case "number":
+    case "date":
+      return blank ? `${held} ?? undefined` : held;
+    case "uuid":
+      return blank ? `${held}?.toLowerCase()` : `${held}.toLowerCase()`;
+    case "boolean":
+      return blank
+        ? `${held} === undefined || ${held} === null ? undefined : Number(${held})`
+        : `Number(${held})`;
+    case "instant":
+      return `momentOf(${held})`;
+  }
+};
+
+/** Two records' keys, compared the way the database adapter's `order by` compares them. */
+const keyOrder = (resource: Resource): string => {
+  const left = access("left", resource.key.name);
+  const right = access("right", resource.key.name);
+
+  // No `default` arm: a new key type has to say what order its values are in.
+  switch (resource.key.type) {
+    // Held in lower case, where the order of the text is the order of the
+    // number a database compares.
+    case "uuid":
+      return `(${left} < ${right} ? -1 : ${left} > ${right} ? 1 : 0)`;
+    case "integer":
+      return `${left} - ${right}`;
+    case "string":
+      return `byCodePoint(${left}, ${right})`;
+  }
+};
+
+/**
+ * The comparison a list is sorted by, and what it needs.
+ *
+ * It is the database adapter's `order by`, restated: oldest first where the
+ * record says when it was created, then by key. A `Map` lists in the order
+ * things were put into it, which is a third order: for the commonest resource
+ * of all, a uuid key and no timestamp, the same GET came back in the order of
+ * creation here and in the order of random keys from a database.
+ *
+ * A stamp here is to the millisecond, so records made within one are in key
+ * order. A Postgres server keeps a stamp to the microsecond, and its
+ * repository orders by it cut to the millisecond (`listOrder` in
+ * `@formationjs/db-postgres`), so they are in key order there too. The
+ * emitted comment says what that means for a test that creates three records
+ * in a row and expects them back in that row.
+ */
+const orderFunctions = (resource: Resource, names: ServerNames): readonly string[] => {
+  const created = managedWith(resource, "created-at");
+  const sorts = sortFields(resource);
+  const textual = sorts.some(({ kind }) => SORTS_AS_TEXT[kind]);
+  const numeric = sorts.some(({ kind }) => !SORTS_AS_TEXT[kind]);
+  // What a sort key is typed as, and how two of them compare, for the kinds
+  // this resource has. Declared for those and no others: a comparison of text
+  // in a module with no text to sort is a branch nothing reaches, and a
+  // function nothing calls does not compile where this code lands.
+  const keyType = [...(textual ? ["string"] : []), ...(numeric ? ["number"] : [])].join(" | ");
+  const compared =
+    textual && numeric
+      ? [
+          `typeof left === "string" && typeof right === "string"`,
+          "  ? byCodePoint(left, right)",
+          "  : Number(left) - Number(right);",
+        ]
+      : textual
+        ? ["byCodePoint(left, right);"]
+        : ["left - right;"];
+
+  return !supports(resource, "list")
+    ? []
+    : [
+        ...(created.length > 0
+          ? [
+              "/**",
+              " * When a record was stamped, as a number to order by. One with no stamp sorts",
+              " * last, as a null column does.",
+              " */",
+              "const stampedAt = (value: string | Date | null | undefined): number =>",
+              "  value === null || value === undefined",
+              "    ? Number.POSITIVE_INFINITY",
+              "    : value instanceof Date",
+              "      ? value.getTime()",
+              "      : Date.parse(value);",
+              "",
+            ]
+          : []),
+        ...(resource.key.type === "string" || textual
+          ? [
+              "/**",
+              " * Text in the order of its code points, which is the order a database gives it",
+              ' * under `collate "C"`. Comparing with `<` would go by UTF-16 units, and those',
+              " * put an emoji before some characters it comes after.",
+              " */",
+              "const byCodePoint = (left: string, right: string): number => {",
+              "const a = [...left];",
+              "const b = [...right];",
+              "const at = a.findIndex((character, index) => character !== b[index]);",
+              "",
+              "// Nothing differs within `a`, so the shorter comes first; or the first",
+              "// difference decides, and `b` running out there puts it first.",
+              "return at === -1",
+              "  ? a.length - b.length",
+              "  : (a[at]?.codePointAt(0) ?? 0) - (b[at]?.codePointAt(0) ?? -1);",
+              "};",
+              "",
+            ]
+          : []),
+        "/**",
+        ` * The order a list is in: ${created.length > 0 ? "oldest first, then by key" : "by key"}. It is the order a`,
+        " * database is asked for, so a page holds the same records whichever repository",
+        " * the routes were given.",
+        ...(created.length > 0
+          ? [
+              " *",
+              " * A stamp is to the millisecond, so records made within the same one are told",
+              " * apart by key and not by which came first. A test that needs them in the",
+              " * order it made them should let a millisecond pass between two.",
+            ]
+          : []),
+        " */",
+        `const inOrder = (left: ${names.recordType}, right: ${names.recordType}): number =>`,
+        `  ${[
+          ...created.map(
+            (entry) =>
+              `stampedAt(${access("left", entry.name)}) - stampedAt(${access("right", entry.name)})`,
+          ),
+          keyOrder(resource),
+        ].join(" || ")};`,
+        "",
+        // Read by a sort and by a range alike, so declared for either: a field
+        // a list has a range of is not always one it can be sorted by.
+        ...(sorts.some(({ kind }) => kind === "instant") ||
+        rangeFields(resource).some(({ kind }) => kind === "instant")
+          ? [
+              "/**",
+              " * A point in time as a number to order and compare by, and nothing for a",
+              " * record that holds none. To the millisecond, which is as fine as a record",
+              " * shows one.",
+              " */",
+              "const momentOf = (value: string | Date | null | undefined): number | undefined =>",
+              "  value === null || value === undefined",
+              "    ? undefined",
+              "    : value instanceof Date",
+              "      ? value.getTime()",
+              "      : Date.parse(value);",
+              "",
+            ]
+          : []),
+        "/**",
+        " * What a record holds in each field a list can be sorted by, as what two",
+        ` * records are compared by: ${textual && numeric ? "text or a number" : textual ? "text" : "a number"}. Nothing, for a record that holds`,
+        " * nothing there.",
+        " */",
+        `const SORT_KEYS: Readonly<Record<${names.sortType}["by"], (record: ${names.recordType}) => ${keyType} | undefined>> = {`,
+        ...sorts.map((sort) => `${keyText(sort.name)}: (record) => ${sortKey(sort)},`),
+        "};",
+        "",
+        "/** Two of those, smallest first. */",
+        `const compared = (left: ${keyType}, right: ${keyType}): number =>`,
+        ...compared,
+        "",
+        "/**",
+        " * The order a list is in when one was asked for. It is the order a database is",
+        " * asked for, rule for rule:",
+        " *",
+        ...(textual ? [" * - text goes by code point, and not by any language's alphabet;"] : []),
+        " * - a record that holds nothing in the field comes after every one that does,",
+        " *   whichever way the rest are going;",
+        " * - records that are equal in the field come in the order of their keys, smallest",
+        " *   first both ways. A key is unique, so the order is total, and a list read a",
+        " *   page at a time neither repeats a record nor skips one.",
+        " */",
+        "const sortedBy =",
+        `  ({ by, descending = false }: ${names.sortType}) =>`,
+        `  (left: ${names.recordType}, right: ${names.recordType}): number => {`,
+        "const a = SORT_KEYS[by](left);",
+        "const b = SORT_KEYS[by](right);",
+        "",
+        "return (",
+        "(a === undefined || b === undefined",
+        "  ? Number(a === undefined) - Number(b === undefined)",
+        "  : descending",
+        "    ? compared(b, a)",
+        `    : compared(a, b)) || ${keyOrder(resource)}`,
+        ");",
+        "};",
+        "",
+      ];
+};
+
+/**
+ * How many times a revise asks `change` before it gives up. A revise writes
+ * only over the record `change` was shown. When another write got there first
+ * it starts again from what is held now, and under steady writes to one record
+ * that could go on. Five is far more than two clients colliding needs.
+ */
+export const REVISE_ATTEMPTS = 5;
+
+/**
+ * The two types a revise is written in. They are the repository's because the
+ * repository is what makes a revise whole: it shows `change` a record and
+ * writes what `change` made of it over that record and no other.
+ */
+const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] =>
+  supports(resource, "update")
+    ? [
+        "/**",
+        " * What a revise is handed to decide with: a function from the record as it is",
+        " * held to what to write in its place, or to why nothing is written. It can be",
+        " * asked more than once, so it must decide from what it is shown and nothing",
+        " * it remembers.",
+        " */",
+        `export type ${names.changeType}<Refusal> = (`,
+        `  current: ${names.recordType},`,
+        ") => Promise<",
+        `  | Readonly<{ kind: "write"; input: ${names.inputType} }>`,
+        `  | Readonly<{ kind: "refuse"; refusal: Refusal }>`,
+        ">;",
+        "",
+        "/**",
+        " * What a revise came to. `contended` is a record that was written to, by",
+        " * someone else, every time this one was about to be: nothing was written.",
+        " */",
+        `export type ${names.revisionType}<Refusal> =`,
+        `  | Readonly<{ kind: "revised"; record: ${names.recordType} }>`,
+        `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
+        `  | Readonly<{ kind: "missing" }>`,
+        `  | Readonly<{ kind: "contended" }>;`,
+        "",
+      ]
+    : [];
+
+/**
+ * The in-memory revise. Between showing `change` a record and writing what it
+ * made, `change` is awaited, and another request can be served meanwhile. So
+ * the write happens only if the map still holds the very record that was
+ * shown, which is one comparison: a replace puts a new object in its place.
+ */
+const reviseMethod = (names: ServerNames): readonly string[] => [
+  `revise: async <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => {`,
+  `const attempt = async (left: number): Promise<${names.revisionType}<Refusal>> => {`,
+  "const current = records.get(id);",
+  "",
+  `if (current === undefined) return { kind: "missing" };`,
+  "",
+  "const changed = await change(current);",
+  "",
+  `if (changed.kind === "refuse") return { kind: "refused", refusal: changed.refusal };`,
+  "// Written only over the record `change` was shown. Another write while it was",
+  "// deciding put a different object here, and what it decided is then about a",
+  "// record that is gone: it is asked again, about the one held now.",
+  `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+  "",
+  "const record = await repository.update(id, changed.input);",
+  "",
+  `return record === undefined ? { kind: "missing" } : { kind: "revised", record };`,
+  "};",
+  "",
+  `return attempt(${"REVISE_ATTEMPTS"});`,
+  "},",
+];
+
+const typeMembers = (
+  resource: Resource,
+  names: ServerNames,
+): Readonly<Record<Operation, string>> => ({
+  list: `list: (query: ${names.listQueryType}) => Promise<${names.pageType}>;`,
+  read: `read: (id: ${names.keyType}) => Promise<${names.recordType} | undefined>;`,
+  create: `create: (input: ${names.inputType}) => Promise<${names.createResultType}>;`,
+  update: [
+    `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.recordType} | undefined>;`,
+    `revise: <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
+  ].join("\n"),
+  delete: `remove: (id: ${names.keyType}) => Promise<boolean>;`,
+});
+
+const createMethod = (resource: Resource, names: ServerNames): readonly string[] => {
+  const key = resource.key;
+  const stamped = [...managedWith(resource, "created-at"), ...managedWith(resource, "updated-at")];
+  const sent = access("input", key.name);
+
+  return [
+    "create: async (input) => {",
+    ...(mintsUuid(resource)
+      ? [
+          "// In lower case, as a database holds a uuid: sent again in another case, it",
+          "// is the same key, and the second create is a conflict.",
+          `const key = ${sent}.toLowerCase();`,
+          "",
+          `if (records.has(key)) return { kind: "conflict" };`,
+          "",
+        ]
+      : key.mintedBy === "client"
+        ? [`if (records.has(${sent})) return { kind: "conflict" };`, ""]
+        : []),
+    ...(numbers(resource) ? ["numbered.last += 1;", ""] : []),
+    ...(stamped.length > 0 ? ["const now = new Date();"] : []),
+    `const record: ${names.recordType} = {`,
+    spreadInput(resource),
+    ...(needsManaged(resource) ? ["...options.managed(input),"] : []),
+    ...(key.mintedBy === "server" ? [`${keyText(key.name)}: ${mintOf(resource)},`] : []),
+    ...(mintsUuid(resource)
+      ? [`${key.name === "key" ? "key" : `${keyText(key.name)}: key`},`]
+      : []),
+    ...defaults(resource),
+    ...stamps(stamped),
+    "};",
+    "",
+    `records.set(${access("record", key.name)}, record);`,
+    `return { kind: "created", record };`,
+    "},",
+  ];
+};
+
+const updateMethod = (resource: Resource, names: ServerNames): readonly string[] => {
+  const touched = managedWith(resource, "updated-at");
+  const kept = [...managedWith(resource, "created-at"), ...managedWith(resource, "other")];
+
+  return [
+    "update: async (id, input) => {",
+    "const existing = records.get(id);",
+    "",
+    "if (existing === undefined) return undefined;",
+    "",
+    ...(touched.length > 0 ? ["const now = new Date();"] : []),
+    `const record: ${names.recordType} = {`,
+    spreadInput(resource),
+    // The address names the record: whatever key a body carries, the one in
+    // the URL is the one that is written.
+    resource.key.name === "id" ? "id," : `${keyText(resource.key.name)}: id,`,
+    ...kept.map(carried),
+    ...stamps(touched),
+    "};",
+    "",
+    "records.set(id, record);",
+    "return record;",
+    "},",
+  ];
+};
+
+const methods = (
+  resource: Resource,
+  names: ServerNames,
+): Readonly<Record<Operation, readonly string[]>> => ({
+  list: !narrowsList(resource)
+    ? [
+        "list: async ({ limit, offset, sort }) => {",
+        "const all = [...records.values()].sort(sort === undefined ? inOrder : sortedBy(sort));",
+        "",
+        "return { items: all.slice(offset, offset + limit), total: all.length };",
+        "},",
+      ]
+    : [
+        "list: async ({ limit, offset, filter = {}, sort }) => {",
+        "const all = [...records.values()]",
+        "  .filter(holds(filter))",
+        "  .sort(sort === undefined ? inOrder : sortedBy(sort));",
+        "",
+        "return { items: all.slice(offset, offset + limit), total: all.length };",
+        "},",
+      ],
+  read: ["read: async (id) => records.get(id),"],
+  create: createMethod(resource, names),
+  update: [...updateMethod(resource, names), ...reviseMethod(names)],
+  delete: ["remove: async (id) => records.delete(id),"],
+});
+
+const modelImports = (resource: Resource, names: ServerNames): readonly string[] => [
+  names.recordType,
+  ...(supports(resource, "create") || supports(resource, "update") ? [names.inputType] : []),
+  names.keyType,
+];
+
+/**
+ * The seed as the map holds it. A uuid is keyed, and held, in lower case: it
+ * is the one spelling a key is looked up by (see the handlers' `keyOf`), so a
+ * record seeded under capitals would be in the list and at no address.
+ */
+const seeded = (resource: Resource): readonly string[] => {
+  const key = access("record", resource.key.name);
+
+  return resource.key.type === "uuid"
+    ? [
+        "  (options.seed ?? [])",
+        "    // In lower case, as a database holds a uuid and as a key is looked up.",
+        `    .map((record) => ({ ...record, ${keyText(resource.key.name)}: ${key}.toLowerCase() }))`,
+        `    .map((record) => [${key}, record]),`,
+      ]
+    : [`  (options.seed ?? []).map((record) => [${key}, record]),`];
+};
+
+export const emitRepository = (resource: Resource, names: ServerNames): string => {
+  const noun = nounOf(resource);
+  const supplied = suppliedFields(resource);
+  const managed = needsManaged(resource);
+  const members = typeMembers(resource, names);
+  const bodies = methods(resource, names);
+  const optionsType = [
+    `seed?: readonly ${names.recordType}[];`,
+    ...(managed ? [`managed: (input: ${names.inputType}) => ${names.managedType};`] : []),
+  ].join(" ");
+
+  return [
+    `import type { ${modelImports(resource, names).join(", ")} } from "./${MODEL_MODULE}";`,
+    "",
+    ...(supports(resource, "list")
+      ? [
+          ...filterType(resource, names),
+          ...sortType(resource, names),
+          ...(!narrowsList(resource)
+            ? [
+                "/**",
+                " * Which slice of the records a list returns, and in what order: the list's own,",
+                " * when `sort` is left out.",
+                " */",
+                `export type ${names.listQueryType} = Readonly<{ limit: number; offset: number; sort?: ${names.sortType} }>;`,
+              ]
+            : [
+                "/**",
+                " * Which slice a list returns, of which records and in what order: all of them",
+                " * when `filter` is left out, and in the list's own order when `sort` is.",
+                " */",
+                `export type ${names.listQueryType} = Readonly<{ limit: number; offset: number; filter?: ${names.filterType}; sort?: ${names.sortType} }>;`,
+              ]),
+          "",
+          ...pageType(names),
+        ]
+      : []),
+    ...(supports(resource, "create")
+      ? [
+          "/**",
+          " * A key that is already taken is an ordinary answer to a create, not an",
+          " * exception: callers switch on `kind` instead of catching.",
+          " */",
+          `export type ${names.createResultType} =`,
+          `  | Readonly<{ kind: "created"; record: ${names.recordType} }>`,
+          `  | Readonly<{ kind: "conflict" }>;`,
+          "",
+        ]
+      : []),
+    ...(managed
+      ? [
+          "/**",
+          ` * The fields the server owns that nothing here fills: the schema marks them`,
+          " * read-only, every record must have them, and their values are the app's",
+          " * to give.",
+          " */",
+          `export type ${names.managedType} = Pick<${names.recordType}, ${supplied.map((entry) => quote(entry.name)).join(" | ")}>;`,
+          "",
+        ]
+      : []),
+    ...reviseTypes(resource, names),
+    ...instantFunctions(resource),
+    ...uuidFunctions(resource),
+    ...settledFunction(resource, names),
+    ...orderFunctions(resource, names),
+    ...filterFunctions(resource, names),
+    "/**",
+    ` * Everything the routes ask of storage. A database adapter implements this`,
+    " * type; the routes never learn which one they were given.",
+    ...(supports(resource, "update")
+      ? [
+          " *",
+          ` * \`update\` replaces the whole ${noun} and resolves \`undefined\` when there is`,
+          " * none with that key. `revise` replaces it with what `change` makes of it as",
+          " * it is held, and writes only over the record `change` was shown: two revises",
+          " * of one record at the same moment are applied one after the other, each to",
+          " * what the other left.",
+        ]
+      : []),
+    ...(supports(resource, "delete")
+      ? [
+          " *",
+          ` * \`remove\` resolves whether there was ${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun} to remove.`,
+        ]
+      : []),
+    " */",
+    `export type ${names.repositoryType} = Readonly<{`,
+    ...resource.operations.map((operation) => members[operation]),
+    "}>;",
+    "",
+    "/**",
+    ` * ${resource.plural} held in memory: for tests, and for running the routes before a`,
+    " * database is chosen. Nothing here survives a restart.",
+    " */",
+    `export const ${names.memoryRepository} = (`,
+    `  options: Readonly<{ ${optionsType} }>${managed ? "" : " = {}"},`,
+    `): ${names.repositoryType} => {`,
+    numbers(resource)
+      ? "// One of the two mutable things in this module, on purpose: this map is the storage."
+      : "// The one mutable thing in this module, on purpose: this map is the storage.",
+    `const records = new Map<${names.keyType}, ${names.recordType}>(`,
+    ...seeded(resource),
+    ");",
+    "",
+    ...(numbers(resource)
+      ? [
+          "// The other: the last number handed out. Counted, and not worked out from the",
+          "// records held, because a database never hands a number out twice: delete the",
+          "// newest record and the next one still gets a new number. It starts after the",
+          "// highest key the repository was seeded with.",
+          "const numbered = {",
+          `last: (options.seed ?? []).reduce((highest, record) => Math.max(highest, ${access("record", resource.key.name)}), 0),`,
+          "};",
+          "",
+        ]
+      : []),
+    ...(supports(resource, "update")
+      ? [
+          `const REVISE_ATTEMPTS = ${REVISE_ATTEMPTS};`,
+          "",
+          "// Named, where it would otherwise be returned as it is written, because a",
+          "// revise ends in a replace and asks this repository for it.",
+          `const repository: ${names.repositoryType} = {`,
+          ...resource.operations.flatMap((operation) => bodies[operation]),
+          "};",
+          "",
+          "return repository;",
+        ]
+      : ["return {", ...resource.operations.flatMap((operation) => bodies[operation]), "};"]),
+    "};",
+    "",
+  ].join("\n");
+};

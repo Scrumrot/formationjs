@@ -1,0 +1,1016 @@
+name: CI
+
+# On a pull request, and not again on the push to main that merging it makes.
+#
+# A pull request is checked as it would be once merged: what runs is main with
+# the branch merged into it. The push that follows a merge is that same tree,
+# and checking it a second time was 45 of every 100 runs here, at eighty
+# minutes of runner each, in a private repository that pays for them.
+#
+# What that gives up is the case where main moved between a pull request's
+# last run and its merge, so that what was merged is not what was checked.
+# The weekly run on main is for that, and for the clean-room jobs, which
+# install whatever is newest on the day and can go red with no change here.
+# One job runs on the weekly run and on no other, `base-images`, and says why.
+# `workflow_dispatch` is for asking on the spot: `gh workflow run CI`.
+#
+# A pull request does not run every job: it runs the ones its paths reach,
+# which the job `changes` works out and says why at. The weekly run and one
+# asked for on the spot run them all.
+#
+# Nothing here is pushed to main directly. Were that to change, this would
+# have to change with it.
+on:
+  pull_request:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+# A newer push to the same branch makes the older run's answer irrelevant.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Which of the jobs below this run needs, from the paths it changes.
+  #
+  # Every job ran on every pull request, and a run was 254 minutes of runner:
+  # a page of docs/ paid for eleven journeys. Now each job but `check` waits
+  # for this one and runs only if it is named in what this one answers. The
+  # rules, and what keeps them honest, are `scripts/ci-jobs.mjs`: a path no
+  # rule knows runs everything, and so does the weekly run and a run asked
+  # for by hand, which is how to run them all for a branch:
+  #
+  #   gh workflow run CI --ref <branch>
+  #
+  # The run's summary says which jobs were left out and by which rule.
+  #
+  # A job left out is "skipped", which a pull request counts as passed. A
+  # failure here is not: the jobs that wait for this one are then skipped and
+  # this one is red, so a fault in the rules cannot pass for a clean run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.reached.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # What a pull request is checked at is main with the branch merged
+          # into it: a commit of two parents, the first of them main. One
+          # commit further back is all that telling what changed needs.
+          fetch-depth: 2
+
+      # Nothing is installed: the script imports only what Node comes with,
+      # and the Node is the one a runner has.
+      #
+      # A rename is told as the file that went and the one that came, since
+      # either may be what a job read. What changed not being readable is
+      # an empty list, which the script takes to be everything.
+      - name: The jobs this change reaches
+        id: reached
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed" || : > "$RUNNER_TEMP/changed"
+          node scripts/ci-jobs.mjs < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
+
+  check:
+    runs-on: ubuntu-latest
+    # Nine and a half minutes on one run and thirteen and a half on the next,
+    # for the same work: the runners a private repository gets are not all
+    # one speed. The limit is for a job that hangs, not for a slow machine.
+    # It was 25, and a run that passed took 24m10s of it: the work has grown
+    # since those two, and ten seconds slower would have been a failure that
+    # says nothing about the code.
+    timeout-minutes: 40
+    # A Postgres server, for the one thing the embedded one cannot stand in
+    # for: generated SQL going through a driver to a server, which is what a
+    # created project does in production. The golden API's examples spec runs
+    # against it when GOLDEN_DATABASE_URL is set, and fails on CI when it is
+    # not, so this cannot be dropped without a test saying so.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: golden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Reads the version from package.json's `packageManager`, so CI and local
+      # installs cannot drift onto different pnpm majors.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Format
+        run: pnpm format:check
+
+      - name: Build and typecheck
+        run: pnpm build
+
+      - name: Unit tests
+        run: pnpm test
+
+      # What would be published, checked before it is: every tarball holds
+      # what its manifest's exports, bin and files promise.
+      - name: Packages are fit to publish
+        run: pnpm check:packages
+
+      # Layer 3 of docs/plan.md §10, for both halves of a stack. Forms:
+      # regenerate them with the CLI as built, typecheck them against each
+      # supported MUI major's real declarations, then render and drive them in
+      # a DOM on each major. Server: regenerate each resource, typecheck it,
+      # drive its routes through Hono and run its table in Postgres (PGlite).
+      # The third suite, whole created projects, is the job below.
+      - name: Golden forms and server
+        run: pnpm golden:forms && pnpm golden:server
+        env:
+          GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+          # Node sizes its heap from the machine's memory, and the runners a
+          # private repository gets have less than half of what a public one
+          # gets. One test here compiles every subset of a resource's
+          # operations in one process and ran out on the smaller runner, so
+          # the heap is said here and not left to the machine.
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      # The goldens are committed. If regenerating changed them, a generator
+      # change altered real output without the diff being reviewed — fail, and
+      # show the diff so the fix is "run pnpm golden and commit".
+      - name: Goldens are up to date
+        run: git diff --exit-code -- examples/golden/src/generated examples/golden-api/src/generated examples/golden-api/src/express examples/golden-api/src/fastify
+
+  # The third golden suite, in a job of its own: whole projects, each created
+  # from a template, typechecked and tested, bundled, started and talked to
+  # over HTTP, then put through every variant of its config, and two of them
+  # through every fault its tests are there to catch. Apart from the suites
+  # above for how long that takes and for no other reason. It was thirteen and
+  # a half minutes of a job whose other work took eleven, and the fifth
+  # project took that job past its limit with nothing wrong.
+  golden-apps:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'golden-apps')
+    runs-on: ubuntu-latest
+    # Twenty-seven minutes on one run, against the thirty this limit was:
+    # one slow runner away from failing with nothing wrong. Well clear of
+    # that, for the reason given on the job above: the limit is for a job
+    # that hangs. And then the same again: 38m14s on a later run, against
+    # the forty-five it was raised to, with nothing added to the suite but
+    # what earlier changes had already put there.
+    timeout-minutes: 60
+    # A Postgres server, for the one thing a created project's own tests
+    # cannot do on the embedded one they bring: two migrators at once, and a
+    # server waiting for one. The suite fails on CI when GOLDEN_DATABASE_URL
+    # is not set, so this cannot be dropped without a test saying so.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: golden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The CLI as built is what creates each project.
+      - name: Build
+        run: pnpm build
+
+      - name: Golden apps
+        run: pnpm golden:app
+        env:
+          GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+          # As on the job above: said here and not left to a small machine.
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      # Committed like the other goldens, and held to the same thing.
+      - name: Golden apps are up to date
+        run: git diff --exit-code -- examples/golden-app examples/golden-app-express examples/golden-app-fastify examples/golden-app-oidc examples/golden-app-fullstack examples/golden-app-fullstack-oidc examples/golden-app-fullstack-client-certificate
+
+  # The Rust target, in a job of its own: it needs a toolchain the rest does
+  # not, and compiling Rust is slow enough to be worth running beside the
+  # golden projects above and not after them.
+  #
+  # Three claims. The committed Rust is what the generator writes. It compiles
+  # under clippy with warnings denied, as does every subset of the operations.
+  # And the service it builds gives the answers the TypeScript service gives,
+  # to several thousand requests generated from the schemas themselves, in
+  # memory and on Postgres; where the two differ is a list in
+  # examples/golden-rust/spec, pinned by name.
+  rust:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust')
+    runs-on: ubuntu-latest
+    # Fourteen and a half minutes before the Rust golden app gained a project
+    # with an app in front of it. That one is a crate of its own, checked,
+    # tested and built as the others are and built once more with a resource
+    # added (which is two more rounds of clippy, tests and a build), and then
+    # its app's package typechecked, built, and its tests run four times
+    # over: as created, with no program built, with the resources added, and
+    # with a fault planted. Twenty-five was already less than twice a slow
+    # run of the old work, and as on the jobs above the limit is for a job
+    # that hangs, not for a slow machine.
+    #
+    # With that one project in front the job took 13m30s, against forty. It
+    # is now three, one for each way of asking who is calling. Nothing but
+    # each one's own crate is compiled for them (they build where the
+    # projects with no app built the same crates), and the two faults are
+    # planted in the first alone, so the two that are new are less than
+    # twice the first: 106 and 153 seconds on the machine they were written
+    # on, where the first is 151. That is an estimate of twenty to
+    # twenty-five minutes here, not a measurement, and forty is less than
+    # twice the slow end of it.
+    #
+    # The two that are new then give the resources they add rules that name
+    # a role, before the round of clippy, tests and a build those resources
+    # already had. Nothing is compiled or run a second time for it: it is a
+    # sync, two cases of the app's tests that were skipped until then, and a
+    # reading of what the test runner wrote down. On that machine it is
+    # five seconds on the one and three on the other (141 and 108 with it,
+    # 136 and 105 without, run one after another on one day, where the
+    # first was 112), which is less than the same project differs by between
+    # two runs. The estimate is where it was, and so is the limit.
+    timeout-minutes: 50
+    # A Postgres server, for the same reason the job above has one: the Rust
+    # service is asked everything twice, once keeping its records in memory
+    # and once through the repository and the table generated for Postgres.
+    # The spec fails on CI when GOLDEN_DATABASE_URL is not set, so this cannot
+    # be dropped without a test saying so.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: golden
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # The toolchain the golden output is built and formatted with, as its
+      # own rust-toolchain.toml names it. Installed by name, because whether
+      # rustup installs a toolchain it finds named in a project has changed
+      # between its releases.
+      - name: Rust toolchain
+        run: |
+          channel="$(awk -F'"' '/^channel/ { print $2 }' examples/golden-rust/rust-toolchain.toml)"
+          rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
+
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            examples/golden-rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('examples/golden-rust/rust-toolchain.toml', 'examples/golden-rust/Cargo.lock') }}
+
+      - name: Rust golden project
+        run: pnpm golden:rust
+        env:
+          GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+
+      # The Rust service template, as a project: created by the CLI as built,
+      # linted and tested, then run as a program, in memory and on the
+      # Postgres server above, across a restart, a pending migration and a
+      # failed one. And again as a project that goes by a client certificate:
+      # it does not start untold, and lets in whoever the proxy's header names.
+      # And as a project with an app in front of it (the rust-fullstack
+      # template): the crate the same way, then the app's package typechecked,
+      # tested against the program just built, and built, and the two run
+      # together as they are deployed. And as that project twice more, asking
+      # who is calling by a token and by a certificate: the app's tests sign
+      # somebody in at the program, and run as deployed the two halves agree
+      # on who that is and on who is nobody. And as the project of one
+      # container (the rust-fullstack-single template): the same checks of
+      # both halves, and then the one program, told where the built app is,
+      # asked as the whole site. And as that project checking tokens: the
+      # page the program serves names the provider it was started with, and
+      # under /api a token for calling the service is somebody. And going by
+      # a certificate: under /api the proxy's one line of each header is
+      # somebody, and two of one are nobody.
+      - name: Rust golden app
+        run: pnpm golden:app:rust
+        env:
+          GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
+
+      - name: Rust goldens are up to date
+        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock examples/golden-app-axum examples/golden-app-axum-client-certificate examples/golden-app-axum-oidc examples/golden-app-axum-fullstack examples/golden-app-axum-fullstack-oidc examples/golden-app-axum-fullstack-client-certificate examples/golden-app-axum-single examples/golden-app-axum-single-oidc examples/golden-app-axum-single-client-certificate
+
+  # Everything above runs inside the workspace, where a created project finds
+  # its dependencies and its CLI without installing either. This is the same
+  # project from the outside: the packages are packed as they would be
+  # published, the project is created by the installed create-formation in a
+  # temp folder, installed with npm, and put through the journey its README
+  # promises, with the settings a user starts with.
+  #
+  # A job of its own because it is the one check that is not pinned: the
+  # created project has no lockfile, so npm installs whatever its third-party
+  # ranges resolve to on the day, as it would for a user. A release of one of
+  # those can turn this red with no change here, and that must neither hide
+  # what the job above found nor be hidden by it.
+  clean-room:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created project, from what would be published
+        run: pnpm clean-room --template service
+
+  # The same journey for the whole app: the service with a web app in front of
+  # it. Everything the job above holds a service to, and then what is the
+  # app's own: an image that also serves it, a compose file with a third thing
+  # in it, and on the cluster a second Deployment that is the only thing the
+  # project's network policies let reach the server.
+  #
+  # A job of its own for the reason the Rust one is: a variant is minutes of
+  # image builds and a cluster, and the job above already walks three.
+  clean-room-fullstack:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-fullstack')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created whole app, from what would be published
+        run: pnpm clean-room --template fullstack
+
+  # That whole app created to go by a certificate (`--auth
+  # client-certificate`): `clean-room-fullstack`'s steps, and what
+  # `clean-room-rust-fullstack-certificate` holds the Rust whole app to, by
+  # the same code (scripts/sign-ins.mjs). The server has to stop until it is
+  # told which headers to believe, under `npm start` and as the image. Told,
+  # every request of the journey is somebody's, and it is asked who a caller
+  # is at each place it runs, in compose through what serves the app as
+  # well. On the cluster the made-up names its overlay offers are filled in
+  # as its README says. On the overlay for AWS every request goes through a
+  # stand-in for the load balancer (scripts/balancer-stand-in.mjs), which
+  # checks the caller's certificate and names them in its two headers, and
+  # the check is turned off and on again by the overlay's three lines.
+  #
+  # The limit is `clean-room-fullstack`'s, whose steps these are: the walk
+  # took 7m37s on a developer's machine, against 8m01s for the same journey
+  # with no sign-in, and the steps it adds are seconds each.
+  clean-room-fullstack-certificate:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-fullstack-certificate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created whole app that goes by a certificate, from what would be published
+        run: pnpm clean-room --template fullstack --auth client-certificate
+
+  # And that whole app created to check tokens (`--auth oidc`), against the
+  # stand-in for a provider the Rust journeys use: on this machine while the
+  # project runs under npm, and in a container beside it after that. As in
+  # `clean-room-rust-fullstack-oidc`, the image has to refuse keys in the
+  # next container until it is told they come unencrypted, the page what
+  # serves the app sends has to name the provider, compose is walked once
+  # more behind an authority of the provider's own, and on the cluster the
+  # project as created has to be refused before what its files leave to
+  # whoever deploys it is filled in.
+  #
+  # The limit is `clean-room-fullstack`'s too: the walk took 8m15s on a
+  # developer's machine, the half minute more being compose brought up twice
+  # more behind the provider's own authority.
+  clean-room-fullstack-oidc:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-fullstack-oidc')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created whole app that checks tokens, from what would be published
+        run: pnpm clean-room --template fullstack --auth oidc
+
+  # The service alone created to go by a certificate: the journey of
+  # `clean-room-fullstack-certificate`, by the same code, less what is the
+  # app's. There is no page, and nothing in front of the service to be asked
+  # through: a request from outside arrives at the service, in compose and on
+  # the cluster, and that is where it is asked who is calling. Of the
+  # service's three web frameworks it walks Hono, which is what `--auth`
+  # alone creates (`SIGN_INS` in scripts/clean-room.mjs says why one).
+  #
+  # The limit is `clean-room-fullstack-certificate`'s: the walk took 6m21s on
+  # a developer's machine, against 7m37s for the whole app created the same
+  # way.
+  clean-room-certificate:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-certificate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created service that goes by a certificate, from what would be published
+        run: pnpm clean-room --template service --auth client-certificate
+
+  # And the service alone created to check tokens: the journey of
+  # `clean-room-fullstack-oidc` less the page, beside the same stand-in for a
+  # provider. The image has to refuse keys in the next container until it is
+  # told they come unencrypted, compose is walked once more behind an
+  # authority of the provider's own, and on the cluster the project as
+  # created has to be refused before what its files leave to whoever deploys
+  # it is filled in.
+  #
+  # The limit is `clean-room-fullstack-oidc`'s: the walk took 6m51s on
+  # a developer's machine, against 8m15s for the whole app created the same
+  # way.
+  clean-room-oidc:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-oidc')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created service that checks tokens, from what would be published
+        run: pnpm clean-room --template service --auth oidc
+
+  # The same, for the Rust template: the CLI installed from the tarballs
+  # creates a crate, which is linted and tested with the runner's own Rust
+  # (brought up to date, since sqlx needs 1.94 or newer), then built into its
+  # image, brought up with its compose file and deployed to a cluster.
+  #
+  # Beside the job above and not after it. One job doing both in turn took 25
+  # of the 35 minutes it was allowed, and that was before each journey built
+  # its project's image a second time, to deploy a second version over the
+  # first: three more minutes for the Rust image alone. The cost of two jobs
+  # is a second install and build.
+  clean-room-rust:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust project, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust
+
+  # The same again for the Rust whole app: that crate with a React app in
+  # front of it, in a package of its own, which makes the project two images
+  # where every other template's is one. The crate is held to everything the
+  # job above holds it to. Then the app: installed from the public registry,
+  # typechecked, tested against the program cargo built, and built. Its image
+  # is built and run alone. Compose is brought up with it, and a record goes
+  # in through what serves the app. On the cluster both images are deployed,
+  # the app is asked from one of its own pods after every deploy, and a
+  # second version is a second build of both.
+  #
+  # A job of its own for the reason the two above are: it is the longest of
+  # them, and a failure in it should say which template failed.
+  #
+  # About twenty minutes, by sum and not yet by a run. The job above takes
+  # 14m30s, and all of it is in here. On top of it:
+  #
+  #   - a minute and a half in `web/`: `npm install`, the types, the tests
+  #     and the build;
+  #   - two minutes for the app's image, which is built twice (`npm ci` and
+  #     a build in a Node image each time), and run alone once until its own
+  #     health check passes;
+  #   - a minute and a half on the cluster: a second image saved and loaded
+  #     each time the images are, and a second Deployment waited for on each
+  #     of the five deploys.
+  #
+  # The Rust image is still most of it, at a little over two minutes a build
+  # (137s and 139s in a past run of the job above). It has to be built
+  # twice: from the project as it is created, and for the second version,
+  # whose source differs. In that run it was built a third time, by
+  # `docker compose up --build` (144s for that step). The journey changes
+  # the two published ports in compose.yaml first, compose.yaml was sent to
+  # the build with everything else, and the Dockerfile copies all it is sent
+  # before it compiles, so a changed port was a changed source. The Rust
+  # templates' `.dockerignore` now keeps compose.yaml out of the build, and
+  # compose is then given the layers the first build made. That has been
+  # seen on a developer's machine, in Docker's own account of what it reused,
+  # with the compile stood in for, and not yet on a runner. The next run
+  # shows it: the compose step should lose about two minutes, here and in
+  # the job above. The sum above still has the third build in it.
+  #
+  # The limit is twice the sum, for the reason `check`'s is what it is:
+  # runners are not all one speed. No command in the journey may run longer
+  # than fifteen minutes (`LIMIT` in the script), so one that hangs is
+  # stopped, named, and tidied after, in a run of the usual length, before
+  # this limit ends the job with nothing said.
+  clean-room-rust-fullstack:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-fullstack')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust whole app, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --template rust-fullstack
+
+  # And for the Rust whole app in one container: that crate serving its own
+  # built app, which makes the project one image again and its API a path
+  # under `/api`. The crate is held to everything `clean-room-rust` holds
+  # it to, with every request for a record made where this project answers
+  # one. Then what serving an app adds: the app installed, typechecked,
+  # tested and built in `web/`; the page and the script it names asked of
+  # the image run alone, of compose, and of the Service on the cluster; and
+  # the page asked for again after each deploy that follows.
+  #
+  # A job of its own for the reason the others are: a failure in it should
+  # say which template failed.
+  #
+  # Sixteen minutes: 15m51s in its first run, beside 13m49s for
+  # `clean-room-rust` and 17m17s for `clean-room-rust-fullstack` in the same
+  # one. On top of the service's journey it has a minute and a half in
+  # `web/`, and the image's stage on Node (`npm ci` and a build), which runs
+  # each time the app's source is new to the builder: for the first image
+  # and for the second version. There is no second image to build, save,
+  # load or wait for. The limit is `clean-room-rust-fullstack`'s, for the
+  # reason given there.
+  clean-room-rust-single:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-single')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust whole app in one container, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --template rust-fullstack-single
+
+  # And for that project created to go by a certificate
+  # (`--auth client-certificate`): the first journey of a project that asks
+  # who is calling. Told nothing, its program has to stop and say which
+  # setting it lacks, under cargo and as the image. Told which headers to
+  # believe, it is asked who it takes a caller for under cargo, as the image
+  # and in compose, with the lines the project's README gives for trying it:
+  # somebody for a request that carries what a proxy writes, nobody for one
+  # that carries less, and a create refused to nobody.
+  #
+  # Then the cluster, as the open project is walked there. The project's own
+  # overlay is held to telling the servers nothing as created, the `#` is
+  # taken off the made-up names it offers, as its README says to, and every
+  # request is made as somebody: the first deploy, the servers shut in, a
+  # second version, going back, and a machine emptied.
+  #
+  # On AWS what checks a certificate is the load balancer Terraform makes, so
+  # the overlay applied on that cluster is the one with a way in, told by a
+  # door.env in place of Terraform's that certificates are checked. A
+  # request goes through a stand-in for that load balancer
+  # (scripts/balancer-stand-in.mjs): a caller with no certificate, or another
+  # organisation's, is refused while the connection is made, and the rest are
+  # whoever their certificate says, whatever they write in the headers. Then
+  # the check is turned off and on again by the overlay's three lines, the
+  # first (`terraform apply`) stood in for, and nobody is taken for the name
+  # they write at any point.
+  #
+  # A job of its own for the reason the others are: a failure here is about
+  # asking who is calling. The limit is `clean-room-rust-single`'s, whose
+  # steps these are.
+  clean-room-rust-single-certificate:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-single-certificate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust whole app in one container that goes by a certificate, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --template rust-fullstack-single --auth client-certificate
+
+  # And for that project created to check tokens (`--auth oidc`). Its program
+  # fetches an identity provider's keys, so this journey runs beside a
+  # stand-in for one (`scripts/provider-stand-in.mjs`): keys, served where
+  # the program can fetch them, and tokens signed with them. Told nothing,
+  # the program has to stop and say which settings it lacks, under cargo and
+  # as the image. Told of keys in the next container and not that they come
+  # unencrypted, the image has to stop and say why. Told both, it is asked
+  # who it takes a caller for under cargo, as the image and in compose:
+  # whoever a token names that the stand-in's key signed, and nobody with no
+  # token, one another key signed, one meant for another service, one from
+  # another provider, or one that has expired.
+  #
+  # The stand-in runs on the Node image the project's own Dockerfile builds
+  # its app on, so this job fetches no image the one before it does not.
+  #
+  # Then the cluster, with the stand-in on the network the cluster's
+  # container is on. The project is first applied as it was created, which
+  # has to fail: the one policy that lets its servers out holds no address
+  # until somebody says where the provider is. Then what its files leave to
+  # whoever deploys it is filled in as they say to, and every request is
+  # made with a token: the first deploy, the servers shut in, a second
+  # version, going back, and a machine emptied. Then its overlay for AWS,
+  # with the project's file that says which provider filled in for the
+  # stand-in, a record written with a token, and the same record refused to
+  # a request with none.
+  #
+  # The limit is `clean-room-rust-single`'s, whose steps these are.
+  clean-room-rust-single-oidc:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-single-oidc')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust whole app in one container that checks tokens, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --template rust-fullstack-single --auth oidc
+
+  # And the Rust whole app in two containers, created to go by a certificate
+  # (`--auth client-certificate`): `clean-room-rust-fullstack`'s steps for a
+  # project in which a request is nobody's unless a proxy's headers say whose
+  # it is. The server has to stop until it is told which headers to believe,
+  # under cargo and as the image. Told, it is asked who a caller is at each
+  # place it runs, and in compose through what serves the app as well, which
+  # is where a proxy's request arrives in this project: what a caller sent
+  # has to reach the server as it was sent, and a caller who sent none has to
+  # stay nobody on the way.
+  #
+  # On the cluster the `#` is taken off the made-up names the project's
+  # overlay for a cluster of one's own offers, as its README says to, the
+  # app's own pods are asked for a list as somebody, and every request of
+  # the deploys that follow is somebody's. Then the overlay with a way in is
+  # applied there, as it is for the project of one container that goes by a
+  # certificate, behind the stand-in for the load balancer and with the
+  # check turned off and on again, and a pod that serves the app is asked for
+  # a list with the load balancer's two headers.
+  #
+  # The limit is `clean-room-rust-fullstack`'s, whose steps these are.
+  clean-room-rust-fullstack-certificate:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-fullstack-certificate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust whole app in two containers that goes by a certificate, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --template rust-fullstack --auth client-certificate
+
+  # And that project created to check tokens (`--auth oidc`), beside the
+  # stand-in for a provider `clean-room-rust-single-oidc` runs beside, which
+  # here is on the Node image the app's own Dockerfile builds on. The server
+  # has to stop until it is told whose tokens to believe, and its image when
+  # it is told of keys in the next container and not that they come
+  # unencrypted. Told both, it is asked who a caller is at each place it
+  # runs, and in compose through what serves the app as well.
+  #
+  # What is this project's alone is that two programs are told of one
+  # provider: the server, which checks tokens, and what serves the app,
+  # which writes into the page where to sign somebody in. So in compose the
+  # page has to name the provider and the app's name there, under a policy
+  # that lets the app reach the provider, and on the cluster a pod that
+  # serves the app has to send a page naming the provider the servers were
+  # told, which both read from one ConfigMap.
+  #
+  # On the cluster the project is first applied as it was created, which has
+  # to fail, and then what its files leave to whoever deploys it is filled
+  # in and every request carries a token. Then its overlay for AWS, with the
+  # project's file that says which provider filled in for the stand-in: a
+  # record written with a token, the same record refused to a request with
+  # none, and the page a pod sends held to naming the provider there too.
+  #
+  # The limit is `clean-room-rust-fullstack`'s, whose steps these are, and
+  # three short ones more.
+  clean-room-rust-fullstack-oidc:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-fullstack-oidc')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust whole app in two containers that checks tokens, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --template rust-fullstack --auth oidc
+
+  # The Rust service alone created to go by a certificate: the journey of
+  # `clean-room-rust-single-certificate` for the crate, by the same code, with
+  # no app. Told nothing, the program stops under cargo and as the image; told
+  # which headers to believe, it is asked who a caller is under cargo, as the
+  # image and in compose; on the cluster the made-up names its overlay offers
+  # are filled in as its README says and every request is somebody's; and on
+  # the overlay for AWS with a way in, behind the stand-in for the load
+  # balancer, a caller is whoever their certificate says, and the check is
+  # turned off and on again by the overlay's three lines.
+  #
+  # 7m29s on a developer's machine, where `clean-room-rust`, whose steps these
+  # are, takes about 14 minutes on a runner. The limit is `clean-room-rust`'s
+  # with ten minutes more, for the runner that is slower than that one was.
+  clean-room-rust-certificate:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-certificate')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust service that goes by a certificate, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --auth client-certificate
+
+  # And the Rust service alone created to check tokens, beside the stand-in
+  # for a provider the other journeys that check tokens run beside: the
+  # program stops untold, the image stops when told of keys in the next
+  # container and not that they come unencrypted, compose is walked once more
+  # behind an authority of the provider's own, the cluster refuses the project
+  # as created before what its files leave is filled in, and its overlay for
+  # AWS is applied with the provider said in its own file. With no app there
+  # is no page to hold to naming the provider.
+  #
+  # 8m06s on a developer's machine. The limit is the one above, for
+  # the same reason.
+  clean-room-rust-oidc:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.jobs), 'clean-room-rust-oidc')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: A created Rust service that checks tokens, from what would be published
+        run: |
+          rustup update stable
+          rustup default stable
+          pnpm clean-room:rust --auth oidc
+
+  # Whether the images a created project is built on are still the images
+  # their tags name: see scripts/check-base-images.mjs.
+  #
+  # On the weekly run and on no other. A template names each image it starts
+  # from by a tag and a digest, and the digest is what is built on. The tag
+  # beside it is moved by whoever owns it, every few days, with no change
+  # here. Asked of every pull request, that would turn one red for something
+  # it did not touch, and put the mend (new digests in the templates, and the
+  # examples made again) into whatever the pull request was for. Asked once a
+  # week, a digest is at most a week behind its tag and is moved in a change
+  # of its own. `pnpm check:images` asks on the spot.
+  #
+  # What does not change by itself is held on every pull request, by the unit
+  # tests: that every image a template is built on has a digest at all, that
+  # any other it names by tag alone is one the script lists with why, and
+  # that a tag has one digest wherever it is written
+  # (scripts/check-base-images.test.ts).
+  base-images:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # Nothing is installed for it, and no image is pulled: the script reads
+      # the templates as text and asks each image's registry what its tag
+      # names.
+      - name: Base images are the ones their tags name
+        run: node scripts/check-base-images.mjs

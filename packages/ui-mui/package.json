@@ -1,0 +1,47 @@
+{
+  "name": "@formationjs/ui-mui",
+  "version": "0.0.0",
+  "description": "UI adapter: Material UI 7 and 9 controls bound to the state contract.",
+  "keywords": [
+    "code-generation",
+    "formation",
+    "generator",
+    "material-ui",
+    "mui"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Scrumrot/formationjs.git",
+    "directory": "packages/ui-mui"
+  },
+  "homepage": "https://github.com/Scrumrot/formationjs#readme",
+  "bugs": {
+    "url": "https://github.com/Scrumrot/formationjs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "clean": "tsc --build --clean"
+  },
+  "dependencies": {
+    "@formationjs/core": "workspace:*",
+    "@formationjs/ui-kit": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

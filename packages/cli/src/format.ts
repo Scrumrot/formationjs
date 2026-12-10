@@ -1,0 +1,227 @@
+import { basename, relative } from "node:path";
+
+import type { Diagnostic, GeneratedFile } from "@formationjs/core";
+import { format, getFileInfo, resolveConfig, resolveConfigFile } from "prettier";
+
+import { attempt, messageOf } from "./cause.js";
+import { formatRust } from "./rustfmt.js";
+
+/**
+ * Formatting generated files, the way the project they go into formats its
+ * own.
+ *
+ * Formatting is not cosmetic for the TypeScript the emitters produce: they
+ * emit parseable-but-unindented source on purpose and rely on this pass. A
+ * file Prettier has no parser for (SQL, in a project with no plugin for it) is
+ * written as emitted, which is why the SQL emitter indents its own output.
+ *
+ * "The way the project formats its own" is the part that is easy to get
+ * almost right. A generated file that the project's formatter would lay out
+ * differently gets rewritten by it on the next save or commit, no longer
+ * matches what formation recorded writing, and from then on blocks every run
+ * as "edited". So the options are resolved exactly as the project's own
+ * Prettier resolves them, `.editorconfig` included (the API leaves that off
+ * unless asked; the command line, editors and lint-staged all turn it on),
+ * and a configuration that cannot be applied stops the run. Falling back to
+ * defaults would write precisely the files the project's formatter rewrites.
+ *
+ * Rust is formatted on the same terms by the project's own `rustfmt`, which
+ * is what `cargo fmt` runs: see `rustfmt.ts`.
+ */
+
+type Formatted =
+  | Readonly<{ kind: "formatted"; content: string }>
+  /** formation's output does not parse with nothing of the project's applied: a generator bug. */
+  | Readonly<{ kind: "unparseable"; message: string }>
+  /** The project's Prettier setup could not be loaded, or could not format the file: the project's to fix. */
+  | Readonly<{ kind: "misconfigured"; message: string }>
+  /** A Rust file, and no `rustfmt` to format it with. */
+  | Readonly<{ kind: "unequipped" }>
+  /** The project's `rustfmt` refused a Rust file that a plain one takes: the project's to fix. */
+  | Readonly<{ kind: "rust-misconfigured"; message: string }>;
+
+const formatRustFile = async (
+  file: GeneratedFile,
+  destination: string,
+  manifests: Readonly<Record<string, string>>,
+): Promise<Formatted> => {
+  const formatted = await formatRust(file.content, destination, manifests);
+
+  // No `default` arm: every way `rustfmt` can answer is one of these.
+  switch (formatted.kind) {
+    case "formatted":
+      return formatted;
+    case "absent":
+      return { kind: "unequipped" };
+    case "refused":
+      return formatted.ownFault
+        ? { kind: "unparseable", message: formatted.message }
+        : { kind: "rust-misconfigured", message: formatted.message };
+  }
+};
+
+const formatFile = async (
+  file: GeneratedFile,
+  destination: string,
+  manifests: Readonly<Record<string, string>>,
+): Promise<Formatted> => {
+  // Prettier has no parser for Rust, and Rust has a formatter of its own.
+  if (destination.endsWith(".rs")) return formatRustFile(file, destination, manifests);
+
+  const misconfigured = (cause: unknown): Formatted => ({
+    kind: "misconfigured",
+    message: messageOf(cause),
+  });
+  // A config file that does not parse fails here.
+  const style = await attempt(() => resolveConfig(destination, { editorconfig: true }));
+
+  if (style.kind === "threw") return misconfigured(style.cause);
+
+  const plugins = style.value?.plugins;
+  // A plugin the config names that is not installed, or does not load under
+  // this Prettier, fails here. The plugins are passed so that a project which
+  // formats SQL has its generated SQL formatted too, like the rest.
+  const info = await attempt(() =>
+    getFileInfo(destination, plugins === undefined ? {} : { plugins }),
+  );
+
+  if (info.kind === "threw") return misconfigured(info.cause);
+  if (info.value.inferredParser === null) return { kind: "formatted", content: file.content };
+
+  // `filepath`, not a fixed parser: a `.ts` file formatted as TSX comes out
+  // with `<T,>` on every generic arrow function.
+  const styled = await attempt(() =>
+    format(file.content, { ...style.value, filepath: destination }),
+  );
+
+  if (styled.kind === "returned") return { kind: "formatted", content: styled.value };
+  // Nothing of the project's was applied, so the output itself does not parse.
+  if (style.value === null) return { kind: "unparseable", message: messageOf(styled.cause) };
+
+  // Whose fault? Formatted again with formation's own defaults. Only if that
+  // fails too, on a file Prettier can parse without the project's help, is it
+  // the output that is wrong. Otherwise it is an option of the project's (a
+  // top-level `parser`, a plugin's own parser) that this file does not survive.
+  const plain = await attempt(() => format(file.content, { filepath: destination }));
+  const builtIn = await attempt(() => getFileInfo(destination, { resolveConfig: false }));
+
+  return plain.kind === "threw" &&
+    builtIn.kind === "returned" &&
+    builtIn.value.inferredParser !== null
+    ? { kind: "unparseable", message: messageOf(plain.cause) }
+    : misconfigured(styled.cause);
+};
+
+export type Unformatted = Readonly<{ file: GeneratedFile; destination: string }>;
+
+export type FormattedFiles =
+  | Readonly<{
+      kind: "formatted";
+      files: readonly (Unformatted & Readonly<{ content: string }>)[];
+    }>
+  /** A generated file did not parse. A bug in formation, never in the user's schema. */
+  | Readonly<{ kind: "unformattable"; diagnostics: readonly Diagnostic[] }>
+  /** The project's own Prettier configuration or plugins could not be used. */
+  | Readonly<{ kind: "misconfigured"; diagnostics: readonly Diagnostic[] }>;
+
+const shown = (path: string): string => path.split("\\").join("/");
+
+/** Every file formatted, or the reason none of them can be written. */
+export const formatFiles = async (
+  files: readonly Unformatted[],
+  cwd: string,
+): Promise<FormattedFiles> => {
+  // The crate manifests this very run is writing, by where each will be: a
+  // project being created has its edition nowhere else yet.
+  const manifests = Object.fromEntries(
+    files
+      .filter((entry) => basename(entry.destination) === "Cargo.toml")
+      .map((entry) => [entry.destination, entry.file.content]),
+  );
+  const results = await Promise.all(
+    files.map(async (entry) => ({
+      entry,
+      result: await formatFile(entry.file, entry.destination, manifests),
+    })),
+  );
+  const misconfigured = results.flatMap(({ entry, result }) =>
+    result.kind === "misconfigured" ? [{ entry, message: result.message }] : [],
+  );
+  const first = misconfigured[0];
+
+  // Reported before anything about the output: until the project's formatter
+  // loads, nothing has been learned about whether the output parses with it.
+  if (first !== undefined) {
+    const config = await resolveConfigFile(first.entry.destination).catch(() => null);
+    const where =
+      config === null ? "its .editorconfig and Prettier options" : shown(relative(cwd, config));
+
+    return {
+      kind: "misconfigured",
+      // Once per distinct failure, not once per file: one broken config fails
+      // every file the same way.
+      diagnostics: [...new Set(misconfigured.map((failure) => failure.message))].map((message) => ({
+        severity: "error",
+        code: "run/formatter-config",
+        // What Prettier said goes last: it is somebody else's sentence, and
+        // may end in a path, a line break or nothing at all.
+        message: `Prettier could not format the generated files with this project's configuration (${where}). Fix it, or install what it names, and run again. formation formats what it writes as the project's own Prettier would and does not fall back to defaults: files formatted any other way would be rewritten by the project's formatter and then count as edited. Prettier said: ${message}`,
+      })),
+    };
+  }
+
+  if (results.some(({ result }) => result.kind === "unequipped")) {
+    return {
+      kind: "misconfigured",
+      diagnostics: [
+        {
+          severity: "error",
+          code: "run/formatter-config",
+          message:
+            "rustfmt was not found, and generated Rust is formatted with it: it is what `cargo fmt` runs, so files laid out any other way would be rewritten by the project's next `cargo fmt` and then count as edited. Install it (`rustup component add rustfmt`) and run again.",
+        },
+      ],
+    };
+  }
+
+  const refused = [
+    ...new Set(
+      results.flatMap(({ result }) =>
+        result.kind === "rust-misconfigured" ? [result.message] : [],
+      ),
+    ),
+  ];
+
+  if (refused.length > 0) {
+    return {
+      kind: "misconfigured",
+      diagnostics: refused.map((message) => ({
+        severity: "error",
+        code: "run/formatter-config",
+        message: `rustfmt could not format the generated files in this project, though it formats them with nothing of the project's applied. Fix the project's rustfmt.toml or toolchain and run again. rustfmt said: ${message}`,
+      })),
+    };
+  }
+
+  const unparseable: readonly Diagnostic[] = results.flatMap(({ entry, result }) =>
+    result.kind === "unparseable"
+      ? [
+          {
+            severity: "error" as const,
+            code: "run/output-unparseable" as const,
+            // Unparseable output is a generator bug, never the user's schema.
+            message: `Generated ${entry.file.path} did not parse (this is a bug in formation): ${result.message}`,
+          },
+        ]
+      : [],
+  );
+
+  if (unparseable.length > 0) return { kind: "unformattable", diagnostics: unparseable };
+
+  return {
+    kind: "formatted",
+    files: results.flatMap(({ entry, result }) =>
+      result.kind === "formatted" ? [{ ...entry, content: result.content }] : [],
+    ),
+  };
+};

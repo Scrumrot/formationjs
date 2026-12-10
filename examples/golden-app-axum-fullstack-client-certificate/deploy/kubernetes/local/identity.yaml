@@ -1,0 +1,44 @@
+# Who the servers believe, on a cluster of your own: nobody, until you say.
+#
+# The server does not start until it is told which header a proxy writes a
+# certificate's subject in (`src/auth.rs`). A cluster on your own machine has
+# no such proxy, and this file makes nothing as it is written: applied as it
+# is, the servers stop as they start, saying which setting they lack. That is
+# on purpose. The only names that could be written here for you are made up,
+# and a server told made-up names believes whoever sends them.
+#
+# To try the project on a cluster that is yours alone, take the `#` off what
+# is at the end of this file. The names are the ones README.md uses for
+# trying the project by hand, and being somebody is then sending both headers
+# yourself, through a forward to the Service:
+#
+#   curl -H 'x-client-subject: CN=ME' -H 'x-client-issuer: CN=MY AUTHORITY' ...
+#
+# KNOW WHAT THAT IS BEFORE YOU DO IT. No proxy writes headers called
+# `x-client-subject` and `x-client-issuer`, so no proxy writes over them
+# either: with these settings, behind any proxy at all, a caller's own
+# headers arrive as the caller sent them, and whoever can reach a server is
+# whoever they say they are. What keeps that to you is that nothing reaches
+# the servers: ../base/network.yaml lets nothing in, on a cluster that
+# enforces policies (README.md has the line that tells whether yours does),
+# and a forward arrives inside the pod. On a cluster that enforces none,
+# every pod on it can be anybody to this project.
+#
+# So this is never what a deployment says, and never a file to start one
+# from. What goes there is in ../base/identity.yaml: the headers your proxy
+# writes over whatever a caller sent, the authorities whose certificates
+# count, exactly as that proxy writes them, and who holds which role.
+#
+# The servers read these when they start. After a change here, the apply
+# changes the ConfigMap and no pod: `kubectl rollout restart
+# deployment/golden-app-axum-fullstack-client-certificat --namespace golden-app-axum-fullstack-client-certificat` starts them again. The overlay's
+# `namespace` puts the ConfigMap where the server looks.
+#
+# apiVersion: v1
+# kind: ConfigMap
+# metadata:
+#   name: "golden-app-axum-fullstack-client-certificat-identity"
+# data:
+#   CLIENT_CERT_SUBJECT_HEADER: x-client-subject
+#   CLIENT_CERT_ISSUER_HEADER: x-client-issuer
+#   CLIENT_CERT_ISSUERS: '["CN=MY AUTHORITY"]'

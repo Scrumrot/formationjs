@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@generated/*": ["./src/generated/formstand-mui9/*"],
+      "@harness": ["./src/harness/formstand.ts"],
+      "@kit": ["./src/kit/mui.ts"]
+    }
+  },
+  "include": [
+    "schemas",
+    "src/generated/formstand-mui9",
+    "src/*.tsx",
+    "src/harness/formstand.ts",
+    "src/kit/mui.ts",
+    "src/typed-paths/formstand.ts"
+  ]
+}
