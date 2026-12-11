@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/ui-kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "What every UI adapter emits alike: the bound controls' names, props and use sites.",
   "keywords": [
     "code-generation",

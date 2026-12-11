@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The intermediate representations (FormIR, ComponentIR), the diagnostics, and the contract between state adapters and UI adapters.",
   "keywords": [
     "code-generation",

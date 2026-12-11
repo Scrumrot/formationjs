@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/api-fastify",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "API adapter: Fastify routes for a resource, and the app that mounts a project's resources.",
   "keywords": [
     "api",

@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/registry",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The single list of which stacks exist, each marked available or planned, and which combinations are legal.",
   "keywords": [
     "code-generation",

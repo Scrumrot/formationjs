@@ -46,6 +46,22 @@ The rest are what still has to happen.
    repository's own root, which is not a package Changesets knows, and `changeset version`
    stopped on it. `git add --all` and not `git commit -a`: the changelogs are new files.
 
+   It was rehearsed again on 2026-12-10, on the 26 packages there are now, and that time
+   the version change was kept: it is the commit this paragraph came in with, so
+   `changeset version`, the install after it and the commit are done, and every package
+   here says 0.1.0. At that version the build, the format check, `check:packages` and the
+   3,585 tests passed, `pnpm -r publish --dry-run` listed the 26 packages in dependency
+   order, and all four clean-room journeys above passed on a developer's machine. The
+   golden gates and `check:advisories` were left to CI, which runs them on the pull
+   request the change came in. What is left of the block above is its last line, from a
+   checkout of `main` with nothing uncommitted:
+
+   ```bash
+   npm login
+   pnpm install --frozen-lockfile
+   pnpm release
+   ```
+
    `pnpm release` publishes with pnpm, which rewrites each `workspace:*` dependency to the
    version being published. Do not publish with `npm publish` from a package folder: the
    tarball would carry `workspace:*` and install nowhere.

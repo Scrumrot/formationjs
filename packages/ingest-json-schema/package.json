@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/ingest-json-schema",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Reads a JSON Schema or OpenAPI document into FormIR, and says what it could not represent.",
   "keywords": [
     "code-generation",

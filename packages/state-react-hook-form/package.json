@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/state-react-hook-form",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "State adapter: a react-hook-form form and hooks over it.",
   "keywords": [
     "code-generation",

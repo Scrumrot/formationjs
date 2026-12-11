@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/api-express",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "API adapter: Express routes for a resource, and the app that mounts a project's resources.",
   "keywords": [
     "api",

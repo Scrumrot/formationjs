@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/ui-shadcn",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "UI adapter: shadcn/ui controls and chrome, built on its Field components.",
   "keywords": [
     "code-generation",

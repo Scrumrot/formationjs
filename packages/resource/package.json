@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/resource",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The Resource IR: a schema read as a stored entity with a key, server-owned fields and operations.",
   "keywords": [
     "code-generation",
