@@ -1,0 +1,166 @@
+---
+title: Getting started
+description: Create a project with npm create formation, run it, and add a resource from a schema.
+---
+
+import { FileTree } from "@astrojs/starlight/components";
+
+You need Node.js 22.12 or newer and npm. Nothing is installed globally, and the project
+this page creates needs no database installed. A project in Rust (the `rust-service` and
+`rust-fullstack` templates) also needs Rust 1.94 or newer.
+
+## Create a project
+
+```bash
+npm create formation@latest my-app -- --template fullstack
+cd my-app
+npm install
+npm run dev
+```
+
+That writes a project with a React app in front of a TypeScript service, and one resource
+to start with, called Task. `npm run dev` starts both, and stops both on Ctrl-C:
+
+- the app, on `http://localhost:5173`;
+- the service, on `http://localhost:3000`, restarted when its code changes;
+- Postgres, inside the service's own process, with its data in `.data/`. Set
+  `DATABASE_URL` and the service uses that Postgres instead.
+
+Other templates: `service` is the service alone, `rust-service` is the same in Rust with
+axum, and `rust-fullstack` puts a React app in front of the Rust one.
+
+## Add a resource
+
+A resource is a kind of record: its form, its table, its page, its routes. Write a schema
+for it. This one is JSON Schema:
+
+```json title="schemas/customer.json"
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Customer",
+  "type": "object",
+  "required": ["id", "name", "email"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "email": { "type": "string", "format": "email" },
+    "tier": { "type": "string", "enum": ["free", "team", "enterprise"], "default": "free" }
+  }
+}
+```
+
+`id` is `readOnly` and in `required`, and both are meant. Read-only says a client never
+sends it: the server makes one when a record is created, and a request to create a
+customer without an `id` is the right one. Required says every record that comes back has
+one.
+
+Stop `npm run dev`, then:
+
+```bash
+npx formation add schemas/customer.json
+npm run migrate
+npm run dev
+```
+
+The first line adds the resource to `formation.config.json` and writes its code and a
+migration for its table. The second applies the migration. A server that finds a
+migration it has not had does not start, and says to run this: it sets up a database
+that is empty and never changes one that is not.
+
+The app now has a Customers tab, with a table to filter and sort and a form to add one.
+What was written, all of it source in your repository:
+
+<FileTree>
+
+- src/resources/customers/
+  - routes.ts the routes
+  - handlers.ts what each route answers
+  - model.ts the validation, and the record's types
+  - repository.ts the repository, and one kept in memory
+  - repository.postgres.ts the same on Postgres
+  - table.sql
+  - client.ts a typed client for the routes
+  - openapi.ts
+  - example.ts
+  - schema.ts
+  - index.ts
+  - CustomerForm/ the form
+    - CustomerForm.tsx
+    - controls.tsx
+    - store.ts
+    - schema.ts
+    - index.ts
+  - CustomerListTable.tsx the table
+  - CustomerListPage.tsx the page it is on
+  - useCustomerListPage.ts
+  - CustomerDetails.tsx
+  - CustomerDetailsPage.tsx a page for one record
+  - useCustomerDetailsPage.ts
+- migrations/
+  - 0002_create_customers.sql
+  - snapshot.json
+
+</FileTree>
+
+[See it work](/formationjs/see-it-work/) has a generated form running in the page.
+
+Two kinds of command are on this page. `npx formation add` runs the tool itself, which the project
+has installed. `npm run sync` is the tool's `sync` as a script of the project's, and
+`npm run migrate` and `npm run dev` are programs of the project's own.
+
+## Change a schema
+
+Edit the schema, stop `npm run dev`, and run:
+
+```bash
+npm run sync
+```
+
+Everything that follows from the schema is written again, and where the table changed, a
+migration is written for the difference.
+
+:::caution[Read the migration before you run it]
+It is the newest file in `migrations/`. It is written once and never again, so it is the
+place to correct it. One that deletes data says so at the top, and a field you renamed is
+written as a column dropped and a column added unless you say otherwise there.
+:::
+
+Then apply it and start again:
+
+```bash
+npm run migrate
+npm run dev
+```
+
+A file you have edited since formation wrote it is not written over: the run stops and
+names it. To replace it anyway, `npm run sync -- --force`. The `--` is npm's, and without
+it npm keeps the flag for itself.
+
+## Signing in
+
+How a project knows who is calling is chosen when it is created, so this is a second
+project and not a change to the first:
+
+```bash
+npm create formation@latest my-signed-in-app -- --template fullstack --auth oidc
+```
+
+It checks tokens from an OpenID Connect provider, and each resource says who may read,
+write and delete it. `npm run dev` then also starts a sign-in page of its own for
+development, which asks no password, so the app can be tried as somebody with a role and
+as somebody without. [Signing in](/formationjs/guides/signing-in/) has the rest.
+
+## Where next
+
+- [Writing a schema](/formationjs/guides/schemas/): what each keyword turns into.
+- [Projects](/formationjs/guides/projects/): what a created project is made of, and the
+  other templates.
+- [Deploying](/formationjs/guides/deploying/): the container, Kubernetes and AWS.
+
+:::note[What was tried]
+The steps on this page were run on 10 December 2026 with version 0.1.0 from npm, on
+Windows with Node 22: a `fullstack` project with `--auth oidc`, three resources added
+with the server stopped, the type check, the project's own tests, `npm run dev` with
+somebody signed in and a record made through a form, and `docker build`. Changing a
+schema and `npm run sync -- --force` were not part of that run.
+:::

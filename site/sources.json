@@ -1,5 +1,5 @@
 {
-  "getting-started.md": {
+  "getting-started.mdx": {
     "README.md#Use it": "42d1870d803a1a8c",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "5934a06d288361a8",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "e7236315c1f251c8"
