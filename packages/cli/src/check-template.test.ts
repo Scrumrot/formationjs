@@ -568,7 +568,14 @@ describe("formation check-template", () => {
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
-  });
+    // Longer than the thirty seconds every test here is given: this one
+    // creates each project the template can be made as, whole, about fifteen seconds
+    // alone and past thirty when the whole suite runs beside it on a
+    // developer's machine. It timed out there in every full run and passed
+    // alone each time, and `pnpm test` is a line of the release, which a
+    // timeout stops. The limit says nothing of the code, so it is one the
+    // slowest machine has room in.
+  }, 120_000);
 
   it("names the file at fault in a layer, and the choices that reach it", () =>
     withTemplate(
