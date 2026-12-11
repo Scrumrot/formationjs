@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Astro's own notes on the content, rewritten by every build.
+.astro/
+# Written by scripts/generate.mjs before every build.
+src/generated/

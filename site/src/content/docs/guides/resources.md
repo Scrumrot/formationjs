@@ -1,0 +1,250 @@
+---
+title: Resources
+description: Generate a resource's server side from a schema, with its routes, validation, repository, table, migrations and typed client.
+sidebar:
+  order: 3
+---
+
+A resource is a kind of record and everything that serves it. After this page you can
+generate one with `formation resource`, mount it, call it from a typed client, and narrow,
+sort and page its list.
+
+```bash
+npx formation resource schemas/customer.json --api hono --db postgres --client fetch --openapi
+```
+
+```text
+Generated Customer (Hono + Postgres + fetch client)
+  wrote  src/server/customers/schema.ts
+  wrote  src/server/customers/model.ts
+  wrote  src/server/customers/repository.ts
+  wrote  src/server/customers/handlers.ts
+  wrote  src/server/customers/openapi.ts
+  wrote  src/server/customers/example.ts
+  wrote  src/server/customers/routes.ts
+  wrote  src/server/customers/table.sql
+  wrote  src/server/customers/repository.postgres.ts
+  wrote  src/server/customers/client.ts
+  wrote  src/server/customers/index.ts
+```
+
+:::tip[In a project]
+Inside a project made by `formation create`, use `npx formation add` and
+`npx formation sync` instead, so the module that mounts every resource stays in step.
+[Projects](/formationjs/guides/projects/) shows how. A project that asks who is calling
+refuses `formation resource`, because the command reads no access rules.
+:::
+
+## The files
+
+| File                     | What it is                                                                    | Written with |
+| ------------------------ | ----------------------------------------------------------------------------- | ------------ |
+| `schema.ts`              | the Zod validator                                                             | `--api`      |
+| `model.ts`               | the validator for what a client may send, and the record, input and key types | `--api`      |
+| `repository.ts`          | the repository type the handlers call, and an in-memory implementation        | `--api`      |
+| `handlers.ts`            | what each operation answers (status and body), with no web framework in it    | `--api`      |
+| `routes.ts`              | the chosen framework, bound to those handlers                                 | `--api`      |
+| `example.ts`             | two bodies the validator accepts, one to create and one to replace            | `--api`      |
+| `table.sql`              | the Postgres table                                                            | `--db`       |
+| `repository.postgres.ts` | the same repository type, on that table                                       | `--api --db` |
+| `client.ts`              | a typed client for the routes                                                 | `--client`   |
+| `openapi.ts`             | the routes described, as part of an OpenAPI 3.1 document                      | `--openapi`  |
+| `index.ts`               | what the folder exports                                                       | `--api`      |
+
+`--api` is `hono`, `express`, `fastify`, or `axum` for Rust. `--db` is `postgres`. Pass
+`--api`, `--db` or both: with `--db` alone the run writes the table and nothing else. The
+folder goes under `--out` (default `./src/server`) and is named for the plural (`--plural`
+when adding an s is wrong). `--operations list,read` writes only those of the five
+operations.
+
+## Mounting the routes
+
+```ts
+import { Pool } from "pg";
+import { createCustomerRoutes, createPostgresCustomerRepository } from "./server/customers";
+
+app.route("/customers", createCustomerRoutes(createPostgresCustomerRepository(new Pool())));
+```
+
+On Express that line is `app.use("/customers", createCustomerRoutes(repository))`, and on
+Fastify, where the routes are a plugin,
+`app.register(createCustomerRoutes(repository), { prefix: "/customers" })`.
+
+The generated code imports no database driver. The Postgres repository asks for one
+method, `query(text, values)` resolving `{ rows }`, which a node-postgres `Pool` or `Client`
+and a PGlite instance already have. For tests, hand the routes
+`createMemoryCustomerRepository()` and no database is needed. The two repositories answer
+alike, and one set of tests holds them to it.
+
+To change what the API does, edit `handlers.ts`, not `routes.ts`. The handlers are plain
+functions that take a request's parts and resolve `{ status, body }`, so they also run where
+there is no router, such as a serverless function.
+
+## What the routes answer
+
+| Request        | Answers                                                                               |
+| -------------- | ------------------------------------------------------------------------------------- |
+| `GET /`        | 200 with `{ items, total }`; `?limit` (1 to 200, default 50), `?offset`, filters; 422 |
+| `GET /:key`    | 200 with the record, or 404                                                           |
+| `POST /`       | 201 with the record and a `Location`, 400, 413, 422, or 409 for a client's key in use |
+| `PUT /:key`    | replaces the whole record: 200, 400, 404, 413 or 422                                  |
+| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 413 or 422                    |
+| `DELETE /:key` | 204, or 404                                                                           |
+
+- **422** `{ "error": "invalid", "issues": [{ "path", "message" }] }`: the body broke the
+  schema's rules. Each `path` is dotted (`lines.0.sku`), the same path a generated form
+  binds that field by. Nothing is stored.
+- **400** `{ "error": "malformed" }`: the body was not JSON.
+- **413** `{ "error": "too_large" }`: the body was over 100 kB.
+
+The validator, the routes and the table are read off the same fields, so the API does not
+accept what the table refuses. A field the schema marks `readOnly` is never taken from a
+client: the key is made, `createdAt` and `updatedAt` are stamped.
+
+`PATCH` keeps the fields its body does not name, and blanks a field sent as `null`. Two
+`PATCH` requests to one record at the same moment are applied one after the other.
+
+## Narrowing, sorting and paging a list
+
+```text
+GET /orders?currency=GBP&express=true          exactly these values
+GET /orders?total.from=10&total.to=20          a range, both ends included
+GET /orders?createdAt.from=2030-01-21T00:00:00Z everything since then
+GET /orders?sort=-placedAt                     largest first; sort=placedAt for smallest
+GET /orders?limit=25&offset=50                 a page
+```
+
+- **A filter** is a parameter named for a field, and matches the records that hold exactly
+  that value. Filters are the top-level fields a client sends that are text (an enum
+  included), true or false, or a whole number.
+- **A range** is `<field>.from` and `<field>.to`, either without the other, for a top-level
+  whole number, fraction, day or point in time, the key and the server's stamps among them.
+  A day is written `2030-01-21`, and a point in time as ISO text in UTC ending in `Z`.
+- **`sort`** takes one field, any top-level field that holds one value. A `-` in front
+  sorts from the largest. With no `sort`, a list is oldest first where records are stamped,
+  then by key.
+
+A parameter that is none of these is answered 422 with its name, so a misspelled filter is
+never answered with every record. `/openapi.json` lists each resource's filters, ranges
+and sorts.
+
+## The typed client
+
+```ts
+const customers = createCustomerClient({ url: "/customers" });
+const reply = await customers.create(body);
+
+switch (reply.kind) {
+  case "created":
+    return reply.record;
+  case "invalid":
+    return showIssues(reply.issues);
+  case "too_large":
+    return showTooLarge();
+  case "unreachable":
+  case "unexpected":
+    return showOffline();
+}
+```
+
+Every method resolves to a reply and none throws, so you `switch` on `kind`:
+
+| Method              | Reply kinds, besides `unreachable` and `unexpected`                        |
+| ------------------- | -------------------------------------------------------------------------- |
+| `list(query?)`      | `ok` (with `page`); `invalid` where the list has filters                   |
+| `read(id)`          | `found` (with `record`), `not_found`                                       |
+| `create(body)`      | `created` (with `record`), `invalid`, `too_large`, `conflict`              |
+| `update(id, body)`  | `replaced` (with `record`), `invalid`, `too_large`, `not_found`            |
+| `revise(id, patch)` | `revised` (with `record`), `invalid`, `too_large`, `not_found`, `conflict` |
+| `remove(id)`        | `removed`, `not_found`                                                     |
+
+`conflict` is a reply of `create` only where the client makes the key. `list` takes
+`{ limit?, offset?, filter?, sort? }`, and `filter` is typed with only the fields the list
+can be narrowed by, so a filter the routes would refuse does not compile. A record in a
+reply is typed `<Name>Wire`: the record with every date as the text JSON carries it as. In
+a project that asks who is calling, a method can also reply `unauthenticated` and
+`forbidden`, where its rule can give them.
+
+`client.ts` imports only types from the server's files. Import the client from `client.ts`
+and not from the folder's `index.ts`, which also exports the handlers and the repository.
+
+## The form, the table and the page
+
+Three more flags write what a browser draws, into the same folder:
+
+```bash
+npx formation resource schemas/customer.json --api hono --client fetch \
+  --state zustand --ui mui --list page
+```
+
+- **`--state` and `--ui`** write `<Name>Form/`, the same files as
+  [`formation generate`](/formationjs/guides/forms/), with no control for a field the
+  server owns and with the routes' own validator.
+- **`--list table`** writes `<Name>ListTable.tsx`, a table of the rows it is handed. It
+  fetches nothing, and draws Edit and Remove buttons only where it is handed `onEdit` and
+  `onRemove`.
+- **`--list page`** writes that table and the page around it (`<Name>ListPage.tsx`,
+  `use<Name>ListPage.ts`), `<Name>Details.tsx` for one record, and a page for one record by
+  its key (`<Name>DetailsPage.tsx`).
+
+```tsx
+// Once, outside the component: a new client is a reason to load the list again.
+const customers = createCustomerClient({ url: "/customers" });
+
+<CustomerListPage client={customers} may={{ remove: user.isAdmin }} />;
+```
+
+The page loads its rows 25 at a time, with Previous and Next. It has a control over the
+table for each field the routes filter by that a person would type or pick, a "from" and a "to" for each field they take a
+range of (a day is picked from the browser's own date input), and a heading that sorts
+for each column the routes sort by. New and Edit open the form in a dialog, Remove asks
+first, and every reply the client can give has a sentence. `may` hides buttons from
+somebody who may not use them. It is not access control: the routes' rules are.
+
+Not written yet: a range of a time of day (the page draws days), a filter or an order that
+is remembered between visits, and a sort by two fields at once.
+
+## The table and migrations
+
+`table.sql` is the table for the schema as it is now. Bounds, lengths and enum values
+become `check` constraints, and a rule the table cannot check (a pattern) is named in a
+comment above its column. [Writing a schema](/formationjs/guides/schemas/) shows one.
+
+In a project, when a schema change changes a table, `npx formation sync` writes the
+difference as the next numbered file in `migrations/`, and `npm run migrate` applies it.
+Read a migration before it runs. It is written once and never regenerated, and what it is
+unsure of is a comment above the statement:
+
+- A migration that deletes data says so at the top, under `DESTROYS DATA`, and the run
+  warns `migration/destructive`.
+- A renamed field is written as a drop and an add. The statements that keep the data are
+  in the file, commented out, under `If it was "<old name>":`.
+- A new required column fails on a table that has rows, on purpose. Give it a default, or
+  add it nullable, fill it, then set it `not null`.
+- A change of type Postgres cannot convert safely, and any change of key, is a
+  `TODO(formation)` block with its statements commented out (`migration/not-attempted`).
+
+Commit `migrations/snapshot.json` with the migrations. It is formation's record of the
+tables the last migration left, and the next one is worked out from it.
+
+## The same resource in Rust
+
+```bash
+npx formation resource schemas/order.json --api axum --db postgres --out src
+```
+
+`--api axum` writes the resource as a Rust module for axum 0.8 (`mod.rs`, `model.rs`,
+`repository.rs`, `handlers.rs`, `routes.rs`, `example.rs`, and with `--db postgres`
+`table.sql` and `postgres.rs` on sqlx 0.9, which needs Rust 1.94 or newer). It answers
+exactly as the TypeScript routes do, down to the wording of each issue in a 422. It takes
+a JSON Schema or OpenAPI document, not a Zod module, and refuses unions. `rustfmt` has to
+be installed, since the files are formatted with it.
+
+For a React front end in front of it, add `--web-out <dir>` with `--client fetch` (and
+`--state`, `--ui` and `--list` as above): the same run writes the TypeScript that calls the
+Rust routes into a folder of its own.
+
+## Not here yet
+
+Relations between resources, rules about which records a caller may touch, and a filter
+by more than equality and a range (any of several values, or a search inside text).

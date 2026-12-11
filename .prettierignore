@@ -10,3 +10,9 @@ target/
 # shadcn/ui components, exactly as its CLI wrote them. Kept verbatim so a refresh is a
 # clean diff against upstream rather than against our formatting of it.
 examples/golden/src/components/ui/
+
+# The documentation site: what its build writes. The forms are written by the
+# released formation before every build (site/scripts/generate.mjs) and are not
+# committed, and .astro is Astro's own.
+site/src/generated/
+site/.astro/

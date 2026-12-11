@@ -1,0 +1,91 @@
+name: Site
+
+# The documentation site (site/), built and put on GitHub Pages.
+#
+# It is not a job of CI's because it is not a check of formation: the site is
+# its own npm project, outside the workspace, and installs the released
+# formation from npm as a reader of the site would. So a change under site/
+# is built here, and nothing here runs for a change anywhere else.
+#
+# A pull request that touches the site builds it, which is the check that
+# every page still builds and every form is still generated, and publishes
+# nothing. A push to main publishes: main is only ever pushed to by merging a
+# pull request, so what is published is what was built there and looked at.
+# `workflow_dispatch` is for publishing again with nothing changed, which is
+# what picks up a new release of formation: the forms on the site are
+# generated at build time by whatever version site/package-lock.json holds.
+on:
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+# One publish at a time, and the one in progress is left to finish: a deploy
+# cancelled halfway is a site half replaced.
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Astro asks for a newer Node than CI's 22 is promised to be. 26 is what
+      # the site was built and looked at with, and what a created project's
+      # image runs.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # Exactly what the lock file holds, and no script any of it brings: the
+      # site needs none to build, and an install script is the one place a
+      # package runs code before anybody has read it.
+      - run: npm ci --ignore-scripts
+
+      # What is installed here builds the site and is not sent to a reader, so
+      # an advisory against it is not a hole in the site. It is still a reason
+      # to look, and a high one is a reason to stop.
+      - run: npm audit --audit-level=high
+
+      # Writes the forms with the released formation (scripts/generate.mjs),
+      # then the pages.
+      - run: npm run build
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/dist
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    # The two a deploy to Pages cannot be made without, and held by this job
+    # alone: the build, which runs what npm installed, has neither.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

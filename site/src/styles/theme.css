@@ -1,0 +1,117 @@
+/*
+ * The site's look: a rock formation in cross-section.
+ *
+ * formation is named for what it does (one schema, and what follows from it
+ * laid down in order), and a formation in the ground is the same thing drawn:
+ * a surface, and strata under it. So the colours are minerals, the home page
+ * opens on a cross-section (src/components/Hero.astro), and every page
+ * carries the four bands as a thin line under its header.
+ *
+ * Starlight is dark first: `:root` is the dark theme and
+ * `:root[data-theme="light"]` the light one. It names its greys from white
+ * (the strongest text) to black (the page), and the light theme turns the
+ * scale over, so `--sl-color-white` there is the darkest.
+ */
+
+:root {
+  /* The strata, named once and used by name everywhere. */
+  --strata-limestone: #d9d3c1;
+  --strata-ochre: #d8a024;
+  --strata-malachite: #1b7a66;
+  --strata-garnet: #9a3454;
+  --strata-shale: #35546b;
+  /* Limestone as a line and not a bed: darker, or it is lost on a chalk page. */
+  --strata-limestone-line: #b9b196;
+  /* What is written on a band: shale on the two pale ones, chalk on the rest. */
+  --strata-ink: #1a2a36;
+  --strata-chalk: #f7f8f5;
+
+  --sl-font-heading: "Bricolage Grotesque Variable", var(--sl-font-system);
+  --sl-font-mono: "IBM Plex Mono", var(--sl-font-system-mono);
+
+  /* Dark: the page is shale seen at depth, and the accent is malachite lit. */
+  --sl-color-accent-low: #12382f;
+  --sl-color-accent: #1b7a66;
+  --sl-color-accent-high: #a8e6d6;
+  --sl-color-white: #f4f6f3;
+  --sl-color-gray-1: #e3e8e6;
+  --sl-color-gray-2: #bfc9cc;
+  --sl-color-gray-3: #93a3ab;
+  --sl-color-gray-4: #5b7081;
+  --sl-color-gray-5: #2d4354;
+  --sl-color-gray-6: #1c2e3c;
+  --sl-color-black: #152330;
+}
+
+:root[data-theme="light"] {
+  /* Light: chalk, written on in shale. */
+  --sl-color-accent-low: #cdebe3;
+  --sl-color-accent: #1b7a66;
+  --sl-color-accent-high: #0f4a3e;
+  --sl-color-white: #17242e;
+  --sl-color-gray-1: #24394a;
+  --sl-color-gray-2: #3a5061;
+  --sl-color-gray-3: #5c707e;
+  --sl-color-gray-4: #8797a0;
+  --sl-color-gray-5: #c3cccc;
+  --sl-color-gray-6: #e6eae7;
+  --sl-color-gray-7: #eef1ee;
+  --sl-color-black: #f7f8f5;
+}
+
+/*
+ * Headings and the site's name are set in the one face with a character of
+ * its own, a little narrowed and closed up so a long heading holds together.
+ * Text is left in the reader's own system face: it is what they read fastest,
+ * and it costs them nothing to load.
+ */
+h1,
+h2,
+h3,
+h4,
+.site-title {
+  font-family: var(--sl-font-heading);
+  font-stretch: 88%;
+  letter-spacing: -0.015em;
+}
+
+h1 {
+  font-weight: 750;
+}
+
+h2,
+h3,
+h4,
+.site-title {
+  font-weight: 650;
+}
+
+/*
+ * The four bands, under the header of every page. It is the one mark the
+ * inner pages carry, and it is thin on purpose: the cross-section on the home
+ * page is the picture, and this is its signature.
+ */
+header.header {
+  border-bottom: none;
+}
+
+header.header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 3px;
+  background: linear-gradient(
+    to right,
+    var(--strata-limestone-line) 0 22%,
+    var(--strata-ochre) 22% 41%,
+    var(--strata-malachite) 41% 68%,
+    var(--strata-garnet) 68% 84%,
+    var(--strata-shale) 84% 100%
+  );
+}
+
+/* A keyboard's focus is seen in ochre, which nothing else on a page is. */
+:focus-visible {
+  outline: 2px solid var(--strata-ochre);
+  outline-offset: 2px;
+}
