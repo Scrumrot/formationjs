@@ -14,7 +14,10 @@ import {
   headlineOf,
   impactOf,
   problemsOf,
+  problemsOfItem,
   releaseFrom,
+  roadmapItemFrom,
+  sendingFrom,
   settingsFrom,
 } from "./publish-waymark.mjs";
 
@@ -505,5 +508,107 @@ describe("waiting for Waymark to wake", () => {
 
     expect(seen.waited.every((milliseconds) => milliseconds === 0)).toBe(true);
     expect(seen.at).toBe(ATTEMPTS * EVERY);
+  });
+});
+
+describe("whose entry it is", () => {
+  it("is this repository's, by name, where the workflow says which it is", () => {
+    expect(entry(published({ REPO: "Scrumrot/formationjs" }))).toMatchObject({
+      repo: "Scrumrot/formationjs",
+    });
+    expect(entry(dispatched({ REPO: "Scrumrot/formationjs" }))).toMatchObject({
+      repo: "Scrumrot/formationjs",
+    });
+  });
+
+  it("is left for Waymark to say, where it does not", () => {
+    expect(entry(published())).not.toHaveProperty("repo");
+  });
+});
+
+describe("a roadmap item", () => {
+  const planned = (over: Env = {}): Env => ({
+    EVENT_NAME: "workflow_dispatch",
+    WAYMARK_ENTRY: "roadmap-item",
+    REPO: "Scrumrot/formationjs",
+    INPUT_TITLE: "  Java as a third language\n for the service ",
+    INPUT_STAGE: "planned",
+    INPUT_AREA: "api",
+    INPUT_TARGET_DATE: "",
+    INPUT_DESCRIPTION: "",
+    ...over,
+  });
+
+  const sending = (env: Env) => sendingFrom(eventFrom(env, NOON));
+
+  it("is what was typed, on one line, with nothing made up for what was not", () => {
+    expect(sending(planned())).toEqual({
+      kind: "valid",
+      name: 'the roadmap item "Java as a third language for the service"',
+      path: "/api/roadmap-items",
+      held: "/api/roadmap-items?title=Java%20as%20a%20third%20language%20for%20the%20service&repo=Scrumrot%2Fformationjs&limit=1",
+      entry: {
+        repo: "Scrumrot/formationjs",
+        title: "Java as a third language for the service",
+        stage: "planned",
+        area: "api",
+      },
+    });
+  });
+
+  it("has a date and more said of it where they were typed", () => {
+    expect(
+      sending(
+        planned({
+          INPUT_STAGE: "in-progress",
+          INPUT_TARGET_DATE: "2027-03-01",
+          INPUT_DESCRIPTION: "Routes, a repository and a table.\r\nTest for test with TypeScript.",
+        }),
+      ),
+    ).toMatchObject({
+      entry: {
+        stage: "in-progress",
+        targetDate: "2027-03-01",
+        description: "Routes, a repository and a table.\nTest for test with TypeScript.",
+      },
+    });
+  });
+
+  it("is planned, where no stage was given", () => {
+    expect(sending(planned({ INPUT_STAGE: "" }))).toMatchObject({ entry: { stage: "planned" } });
+  });
+
+  it("is not sent with a title too short, a part Waymark has no name for, or a date that is none", () => {
+    expect(
+      sending(
+        planned({ INPUT_TITLE: "Go", INPUT_AREA: "forms", INPUT_TARGET_DATE: "next spring" }),
+      ),
+    ).toEqual({
+      kind: "invalid",
+      problems: [
+        'title has to be 4 to 140 characters, and is 2: "Go"',
+        'area has to be one of api, sdk, dashboard, webhooks, security, and is "forms"',
+        'targetDate has to be a date like 2027-03-01, and is "next spring"',
+      ],
+    });
+    expect(sending(planned({ INPUT_STAGE: "someday" }))).toMatchObject({ kind: "invalid" });
+    expect(
+      problemsOfItem({
+        title: "Long enough",
+        stage: "planned",
+        area: "sdk",
+        description: "a".repeat(2001),
+      }),
+    ).toHaveLength(1);
+  });
+
+  it("is a release, for the workflow run by hand that does not say it is one of these", () => {
+    expect(sending(dispatched({ REPO: "Scrumrot/formationjs" }))).toMatchObject({
+      kind: "valid",
+      name: "the release v0.1.0",
+      path: "/api/releases",
+      held: "/api/releases?version=v0.1.0&repo=Scrumrot%2Fformationjs&limit=1",
+    });
+    expect(roadmapItemFrom(eventFrom(planned(), NOON) as never)).toMatchObject({ kind: "valid" });
   });
 });
