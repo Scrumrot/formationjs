@@ -1,18 +1,16 @@
 # Releasing
 
-Nothing in this repository is on npm yet. This page is what stands between here and a first
-release, in order, and what a release is after that.
+Every package here is on npm at 0.1.0, the first release, since 11 December 2026 (UTC).
+This page is how that release went, what is still to do after it, and what a release is.
 
-## Before the first release
+## The first release
 
-These are one-time steps. The first, which decided what the packages are called, is done.
-The rest are what still has to happen.
+These were one-time steps. The first three are done, and the fourth is not.
 
 1. **The scope: settled.** Scoped packages (`@formationjs/cli`) can only be published by
    the user or organization that owns the scope. The scope is `@formationjs`. The npm
    organization of that name exists and is the repository owner's, every package here is
-   named under it, and the name `create-formation` is the owner's too. Nothing has been
-   published under the scope yet: that is step 2.
+   named under it, and the name `create-formation` is the owner's too.
 
    For reference: the unscoped name `formation` is taken (an unrelated package, last
    published in 2013) and the `formation` scope belongs to someone else, which is why
@@ -23,9 +21,10 @@ The rest are what still has to happen.
    can be owned by an account that has published nothing, and npm's site refuses scripted
    lookups. Creating the organization is the test.
 
-2. **Publish the first version by hand**, from a machine logged in to npm (`npm login`)
-   as a member of the organization. Trusted publishing (step 3) is configured per package
-   on npmjs.com, and a package has to exist before it can be configured.
+2. **The first version, published by hand: done**, from a machine logged in to npm
+   (`npm login`) as a member of the organization. Trusted publishing (step 4) is configured
+   per package on npmjs.com, and a package has to exist before it can be configured. What
+   was planned:
 
    ```bash
    pnpm install --frozen-lockfile
@@ -53,36 +52,56 @@ The rest are what still has to happen.
    3,585 tests passed, `pnpm -r publish --dry-run` listed the 26 packages in dependency
    order, and all four clean-room journeys above passed on a developer's machine. The
    golden gates and `check:advisories` were left to CI, which runs them on the pull
-   request the change came in. What is left of the block above is its last line, from a
-   checkout of `main` with nothing uncommitted:
+   request the change came in. What was left of the block above was its last line, from a
+   checkout of `main` with nothing uncommitted: `npm login`, `pnpm install
+--frozen-lockfile`, `pnpm release`.
+
+   **`pnpm release` did not publish them.** It runs `changeset publish`, which runs pnpm
+   with no terminal to ask in, and npm wanted an approval in a browser for every package.
+   25 of the 26 stopped with `ERR_PNPM_OTP_NON_INTERACTIVE`, and the one it reported as
+   published was not on the registry afterwards. What published them was pnpm itself, typed
+   in a terminal, where it can show the approval's address and wait for it:
 
    ```bash
-   npm login
-   pnpm install --frozen-lockfile
-   pnpm release
+   pnpm -r publish --access public
    ```
 
-   `pnpm release` publishes with pnpm, which rewrites each `workspace:*` dependency to the
-   version being published. Do not publish with `npm publish` from a package folder: the
-   tarball would carry `workspace:*` and install nowhere.
+   It publishes in dependency order, rewrites each `workspace:*` dependency to the version
+   being published, and leaves alone a version the registry already has, so it can be run
+   again after a stop. Do not publish with `npm publish` from a package folder: the tarball
+   would carry `workspace:*` and install nowhere. npm's approval page offers to stop asking
+   for five minutes, which is what makes 26 packages one approval and not 26.
 
-3. **Then set up trusted publishing**, so later releases need no token. For each package
-   on npmjs.com, under its settings, add this repository and a release workflow as a
-   trusted publisher. The formstand repository's `publish.yml` is a working example of the
-   mechanics (OIDC, `id-token: write`, Node 24.8 or newer for an npm that supports it,
-   `--provenance` kept explicit). A release workflow is deliberately not in this repository
-   yet: it cannot be run until the packages exist, and nothing is offered here that has not
-   been run.
+   A package was not there the moment pnpm said so. The registry showed each one first as a
+   placeholder (a version `0.0.0-stage`, described as a temporary placeholder for staged
+   publishing) and the real version a little over a minute later, and the last of the 26
+   was there about ten minutes after the first was sent. So after a publish, ask the
+   registry for each version before believing either answer.
 
-4. **Take "not published" out of the README.** A created project depends on
+   `changeset publish` would also have made a git tag for each package. They have not been
+   made: `pnpm changeset tag` makes them, and they are pushed like any tag.
+
+3. **"Not published" taken out of the README: done.** A created project depends on
    `@formationjs/cli`, so its own `Dockerfile` and CI workflow install it from the registry.
-   Until now they have been run only against the tarballs (`pnpm clean-room`); the first
-   created project after the release is the first time they run as a user's would.
+   Until this release they had been run only against the tarballs (`pnpm clean-room`). The
+   first project created from the registry (`npm create formation`, as an app that checks
+   tokens, outside this repository) installed, added three resources with the installed
+   tool, passed its type check and its 710 tests, ran under `npm run dev` with somebody
+   signed in and a record made through its form, and built its image. Its CI workflow has
+   not run on GitHub yet, and nothing of it has been deployed.
 
-   `pnpm local-packages` goes with it. It is what a created project is given in the
-   meantime (the packages, in its own `vendor/formation`), and the header of
+   `pnpm local-packages` stays, for a change that is not released yet: it puts the packages
+   of a checkout in a project's own `vendor/formation`, and the header of
    `scripts/local-packages.mjs` says how a project that was given them goes back to a
    range.
+
+4. **Trusted publishing: still to do**, so later releases need no token and no approval
+   in a browser. For each package on npmjs.com, under its settings, add this repository and
+   a release workflow as a trusted publisher. The formstand repository's `publish.yml` is a
+   working example of the mechanics (OIDC, `id-token: write`, Node 24.8 or newer for an npm
+   that supports it, `--provenance` kept explicit). A release workflow is deliberately not
+   in this repository yet: nothing is offered here that has not been run. Until there is
+   one, a release is published as the first was.
 
 ## What a release is
 
