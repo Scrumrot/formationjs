@@ -1,0 +1,63 @@
+---
+title: See it work
+description: A form formation generated from a schema, running in this page, with the schema and the code beside it.
+---
+
+import { Code, TabItem, Tabs } from "@astrojs/starlight/components";
+import { LiveForm } from "../../components/LiveForm.tsx";
+import schema from "../../../schemas/signup.json?raw";
+import form from "../../generated/SignupForm/SignupForm.tsx?raw";
+import store from "../../generated/SignupForm/store.ts?raw";
+import validation from "../../generated/SignupForm/schema.ts?raw";
+import controls from "../../generated/SignupForm/controls.tsx?raw";
+
+This form was not written by hand. When this site is built, the released `formation` is
+run on the schema below, and what it writes is drawn here. Try it: leave the name empty,
+ask for nine seats, or type an email address that is not one.
+
+<LiveForm client:only="react" />
+
+## What went in
+
+One schema, in JSON Schema:
+
+<Code code={schema} lang="json" title="schemas/signup.json" />
+
+and one command:
+
+```bash
+npx formation generate schemas/signup.json --state zustand --ui mui
+```
+
+## What came out
+
+Five files in `SignupForm/`, which are yours from then on: edit them freely.
+
+<Tabs>
+  <TabItem label="SignupForm.tsx">
+    <Code code={form} lang="tsx" title="SignupForm/SignupForm.tsx" />
+  </TabItem>
+  <TabItem label="schema.ts">
+    <Code code={validation} lang="ts" title="SignupForm/schema.ts" />
+  </TabItem>
+  <TabItem label="store.ts">
+    <Code code={store} lang="ts" title="SignupForm/store.ts" />
+  </TabItem>
+  <TabItem label="controls.tsx">
+    <Code code={controls} lang="tsx" title="SignupForm/controls.tsx" />
+  </TabItem>
+</Tabs>
+
+## What to notice
+
+- **The rules are the schema's.** `required`, `minLength`, `maximum`, `format: "email"` and
+  the `enum` became the checks the form makes and the controls it draws: a list to choose
+  from for the `enum`, a switch for the boolean, a date picker for the date.
+- **The defaults are the schema's too.** The track starts at `forms` and the seats at 1.
+- **What the page is handed is typed.** `onSubmit` is called with a `SignupData`, after the
+  values have been parsed, so `seats` is a number and not the text somebody typed.
+- **Nothing here needs a server.** The same schema given to `formation resource` writes
+  the server side, which checks the same rules again where they cannot be skipped.
+
+Other stacks are a flag away: `--state react-hook-form`, `--state tanstack-form` or
+`--state formstand`, and `--ui shadcn`.

@@ -734,8 +734,9 @@ curl -H 'x-client-subject: CN=ME' -H 'x-client-issuer: CN=MY AUTHORITY' http://l
 Leave the issuer's header off the request, or name another authority in it, and the
 answer is nobody.
 
-This has not been run behind a real proxy or with a real card. The project's tests stand
-where the proxy would be and write what one writes.
+This has been run behind one real proxy, AWS's load balancer ([A way in](#a-way-in)),
+with certificates made for the purpose, and never with a real card. The project's tests
+stand where the proxy would be and write what one writes.
 
 Whichever way callers are identified, a header that says who is calling counts only when
 it arrives once. A request with two `Authorization` headers, or two of a header the proxy
@@ -1069,12 +1070,12 @@ and the record of who changed what is the one thing it writes as JSON. `LOG_FORM
 read by the Rust template's service only, for now: there `LOG_FORMAT=json` makes every
 line on standard error a line of JSON, and here the name is not read at all.
 
-In the web app: a page for one record, controls to filter a table by, and renewing a
-sign-in without leaving the page (a token that runs out sends the viewer back through the
-provider, and what they had typed into a form is lost).
+In the web app: renewing a sign-in without leaving the page (a token that runs out sends
+the viewer back through the provider, and what they had typed into a form is lost).
 
-On the way in: an Ingress or a gateway and its certificate. The app and the service are
-both plain HTTP inside the cluster, and nothing here is reachable from outside it.
+On the way in, anywhere but AWS: an Ingress or a gateway and its certificate. The app and
+the service are both plain HTTP inside the cluster, and nothing here is reachable from
+outside it until something is put in front. On AWS that is written ([A way in](#a-way-in)).
 
 ## Why keys, dates and some numbers are text
 

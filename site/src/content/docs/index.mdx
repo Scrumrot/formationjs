@@ -1,0 +1,40 @@
+---
+title: From a schema to code that is yours
+description: From a schema to typed forms, a server, and a whole project with its container, its cluster files and its Terraform.
+template: splash
+hero:
+  title: One schema. Everything that follows from it.
+  tagline: formationjs reads a schema and writes the form, the server, the table and the project around them, as code that is yours.
+  actions:
+    - text: Get started
+      link: /formationjs/getting-started/
+    - text: See a generated form
+      link: /formationjs/see-it-work/
+      variant: minimal
+---
+
+## What it is
+
+formation is a command-line tool. It reads a schema (Zod, JSON Schema or an OpenAPI
+document) and writes the code that follows from it. What it writes is ordinary source in
+your repository: no runtime of formation's sits between your app and its users.
+
+## What it writes
+
+- **A form.** `formation generate` writes a typed React form: its validation, its state
+  and its controls, for zustand, formstand, react-hook-form or TanStack Form, drawn with
+  MUI or shadcn/ui.
+- **A resource's server side.** `formation resource` writes the routes, the validation, a
+  repository with an in-memory and a Postgres implementation, the table, and a typed
+  client, for Hono, Express, Fastify, or Rust with axum.
+- **A whole project.** `npm create formation` writes a project that runs: the service or
+  the app, its tests, a Dockerfile, compose, CI, Kubernetes manifests and Terraform for
+  AWS.
+- **Who is calling.** A project can be created to check tokens from an OpenID Connect
+  provider, or to go by a certificate a load balancer checked, with rules for who may
+  read, write and delete.
+
+## Where it stands
+
+formation is pre-alpha. Version 0.1.0 is on npm, the first release. What a page here says
+was tried is what was tried: where something has not been run, the page says so.
