@@ -1451,11 +1451,10 @@ These are product decisions, not engineering ones, and each blocks a milestone a
 
 1. **The npm scope.** Decided: `@formationjs`, an npm organization the owner holds. Every
    package has been renamed to it, so the one thing that could have forced a rename has
-   been settled by making it. Nothing is published under it yet. The packages themselves
-   are ready: CI checks every tarball against its manifest. What waiting to publish still
-   costs: a created TypeScript project asks a registry for `@formationjs/cli`, which is not
-   there, so it installs only where it has been handed the packages (`pnpm local-packages`
-   puts them in the project).
+   been settled by making it. Every package is published under it, from 0.1.0
+   ([releasing.md](./releasing.md) says how that went), so a created TypeScript project
+   installs from the registry. `pnpm local-packages` is for a change that is not released
+   yet: it puts the packages of a checkout in the project.
 2. **The config file.** Decided for the server half: `formation.config.json`, JSON rather
    than a TypeScript module, so it is read without running code and a tool or an agent can
    rewrite it. Its keys are a closed set, and an unknown one is refused as a likely typo.

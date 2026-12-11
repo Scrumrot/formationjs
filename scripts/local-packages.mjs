@@ -1,11 +1,10 @@
-// A created project that installs from npm names `@formationjs/cli`, and
-// nothing of this repository's is on npm yet. So outside this repository such
-// a project does not install, its image does not build and its CI does not
-// pass: `npm install` asks the public registry for the name and is told there
-// is no such package. (The first run of `pnpm prove:aws` on an app stopped
-// there.) It is worse than a refusal waiting to happen. The scope is not
-// claimed (docs/releasing.md), so whoever claims it first is who answers that
-// install.
+// A created project that installs from npm names `@formationjs/cli`, and what
+// npm has is the last release. A checkout is ahead of it. So a change here
+// that is not released cannot be tried in a project outside this repository
+// by installing: `npm install` there brings the released packages, or, for a
+// version nobody has published, is told there is no such thing. (Before the
+// first release there was nothing on npm at all, and the first run of
+// `pnpm prove:aws` on an app stopped there.)
 //
 // This puts the packages in the project itself:
 //

@@ -36,7 +36,7 @@ and `react-hook-form` are all ids on `--state`.
 
 The packages are scoped: `@formationjs/cli` and the rest, under `@formationjs`. The npm
 organization of that name exists and is the repository owner's, and the name
-`create-formation` is the owner's too. Nothing has been published under the scope yet.
+`create-formation` is the owner's too. Every package is published there, from 0.1.0.
 Unscoped `formation` is taken (v0.1.0, unrelated) and the `formation` scope belongs to
 someone else, which is why the scope is `@formationjs`.
 

@@ -19,7 +19,7 @@ generates a form for one form library, and formation is the same idea with the s
 parameter: what holds the form's state and what draws it are independent choices, each
 served by its own adapter.
 
-> **Status: pre-alpha, and not on npm.** Zod, JSON Schema and OpenAPI in. Forms out for
+> **Status: pre-alpha, on npm as 0.1.0.** Zod, JSON Schema and OpenAPI in. Forms out for
 > React + TypeScript: a raw **zustand** store or a **formstand**, **react-hook-form** or
 > **TanStack Form** form, with **MUI 7 or 9** or **shadcn/ui** controls. Other stacks are
 > listed in the registry as planned and refused by name.
@@ -1778,17 +1778,20 @@ Three things make the generators usable without a person in the loop:
 when to reach for the generators, how to shape a schema to get the output it wants, and what
 to do with what a run reports.
 
-The packages are not on npm yet; [`docs/releasing.md`](./docs/releasing.md) is what stands
-between here and a first release. Until then, run the built binaries from a checkout:
-`node packages/cli/dist/bin.js` and `node packages/mcp/dist/bin.js`.
+The packages are on npm, under `@formationjs`, with `create-formation` beside them:
+`npx @formationjs/cli`, `npx @formationjs/mcp` and `npm create formation`.
+[`docs/releasing.md`](./docs/releasing.md) says how a release is made. From a checkout, the
+built binaries are `node packages/cli/dist/bin.js` and `node packages/mcp/dist/bin.js`.
 
-A project they create is another matter. One from a TypeScript template names
-`@formationjs/cli` in its package.json, so `npm install` in it asks the public registry for
-a package that is not there. Outside this repository such a project does not install, its
-image does not build and its own CI fails. The name is not somebody else's to answer
-with: `@formationjs` is an npm organization the repository's owner holds. Nothing has been
-published under it yet, so for now nothing answers. Until the packages are published, put
-them in the project:
+A project they create installs from the registry: one from a TypeScript template names
+`@formationjs/cli` in its package.json. Tried with 0.1.0, the first release, on a project
+created by `npm create formation` outside this repository as an app that checks tokens:
+`npm install`, three resources added with the installed `formation add`, the type check,
+the project's tests, `npm run dev` with somebody signed in and a record made through its
+form, and `docker build` all passed. Its CI workflow has not run on GitHub yet.
+
+What is on npm is the last release, and a checkout is ahead of it. To try a change to
+formation in a project before it is released, put the packages in the project:
 
 ```bash
 pnpm build
@@ -1806,12 +1809,12 @@ repository: every step of the project's own CI workflow (`npm ci`, the type chec
 tests, the build, the SBOM, `npm audit` and `docker build`) and `npx formation sync`
 all passed. A Rust project installs nothing from npm and is left as it is.
 
-Run it again when formation has changed, and `npm install` after it. The files go in a
+Run it again when the checkout has changed, and `npm install` after it. The files go in a
 folder named for what is in them, so changed packages have a changed path. That is what
 makes npm take them up: given the same path it installs the old files out of its cache,
 `npm ci` passes on that machine, and the image fails to build on a checksum. Run again
 with nothing changed, the project is left exactly as it was.
-`scripts/local-packages.mjs` says how a project goes back once there is a release.
+`scripts/local-packages.mjs` says how a project goes back to a released version.
 
 ## What a schema's text may hold
 
