@@ -4,7 +4,7 @@ A created project's Terraform (`deploy/terraform/aws`) is applied by somebody, a
 account that is looked after that somebody is a role, which someone has to write a
 policy for before the first apply. This
 page is that policy: three documents to fill in and paste, and an account of how much of
-each has been seen to be needed.
+each has been seen to be enough.
 
 It is for the project as the templates make it today, with a way in that asks callers
 for a certificate, which is the most that is ever made. A project created without one
@@ -12,29 +12,33 @@ needs less and is not harmed by the rest.
 
 ## How much of this has been seen
 
-- **Seen: 134 of the 212 actions below.** A created project was applied to
-  AWS and destroyed four times on 2 and 3 December 2026, in `us-east-1`, with
-  certificates checked at a load balancer. CloudTrail's event history holds the 4,183
-  calls the applying role made. Each distinct call was looked up in AWS's Service
-  Authorization Reference for the action that allows it, since the two are often
-  spelled differently: the call `GetBucketEncryption` is allowed by
+- **Seen: a project made, used and taken down under exactly these policies.** On 10
+  December 2026 a project was created from the `rust-service` template and applied in
+  `us-east-1` by a role that held the three policies below, filled in for that project
+  with the two statements for a zone left out, and one more for what the proving script
+  does by itself ([below](#seen-and-left-out)). Terraform made all 51 of its resources,
+  a second plan found nothing to do, the image was pushed and released, a load balancer
+  that checks callers' certificates was added, made to check them and made to stop, and
+  all 64 resources there were by then were destroyed. The role made 2,070 calls. **None
+  was refused.** That is from CloudTrail's event history for the role's sessions, and
+  not from the run's own word for it.
+- **So where each action is allowed has been seen too**, for everything that run did.
+  The `Resource` and `Condition` of every statement are written from how the Terraform
+  names what it makes, and nothing made, read or deleted there fell outside them.
+- **Seen in that run: 168 of the 212 actions below.** Each distinct call was looked up
+  in AWS's Service Authorization Reference for the action that allows it, since the two
+  are often spelled differently: the call `GetBucketEncryption` is allowed by
   `s3:GetEncryptionConfiguration`, and a call that carries tags or a role needs the
   action for those as well.
-- **Read, and seen by nothing: the other 78.** The Terraform has grown since
-  those applies: a key of the project's own, log groups and the network's log, a
-  password AWS keeps, two add-ons, a certificate AWS issues. What those need is read
-  from what the provider does for each and from AWS's pages, and
-  [the table below](#what-no-apply-has-been-seen-to-need) says why each action is
-  here. No apply has made any of them.
-- **Seen by nothing: where each action is allowed.** The `Resource` and `Condition` of
-  every statement are written from how the Terraform names what it makes. The role that
-  made the applies above was allowed more widely than this, so nothing shows that these
-  are not too narrow somewhere. That is the first thing an apply under these policies
-  will find, and [the last section](#finding-what-is-missing) says how to read what it
-  finds.
+- **Not used by that run: the other 44.** [The table below](#what-that-run-did-not-use)
+  says what each is for and why the run had no call for it. Five of them were seen
+  earlier, on 2 and 3 December, when a project was applied four times by a role allowed
+  more widely than this.
 - **Never seen: anything in GovCloud.** `PARTITION` is the one thing here that is
   spelled differently there. Whether every service asked for is there is for the apply
   to show.
+- **Never seen: a project with a zone.** The run was handed a certificate made for it.
+  A certificate AWS issues, and the records that prove a name, have not been applied.
 
 ## What to fill in
 
@@ -503,43 +507,33 @@ The project's own roles, its key and its buckets.
 }
 ```
 
-## What no apply has been seen to need
+## What that run did not use
 
-Each is here because the Terraform now makes something the applies of December did not,
-or because CloudTrail's history could not have shown it.
+Nothing was refused, so these are not actions it wanted and was denied. They are here for
+what the run did not do.
 
-| Action                                                                                                                                                                                                                                                                               | Why it is here                                                                                                                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ec2:CreateFlowLogs`<br>`ec2:DescribeFlowLogs`<br>`ec2:DeleteFlowLogs`                                                                                                                                                                                                               | The network's flow log (`logs.tf`)                                                                                                                                                                            |
-| `ec2:DeleteTags`<br>`elasticloadbalancing:RemoveTags`<br>`rds:RemoveTagsFromResource`<br>`eks:UntagResource`<br>`iam:UntagRole`<br>`ecr:UntagResource`<br>`logs:UntagResource`<br>`kms:UntagResource`<br>`s3:UntagResource`                                                          | A tag taken off when the provider's tags change                                                                                                                                                               |
-| `acm:RequestCertificate`<br>`acm:DescribeCertificate`<br>`acm:ListTagsForCertificate`<br>`acm:AddTagsToCertificate`                                                                                                                                                                  | The certificate AWS issues where `zone_id` is set (`door.tf`); the applies that were seen were handed one                                                                                                     |
-| `route53:ChangeResourceRecordSets`<br>`route53:GetHostedZone`<br>`route53:ListResourceRecordSets`<br>`route53:GetChange`                                                                                                                                                             | The record that proves the name, and the name itself (`door.tf`, with `zone_id`)                                                                                                                              |
-| `eks:CreateAddon`<br>`eks:DescribeAddon`<br>`eks:UpdateAddon`<br>`eks:DeleteAddon`                                                                                                                                                                                                   | The two add-ons: the containers' logs (`logs.tf`) and the database's password (`password.tf`)                                                                                                                 |
-| `eks:CreatePodIdentityAssociation`<br>`eks:DescribePodIdentityAssociation`<br>`eks:UpdatePodIdentityAssociation`<br>`eks:DeletePodIdentityAssociation`<br>`eks:ListPodIdentityAssociations`                                                                                          | The role a pod reads the password by, and the one the logs are written by                                                                                                                                     |
-| `eks:CreateAccessEntry`                                                                                                                                                                                                                                                              | AWS lists it for creating a cluster whose creator is its first administrator                                                                                                                                  |
-| `eks:UpdateClusterConfig`<br>`eks:UpdateClusterVersion`<br>`eks:DescribeUpdate`                                                                                                                                                                                                      | A change to the cluster in place: its version, its logging                                                                                                                                                    |
-| `rds:CreateDBSnapshot`                                                                                                                                                                                                                                                               | The last snapshot taken when a database that is not `disposable` is destroyed                                                                                                                                 |
-| `secretsmanager:CreateSecret`<br>`secretsmanager:TagResource`                                                                                                                                                                                                                        | The password AWS makes and keeps (`manage_master_user_password`): AWS's page for it names these two, with `kms:DescribeKey`, `kms:Decrypt`, `kms:GenerateDataKey` and `kms:CreateGrant` on a key of one's own |
-| `logs:CreateLogGroup`<br>`logs:DeleteLogGroup`<br>`logs:PutRetentionPolicy`<br>`logs:DeleteRetentionPolicy`<br>`logs:AssociateKmsKey`<br>`logs:DisassociateKmsKey`<br>`logs:ListTagsForResource`<br>`logs:TagResource`                                                               | The log groups (`logs.tf`), made ahead of what writes to them so that they are encrypted and kept for a time that was chosen                                                                                  |
-| `iam:PutRolePolicy`<br>`iam:GetRolePolicy`<br>`iam:DeleteRolePolicy`                                                                                                                                                                                                                 | The three roles with a policy of the project's own: the flow log, the containers' logs, the password                                                                                                          |
-| `iam:UpdateAssumeRolePolicy`                                                                                                                                                                                                                                                         | A change to who may take one of the project's roles                                                                                                                                                           |
-| `kms:CreateKey`<br>`kms:CreateAlias`<br>`kms:DeleteAlias`<br>`kms:UpdateAlias`<br>`kms:ListAliases`<br>`kms:GetKeyPolicy`<br>`kms:GetKeyRotationStatus`<br>`kms:ListResourceTags`<br>`kms:PutKeyPolicy`<br>`kms:EnableKeyRotation`<br>`kms:ScheduleKeyDeletion`<br>`kms:TagResource` | The project's own key (`keys.tf`), where `key_arn` is not given                                                                                                                                               |
-| `kms:RetireGrant`                                                                                                                                                                                                                                                                    | ECR asks it of whoever deletes a repository made under a key, by the project's README, which reads it from the provider                                                                                       |
-| `s3:PutBucketTagging`<br>`s3:GetBucketTagging`                                                                                                                                                                                                                                       | A bucket's tags by the older calls: the applies that were seen tagged a bucket as it was made and read its tags with `s3:ListTagsForResource`, and a provider of another version may not                      |
-| `kms:Decrypt`<br>`kms:GenerateDataKey`                                                                                                                                                                                                                                               | Writing the authorities into the bucket under that key, and the password's secret (above)                                                                                                                     |
-| `s3:PutEncryptionConfiguration`<br>`s3:PutLifecycleConfiguration`<br>`s3:PutBucketPolicy`<br>`s3:DeleteBucketPolicy`<br>`s3:ListBucket`<br>`s3:ListBucketVersions`                                                                                                                   | The buckets' encryption, the time the load balancer's logs are kept, who may write them, and emptying a bucket that is destroyed                                                                              |
-| `s3:PutObject`<br>`s3:GetObject`<br>`s3:GetObjectTagging`<br>`s3:PutObjectTagging`<br>`s3:GetObjectVersion`<br>`s3:DeleteObject`<br>`s3:DeleteObjectVersion`                                                                                                                         | The authorities and the revocation lists kept in the bucket: calls on an object are not in CloudTrail's event history, so these could not have been seen                                                      |
+| Actions                                                                                                                                                                                                                                                                                                     | Why the run had no call for them, and why they are here                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `s3:PutObject`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:GetObjectTagging`, `s3:PutObjectTagging`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:ListBucket`, `s3:ListBucketVersions`                                                                                                                  | It did make these calls, and CloudTrail's event history does not record a call on what is in a bucket. The authorities' file and the lists of certificates taken back are objects Terraform writes, reads and deletes, and a bucket is emptied, every version, before it is deleted. None was refused, or the apply would have stopped                                                   |
+| `s3:TagResource`, `s3:UntagResource`, `s3:PutBucketTagging`, `s3:GetBucketTagging`                                                                                                                                                                                                                          | A bucket's tags. The run made its buckets with tags and read them back with `s3:ListTagsForResource`, and the history shows no separate call that tagged one. AWS's page says a bucket made with tags needs `s3:TagResource`. The older two are for a provider of another version                                                                                                        |
+| `route53:GetHostedZone`, `route53:ListResourceRecordSets`, `route53:ChangeResourceRecordSets`, `route53:GetChange`, `acm:RequestCertificate`, `acm:DescribeCertificate`, `acm:ListTagsForCertificate`, `acm:ListCertificates`                                                                               | The run had no zone, so Terraform asked AWS for no certificate and wrote no record. With `zone_id` it does both. `acm:ListCertificates` was seen on 2 and 3 December                                                                                                                                                                                                                     |
+| `iam:CreateServiceLinkedRole`                                                                                                                                                                                                                                                                               | The account's service-linked roles for EKS, load balancing and RDS were already there. In an account that has never held one of those, the first apply makes it. Seen on 2 and 3 December, when it did                                                                                                                                                                                   |
+| `eks:UpdateClusterConfig`, `eks:UpdateClusterVersion`, `eks:UpdateAddon`, `eks:UpdatePodIdentityAssociation`, `eks:DescribeUpdate`, `elasticloadbalancing:ModifyListener`, `iam:UpdateAssumeRolePolicy`, `kms:UpdateAlias`, `logs:AssociateKmsKey`, `logs:DisassociateKmsKey`, `logs:DeleteRetentionPolicy` | A change in place to something that is already there: a newer Kubernetes, another version of an add-on, another key for a log group, a role that is to be taken by somebody else. The run made each thing once and took it down. `elasticloadbalancing:ModifyListener` was seen on 2 and 3 December. In this run a listener that came to check certificates was replaced and not changed |
+| `ec2:DeleteTags`, `ecr:UntagResource`, `eks:UntagResource`, `elasticloadbalancing:RemoveTags`, `iam:UntagRole`, `kms:UntagResource`, `logs:UntagResource`, `rds:RemoveTagsFromResource`                                                                                                                     | Taking a tag off. The run changed no tag after it was written. A change to `name`'s tags, or to the provider's default tags, takes the old ones off everything                                                                                                                                                                                                                           |
+| `eks:ListAccessEntries`, `eks:ListPodIdentityAssociations`, `elasticloadbalancing:DescribeTargetHealth`                                                                                                                                                                                                     | Reading: what the provider asks in other circumstances than this run's, and what somebody asks by hand to see whether a load balancer has found its servers. The first and the last were seen on 2 and 3 December                                                                                                                                                                        |
 
 ## Seen, and left out
 
-- `acm:ImportCertificate`. The applies that were seen were handed a certificate made for
-  the run, by the AWS CLI and not by Terraform. Whoever imports a certificate by hand,
-  where there is no zone for AWS to prove a name in, needs it. Terraform does not.
+- `acm:ImportCertificate`, `logs:DescribeLogStreams` and `tag:GetResources`. The proving
+  script makes these by itself and Terraform does not: it hands over a certificate made
+  for the run, asks whether each log group has had anything written to it, and asks at
+  the end what still carries the project's tag. The role that ran it held them in a
+  fourth policy of three lines. Whoever imports a certificate by hand, where there is no
+  zone for AWS to prove a name in, needs the first.
 - `sts:GetCallerIdentity`, which is every apply's first call and needs no permission.
-- Four calls that were refused at the time and are still not here, made by hand from the
-  AWS CLI while looking for what a destroy had left: `tagging:GetResources`,
-  `secretsmanager:ListSecrets`, and `kms:ListAliases` and `iam:GetRolePolicy`, which are
-  both here now for what Terraform makes.
+- A handful of actions AWS's reference lists beside ones the run used, as things a call
+  may also be checked for (`rds:CreateTenantDatabase` beside `rds:CreateDBInstance`, for
+  one). The run was allowed none of them and was refused nothing.
 
 ## What is wider than it looks
 
@@ -571,8 +565,9 @@ or because CloudTrail's history could not have shown it.
   is how `kubectl` is allowed afterwards. Nothing in IAM says so beyond
   `eks:DescribeCluster`.
 - **A change in place that nobody has made.** These cover making everything, reading it
-  back, the changes the applies above made, and taking it all down. A change to
-  something else in place can ask for an action that is not here.
+  back, a way in added and its check of certificates turned on and off, and taking it
+  all down. A change to something else in place can ask for an action that is not here,
+  or for one the run did not use, on something these do not name.
 
 ## Finding what is missing
 
