@@ -99,10 +99,11 @@ resource "aws_db_parameter_group" "this" {
     apply_method = "pending-reboot"
   }
 
-  # Read each time a statement is, so applied at once. That RDS takes it
-  # so has not been seen: AWS's own example sets it to be applied at the
-  # next reboot. If an apply is refused here for the way it is applied, it
-  # is `apply_method = "pending-reboot"`, as above, and a change of what is
+  # Read each time a statement is, so applied at once. AWS's own example
+  # sets it to be applied at the next reboot, and RDS took it so where this
+  # was applied, on 10 December 2026, in a parameter group it made then.
+  # If an apply is refused here for the way it is applied, it is
+  # `apply_method = "pending-reboot"`, as above, and a change of what is
   # recorded then waits for a reboot.
   parameter {
     name  = "pgaudit.log"

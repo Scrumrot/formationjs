@@ -996,7 +996,7 @@ cluster with a stand-in for each thing Terraform would have made, including a da
 that is refused when it answers under a name its certificate is not for. The apply itself
 is `pnpm prove:aws`, run by a person signed in to an account.
 
-It has been run whole once, in `us-east-1`, on a project created with
+It was first run whole in `us-east-1`, on a project created with
 `--template rust-service`, by a role allowed little more than the apply needs. Applied, a
 second plan found nothing to do, the image was pushed and the overlay deployed, and 13 of
 13 things asked of the cluster, the service and the database held: two servers ready, no
@@ -1037,7 +1037,7 @@ GovCloud.
 
 That was done by hand. It is now a stage of `pnpm prove:aws` (`door`), which makes the
 authority and the certificates, swaps in the project that goes by a certificate, and asks
-all of the above again. It has been run once against AWS, on a stack `up`, `deploy` and
+all of the above again. It was first run against AWS on a stack `up`, `deploy` and
 `check` had just made and asked (13 of 13 again). 42 of 42 held: everything in the
 paragraph above, and with it that nothing answers on port 80, that the record of who
 changed what names the caller the certificate does, that TLS 1.1 is refused, and that a
@@ -1065,7 +1065,8 @@ reason. Every other line of the image was the project's. (`pnpm local-packages`,
 does the same to a project you keep.)
 
 Since those runs, what a project is deployed with has been made to say more and assume
-less, and **none of what follows has been applied to AWS**. Everything of a project's is
+less, and **none of what follows was applied to AWS until 10 December 2026** (below).
+Everything of a project's is
 in a namespace of its own, which holds its pods to the `restricted` Pod Security
 Standard, and every container says what it is promised and a ceiling on its memory. Names
 are looked up at the cluster's DNS and nowhere else (on AWS, at the one address AWS says
@@ -1088,9 +1089,9 @@ What holds that here is what can be held with no account. The rules a built over
 to meet are in `scripts/overlay-rules.mjs`, tried one fault at a time by its own tests,
 and run by the clean-room jobs over what a created project really builds, on a cluster
 that enforces the standard. The project's Terraform tests hold what a plan works out.
-`pnpm prove:aws` has been rewritten to ask each of them of AWS, and has not been run
-since: it now takes `--from`, who may reach what it makes, and without one uses this
-machine's address as AWS sees it.
+`pnpm prove:aws` has been rewritten to ask each of them of AWS, and was run whole on 10
+December 2026 (below): it now takes `--from`, who may reach what it makes, and without
+one uses this machine's address as AWS sees it.
 
 Six things only an apply can show, and a created project's README names each where it
 describes the way in: that the load balancer's logs are delivered (the bucket lets in
@@ -1099,10 +1100,12 @@ has not been seen); that S3 takes that bucket's policy wherever it is applied, s
 names a service S3 may not know everywhere; that RDS takes `log_connections` the way
 PostgreSQL 18 spells it; that the network's log is written at all by a role that may do
 nothing else; that names resolve on a cluster in Auto Mode, where the rule is the one
-address AWS documents, which is AWS's arrangement and has not been seen by this project;
-and the order things are replaced in when the check of certificates is turned off.
+address AWS documents, which is AWS's arrangement and held on 10 December 2026; and the
+order things are replaced in when the check of certificates is turned off. The README
+says of each what that run showed.
 
-Newer again, and **not applied to AWS either**: what a deployment keeps is encrypted with
+Newer again, and **not applied to AWS until 10 December 2026** either: what a deployment
+keeps is encrypted with
 a key in KMS that is the account's own, made by the same Terraform, its key material
 replaced every year. Under it are the database with its backups and snapshots, what the
 cluster's API stores, the registry's images, the three log groups in CloudWatch, and the
@@ -1121,10 +1124,11 @@ database and the registry would be replaced, so the plan is to be read and not a
 to. What holds all of it is the project's Terraform tests, which show what a plan asks
 for and not that AWS agrees, and the policy in particular is narrower than the examples
 on AWS's pages. `pnpm prove:aws` now asks AWS what each thing is encrypted with, and
-expects a key waiting to be deleted among what a destroyed stack leaves. It has not been
-run since.
+expects a key waiting to be deleted among what a destroyed stack leaves. On 10 December
+2026 it found each thing under the key, and the key waiting.
 
-Newest, and **not applied to AWS either**: nobody is handed the database's password.
+Newest, and **not applied to AWS until 10 December 2026** either: nobody is handed the
+database's password.
 RDS makes it, keeps it in Secrets Manager under the deployment's key and changes it every
 seven days, so it is not in Terraform's state, not in an output and not in a Secret
 somebody made by hand, which is where it was. The pods that sign in to the database, the
@@ -1147,8 +1151,26 @@ no token of its own is given the secret; and that RDS goes on changing a passwor
 under a key of the account's own. What holds it is the project's Terraform tests, the
 rules the built overlay is held to (`scripts/overlay-rules.mjs`), each service's own
 tests against a stand-in database that asks for a password, and the CI cluster, where a
-Secret stands in for the mount. `pnpm prove:aws` was changed to follow, and has not been
-run since.
+Secret stands in for the mount. `pnpm prove:aws` was changed to follow, and was run on 10
+December 2026.
+
+On 10 December 2026 `pnpm prove:aws` was run whole, in `us-east-1`, on a project created
+with `--template rust-service`, with the way in: 30, 8, 13, 56 and 3 things asked of its
+five stages, and all held. The role that applied it held the three policies in
+[`docs/deploy-role.md`](./docs/deploy-role.md), and AWS refused none of the 2,070 calls
+it made. Terraform made 51 things and a second plan found nothing to do;
+with the way in there were 64, and the destroy took all of them, leaving the key waiting
+its seven days. It was the first apply of what is said above to be newer than the runs
+before it: the namespace, where names are asked, what is recorded, the key, the
+password AWS keeps, the containers' output, the issuer's header, and the listener
+replaced when the check of certificates is turned on and off. The load balancer wrote the issuer as AWS documents
+it, and wrote over the issuer's header when a caller sent it with another listed issuer,
+as it did the subject's. What it was not: a certificate AWS issues (the run imported its
+own, with no Route 53 zone), FIPS, GovCloud, an app of either kind, or the TypeScript
+template, though that template's database code was run in a pod against the same
+database. Nothing was changed in place but the way in, added and its check turned on and
+off, and it was one run. A created project's README says, of each thing only an
+apply shows, what that run showed of it.
 
 The same Terraform is written to run in AWS GovCloud (US) with the region the one thing to
 change. GovCloud is another AWS, in which AWS's own policies have other names and RDS

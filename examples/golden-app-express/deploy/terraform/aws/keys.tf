@@ -110,11 +110,16 @@
 # KMS, and the README lists them beside the rest of what an apply needs.
 # The policy below lets nobody do them: it lets IAM say who may.
 #
-# None of this has been applied to AWS. What holds it is `terraform test`,
-# which shows what a plan asks for and not that AWS agrees. The policy in
-# particular is written from AWS's pages for each service, and narrower
-# than the examples on them. If it is too narrow somewhere, an apply stops
-# at the thing that could not use the key, with an error that names KMS
+# It was applied to AWS once, on 10 December 2026, in us-east-1, by a
+# deployment under its own key from its first apply, and the policy let
+# each service in: the apply finished, AWS said the database, its
+# password, the cluster, the registry and the log groups were under the
+# key, and the logs were written. Past that, what holds it is
+# `terraform test`, which shows what a plan asks for and not that AWS
+# agrees. The policy is written from AWS's pages for each service, and
+# narrower than the examples on them. If it is too narrow somewhere, an
+# apply stops at the thing that could not use the key, with an error that
+# names KMS
 # (`AccessDenied`, or `KMSKeyNotAccessibleFault` from RDS), and the
 # statement to widen is the one whose comment names that thing.
 

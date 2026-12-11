@@ -374,14 +374,14 @@ fetch the provider's keys, so there has to be a provider.
 
 <!-- formation:block who-the-pods-may-talk-to -->
 
-| Policy                                   | In                    | What it lets                                                                                                                                                                                                                                                                                                               |
-| ---------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{slug}}-default-deny`                  | `base/network.yaml`   | nothing, to or from any pod of the project's                                                                                                                                                                                                                                                                               |
-| `{{slug}}-dns`                           | `base/network.yaml`   | every pod look up a name, at the cluster's own DNS (the `kube-dns` pods in `kube-system`) and nowhere else                                                                                                                                                                                                                 |
-| `{{slug}}-identity-provider`             | `base/identity.yaml`  | the server out on HTTPS to the addresses the file names, to fetch the keys tokens are checked against. As created it names none: where your provider is, is yours to say, at the bottom of the file, and until it is said a cluster refuses this one policy and the apply fails                                            |
-| `{{slug}}-database`, `{{slug}}-postgres` | `local/postgres.yaml` | the server and the migrations reach the Postgres pod, and nothing else reach it                                                                                                                                                                                                                                            |
-| `{{slug}}-database`                      | `aws/network.yaml`    | the server and the migrations out to the network the database is in, on port 5432                                                                                                                                                                                                                                          |
-| `{{slug}}-dns-address`                   | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it has not been seen by this project |
+| Policy                                   | In                    | What it lets                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{slug}}-default-deny`                  | `base/network.yaml`   | nothing, to or from any pod of the project's                                                                                                                                                                                                                                                                                                      |
+| `{{slug}}-dns`                           | `base/network.yaml`   | every pod look up a name, at the cluster's own DNS (the `kube-dns` pods in `kube-system`) and nowhere else                                                                                                                                                                                                                                        |
+| `{{slug}}-identity-provider`             | `base/identity.yaml`  | the server out on HTTPS to the addresses the file names, to fetch the keys tokens are checked against. As created it names none: where your provider is, is yours to say, at the bottom of the file, and until it is said a cluster refuses this one policy and the apply fails                                                                   |
+| `{{slug}}-database`, `{{slug}}-postgres` | `local/postgres.yaml` | the server and the migrations reach the Postgres pod, and nothing else reach it                                                                                                                                                                                                                                                                   |
+| `{{slug}}-database`                      | `aws/network.yaml`    | the server and the migrations out to the network the database is in, on port 5432                                                                                                                                                                                                                                                                 |
+| `{{slug}}-dns-address`                   | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it held where these files were applied, on 10 December 2026 |
 
 <!-- formation:end -->
 
@@ -523,9 +523,10 @@ it.
 **None of this has been applied to AWS for a project of this shape.** Everything under
 `deploy/` is, file for file, what a project created with
 `--template rust-service --auth oidc` has: this project's service with no app, in one
-image behind one Service. The way in has been applied once in front of a project of that
-template, and that one went by a certificate the load balancer checked: nothing of
-formation's has been applied to AWS with an identity provider in it. What this project
+image behind one Service. The way in has been applied twice in front of a project of
+that template, the second time on 10 December 2026, and each went by a certificate the
+load balancer checked: nothing of formation's has been applied to AWS with an identity
+provider in it. What this project
 adds is inside the image, where nothing under `deploy/` looks: the built app, and the
 program serving it.
 
@@ -599,12 +600,14 @@ lets them. So the first release on AWS, and the first token checked on a cluster
 a provider with a certificate, are checks nobody has run for you, as well as steps on
 the way.
 
-Newer than that apply, and not applied to AWS at all: the namespace and what it holds
-pods to; where names may be asked; and everything under
-[What is recorded](#what-is-recorded) and under
-[What it is encrypted with](#what-it-is-encrypted-with). What can hold them with no account is Terraform's
-own tests, which the second walk runs, and what the overlays build to, which is yours to
-look at, as above. Seven things only an apply shows, and the first apply of each is yours:
+Newer than the first of those applies, and applied to AWS only on 10 December 2026, in
+front of a project of that template: the namespace and what it holds pods to; where
+names may be asked; and everything under [What is recorded](#what-is-recorded) and under
+[What it is encrypted with](#what-it-is-encrypted-with). Past that one apply, what can
+hold them with no account is Terraform's own tests, which the second walk runs, and what
+the overlays build to, which is yours to look at, as above. Seven things only an apply
+shows. What that one showed is said of each it could, and the first apply of this
+project's shape is yours:
 
 - **That the server reaches the provider's keys.** The one policy that lets it out names
   the addresses you wrote (`base/identity.yaml`). Whether those are where the provider

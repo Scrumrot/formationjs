@@ -27,7 +27,10 @@
 # nothing is restarted. A pod that starts in between is refused too, and is
 # started again by the cluster, as is the migration Job by its own retries.
 #
-# None of this has been applied to AWS. See the README.
+# This was applied to AWS once, on 10 December 2026, in us-east-1: the
+# server and the migration mounted the password and signed in with it. No
+# change of password was made there, so what is said above of one is from
+# AWS's pages and has not been seen. See the README.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

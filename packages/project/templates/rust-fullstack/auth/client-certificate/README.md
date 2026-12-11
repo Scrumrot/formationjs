@@ -321,15 +321,15 @@ deployment says in their place is in `base/identity.yaml`.
 
 <!-- formation:block who-the-pods-may-talk-to -->
 
-| Policy                                         | In                    | What it lets                                                                                                                                                                                                                                                                                                               |
-| ---------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{{slug}}-default-deny`                        | `base/network.yaml`   | nothing, to or from any pod of the project's                                                                                                                                                                                                                                                                               |
-| `{{slug}}-dns`                                 | `base/network.yaml`   | every pod look up a name, at the cluster's own DNS (the `kube-dns` pods in `kube-system`) and nowhere else                                                                                                                                                                                                                 |
-| `{{slug}}-web-to-api`, `{{slug}}-api-from-web` | `base/web.yaml`       | the app's pods ask the server's, and nothing else ask them                                                                                                                                                                                                                                                                 |
-| `{{slug}}-from-proxy`                          | `base/identity.yaml`  | the proxy in, to the app's pods, once it is said which proxy that is: the file is about that proxy and holds this with a `#` on every line                                                                                                                                                                                 |
-| `{{slug}}-database`, `{{slug}}-postgres`       | `local/postgres.yaml` | the server and the migrations reach the Postgres pod, and nothing else reach it                                                                                                                                                                                                                                            |
-| `{{slug}}-database`                            | `aws/network.yaml`    | the server and the migrations out to the network the database is in, on port 5432                                                                                                                                                                                                                                          |
-| `{{slug}}-dns-address`                         | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it has not been seen by this project |
+| Policy                                         | In                    | What it lets                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{{slug}}-default-deny`                        | `base/network.yaml`   | nothing, to or from any pod of the project's                                                                                                                                                                                                                                                                                                      |
+| `{{slug}}-dns`                                 | `base/network.yaml`   | every pod look up a name, at the cluster's own DNS (the `kube-dns` pods in `kube-system`) and nowhere else                                                                                                                                                                                                                                        |
+| `{{slug}}-web-to-api`, `{{slug}}-api-from-web` | `base/web.yaml`       | the app's pods ask the server's, and nothing else ask them                                                                                                                                                                                                                                                                                        |
+| `{{slug}}-from-proxy`                          | `base/identity.yaml`  | the proxy in, to the app's pods, once it is said which proxy that is: the file is about that proxy and holds this with a `#` on every line                                                                                                                                                                                                        |
+| `{{slug}}-database`, `{{slug}}-postgres`       | `local/postgres.yaml` | the server and the migrations reach the Postgres pod, and nothing else reach it                                                                                                                                                                                                                                                                   |
+| `{{slug}}-database`                            | `aws/network.yaml`    | the server and the migrations out to the network the database is in, on port 5432                                                                                                                                                                                                                                                                 |
+| `{{slug}}-dns-address`                         | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it held where these files were applied, on 10 December 2026 |
 
 <!-- formation:end -->
 
@@ -464,8 +464,8 @@ client_revocation_lists = ["revoked.pem"]   # CRLs, as PEM
 The load balancer then asks every caller for a certificate while the connection is made,
 and refuses one that no authority in the file signed, that is past its date, or that is on
 a list. A request it lets through carries the certificate's subject in the header
-`X-Amzn-Mtls-Clientcert-Subject`, and its issuer in `X-Amzn-Mtls-Clientcert-Issuer`: the
-first was seen where this was applied, and the second is as AWS documents it.
+`X-Amzn-Mtls-Clientcert-Subject`, and its issuer in `X-Amzn-Mtls-Clientcert-Issuer`: both
+were seen where this was applied.
 
 The project's server reads those headers, and is told their names, and which issuers sign
 people in (`client_issuers`), by the overlay, from Terraform, and by nothing else. While
@@ -545,7 +545,10 @@ What to know before anybody is trusted by it:
   certificates publishes and with whoever accredits the system. None of it is something this project has verified.
 - **A name on the list is the issuer as the load balancer writes it**, which AWS
   documents as the name in RFC 2253 form: most specific part first, commas with no space
-  after them. This project has not seen that header on AWS. A name that does not match
+  after them. Where this was applied, on 10 December 2026, it wrote an authority made as
+  `/C=US/O=Formation Proof/CN=Formation Proof Authority` that way:
+  `CN=Formation Proof Authority,O=Formation Proof,C=US`. A name with more in it, or with
+  a character that has to be escaped, has not been seen. A name that does not match
   signs nobody in, so the mistake shows at once: somebody with a good certificate is
   answered as nobody by `/api/whoami`, and
   `kubectl logs deployment/{{slug}} --namespace {{slug}}` has the issuer as it was
@@ -563,9 +566,9 @@ What to know before anybody is trusted by it:
   has.
 - **Two things to see for yourself.** AWS's documentation does not say what the load
   balancer does with these headers when a caller sends their own. Where this was applied
-  it wrote over the subject's (below), which is what was seen and not a promise of AWS's.
-  The issuer's has not been tried at all. Send each, with a certificate of yours, and
-  read what comes back:
+  it wrote over both (below): the subject's, and the issuer's, which a caller with a good
+  certificate sent naming another issuer on the list. That is what was seen, and not a
+  promise of AWS's. Send each, with a certificate of yours, and read what comes back:
 
   ```bash
   curl --cert me.pem --key me.key -H "X-Amzn-Mtls-Clientcert-Subject: CN=somebody else" https://app.example.com/api/whoami
@@ -580,8 +583,9 @@ What to know before anybody is trusted by it:
   either goes the other way, do not put this in front of anybody.
 
 **None of this has been applied to AWS for a project of this shape.** The way in has been
-applied once in front of a project created with `--template rust-service`, which is this
-project's service with no app in front of it, and once in front of an app created with
+applied twice in front of a project created with `--template rust-service`, which is this
+project's service with no app in front of it, the second time on 10 December 2026, and
+once in front of an app created with
 `--template fullstack`, which is this project's app in front of the TypeScript service,
 both from one image. There the load balancer led to what serves the app and not to the
 server, a caller was served the app's page, and a pod that is not the project's could
@@ -589,10 +593,11 @@ reach neither what serves the app nor the server behind it. What this project ad
 those two is a second image, pulled from the same registry under a tag of its own, behind
 the same load balancer.
 
-Both of those went by a certificate, as this project does, in `us-east-1`, with an
-authority and certificates made for the purpose, and what is known of the check is what
-was seen there. That was before the service read who issued a certificate:
-`client_issuers` and the issuer's header have not been applied to AWS.
+All three went by a certificate, as this project does, in `us-east-1`, with an authority
+and certificates made for the purpose, and what is known of the check is what was seen
+there. The last, on 10 December 2026, was the only one made after the service read who
+issued a certificate, with `client_issuers`, and after the listener and the target group
+came to be replaced when the check changes.
 
 - The cluster bound its pods to the target group Terraform made, and the load balancer
   found them healthy. A plan after the apply found nothing to do.
@@ -601,12 +606,19 @@ was seen there. That was before the service read who issued a certificate:
   past its date, and one signed by an authority nobody named were each refused while the
   connection was made. A caller with a good one was answered by `whoami` with their
   certificate's subject, and so was the same caller sending that header with somebody
-  else's name in it, once, twice, and in lower case. The record of who changed what named
-  them.
+  else's name in it, once, twice, and in lower case. On 10 December 2026 `whoami` named
+  their certificate's issuer as well, and went on naming it when they sent the issuer's
+  header with another issuer on the list. The record of who changed what named them.
 - A pod in the cluster that is not the project's could not reach a server to tell it
   anything.
 - TLS 1.3 and 1.2 were accepted and 1.1 was not, nothing answered on port 80, and a client
   offering the post-quantum key exchange alone was given it.
+- On 10 December 2026 the check of certificates was turned on, and then off, by the three
+  lines above. Each time Terraform replaced the listener and the target group together, and a plan after
+  found nothing to do. With the check taken off and the overlay not yet applied, the way
+  in had no server to hand a request to, and a caller with no certificate who wrote the
+  header was answered by no server, though the servers that would believe it were still
+  running.
 
 What was not: a certificate issued by AWS and a name pointed by it (`zone_id`), since the
 runs brought their own certificate and called the load balancer by its address; a real
@@ -673,14 +685,15 @@ after it, are checks nobody has run for you, as well as steps on the way. Nor ha
 request with no headers is from: that is asked of the servers there, and through what
 serves the app in compose.
 
-Newer than both of those runs, and not applied to AWS at all: the namespace and what it
-holds pods to; where names may be asked; everything under
-[What is recorded](#what-is-recorded) and under
-[What it is encrypted with](#what-it-is-encrypted-with); and the replacing of the listener and the target
-group when the check of certificates changes. What can hold them with no account is
-Terraform's own tests, which the second walk runs, and what the overlays for AWS build
-to, which is yours to look at, as above. Eight things only an apply shows, and the first
-apply of each is yours:
+Newer than the runs before 10 December 2026, and applied to AWS only then, in front of a
+project created with `--template rust-service`: the namespace and what it holds pods to;
+where names may be asked; everything under [What is recorded](#what-is-recorded) and
+under [What it is encrypted with](#what-it-is-encrypted-with); and the replacing of the
+listener and the target group when the check of certificates changes. Past that one
+apply, what can hold them with no account is Terraform's own tests, which the second walk
+runs, and what the overlays for AWS build to, which is yours to look at, as above.
+Eight things only an apply shows. What that one showed is said of each it could, and the first
+apply of this project's shape is yours:
 
 - **That both images are pulled.** The overlay writes the registry's address over the
   name of each image and leaves its tag (`aws/kustomization.yaml`), so the pods that
@@ -696,7 +709,9 @@ apply of each is yours:
 - **The order things are replaced in when the check of certificates is turned off**, or
   on: that Terraform replaces the target group and the listener together as `door.tf`
   asks it to, and that between the three lines above nothing is behind the way in that
-  believes a header nobody vouches for.
+  believes a header nobody vouches for. Where this was applied Terraform replaced them
+  together, both ways, and once the check was taken off, until the overlay was applied,
+  the way in had no server to hand a request to.
 
 <!-- formation:end -->
 

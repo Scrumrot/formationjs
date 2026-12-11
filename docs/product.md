@@ -513,8 +513,8 @@ Each one ends with something a golden project checks.
   not been run behind a real proxy. It can be held to who issued the certificate
   (`CLIENT_CERT_ISSUER_HEADER` and `CLIENT_CERT_ISSUERS`, both or neither), since a proxy
   whose bundle holds more than one authority lets any of them write anybody's subject;
-  on AWS, Terraform requires the list (`client_issuers`) with the bundle. That has not
-  been applied to AWS. In every project that asks who is calling, a header that says so
+  on AWS, Terraform requires the list (`client_issuers`) with the bundle. That was
+  applied to AWS on 10 December 2026 (P7). In every project that asks who is calling, a header that says so
   and arrives twice names nobody, as does one in a request of a hundred header lines or
   more (Node drops lines past a count without saying so) and one with a byte that is not
   plain text, read the same in TypeScript and in Rust. A service that checks tokens does
@@ -566,7 +566,8 @@ Each one ends with something a golden project checks.
   (`shutIn`, in `scripts/rollout.mjs`): the servers answer from outside only while a
   policy lets that in, and the database leaves a pod that is nothing of the project's
   unanswered. On EKS the overlay turns enforcement on. That part is read from AWS's
-  documentation and has not been run.
+  documentation, and on 10 December 2026 a pod that was not the project's could not
+  reach a server there (P7, below).
   Kubernetes came before any one cloud for a reason that is about checking and not about
   taste: it is the one target that can be stood up whole in CI. The clean-room journeys
   start k3s in a container, deploy with the four lines the project's own file gives, write
@@ -650,9 +651,9 @@ Each one ends with something a golden project checks.
   policy, and GovCloud.
 
   That was by hand. `pnpm prove:aws` now has a `door` stage that does the same, so the
-  next change to `door.tf` is held to it by one command. The stage has been run once
-  against AWS, after the three before it on a stack of its own: 42 of 42 held, and the
-  stack was destroyed with nothing left.
+  next change to `door.tf` is held to it by one command. The stage was first run
+  against AWS after the three before it on a stack of its own: 42 of 42 held, and the
+  stack was destroyed with nothing left. It was run again on 10 December 2026 (below).
 
   `pnpm prove:aws` has passed twice, whole: a `rust-service` project applied to
   `us-east-1`, deployed, 13 of 13 asked of it held, and destroyed with nothing left. The
@@ -669,7 +670,8 @@ Each one ends with something a golden project checks.
   has been applied in GovCloud.
 
   After those runs the deployment was hardened against a security review, and that work
-  has been applied nowhere: a namespace per project that enforces the `restricted` Pod
+  was applied nowhere until 10 December 2026 (below): a namespace per project that
+  enforces the `restricted` Pod
   Security Standard, requests and a memory limit on every container, DNS and the
   identity provider's port no longer open to any address (a project that checks tokens
   is refused by the cluster until it says where its provider is), no default for the
@@ -679,22 +681,24 @@ Each one ends with something a golden project checks.
   replaced when the check of certificates changes, and actions pinned by commit. What
   holds it is Terraform's own tests, `scripts/overlay-rules.mjs` over what the overlays
   build to, and the clean-room jobs on a cluster that enforces the standard.
-  `pnpm prove:aws` was changed to follow and to ask each of AWS, and has not been run
-  since. Six things only an apply shows, and a created project's README names them:
+  `pnpm prove:aws` was changed to follow and to ask each of AWS, and was run on 10
+  December 2026. Six things only an apply shows, and a created project's README names
+  them, with what that run showed of each:
   that the load balancer's logs are delivered, under either of the two names AWS has
   for what delivers them; that S3 takes that bucket's policy wherever it is applied,
   since it names a service S3 may not know everywhere; that RDS takes `log_connections`
   as PostgreSQL 18 spells it; that the network's log is written at all by a role that
   may do nothing else; that names resolve on a cluster in Auto Mode, where they may be
-  asked at the one address AWS documents, which is AWS's arrangement and has not been
-  seen by this project; and the order things are replaced in when the check of
+  asked at the one address AWS documents, which is AWS's arrangement and held on 10
+  December 2026; and the order things are replaced in when the check of
   certificates is turned off. What is still not done is said where a reader of a created
   project will find it: the service's own log, the record of who changed what included,
   is not sent anywhere that keeps it; and the database's password was in Terraform's state
   and in a Secret and was never changed. Both have been done since (below).
 
   The third thing that review found undone, that nothing was encrypted with a key of the
-  owner's, has been done since, and has been applied nowhere either. The configuration
+  owner's, has been done since, and was applied nowhere until 10 December 2026. The
+  configuration
   makes one key in KMS for a deployment (`keys.tf`), the account's own, with rotation
   on, and the database, what the cluster's API stores, the registry, the three log
   groups in CloudWatch and the bucket callers' authorities are read from are under it.
@@ -708,7 +712,8 @@ Each one ends with something a golden project checks.
   waits seven days before deleting the key of a deployment declared disposable and
   thirty before deleting one any other way, so a destroyed stack leaves a key pending
   deletion: `pnpm prove:aws` was changed to expect that and to ask AWS what each thing
-  is encrypted with, and has not been run since. What holds it is Terraform's own tests,
+  is encrypted with, and was run on 10 December 2026. What holds it is Terraform's own
+  tests,
   each new assertion tried against the fault it is there for. What only an apply shows
   is named in a created project's README: that the policy, which is narrower than the
   examples on AWS's pages, lets each service in; that whoever applies is allowed all the
@@ -720,8 +725,9 @@ Each one ends with something a golden project checks.
   decided when it is made, and the README says what a plan then says and what to do
   instead.
 
-  The second thing, the database's password, has been done since as well, and has been
-  applied nowhere either. RDS makes the password, keeps it in Secrets Manager under the
+  The second thing, the database's password, has been done since as well, and was
+  applied nowhere until 10 December 2026. RDS makes the password, keeps it in Secrets
+  Manager under the
   deployment's key and changes it every seven days (`manage_master_user_password`), so
   Terraform never holds it: the `random` provider is gone from a project, and no output
   has a password in it. The service takes its password a second way,
@@ -743,7 +749,8 @@ Each one ends with something a golden project checks.
   what the overlays build to (`passwordFaults`); each service's tests against a stand-in
   database that asks for a password; and the clean-room jobs, where a Secret stands in
   for the mount, which were changed and have not been run. `pnpm prove:aws` was changed
-  to follow and has not been run either. The cost is said in a created project's README:
+  to follow, and was run on 10 December 2026. The cost is said in a created project's
+  README:
   a connection opened in the minute before the pods' file catches up with a new password
   is refused, once a week. What only an apply shows is named there too: that the add-on
   installs on a cluster in Auto Mode and takes the two words that have it keep the file
@@ -755,8 +762,9 @@ Each one ends with something a golden project checks.
   it never connects (`inFields`, in `src/database.ts`): the tidier way is the URL parser
   node-postgres itself uses, declared as a dependency, which is the owner's to say.
 
-  The first thing, the service's own log, has been done since too, and has been applied
-  nowhere. AWS's CloudWatch Observability add-on is installed in the cluster
+  The first thing, the service's own log, has been done since too, and was applied
+  nowhere until 10 December 2026. AWS's CloudWatch Observability add-on is installed in
+  the cluster
   (`logs.tf`), with its Fluent Bit sending every container's output to CloudWatch Logs
   and everything else it does turned off: the cluster's metrics, Application Signals, the
   OTLP endpoint and the scraping of Prometheus targets, since this was asked for as a
@@ -769,10 +777,27 @@ Each one ends with something a golden project checks.
   `CloudWatchAgentServerPolicy` instead, and the actions here are read from Fluent Bit's
   own source. What holds it is Terraform's own tests, each new assertion tried against
   the fault it is there for; `pnpm prove:aws` was changed to ask whether the add-on is
-  up and whether a stream arrives in the application group, and has not been run. What
-  only an apply shows is named in a created project's README: that the add-on comes up
-  on Auto Mode and takes what it is told; that Fluent Bit writes into groups it did not
-  make and that are under a key; and that the role is enough.
+  up and whether a stream arrives in the application group, and was run on 10 December 2026. What only an apply shows is named in a created project's README: that the add-on
+  comes up on Auto Mode and takes what it is told; that Fluent Bit writes into groups it
+  did not make and that are under a key; and that the role is enough.
+
+  On 10 December 2026 `pnpm prove:aws` was run whole, in `us-east-1`, on a
+  `rust-service` project, with the way in: 30, 8, 13, 56 and 3 asked of its five stages,
+  all held. The role that applied it held the three policies in `docs/deploy-role.md`,
+  and AWS refused none of the 2,070 calls it made. Terraform made 51 things and a second
+  plan found nothing to do; with the way in there were 64, all destroyed, the key left
+  waiting its seven days. It was the first apply of everything above that was applied
+  nowhere: the hardening, the key, the password AWS keeps and the service's own log. The
+  load balancer wrote a certificate's issuer as AWS documents it, wrote over the issuer's
+  header when a caller sent another listed issuer, as it did the subject's, and when the
+  check of certificates was turned on and off Terraform replaced the listener and the
+  target group, and once the check was taken off nothing was behind the way in until the
+  overlay was applied. What the run was not: a
+  certificate AWS issues (it imported its own, with no Route 53 zone), FIPS, GovCloud, an
+  app, or the TypeScript template, though that template's database code was run in a pod
+  against the same database. It changed nothing in place but the way in, and it was one
+  run. A created project's README says, of each thing only an apply shows, what that run
+  showed of it.
 
 - **P8. A second language.** Begun. `formation resource --api axum` writes a resource as
   a Rust module for axum, from a schema document: the types, a reader that restates the

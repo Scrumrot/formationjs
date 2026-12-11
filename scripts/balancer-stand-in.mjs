@@ -56,16 +56,18 @@
 //     the connection is made here, as one with an untrusted certificate is,
 //     which is what Node does when it asks for a certificate and requires
 //     one. It is also what the project's README says was seen where its
-//     Terraform was applied: "a caller with no certificate ... refused while
-//     the connection was made". Seen once, and not a promise of AWS's.
+//     Terraform was applied, most lately on 10 December 2026: "a caller with
+//     no certificate ... refused while the connection was made". Seen, and
+//     not a promise of AWS's.
 //   - Headers a caller sends under the same names. No page says. The
 //     project's README says that where its Terraform was applied the
-//     subject's was written over (sent once, twice, and in lower case) and
-//     that the issuer's was not tried. This writes over all five, every line
-//     of each, whatever its case: the project's own walk then holds that it
-//     goes by the load balancer's and not the caller's, and the README's two
-//     requests for finding out on AWS are still the only evidence of what a
-//     real one does. Any other header a caller sends is handed on as sent,
+//     subject's was written over (sent once, twice, and in lower case), and,
+//     on 10 December 2026, the issuer's too, sent by a caller with a good
+//     certificate naming another issuer on the list. This writes over all
+//     five, every line of each, whatever its case: the project's own walk
+//     then holds that it goes by the load balancer's and not the caller's,
+//     and what was seen on AWS, with the README's two requests for finding
+//     out there, is still the only evidence of what a real one does. Any other header a caller sends is handed on as sent,
 //     `X-Amzn-Mtls-Clientcert` (passthrough mode's) among them: nothing says
 //     verify mode takes it away, so the project must not rely on that.
 //   - How a name is written past what the examples show. The examples hold
@@ -77,7 +79,9 @@
 //     are in the certificate, each value escaped as RFC 2253 says, an
 //     attribute by OpenSSL's short name (`emailAddress`, where RFC 2253
 //     would have its number), and text that is not ASCII left as UTF-8. Which
-//     of those a real load balancer does the same way is not documented.
+//     of those a real load balancer does the same way is not documented. On
+//     10 December 2026 one wrote an issuer of CN, O and C, in plain ASCII,
+//     as the examples have it, and nothing past that has been seen.
 //     The journeys' certificates are held to the examples' kind of name, so
 //     that nothing they show depends on the rest.
 //   - The leaf's encoding. The sentence says `+`, `=` and `/` are left as

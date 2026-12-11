@@ -614,7 +614,7 @@ its own, beside what needs it.
 | `golden-app-axum-client-certificate-from-proxy`                                              | `base/identity.yaml`  | the proxy in, in a project that goes by a certificate (`--auth client-certificate`), where the file is about that proxy and holds this with a `#` on every line: which proxy it is, is yours to say                                                                                                                                                                                                                         |
 | `golden-app-axum-client-certificate-database`, `golden-app-axum-client-certificate-postgres` | `local/postgres.yaml` | the server and the migrations reach the Postgres pod, and nothing else reach it                                                                                                                                                                                                                                                                                                                                             |
 | `golden-app-axum-client-certificate-database`                                                | `aws/network.yaml`    | the server and the migrations out to the network the database is in, on port 5432                                                                                                                                                                                                                                                                                                                                           |
-| `golden-app-axum-client-certificate-dns-address`                                             | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it has not been seen by this project                                                                                                  |
+| `golden-app-axum-client-certificate-dns-address`                                             | `aws/network.yaml`    | every pod look up a name at the one address Terraform writes: the `.10` address of the range the cluster gives its Services. On EKS in Auto Mode the DNS is not pods that a policy can name, and that address is where AWS says it answers. That is AWS's documented arrangement, and it held where these files were applied, on 10 December 2026                                                                           |
 
 Policies add up: a pod may do what any one of them allows. So a rule is taken away by
 deleting it, and never by writing another.
@@ -1053,14 +1053,17 @@ take away what is left of the old way,
 longer. Older versions of Terraform's state still hold the old password, and it opens
 nothing.
 
-**None of this has been applied to AWS.** It is written from AWS's pages and from the
-provider's source, and what holds it is `terraform test`, the rules the built overlay is
-held to, and a cluster with no AWS behind it on which a Secret stands in for the mount.
-What only an apply shows, and the first apply is yours:
+**It has been applied to AWS once**, on 10 December 2026, in `us-east-1`, to a project
+created with `--template rust-service` whose password AWS kept from its first apply. The
+move above has not been applied to AWS. Past that one apply, it is written from AWS's
+pages and from the provider's source, and what holds it is `terraform test`, the rules
+the built overlay is held to, and a cluster with no AWS behind it on which a Secret
+stands in for the mount. What only an apply shows, with what that one showed:
 
 - **That the add-on installs and comes up** on a cluster in Auto Mode, and takes what it
   is told (`configuration_values`, in `password.tf`). AWS lists it for Auto Mode and for
-  GovCloud. If the apply stops at the add-on, the error names it.
+  GovCloud. Where this was applied, AWS said it was installed and up. It has not been
+  seen in GovCloud. If the apply stops at the add-on, the error names it.
 - **That the file follows the password.** Keeping a mounted file up to date is something
   the driver does only when asked, and what asks is two words handed to the add-on,
   which AWS says it does not check. Misspelled, nothing fails until the first change of
@@ -1068,8 +1071,9 @@ What only an apply shows, and the first apply is yours:
   cluster can be asked on the first day whether the driver was told:
   `kubectl get csidriver secrets-store.csi.k8s.io --output jsonpath='{.spec.requiresRepublish}'`
   says `true` where it was, because the driver's own chart writes that line from the
-  same word. That shows the asking and not the doing, so ask for a change by hand
-  (above) as well, and watch that the servers go on answering a few minutes later.
+  same word. Where this was applied it said `true`, and no change of password was made
+  there. That shows the asking and not the doing, so ask for a change by hand (above) as
+  well, and watch that the servers go on answering a few minutes later.
 - **That a pod with no token for the cluster is given the secret.** The project's pods
   mount no token for the cluster's own API (`automountServiceAccountToken: false`). The
   driver is handed one by the machine the pod is on, made out for this purpose alone,
@@ -1077,16 +1081,21 @@ What only an apply shows, and the first apply is yours:
   EKS does put something in these pods all the same: to any pod whose service account is
   tied to a role it adds a token for that role, and where to exchange it. So the server
   and the migration could ask AWS for the role themselves. What the role reads is the
-  one secret, which is the password they hold already.
+  one secret, which is the password they hold already. Where this was applied the
+  migration ran and the servers signed in to the database with the password from the
+  file.
 - **That the role is taken up.** It is trusted for a pod of this cluster, in the
   namespace `golden-app-axum-client-certificate`, running as `golden-app-axum-client-certificate-database`, by three conditions on what EKS
   says of the pod, as EKS's page writes them. If the pods wait at `ContainerCreating`, `kubectl describe pod`
-  says what the driver was refused.
+  says what the driver was refused. Where this was applied it was taken up, by the pods
+  above.
 - **That RDS goes on changing the password** under a key of the account's own.
   `aws rds describe-db-instances --db-instance-identifier golden-app-axum-client-certificate --query "DBInstances[0].MasterUserSecret.SecretStatus"`
   says `active` while it can, and `impaired` when it cannot, which is a password that
   still works and is no longer changed. `keys.tf` says which statement of the key's
-  policy that goes by.
+  policy that goes by. Where this was applied it said `active` after the apply, with the
+  secret under the project's key. No week went by there, so a change RDS made of itself
+  has not been seen.
 - **That whoever applies is allowed all of it.** The list above is read, not observed.
 
 ### What is recorded
@@ -1187,20 +1196,23 @@ a few cents a month, and by the gigabyte a query reads. A gigabyte is millions o
 and the group grows with how much the servers print. AWS's pricing page for CloudWatch has
 each region's numbers.
 
-**None of it has been applied to AWS.** It is written from AWS's pages for the add-on, from
-its chart and from Fluent Bit's source, and `terraform test` holds what a plan asks for.
-What only an apply shows, and the first apply is yours:
+**It has been applied to AWS once**, on 10 December 2026, in `us-east-1`, to a project
+created with `--template rust-service`. Past that, it is written from AWS's pages for the
+add-on, from its chart and from Fluent Bit's source, and `terraform test` holds what a
+plan asks for. What only an apply shows, with what that one showed:
 
 - **That the add-on comes up on a cluster in Auto Mode** and takes what it is told
   (`configuration_values`, in `logs.tf`). AWS lists it for Auto Mode. If the apply stops at
-  the add-on, the error names it, and `logs.tf` says how to see what a version takes. The
-  CloudWatch agent the add-on runs beside Fluent Bit is left with nothing to do, and that it
-  stays up so is not seen either.
+  the add-on, the error names it, and `logs.tf` says how to see what a version takes.
+  Where this was applied, AWS said it was installed and up. The CloudWatch agent the
+  add-on runs beside Fluent Bit is left with nothing to do, and that it stays up so has
+  not been seen.
 - **That Fluent Bit writes into groups it did not make, and that are under a key.** It
   makes a group only when it finds none, and is not let make one here, so a group that is
   missing stays missing and nothing is written to it. Under the key, whoever writes needs
   the key as well: the role is given it, through CloudWatch Logs alone, and the key's
-  policy names the three groups.
+  policy names the three groups. Where this was applied it wrote to `application`, under
+  the key. `dataplane` and `host` were not looked at.
 - **That the role is enough, and is taken up.** It may write log lines to the three
   groups and do nothing else, which is less than AWS's page gives
   (`CloudWatchAgentServerPolicy`): what it may do is read from Fluent Bit's source. It is
@@ -1210,7 +1222,8 @@ What only an apply shows, and the first apply is yours:
   minutes of the apply:
   `aws logs describe-log-streams --log-group-name /aws/containerinsights/golden-app-axum-client-certificate/application --limit 1`
   says whether it has, and `kubectl logs -n amazon-cloudwatch daemonset/fluent-bit` what
-  Fluent Bit was refused.
+  Fluent Bit was refused. Where this was applied one had arrived within a minute of the
+  apply's end.
 
 #### The statements the database runs
 
@@ -1256,12 +1269,16 @@ the reboot it says instead that the library is not loaded. Anywhere else, the Po
 the database refuses the extension says so, with what the database said, and goes on: the
 statements are still written down, without that detail, and no migration waits on it.
 
-**None of this has been applied to AWS.** It is written from AWS's pages for pgAudit on
-RDS, which do not name PostgreSQL 18, and from pgAudit's own. What only an apply shows:
+**It has been applied to AWS once**, on 10 December 2026, in `us-east-1`, to a project
+created with `--template rust-service`, whose database the apply made. Past that, it is
+written from AWS's pages for pgAudit on RDS, which do not name PostgreSQL 18, and from
+pgAudit's own. What only an apply shows, with what that one showed:
 
 - **That RDS takes both settings** in a parameter group of the `postgres18` family, and
   starts with the library loaded. `SHOW shared_preload_libraries;`, as the database's
-  owner, says `pgaudit` among the rest where it did.
+  owner, says `pgaudit` among the rest where it did. Where this was applied RDS took both,
+  on PostgreSQL 18.3, and said so of the parameter group afterwards. Whether the database
+  started with the library loaded was not asked of it.
 - **That `pg_stat_statements` is what it loads when told nothing.** AWS's page says so
   of PostgreSQL 11 and later. If 18 loads something more, these files unload it.
 - **That the migration Job makes the extension.** AWS's page says making it takes
@@ -1392,15 +1409,18 @@ So read the plan before saying yes to it. Where it says the database or the regi
 and `encryption_configuration` out of `registry.tf` until each has been moved.
 `terraform test` will then say those two are not under the key, which is so.
 
-**None of this has been applied to AWS.** What holds it is `terraform test`, which shows
-what a plan asks for and not that AWS agrees. What only an apply shows, and the first
-apply is yours:
+**It has been applied to AWS once**, on 10 December 2026, in `us-east-1`, to a project
+created with `--template rust-service`, under the key from its first apply. Past that,
+what holds it is `terraform test`, which shows what a plan asks for and not that AWS
+agrees. What only an apply shows, with what that one showed:
 
 - **That the policy lets each service in.** It is written from AWS's pages for each of
   them and is narrower than the examples there. If it is too narrow somewhere, the apply
   stops at the thing that could not use the key, with an error that names KMS
   (`AccessDenied`, or `KMSKeyNotAccessibleFault` from RDS), and `keys.tf` says which
-  statement that thing goes by.
+  statement that thing goes by. Where this was applied it let each in: the apply
+  finished, and AWS said the database, its password's secret, the cluster, the registry
+  and the log groups were under the key.
 - **That whoever applies is allowed all that the key asks of them.** The list above is
   read, not observed.
 - **That the logs go on being written.** This is the one to look at, because nothing
@@ -1413,22 +1433,26 @@ apply is yours:
   for these groups and through CloudWatch Logs (`keys.tf`), so that the cluster's log
   and the database's, which roles AWS keeps write, are not left to chance. If a group
   stays empty all the same, CloudTrail has the refusal: `GenerateDataKey`, with
-  `AccessDenied`, by the role that was writing.
+  `AccessDenied`, by the role that was writing. Where this was applied all three had a
+  stream within a minute of the apply's end, and the network's log said its last
+  delivery had succeeded.
 - **That the first log group is made at the first try.** The groups are made straight
   after the key, and AWS says a key can take up to five minutes to be usable by
   CloudWatch Logs. If the first apply stops at a log group, with an error that names the
-  key, apply again before doubting the policy.
+  key, apply again before doubting the policy. Where this was applied it was.
 - **That the load balancer reads callers' authorities from a bucket under the key.** AWS
   says it reads them as whoever applies, and says nothing of a key. If the apply stops
   where it makes the trust store, `door.tf` says how that one bucket is put back under
-  keys S3 holds.
+  keys S3 holds. Where this was applied it read them: the trust store was made from the
+  bucket under the key, and the load balancer checked callers against it.
 - **That the machines pull images from a registry under the key.** By AWS's page it is
   ECR that uses the key, through a grant it keeps for the registry, and nothing is asked
   of what pulls, so the machines' role is given nothing for it (`registry.tf`). If the
   first pods cannot pull their image, and the error names KMS, that is where to look.
+  Where this was applied they pulled it.
 - **That a cluster in Auto Mode is made with a key for what it stores**, in the
-  commercial regions and in GovCloud. AWS documents it for any cluster, and it has not
-  been seen for this one.
+  commercial regions and in GovCloud. AWS documents it for any cluster. Where this was
+  applied, in `us-east-1`, it was. It has not been seen in GovCloud.
 
 ### A way in
 
@@ -1496,8 +1520,8 @@ client_revocation_lists = ["revoked.pem"]   # CRLs, as PEM
 The load balancer then asks every caller for a certificate while the connection is made,
 and refuses one that no authority in the file signed, that is past its date, or that is on
 a list. A request it lets through carries the certificate's subject in the header
-`X-Amzn-Mtls-Clientcert-Subject`, and its issuer in `X-Amzn-Mtls-Clientcert-Issuer`: the
-first was seen where this was applied, and the second is as AWS documents it.
+`X-Amzn-Mtls-Clientcert-Subject`, and its issuer in `X-Amzn-Mtls-Clientcert-Issuer`: both
+were seen where this was applied.
 
 A project created with `--auth client-certificate` reads those headers, and is told their
 names, and which issuers sign people in (`client_issuers`), by the overlay, from
@@ -1577,7 +1601,10 @@ What to know before anybody is trusted by it:
   something this project has verified.
 - **A name on the list is the issuer as the load balancer writes it**, which AWS
   documents as the name in RFC 2253 form: most specific part first, commas with no space
-  after them. This project has not seen that header on AWS. A name that does not match
+  after them. Where this was applied, on 10 December 2026, it wrote an authority made as
+  `/C=US/O=Formation Proof/CN=Formation Proof Authority` that way:
+  `CN=Formation Proof Authority,O=Formation Proof,C=US`. A name with more in it, or with
+  a character that has to be escaped, has not been seen. A name that does not match
   signs nobody in, so the mistake shows at once: somebody with a good certificate is
   answered as nobody by `/whoami`, and `kubectl logs deployment/golden-app-axum-client-certificate --namespace golden-app-axum-client-certificate` has the
   issuer as it was written, to put in `client_issuers`.
@@ -1594,9 +1621,9 @@ What to know before anybody is trusted by it:
   one it has.
 - **Two things to see for yourself.** AWS's documentation does not say what the load
   balancer does with these headers when a caller sends their own. Where this was applied
-  it wrote over the subject's (below), which is what was seen and not a promise of AWS's.
-  The issuer's has not been tried at all. Send each, with a certificate of yours, and
-  read what comes back:
+  it wrote over both (below): the subject's, and the issuer's, which a caller with a good
+  certificate sent naming another issuer on the list. That is what was seen, and not a
+  promise of AWS's. Send each, with a certificate of yours, and read what comes back:
 
   ```bash
   curl --cert me.pem --key me.key -H "X-Amzn-Mtls-Clientcert-Subject: CN=somebody else" https://app.example.com/whoami
@@ -1610,11 +1637,10 @@ What to know before anybody is trusted by it:
   list, sending the header with a name that is. That has to be answered as nobody. If
   either goes the other way, do not put this in front of anybody.
 
-**The way in has been applied to AWS once**, in `us-east-1`, in front of a project
-created with `--template rust-service --auth client-certificate`, with an authority and
-certificates made for the purpose. That was before the service read who issued a
-certificate: `client_issuers` and the issuer's header have not been applied to AWS. What
-was seen there:
+**The way in was last applied to AWS on 10 December 2026**, in `us-east-1`, in front of a
+project created with `--template rust-service --auth client-certificate`, with an
+authority and certificates made for the purpose, and with `client_issuers`. What was
+seen there:
 
 - The cluster bound its pods to the target group Terraform made, and the load balancer
   found them healthy. A plan after the apply found nothing to do.
@@ -1622,13 +1648,20 @@ was seen there:
 - With them named: a caller with no certificate, one the authority had taken back, one
   past its date, and one signed by an authority nobody named were each refused while the
   connection was made. A caller with a good one was answered by `/whoami` with their
-  certificate's subject, and so was the same caller sending that header with somebody
-  else's name in it, once, twice, and in lower case. The record of who changed what named
+  certificate's subject and its issuer, and so was the same caller sending that header
+  with somebody else's name in it, once, twice, and in lower case, and sending the
+  issuer's header with another issuer on the list. The record of who changed what named
   them.
 - A pod in the cluster that is not this project's could not reach a server to tell it
   anything.
 - TLS 1.3 and 1.2 were accepted and 1.1 was not, nothing answered on port 80, and a client
   offering the post-quantum key exchange alone was given it.
+- The check of certificates was turned on, and then off, by the three lines above. Each
+  time Terraform replaced the listener and the target group together, and a plan after
+  found nothing to do. With the check taken off and the overlay not yet applied, the way
+  in had no server to hand a request to, and a caller with no certificate who wrote the
+  header was answered by no server, though the servers that would believe it were still
+  running.
 
 What was not: a certificate issued by AWS and a name pointed by it (`zone_id`), since the
 run brought its own certificate and called the load balancer by its address; a real
@@ -1636,47 +1669,57 @@ authority's lists, at their real size; the load balancer's FIPS policy (`fips = 
 and GovCloud, where nothing here says a load balancer checks callers' certificates at
 all.
 
-It was applied once more in front of an app (the `fullstack` template), where it leads to
-what serves the app and not to the server, and everything above held there too.
+It had been applied twice before, in the same region and the same way, before the service
+read who issued a certificate and before the listener and the target group were replaced
+when the check changes: once in front of a project like that one, and once in front of
+an app (the `fullstack` template), where it leads to what serves the app and not to the
+server. What is said above of the subject's header, the refusals, TLS and a pod that is
+not this project's held both times.
 
-Newer than both of those runs, and not applied to AWS at all: the namespace and what it
-holds pods to; where names may be asked; everything under
+Newer than both of those runs, and applied to AWS only on 10 December 2026: the namespace
+and what it holds pods to; where names may be asked; everything under
 [What is recorded](#what-is-recorded) and under
-[What it is encrypted with](#what-it-is-encrypted-with); and the replacing of the listener and the target
-group when the check of certificates changes. What holds them here is what can be held
-with no account: Terraform's own tests, and a cluster on one machine. Six things only
-an apply shows, and the first apply of each is yours:
+[What it is encrypted with](#what-it-is-encrypted-with); and the replacing of the listener
+and the target group when the check of certificates changes. Past that one apply, what
+holds them is what can be held with no account: Terraform's own tests, and a cluster on
+one machine. Six things only an apply shows, with what that one showed:
 
 - **That the load balancer's logs are delivered.** The bucket lets in what delivers them
   under both of the names AWS has for it, the service and the region's account
   (`logs.tf` says why both). Which of the two delivers in a given region has not been
   seen. An apply that stops at the load balancer with `Access Denied for bucket` is one
-  where what delivers in that region is neither of the two.
+  where what delivers in that region is neither of the two. Where this was applied, in
+  `us-east-1`, the apply did not stop there, and AWS said the load balancer writes its
+  requests to that bucket. No log in the bucket was looked at.
 - **That S3 takes the bucket's policy, wherever this is applied.** The policy names the
   service that delivers those logs, and whether S3 knows that name in every AWS and
   every region has not been seen. Where it does not, the apply stops earlier, at the
   bucket's policy (`aws_s3_bucket_policy.door_logs`) and before any load balancer is
   made, with `MalformedPolicy: Invalid principal in policy`. `logs.tf` says which line
-  to take out for that one, and what to change for the other.
+  to take out for that one, and what to change for the other. In `us-east-1` S3 took it.
 - **That RDS takes `log_connections` as it is written here**, which is the way
   PostgreSQL 18 spells it: `receipt,authentication,authorization`, where earlier
   versions took `on` (`database.tf`). If RDS wants it another way, the apply says so at
-  the database's parameter group.
+  the database's parameter group. Where this was applied, on PostgreSQL 18.3, it took it
+  as written.
 - **That the network's log is written at all.** The role AWS writes it as may write to
   the one log group and do nothing else, which is less than AWS's own example gives it
   (`logs.tf`). A flow log whose role cannot write is still listed as active, and says
   nothing. What shows it is a log stream in `/aws/vpc-flow-log/golden-app-axum-client-certificate`, some minutes
-  after the apply.
+  after the apply. Where this was applied there was one, and AWS said the flow log's last
+  delivery had succeeded.
 - **That names resolve on a cluster in Auto Mode.** The overlay lets names be asked at
   one address, the `.10` address of the range the cluster gives its Services, which is
   where AWS says such a cluster answers them. That is AWS's documented arrangement, and
-  it has not been seen by this project. If the migrations of a first deploy cannot find
-  the database by name, `aws/network.yaml` says how to see where the cluster's DNS
-  answers, and where to write it.
+  it held where this was applied: the migrations found the database by name. If the
+  migrations of a first deploy cannot find it, `aws/network.yaml` says how to see where
+  the cluster's DNS answers, and where to write it.
 - **The order things are replaced in when the check of certificates is turned off**, or
   on: that Terraform replaces the target group and the listener together as `door.tf`
   asks it to, and that between the three lines above nothing is behind the way in that
-  believes a header nobody vouches for.
+  believes a header nobody vouches for. Where this was applied Terraform replaced them
+  together, both ways, and once the check was taken off, until the overlay was applied,
+  the way in had no server to hand a request to.
 
 ### On GovCloud
 
@@ -1739,10 +1782,11 @@ what delivers there is neither of them.
 The key's policy is spelled the same way: the account and the log groups by GovCloud's
 names, and CloudWatch Logs as the service of the region it is in. The services the key
 may be used through are named as they are everywhere, which is what KMS's page says of
-every AWS. `terraform test` holds all of that in `us-gov-east-1`. No apply has shown any
-of it, there or anywhere ([What it is encrypted with](#what-it-is-encrypted-with)), and
-with `fips = true` least of all: whether KMS names a service the same way when it is
-reached through a FIPS endpoint has not been seen.
+every AWS. `terraform test` holds all of that in `us-gov-east-1`. An apply in
+`us-east-1` has shown it as it is spelled there
+([What it is encrypted with](#what-it-is-encrypted-with)). None has shown it in GovCloud,
+and none with `fips = true`: whether KMS names a service the same way when it is reached
+through a FIPS endpoint has not been seen.
 
 `fips = true`, in the same file, has Terraform itself talk to AWS through the endpoints
 validated under FIPS 140. It is about those calls, and about what fetches the database's
@@ -2109,8 +2153,9 @@ curl -H 'x-client-subject: CN=ME' -H 'x-client-issuer: CN=MY AUTHORITY' http://l
 Leave the issuer's header off the request, or name another authority in it, and the
 answer is nobody.
 
-This has not been run behind a real proxy or with a real card. The project's tests stand
-where the proxy would be and write what one writes.
+This has been run behind one real proxy, AWS's load balancer, on 10 December 2026
+([A way in](#a-way-in)), with certificates made for the purpose, and never with a real
+card. The project's tests stand where the proxy would be and write what one writes.
 
 Whichever way callers are identified, a header that says who is calling counts only when
 it arrives once. A request with two `Authorization` headers, or two of a header the proxy
