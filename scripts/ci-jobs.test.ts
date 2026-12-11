@@ -172,6 +172,10 @@ describe("what a change reaches", () => {
         "scripts/rollout.test.ts",
         "scripts/ci-jobs.mjs",
         "scripts/prove-aws.mjs",
+        "scripts/publish-waymark.mjs",
+        "scripts/publish-waymark.test.ts",
+        ".github/workflows/advisories.yml",
+        ".github/workflows/publish-to-waymark.yml",
       ]),
     ).toEqual([]);
   });

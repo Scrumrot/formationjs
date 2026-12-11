@@ -1,0 +1,102 @@
+name: Publish to Waymark
+
+# Tells Waymark, the changelog this project keeps in public
+# (https://waymark-420m.onrender.com), that a release was published: see
+# scripts/publish-waymark.mjs, which works the entry out and sends it.
+#
+# It runs when a GitHub Release is published, and by hand from the Actions
+# tab for a version that has no GitHub Release (0.1.0 went to npm with none).
+# Run by hand, the entry is what is typed below.
+#
+# It needs two secrets of the repository's, the client Waymark's Auth0 knows
+# this workflow as: WAYMARK_AUTH0_CLIENT_ID and WAYMARK_AUTH0_CLIENT_SECRET.
+# Without them it stops before anything is sent, and says which is missing.
+#
+# Waymark does not refuse a version it already has. Running this twice for
+# one release makes two entries.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version, as v1.2.3 or 1.2.3-beta.1"
+        required: true
+        type: string
+      headline:
+        description: "The headline, 4 to 140 characters"
+        required: true
+        type: string
+      channel:
+        description: "The channel it went out on"
+        required: true
+        type: choice
+        options: [stable, beta, canary]
+        default: stable
+      impact_score:
+        description: "How much it matters to those who use it, from 1 (a patch) to 10 (a launch)"
+        required: true
+        type: number
+        default: 5
+      notice_kind:
+        description: "What kind of change it is"
+        required: true
+        type: choice
+        options: [feature, improvement, breaking-change]
+        default: feature
+      summary:
+        description: "What changed, up to 2000 characters. Empty: the headline"
+        required: false
+        type: string
+      affected_versions:
+        description: "For a breaking change: which versions it breaks. Empty: every earlier one"
+        required: false
+        type: string
+      migration_guide:
+        description: "For a breaking change, and required for one: how to move, at least 10 characters"
+        required: false
+        type: string
+
+# The script reads the repository's files and nothing else of it. What it
+# may do to Waymark is the client's to say, not this token's.
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # Everything the event says goes to the script through the environment
+      # and is never written into a command: a release's name and notes are
+      # text somebody typed, and in a `run:` line they would be shell.
+      #
+      # Nothing is installed for it: the script imports only Node's own.
+      - name: Publish the release to Waymark
+        env:
+          WAYMARK_AUTH0_CLIENT_ID: ${{ secrets.WAYMARK_AUTH0_CLIENT_ID }}
+          WAYMARK_AUTH0_CLIENT_SECRET: ${{ secrets.WAYMARK_AUTH0_CLIENT_SECRET }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_PUBLISHED_AT: ${{ github.event.release.published_at }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_HEADLINE: ${{ inputs.headline }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_IMPACT_SCORE: ${{ inputs.impact_score }}
+          INPUT_NOTICE_KIND: ${{ inputs.notice_kind }}
+          INPUT_SUMMARY: ${{ inputs.summary }}
+          INPUT_AFFECTED_VERSIONS: ${{ inputs.affected_versions }}
+          INPUT_MIGRATION_GUIDE: ${{ inputs.migration_guide }}
+        run: node scripts/publish-waymark.mjs

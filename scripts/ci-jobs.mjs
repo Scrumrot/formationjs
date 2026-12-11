@@ -203,7 +203,7 @@ const RULES = [
   {
     why: "a script no job here runs, or one that `check` or another workflow does",
     under:
-      /^(scripts\/(prove-aws|measure|verify|check-advisories|check-base-images|check-packages|ci-jobs)\.mjs|\.github\/workflows\/advisories\.yml)$/,
+      /^(scripts\/(prove-aws|measure|verify|check-advisories|check-base-images|check-packages|ci-jobs|publish-waymark)\.mjs|\.github\/workflows\/(advisories|publish-to-waymark)\.yml)$/,
     jobs: [],
   },
 ];
