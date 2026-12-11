@@ -85,7 +85,16 @@ import {
 } from "./overlay-rules.mjs";
 import { NODE_PORT, serviceAsked } from "./rollout.mjs";
 
-export const TERRAFORM = "hashicorp/terraform:1.17.2";
+// By digest, and not by tag alone. A tag is whatever its publisher's account
+// last pushed under it, so whoever holds that account can put another image
+// behind `1.17.2` and every run after pulls it. A digest names the bytes. This
+// one is the image the tag pointed to on 29 November 2026, when it was first
+// pulled here, and still did on 11 December: before and after the days in
+// December 2026 when HashiCorp's own build systems were broken into
+// (HCSEC-2026-64). The tag stays in the name for whoever reads it; Docker
+// goes by the digest. To move to a newer Terraform, change both.
+export const TERRAFORM =
+  "hashicorp/terraform:1.17.2@sha256:6e9c1e647c31a960dc9b59e13272f9111d90010c10b717f77ffb324767660475";
 
 const POST_QUANTUM = "X25519MLKEM768";
 const SECOND = 1000;
