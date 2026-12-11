@@ -92,9 +92,8 @@ resource "aws_acm_certificate_validation" "door" {
 # connection otherwise. A request it lets through carries the certificate's
 # subject in `X-Amzn-Mtls-Clientcert-Subject` and its issuer in
 # `X-Amzn-Mtls-Clientcert-Issuer`, which is what a project created with
-# `--auth client-certificate` reads (the overlay tells it so). The first was
-# seen where this was applied. The second is as AWS documents it, and has not
-# been seen.
+# `--auth client-certificate` reads (the overlay tells it so). Both were seen
+# where this was applied, the second on 10 December 2026.
 #
 # What that does not cover, and is yours to know:
 #
@@ -132,9 +131,10 @@ resource "aws_acm_certificate_validation" "door" {
 #     can be raised by asking AWS. An authority with many intermediates and
 #     large lists does not fit as it comes.
 #   - AWS's documentation does not say what the load balancer does with
-#     those headers when a caller sends their own. Applied once, it wrote
-#     over the subject's. The issuer's has not been tried. The README has
-#     the requests that find out, one for each, and they are worth two
+#     those headers when a caller sends their own. Where it was applied it
+#     wrote over the subject's, and on 10 December 2026 over the issuer's
+#     too, sent by a caller naming another issuer on the list. The README
+#     has the requests that find out, one for each, and they are worth two
 #     minutes before anybody is trusted by it.
 
 resource "aws_s3_bucket" "door_trust" {
@@ -182,8 +182,9 @@ resource "aws_s3_bucket_versioning" "door_trust" {
 # load balancer reads them as whoever applies this, AWS's page says
 # (https://docs.aws.amazon.com/elasticloadbalancing/latest/application/configuring-mtls-with-elb.html),
 # and that page says nothing of a bucket under a key. So that a trust store
-# is made from one has not been seen, and is taken from how S3 works:
-# whoever may read the object and use the key through S3 is given it.
+# can be made from one is taken from how S3 works: whoever may read the
+# object and use the key through S3 is given it. It was seen where this was
+# applied, on 10 December 2026, in us-east-1.
 # If the apply stops at `aws_lb_trust_store.door` saying it cannot read the
 # bundle, this is where to look, and writing `AES256` below with no key,
 # as logs.tf has it for the other bucket, is the way back.

@@ -220,9 +220,11 @@ resource "aws_cloudwatch_log_group" "database" {
 # in place of the chart's, what that says. They are kept, and charged for,
 # the same way. On a machine Auto Mode makes they may stay nearly empty.
 #
-# None of this has been applied to AWS. It is written from AWS's pages,
-# the add-on's chart and Fluent Bit's source, and `terraform test` shows
-# what a plan asks for and not that AWS agrees.
+# It was applied to AWS once, on 10 December 2026, in us-east-1: the
+# add-on came up, and `application` had a stream in it under the project's
+# key. `dataplane` and `host` were not looked at. Past that, it is written
+# from AWS's pages, the add-on's chart and Fluent Bit's source, and
+# `terraform test` shows what a plan asks for and not that AWS agrees.
 
 locals {
   # The last part of each group's name, as the chart writes it: under
@@ -498,9 +500,11 @@ resource "aws_s3_bucket_lifecycle_configuration" "door_logs" {
 #               policy, and it names GovCloud's two accounts.
 #
 # Which of the two delivers in a given region has not been seen from these
-# files: they have not been applied with a load balancer's logs turned on,
-# in GovCloud or anywhere else. So the bucket lets in both, for the same one
-# action on the same two folders: the service always, and the region's
+# files. They were applied with a load balancer's logs turned on once, on
+# 10 December 2026, in us-east-1: the apply did not stop, and AWS said the
+# load balancer writes to the bucket, but no log in it was looked at. They
+# have not been applied in GovCloud. So the bucket lets in both, for the
+# same one action on the same two folders: the service always, and the region's
 # account where the page lists one. In a region the page does not list
 # there is no account to name, and the service is let in alone.
 #

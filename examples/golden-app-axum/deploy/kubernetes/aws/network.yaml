@@ -80,10 +80,11 @@ spec:
 # nothing here. Before, the rule was the port alone, to anywhere, which is
 # every DNS server on the internet and anything else that listens on 53.
 #
-# This is AWS's documented arrangement, and it has not been seen by this
-# project: these files have not been applied to a cluster in Auto Mode
-# since the rule was written. If the two come apart, or the cluster answers
-# names somewhere this does not say, no name resolves and the server says
+# This is AWS's documented arrangement, and it held where these files were
+# applied, on 10 December 2026, to a cluster in Auto Mode in us-east-1: the
+# migrations found the database by name. If the two come apart, or the
+# cluster answers names somewhere this does not say, no name resolves and
+# the server says
 # it cannot find its database. Then ask a pod where it is told to ask, one
 # outside this namespace, since the project's own are the ones that did not
 # start:

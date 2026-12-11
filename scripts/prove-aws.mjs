@@ -55,21 +55,23 @@
 // takes: a third role handed on (the one the pods read the password as, to
 // `pods.eks.amazonaws.com`), an add-on installed in the cluster, a service
 // account tied to that role, and a secret made in Secrets Manager on the
-// caller's behalf. A created project's README lists the calls. NOTHING OF
-// THIS HAS BEEN RUN SINCE THAT CHANGE: not the apply, and not the lines
-// below that were changed with it, which are marked where they are. The
-// first run of this script is the first time any of it meets AWS.
+// caller's behalf. A created project's README lists the calls. All of it was
+// first run on 10 December 2026, in us-east-1, with `--template rust-service`:
+// the apply, and the lines below that were changed with it. Every check
+// held.
 //
 // And, since a project came to make a key of its own, the calls to KMS that
 // make one, read it back, hand it to the services that use it and ask for
-// it to be deleted. A created project's README lists them. This has not
-// been run since, so a role that was enough before is not known to be now.
+// it to be deleted. A created project's README lists them. The run of 10
+// December 2026 was made by a role held to the three policies in
+// docs/deploy-role.md, and AWS refused none of the 2,070 calls it made.
 //
 // And, since the containers' output came to be kept, a fourth role handed on
 // (the one Fluent Bit writes as, to `pods.eks.amazonaws.com`, tied to the
 // add-on's service account by the add-on itself, which is presumably what
 // making that association by hand takes, and is not checked), a second
-// add-on, and three more log groups. Not run since either.
+// add-on, and three more log groups. Run on 10 December 2026 as well, where
+// the containers' output arrived in its group.
 //
 // What it costs: a cluster, a NAT gateway, a small database and a machine or
 // two, by the hour, for as long as it is up. Run with no stage, it takes
@@ -87,8 +89,8 @@
 //   and is encrypted
 // - AWS says what it is encrypted with: that the project's key is the
 //   account's own, is on and is rotated, and that the database, the
-//   cluster, the registry and each log group name that key as theirs. Not
-//   run yet: written after the last time this was
+//   cluster, the registry and each log group name that key as theirs. First
+//   run on 10 December 2026
 // - AWS says what is recorded is being recorded: the cluster's control
 //   plane, the network's connections, the database's log, each kept a year
 //   in a group Terraform made, and later the load balancer's requests
@@ -193,8 +195,9 @@ const SUBJECT_HEADER = "X-Amzn-Mtls-Clientcert-Subject";
 const ISSUER_HEADER = "X-Amzn-Mtls-Clientcert-Issuer";
 // The authority this proof makes (`/C=US/O=Formation Proof/CN=Formation Proof
 // Authority`), as AWS documents the load balancer writing an issuer: its
-// name in RFC 2253 form, most specific part first. That is the documentation
-// and has not been seen here. If the load balancer spells it another way,
+// name in RFC 2253 form, most specific part first. That is the documentation,
+// and it is how the load balancer wrote it on 10 December 2026, in
+// us-east-1. If the load balancer spells it another way,
 // the caller with a good certificate is taken for nobody below, and the
 // service's log has the name as the load balancer wrote it: put that here.
 const PROOF_ISSUER = "CN=Formation Proof Authority,O=Formation Proof,C=US";
@@ -206,8 +209,9 @@ const PROOF_ISSUER = "CN=Formation Proof Authority,O=Formation Proof,C=US";
 // this is let in under it by a load balancer that hands a caller's header
 // on, and that is the thing to be seen not to happen.
 //
-// Like `PROOF_ISSUER`, this has not been observed: the issuer's header and
-// the list were added after the one time this was applied.
+// The issuer's header and the list were first applied on 10 December 2026.
+// A caller who wrote this in the header then was let in under their
+// certificate's own issuer, and not under this one.
 const CLAIMED_ISSUER = "CN=Formation Claimed Authority,O=Formation Proof,C=US";
 const PROOF_ISSUERS = [PROOF_ISSUER, CLAIMED_ISSUER];
 const CALLER = "CN=TESTER.ONE.1234567890";
@@ -529,8 +533,8 @@ const undelivered = (region, until) => {
  * (keys.tf, its last statement). Were that not enough, nothing would say
  * so: the cluster would be made and the database's exports listed as on,
  * and the group would be empty. So that a stream arrives is the thing to
- * see, and this asks until `until`. It has not been run: it was written
- * after the last time this script was.
+ * see, and this asks until `until`. It was first run on 10 December 2026,
+ * and a stream had arrived in each group it asked of.
  *
  * And for the containers' output, whose writer is the project's own role
  * (logs.tf), narrower than AWS's page has it: an add-on that is ACTIVE says
@@ -753,7 +757,7 @@ const up = () => {
     ],
     // What carries the containers' output, the service's record of who
     // changed what among it, out of the cluster (logs.tf). Like the lines
-    // about it below, never run: written after the last time this was.
+    // about it below, first run on 10 December 2026.
     [
       "what collects the containers' output is installed in the cluster, and is up",
       [
@@ -768,8 +772,7 @@ const up = () => {
       ],
       (said) => said === "ACTIVE",
     ],
-    // Written after the last time this script was run, and never run. It
-    // asks the parameter group, which is what RDS took, and not the
+    // First run on 10 December 2026. It asks the parameter group, which is what RDS took, and not the
     // database, which loads the library only once it has started with it.
     [
       "the database's parameters load pgAudit and record changes of its shape and its roles",
@@ -793,8 +796,8 @@ const up = () => {
   // which key it made (or was told of), and each thing that keeps data is
   // asked which key it is under: the answer has to be that key by its full
   // name, and not the one AWS holds for the account, which is what each
-  // would say had its one argument been lost. None of this has been run:
-  // it was written after the last time this script was.
+  // would say had its one argument been lost. First run on 10 December
+  // 2026.
   const key = output("key");
   const encrypted = [
     [
@@ -844,12 +847,12 @@ const up = () => {
       (said) => said.split(/\s+/).join(" ") === `KMS ${key}`,
     ],
     // The next two came with the database's password being AWS's to keep,
-    // and like the lines that use it below have never been run. What RDS
-    // says of the secret it made: that it is going on changing the
-    // password (`active`, and not `impaired`, which is a password that
-    // still works and is no longer changed), and which key the secret is
-    // under. Whether RDS names that key in full here, as it does a
-    // database's own, is read from its page and not seen.
+    // and like the lines that use it below were first run on 10 December
+    // 2026. What RDS says of the secret it made: that it is going on
+    // changing the password (`active`, and not `impaired`, which is a
+    // password that still works and is no longer changed), and which key
+    // the secret is under. RDS named that key in full here, as it does a
+    // database's own, on 10 December 2026.
     [
       "the database's password is RDS's to keep and to change, in a secret under the project's key",
       [
@@ -945,7 +948,7 @@ const up = () => {
   // writes `requiresRepublish` on the cluster's CSIDriver from the same word
   // (`enableSecretRotation`), so the cluster can say on the first day whether
   // it was heard. It is recorded and the run goes on: the rest is worth
-  // seeing either way. (Not run: see the top of this file.)
+  // seeing either way. (First run on 10 December 2026.)
   if (reached) {
     const told = kubectl([
       "get",
@@ -968,7 +971,7 @@ const up = () => {
     // longer: the database's password is in Secrets Manager, and the pods
     // read it from there. It is made here all the same, ahead of that
     // release, so that the context below points somewhere that exists.
-    // (Not run since the password moved: see the top of this file.)
+    // (Run on 10 December 2026, the first time since the password moved.)
     needs(
       "kubectl apply --filename deploy/kubernetes/base/namespace.yaml",
       kubectl(["apply", "--filename", "deploy/kubernetes/base/namespace.yaml"]),
@@ -1463,7 +1466,7 @@ const check = () => {
   ];
   const observer = [
     // The address holds no password. psql takes one from here, and the
-    // file is the password and nothing else. (Not run: see `withPassword`.)
+    // file is the password and nothing else. (First run on 10 December 2026.)
     'export PGPASSWORD="$(cat "$DATABASE_PASSWORD_FILE")"',
     'url="${DATABASE_URL%%\\?*}?sslmode=require"',
     'host="${url#*@}"',
@@ -1596,8 +1599,8 @@ const check = () => {
  * mounted from Secrets Manager by the class the overlay made; and the
  * service account AWS lets read that secret, which the pod has to run as.
  *
- * NOT RUN: written with the change that moved the password to Secrets
- * Manager, from the overlay's own words, and never applied. It leans on the
+ * Written with the change that moved the password to Secrets Manager, from
+ * the overlay's own words, and first run on 10 December 2026. It leans on the
  * first release having been applied, which is what makes the service
  * account and the class.
  */
@@ -1640,7 +1643,7 @@ const nodeSource = () => {
     `--from-file=database.ts=${join(root, "packages", "project", "templates", "service", "base", "src", "database.ts")}`,
     `--from-literal=check.mts=${[
       // As the server opens it: the address and the file the password is
-      // read from, both from the environment. (Not run: see `withPassword`.)
+      // read from, both from the environment. (First run on 10 December 2026.)
       'import { openConfiguredDatabase } from "./database.ts";',
       "",
       "try {",
@@ -2530,7 +2533,8 @@ const door = () => {
       },
       // The issuer's header, to the pattern of the subject's above: a caller
       // with a good certificate names another issuer the service counts.
-      // NOT OBSERVED: this case has never been run against AWS.
+      // First run against AWS on 10 December 2026, where the caller was let
+      // in under their certificate's own issuer.
       { ...good, headers: { [ISSUER_HEADER]: CLAIMED_ISSUER } },
       { ...who, as: "revoked" },
       { ...who, as: "expired" },
@@ -2968,8 +2972,8 @@ const down = () => {
   // and is left like anything else, and so is one KMS would not answer
   // about: neither is taken for good news.
   //
-  // Written after the last time this script was run, so that a key waiting
-  // to be deleted is listed here at all has not been seen.
+  // First run on 10 December 2026, where the key was listed, waiting to be
+  // deleted, and was told apart from what else was listed.
   const arns = left.ok ? left.stdout.split(/\s+/).filter((arn) => arn !== "") : [];
   const states = arns
     .filter((arn) => /^arn:[^:]+:kms:[^:]*:[^:]*:key\//.test(arn))

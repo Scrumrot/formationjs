@@ -69,9 +69,10 @@ locals {
   # https://docs.aws.amazon.com/eks/latest/userguide/auto-net-pol.html
   # The overlay lets the project's pods out to that one address for names
   # and to no other (../../kubernetes/aws/network.yaml), and kubernetes.tf
-  # tells it which. That is AWS's documented arrangement, and it has not
-  # been seen by this project. The range is one of the two EKS chooses
-  # from, and is nowhere near the network's own (network.tf). It is decided
+  # tells it which. That is AWS's documented arrangement, and it held where
+  # these files were applied, on 10 December 2026. The range is one of the
+  # two EKS chooses from, and is nowhere near the network's own
+  # (network.tf). It is decided
   # when the cluster is made and cannot be changed after.
   service_cidr = "172.20.0.0/16"
   cluster_dns  = "${cidrhost(local.service_cidr, 10)}/32"

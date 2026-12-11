@@ -1962,9 +1962,9 @@ describe("the whole-app template", () => {
       );
     });
 
-    // What has not been applied to AWS is said, and what only an apply can
-    // show is listed by name, so that whoever makes the first apply knows
-    // which six things nothing here has seen. The number is written out in
+    // What has been applied to AWS, and when, is said, and what only an apply
+    // can show is listed by name, so that whoever makes the next apply knows
+    // which six things that is, and what the one apply there was showed. The number is written out in
     // the sentence above the list, and has to be the number of them.
     // The Rust whole app's README has six of its own, said below: nobody
     // signs in to it, so the order a check of certificates is replaced in is
@@ -1979,7 +1979,7 @@ describe("the whole-app template", () => {
           text.indexOf("### On GovCloud"),
         );
 
-        expect(text).toContain("not applied to AWS at all");
+        expect(text).toContain("applied to AWS only on 10 December 2026");
         expect(text).not.toMatch(/(?:Four|Five) things only\s+an apply/);
         expect(listed.split("\n").filter((line) => line.startsWith("- **"))).toEqual([
           expect.stringContaining("That the load balancer's logs are delivered."),
@@ -2010,7 +2010,7 @@ describe("the whole-app template", () => {
         text.indexOf("### On GovCloud"),
       );
 
-      expect(text).toContain("not applied to AWS at all");
+      expect(text).toContain("and applied to AWS only then");
       // That the two halves have never been applied together is said outright.
       expect(text).toContain(
         "**None of this has been applied to AWS for a project of this shape.**",
@@ -2112,13 +2112,13 @@ describe("the whole-app template", () => {
       expect(text).not.toContain("output -raw database_url");
       expect(text).not.toMatch(/Secret\s+`\{\{slug\}\}-database`[^.]*made by hand/);
       // What it costs is said where the password is: a minute, weekly, in
-      // which a new connection is refused. And that no apply has shown it.
+      // which a new connection is refused. And that one apply has shown it.
       const password = /\n### The database's password\n([^]*?)\n### /.exec(text)?.[1] ?? "";
 
       expect(password).toMatch(
         /\*\*When it changes\.\*\*[^]*?is refused, and the request that needed it fails/,
       );
-      expect(password).toContain("**None of this has been applied to AWS.**");
+      expect(password).toContain("**It has been applied to AWS once**, on 10 December 2026");
       expect(password).toContain(
         "**A deployment that was applied with a password of Terraform's own.**",
       );
@@ -2306,15 +2306,15 @@ describe("the whole-app template", () => {
       expect(cluster).toContain('cluster_dns  = "${cidrhost(local.service_cidr, 10)}/32"');
       expect(cluster).toContain("service_ipv4_cidr = local.service_cidr");
       // Whose word it is, is said where the rule is and where the address
-      // is worked out: AWS's page, by its address, and that this project
-      // has not seen it. And what to do if no name resolves.
+      // is worked out: AWS's page, by its address, and that it held where
+      // these files were applied. And what to do if no name resolves.
       [of("deploy/kubernetes/aws/network.yaml"), cluster].forEach((text) => {
         expect(text).toContain(
           "https://docs.aws.amazon.com/eks/latest/userguide/auto-net-pol.html",
         );
         // As a sentence, whatever lines the comment breaks it over.
         expect(text.replace(/\n\s*# ?/g, " ")).toContain(
-          "AWS's documented arrangement, and it has not been seen by this project",
+          "AWS's documented arrangement, and it held where these files were applied",
         );
       });
       expect(of("deploy/kubernetes/aws/network.yaml")).toContain("cat /etc/resolv.conf");
@@ -3270,7 +3270,7 @@ describe("the whole-app template over the Rust service", () => {
       "**These logs say where people came from.** An ad",
       "- **The certificate for the name.** With `zone_i",
       "That addition is held to less than either of the",
-      "Newer than both of those runs, and not applied t",
+      "Newer than the runs before 10 December 2026, and",
       "- **That both images are pulled.** The overlay w",
       'Nobody is asked. `"auth": "none"`, under `"serve',
       "The service is the one `--template rust-service`",
@@ -4303,7 +4303,7 @@ describe("the whole-app template over the Rust service, as one container", () =>
     expect(text).toContain("A second check deploys it, on a machine and not on AWS.");
     expect(text).not.toContain("No check of formation's goes further than that");
     expect(text).not.toContain("One check of formation's goes further");
-    expect(text).toContain("not applied to AWS at all");
+    expect(text).toContain("applied to AWS only on 10 December 2026");
     // One image: the list of what only an apply shows is the Rust whole
     // app's without the pulling of a second.
     const things = (from: string, counted: string): readonly string[] =>
@@ -5086,7 +5086,9 @@ describe("the whole-app template of one container, going by a certificate", () =
     expect(text).not.toMatch(/hand this project's overlays for AWS to a cluster/);
     expect(text).not.toContain("Nobody has built this project's image");
     expect(text).not.toMatch(/both are\s+yours to run/);
-    expect(text).toMatch(/applied once in front of a project of that\s+template, in `us-east-1`/);
+    expect(text).toMatch(
+      /last applied in front of a project of that\s+template\s+on 10 December 2026, in `us-east-1`/,
+    );
     expect(text).not.toContain("A second check deploys it,");
 
     const things = (from: string, counted: string): readonly string[] =>

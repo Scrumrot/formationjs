@@ -42,10 +42,13 @@
 # it keeps: `aws rds modify-db-instance --db-instance-identifier <name>
 # --rotate-master-user-password --apply-immediately`.
 #
-# None of this has been applied to AWS. It is written from AWS's pages and
-# from the provider's source at 6.74, and what holds it is `terraform test`,
-# which shows what a plan asks for and not that AWS agrees. What is least
-# sure is said where it is.
+# It was applied to AWS once, on 10 December 2026, in us-east-1, to a
+# database that had its password kept by RDS from the start: the add-on
+# came up, the driver was told to keep the file up to date, and the pods
+# read the password and signed in. No change of password was made there.
+# Past that, it is written from AWS's pages and from the provider's source
+# at 6.74, and what holds it is `terraform test`, which shows what a plan
+# asks for and not that AWS agrees. What is least sure is said where it is.
 
 locals {
   # The secret RDS made for the password, by its full name. It is all that
