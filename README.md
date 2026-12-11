@@ -14,6 +14,11 @@ it, at whichever size is wanted:
 What it writes has no runtime dependency on formation, and it is driven by flags or by a
 coding agent alike ([For coding agents](#for-coding-agents)).
 
+**The documentation is at [scrumrot.github.io/formationjs](https://scrumrot.github.io/formationjs/)**:
+getting started, a guide to each of the three, the reference, and a form formation
+generated, running in the page. This file is the longer account, and says of each thing
+how far it has been run.
+
 It began as the first of those. [formstand-cli](https://github.com/Scrumrot/formstand)
 generates a form for one form library, and formation is the same idea with the stack as a
 parameter: what holds the form's state and what draws it are independent choices, each
