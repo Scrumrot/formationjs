@@ -48,6 +48,31 @@ the beds beneath. Headings are set in Bricolage Grotesque and code in IBM Plex M
 installed from npm and served by the site itself, so a reader's browser asks nobody else
 for anything. Text is in the reader's own system face.
 
+## Keeping the pages true
+
+`npm run check`, after a build, runs `scripts/check-docs.mjs` from the repository's root.
+It asks what can be asked of a page without reading it:
+
+- **The commands page is written, not kept.** `reference/commands.md` is what `--help`
+  prints. After a new release, `node ../scripts/check-docs.mjs --write` writes it again,
+  and the check fails until it has.
+- **The tables of values** on the reference pages (what `--state` takes, which templates
+  there are) are held to what `formation describe` lists: a value missing from a table,
+  one a table has and the tool does not, and a status that differs each fail.
+- **Every command and flag a page mentions** is one the tool has, with a value it takes.
+- **Every page names what it was written from**, in `sources.json`: files of this
+  repository, or one section of one, each with a fingerprint of its text. When a source
+  changes, its pages fail until somebody has read them against it and run
+  `node ../scripts/check-docs.mjs --accept <page>`. A new page fails until it has an
+  entry, and `{}` is the entry of a page that is written or checked another way.
+- **Every link** on the built site leads to a page and an anchor that are there.
+
+Once a week the workflow also asks npm whether there is a newer formation than the one
+these pages describe.
+
+None of this can tell whether a sentence is right. It can tell that what the sentence
+was written from has moved, which is when somebody should look.
+
 ## Publishing
 
 `.github/workflows/pages.yml` builds the site on a pull request that touches it, and

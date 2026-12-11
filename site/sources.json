@@ -1,0 +1,59 @@
+{
+  "getting-started.mdx": {
+    "README.md#Use it": "42d1870d803a1a8c",
+    "packages/project/templates/fullstack/base/README.md#Add a resource": "5934a06d288361a8",
+    "packages/project/templates/fullstack/base/README.md#When a schema changes": "e7236315c1f251c8"
+  },
+  "guides/agents.md": {
+    "README.md#For coding agents": "cb8732dc4ad6a6dd",
+    "skills/formation/SKILL.md#Read the result": "dc8b56c650067268",
+    "skills/formation/SKILL.md#MCP tools": "68b66d5386d39e17"
+  },
+  "guides/deploying.md": {
+    "packages/project/templates/service/base/README.md#In a container": "f2290475b1eb9be8",
+    "packages/project/templates/service/base/README.md#On Kubernetes": "d8825b7769c251c4",
+    "packages/project/templates/service/base/README.md#On AWS": "a92ade11b258d56c",
+    "docs/deploy-role.md#How much of this has been seen": "c6b06882256c3723"
+  },
+  "guides/forms.md": {
+    "README.md#Use it": "42d1870d803a1a8c",
+    "README.md#What you get": "f63c3ee06434af52"
+  },
+  "guides/projects.md": {
+    "packages/project/templates/fullstack/base/README.md#What is here": "01defc07d6667c37",
+    "packages/project/templates/fullstack/base/README.md#Add a resource": "5934a06d288361a8",
+    "packages/project/templates/fullstack/base/README.md#When a schema changes": "e7236315c1f251c8",
+    "packages/project/TEMPLATES.md#What a template is": "287a8028284b4bdf",
+    "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
+  },
+  "guides/resources.md": {
+    "README.md#The server side": "0819aa8d32791760",
+    "skills/formation/SKILL.md#Generate an entity's server side": "5969d0c0f2a10b5d"
+  },
+  "guides/schemas.md": {
+    "skills/formation/SKILL.md#Shape the schema, not the output": "568582a7c4f0e3ba",
+    "skills/formation/SKILL.md#Diagnostics": "3442d2f8cc224451",
+    "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
+  },
+  "guides/signing-in.md": {
+    "README.md#Who may call it": "83f89d66a32548a5",
+    "packages/project/templates/fullstack/base/README.md#Signing in": "6e25f8591350e8a0",
+    "packages/project/templates/fullstack/base/README.md#Who is calling": "0512d2fd5edec197"
+  },
+  "guides/who-changed-what.md": {
+    "packages/project/templates/fullstack/base/README.md#Who changed what": "88ccfbb8a712a6cd",
+    "packages/project/templates/fullstack/base/README.md#Which request, and from where": "bc930d6068a3761c",
+    "packages/project/templates/fullstack/base/README.md#Reads, too": "4e10e0de7dbf0aca",
+    "packages/project/templates/fullstack/base/README.md#What holds it": "8a35769495e25ae4"
+  },
+  "index.mdx": {},
+  "reference/commands.md": {},
+  "reference/configuration.md": {
+    "skills/formation/SKILL.md#The config file": "8c3903c5814cc97c"
+  },
+  "reference/stacks.md": {},
+  "reference/templates.md": {
+    "packages/project/TEMPLATES.md#What a template is": "287a8028284b4bdf"
+  },
+  "see-it-work.mdx": {}
+}

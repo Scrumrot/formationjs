@@ -67,8 +67,15 @@ const STRATA = [
 </div>
 
 <style>
+  /*
+   * One column, and it may be narrower than what is in it. Left to itself a
+   * grid's column is as wide as its widest content, and the schema's longest
+   * line is wider than a phone: the whole opening, words included, was then
+   * laid out at that width and cut off at the screen's edge.
+   */
   .hero {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 3rem;
     align-items: center;
     padding-block: clamp(1.5rem, 5vw, 4rem);
@@ -122,13 +129,17 @@ const STRATA = [
   /* The surface: the one thing in the picture a person wrote. */
   .surface {
     margin: 0 0 1.25rem;
-    padding: 1rem 1.25rem;
+    padding: 0.9rem;
+    /* Past what the type below can shrink to, the box scrolls and the page
+       does not. */
     overflow-x: auto;
     border: 1px solid var(--sl-color-gray-5);
     border-radius: 0.5rem;
     background: var(--sl-color-gray-6);
     color: var(--sl-color-gray-1);
-    font-size: var(--sl-text-xs);
+    /* On a phone the type follows the screen's width, so the schema's longest
+       line (52 characters) is read whole and not scrolled to. */
+    font-size: clamp(0.55rem, 2.4vw, var(--sl-text-xs));
     line-height: 1.6;
   }
 
