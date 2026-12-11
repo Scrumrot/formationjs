@@ -587,9 +587,10 @@ whatever reaches it. So the project's network policy lets nothing in, the policy
 the proxy alone in is written out for the overlay that adds one, and the project's README
 says how to find out whether a proxy writes over a header a client sent. In the whole app,
 `src/web/session.ts` asks the service who is looking and offers no sign-out it could not
-honour, and `npm run dev` has the development server stand in for the proxy. None of it
-has been run behind a real proxy or with a real card: the tests stand where the proxy
-would be.
+honour, and `npm run dev` has the development server stand in for the proxy. The whole
+app has been run behind one real proxy, AWS's load balancer, with certificates made for
+the purpose (below, under what was applied to AWS). The service alone has not, and
+nothing has been run with a real card: the tests stand where the proxy would be.
 
 `rust-service` has the rules and both ways of asking. The rules are the same ones in
 the same config, generated into each resource's `handlers.rs` as a table of constants
@@ -885,7 +886,7 @@ has been applied to AWS, and each README says so.
 A template can also be a directory of your own, given as a path:
 `formation create my-api --template ./templates/api`. It is a `formation.template.json`
 (a label, the config its projects start with, the options it leaves open) beside a `base`
-directory and a directory per choice. The two templates above are that and nothing more:
+directory and a directory per choice. The templates above are that and nothing more:
 copied out of the package, each creates the same project, file for file. Nothing in a
 template is run when a project is created from it, so its starter schemas have to be
 documents, and links, files that are not text and paths that leave the project are
@@ -1544,10 +1545,11 @@ page offers everyone everything. Pointed into a project that identifies its call
 refused (`project/resource-unguarded`), as `--out` is there, and says where to ask
 instead.
 
-What is still missing is the template. `formation create` has none that puts a web
-package in front of a Rust service, so the front end the web side is written into (its
-manifest, its compiler settings, the React app that mounts the pages) is the project's own
-to provide.
+`formation resource` writes those files and nothing around them. The front end the web
+side is written into (its manifest, its compiler settings, the React app that mounts the
+pages) is the crate's own to provide, or a template's: `formation create --template
+rust-fullstack` and `--template rust-fullstack-single` make a Rust service with that
+package in front of it.
 
 The Postgres repository has very little Rust in it. Each statement selects a row as one
 JSON document, built with the same SQL expressions the TypeScript repository selects
@@ -1748,8 +1750,8 @@ Three things make the generators usable without a person in the loop:
   `available` or `planned` beside it (read off the registry), the files `generate` and
   `resource` write, and what each field of a run's result means.
 - **`--json`** on every command that generates (`generate`, `resource`, `create`, `sync`,
-  `add`) prints one document on stdout and nothing else there: the generated files, every
-  diagnostic, and on failure a `problem` that says what kind of failure it was. `usage`:
+  `add`), and on `check-template` and `suggest`, prints one document on stdout and nothing
+  else there: the generated files, every diagnostic, and on failure a `problem` that says what kind of failure it was. `usage`:
   fix the command or the project's config. `input`: fix the schema. `blocked`: decide
   about edited files. `io`: the file system refused, so fix what the message names. `bug`:
   formation's own fault. A command line the parser refuses, `--help` included, is that
