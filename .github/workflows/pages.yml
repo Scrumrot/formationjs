@@ -5,7 +5,14 @@ name: Site
 # It is not a job of CI's because it is not a check of formation: the site is
 # its own npm project, outside the workspace, and installs the released
 # formation from npm as a reader of the site would. So a change under site/
-# is built here, and nothing here runs for a change anywhere else.
+# is built here.
+#
+# The build is followed by scripts/check-docs.mjs, which asks what a program
+# can ask about whether the pages still say what is so. One of its questions
+# is whether what a page was written from has changed, so this also runs for
+# a change to any of those: the README, the skill, the templates' READMEs and
+# docs/. That is a two-minute job for a change of words, and what it buys is
+# that a page cannot fall behind its source without a pull request saying so.
 #
 # A pull request that touches the site builds it, which is the check that
 # every page still builds and every form is still generated, and publishes
@@ -19,12 +26,29 @@ on:
     paths:
       - "site/**"
       - ".github/workflows/pages.yml"
+      - "scripts/check-docs.mjs"
+      - "README.md"
+      - "docs/**"
+      - "skills/**"
+      - "packages/project/TEMPLATES.md"
+      - "packages/project/templates/*/base/README.md"
   push:
     branches: [main]
     paths:
       - "site/**"
       - ".github/workflows/pages.yml"
+      - "scripts/check-docs.mjs"
+      - "README.md"
+      - "docs/**"
+      - "skills/**"
+      - "packages/project/TEMPLATES.md"
+      - "packages/project/templates/*/base/README.md"
   workflow_dispatch:
+  # Monday morning, with nothing changed: the one question a push does not
+  # ask, which is whether npm has a newer formation than the one these pages
+  # describe.
+  schedule:
+    - cron: "17 6 * * 1"
 
 # One publish at a time, and the one in progress is left to finish: a deploy
 # cancelled halfway is a site half replaced.
@@ -69,13 +93,26 @@ jobs:
       # then the pages.
       - run: npm run build
 
-      - if: github.event_name != 'pull_request'
+      # Whether the pages still say what is so, as far as that can be asked
+      # without reading them: scripts/check-docs.mjs says what it asks. After
+      # the build, because the links it follows are the built site's.
+      - run: npm run check
+
+      # On the weekly run only: a pull request is not the place to be told
+      # that a release happened. `npm outdated` fails when the registry has a
+      # newer formation than the lock file holds, and a failed scheduled run
+      # is a message to whoever owns the repository.
+      - if: github.event_name == 'schedule'
+        run: npm outdated @formationjs/cli
+
+      - if: github.event_name != 'pull_request' && github.event_name != 'schedule'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    # The weekly run asks a question and publishes nothing.
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule'
     needs: build
     runs-on: ubuntu-latest
     # The two a deploy to Pages cannot be made without, and held by this job

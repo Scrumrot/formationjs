@@ -85,6 +85,16 @@ given. A created project has tests of its own, written by its template.
 | `fetch`          | available |
 | `tanstack-query` | planned   |
 
+| `--operations` | The routes it keeps             |
+| -------------- | ------------------------------- |
+| `list`         | `GET` on the collection         |
+| `read`         | `GET` on one record             |
+| `create`       | `POST` on the collection        |
+| `update`       | `PUT` and `PATCH` on one record |
+| `delete`       | `DELETE` on one record          |
+
+Left out, a resource has all five.
+
 | `--list` | What it writes                                                  |
 | -------- | --------------------------------------------------------------- |
 | `table`  | a table of the records the client's list returns                |
@@ -100,4 +110,11 @@ given. A created project has tests of its own, written by its template.
 | `rust-fullstack`        |                              | `none`, `oidc`, `client-certificate` |
 | `rust-fullstack-single` |                              | `none`, `oidc`, `client-certificate` |
 
-See [Templates](/formationjs/reference/templates/).
+| `--auth`             | How a project identifies its callers                            |
+| -------------------- | --------------------------------------------------------------- |
+| `none`               | it does not: every route is open                                |
+| `oidc`               | by a token from an OpenID Connect provider                      |
+| `client-certificate` | by the certificate a proxy in front of it checked and passed on |
+
+See [Templates](/formationjs/reference/templates/) and
+[Signing in](/formationjs/guides/signing-in/).

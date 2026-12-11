@@ -6,7 +6,7 @@ description: The five templates formation create ships with, what each creates, 
 `formation create <directory> --template <id>`, or `npm create formation@latest`. Every
 template starts the project with one resource, `tasks`, from `schemas/task.json`.
 
-| Template                | What it creates                                                                                          | `--api`                      | `--auth`                             |
+| `--template`            | What it creates                                                                                          | `--api`                      | `--auth`                             |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------ |
 | `service` (default)     | an HTTP API in TypeScript and Postgres, with an embedded Postgres for local runs                         | `hono`, `express`, `fastify` | `none`, `oidc`, `client-certificate` |
 | `fullstack`             | that service, and a React app in front of it on Vite and MUI: a page for every resource                  | `hono`, `express`, `fastify` | `none`, `oidc`, `client-certificate` |
@@ -23,7 +23,7 @@ or a path to a template of your own in place of an id
 
 Each template's `formation.config.json`, as a project is created with no options:
 
-| Template                | `server`                                                                             | `web`                                                                      |
+| `--template`            | `server`                                                                             | `web`                                                                      |
 | ----------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `service`               | `hono`, `postgres`, `fetch` client, `src/resources`, `src/app.ts`                    | none                                                                       |
 | `fullstack`             | `hono`, `postgres`, `fetch` client, `src/resources`, `src/app.ts`                    | `zustand`, `mui`, `page`, `src/web/pages.tsx`                              |
@@ -36,7 +36,7 @@ and serve their description at `/openapi.json`.
 
 ## How each is run
 
-| Template                | Develop                                                                       | Deployed as                                                              |
+| `--template`            | Develop                                                                       | Deployed as                                                              |
 | ----------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `service`               | `npm install`, `npm run dev`, `npm test`                                      | one image                                                                |
 | `fullstack`             | `npm install`, `npm run dev` (the app and the API), `npm test`                | one image, started as the server, the migrations and what serves the app |
