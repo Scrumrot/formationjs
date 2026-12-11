@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/state-tanstack-form",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "State adapter: a TanStack Form form validated by the schema, and hooks over it.",
   "keywords": [
     "code-generation",

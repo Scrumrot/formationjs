@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/schema-zod",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Emits a Zod validator from FormIR, for inputs that describe data but cannot check it.",
   "keywords": [
     "code-generation",

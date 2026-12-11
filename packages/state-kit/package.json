@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/state-kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "What every state adapter emits the same way: working values, typed paths, handle types.",
   "keywords": [
     "code-generation",

@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/client-fetch",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Client adapter: a typed fetch client for a resource's routes.",
   "keywords": [
     "client",

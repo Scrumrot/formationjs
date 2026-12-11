@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/server-kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "What every server adapter emits alike: the record model, the repository contract, an in-memory repository, and the handlers every API adapter binds.",
   "keywords": [
     "code-generation",

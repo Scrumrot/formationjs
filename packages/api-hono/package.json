@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/api-hono",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "API adapter: Hono routes for a resource, and the app that mounts a project's resources.",
   "keywords": [
     "api",
