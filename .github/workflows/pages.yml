@@ -90,8 +90,11 @@ jobs:
       - run: npm audit --audit-level=high
 
       # Writes the forms with the released formation (scripts/generate.mjs),
-      # then the pages.
+      # then the pages. Astro reports how it is used to its makers unless told
+      # not to, and nothing about this repository goes to an outside service.
       - run: npm run build
+        env:
+          ASTRO_TELEMETRY_DISABLED: "1"
 
       # Whether the pages still say what is so, as far as that can be asked
       # without reading them: scripts/check-docs.mjs says what it asks. After

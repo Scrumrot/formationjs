@@ -1,0 +1,46 @@
+name: Something went wrong
+description: A command failed, or what it wrote is wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying formation. The three things that make a report quick to act on are the command, what it printed, and the schema.
+
+        This repository is public. Take out anything private first: real names, addresses, tokens, and the parts of a schema you would not publish.
+  - type: input
+    id: command
+    attributes:
+      label: The command
+      description: As you ran it, with its flags.
+      placeholder: npx formation generate schemas/signup.json --state zustand --ui mui
+    validations:
+      required: true
+  - type: textarea
+    id: printed
+    attributes:
+      label: What it printed
+      description: The whole output. A diagnostic's code (such as `project/config-invalid`) matters most. Add `--json` to the command for the full report.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true
+  - type: textarea
+    id: schema
+    attributes:
+      label: The schema
+      description: The smallest schema that still shows it. For a project, `formation.config.json` as well.
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Of formation (`npx formation --version`), of Node (`node --version`), and your operating system.
+      placeholder: formation 0.1.0, Node 22.12, Windows 11
+    validations:
+      required: true
