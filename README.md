@@ -1,4 +1,13 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/mark-dark.svg">
+    <img src="site/src/assets/mark.svg" width="72" height="72" alt="">
+  </picture>
+</p>
+
 # formation
+
+One schema, and every layer laid down from it.
 
 A code generator that starts from a schema. Hand it one and it writes what follows from
 it, at whichever size is wanted:
