@@ -13,6 +13,9 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "formationjs",
+      // The mark: the schema as the surface and three of the beds formation lays
+      // down under it, in the minerals theme.css names. The title stays beside it.
+      logo: { light: "./src/assets/mark.svg", dark: "./src/assets/mark-dark.svg" },
       description:
         "From a schema to typed forms, a server, and a whole project with its container, its cluster files and its Terraform.",
       social: [
