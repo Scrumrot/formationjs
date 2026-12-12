@@ -45,6 +45,7 @@ export default defineConfig({
             { label: "What formation is", slug: "index" },
             { label: "Getting started", slug: "getting-started" },
             { label: "See it work", slug: "see-it-work" },
+            { label: "It configures itself", slug: "configures-itself" },
           ],
         },
         // Every page in the folder, in the order each page's own `sidebar.order` gives.
