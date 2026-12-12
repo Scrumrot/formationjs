@@ -37,10 +37,32 @@ config is refused.
 
 | Key         | What it is                                                                                      |
 | ----------- | ----------------------------------------------------------------------------------------------- |
-| `$schema`   | optional. Where an editor finds a schema for the file. formation does not read it, and keeps it |
+| `$schema`   | optional. Where an editor finds [a schema for the file](#a-schema-for-the-file). Not read, kept |
 | `server`    | the service: what answers HTTP, what stores records, and where the files go                     |
 | `web`       | optional. What is written for a browser, for every resource                                     |
 | `resources` | the list of resources, one entry per schema                                                     |
+
+### A schema for the file
+
+Everything on this page is also a JSON Schema, which is how an editor completes a key as
+you type it and marks a wrong one before any command runs. `@formationjs/cli` ships it, so
+in a project that has the package installed:
+
+```json
+{
+  "$schema": "./node_modules/@formationjs/cli/formation.config.schema.json"
+}
+```
+
+That file is the schema of the version the project runs. Where there is no `node_modules`
+at the root (a Rust project), the newest is at
+`https://scrumrot.github.io/formationjs/formation.config.schema.json`. In code it is
+`configSchema()` from `@formationjs/cli`.
+
+It is built from the lists formation checks the file against, and tested against them,
+so a config formation takes is one the schema takes. It says less than formation does: a
+rule about two keys at once (`list` needs `server.client`, `logs` is for a Rust project)
+is not in it, and `formation sync` is still what says whether a config is right.
 
 ## `server`
 

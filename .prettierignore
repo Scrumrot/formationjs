@@ -16,3 +16,9 @@ examples/golden/src/components/ui/
 # committed, and .astro is Astro's own.
 site/src/generated/
 site/.astro/
+
+# The schema of formation.config.json, exactly as the CLI says it
+# (scripts/config-schema.mjs writes both, and a test holds each to the
+# function byte for byte). Reformatted, they would be files the test refuses.
+packages/cli/formation.config.schema.json
+site/public/formation.config.schema.json

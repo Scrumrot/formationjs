@@ -63,6 +63,8 @@ export {
   requestsFor,
   suggestionsFrom,
 } from "./suggest-questions.js";
+export type { ConfigSchema } from "./config-schema.js";
+export { CONFIG_SCHEMA_FILE, configSchema, configSchemaText } from "./config-schema.js";
 export type { AddOptions, CreateOptions, GeneratedProject, ProjectRunOptions } from "./project.js";
 export {
   appComposers,
