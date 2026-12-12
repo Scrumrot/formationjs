@@ -79,8 +79,7 @@
           "enum": [
             "stderr",
             "tracing"
-          ],
-          "default": "stderr"
+          ]
         },
         "audit": {
           "description": "What the routes put on record: every attempt to change a record, or every read as well. Left out, it is \"writes\". It needs \"api\".",
@@ -88,8 +87,7 @@
           "enum": [
             "writes",
             "reads-and-writes"
-          ],
-          "default": "writes"
+          ]
         }
       }
     },
