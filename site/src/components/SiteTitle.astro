@@ -1,0 +1,85 @@
+---
+// The header's title, in place of Starlight's: the mark, and beside it the
+// wordmark docs/brand.md describes. `formation` is heavy and in the colour
+// the page is written in, `js` is light and in the accent, so the name reads
+// as the tool first and the language second.
+//
+// It is Starlight's own component (0.43) with the title drawn in two parts,
+// and nothing else changed: the same link, the same two images for the two
+// themes, the same classes. Starlight's styles for it are scoped to its own
+// component and do not reach this one, so they are said again below.
+//
+// The title is still the one `astro.config.mjs` gives. A title that does not
+// end in `js` is drawn whole, in the first part's weight and colour.
+import config from "virtual:starlight/user-config";
+import { logos } from "virtual:starlight/user-images";
+
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+
+const SUFFIX = "js";
+const word = siteTitle.endsWith(SUFFIX) ? siteTitle.slice(0, -SUFFIX.length) : siteTitle;
+const suffix = siteTitle.slice(word.length);
+---
+
+<a href={siteTitleHref} class="site-title sl-flex">
+  {
+    config.logo && logos.dark && (
+      <>
+        <img
+          class:list={{ "light:sl-hidden print:hidden": !("src" in config.logo) }}
+          alt={config.logo.alt}
+          src={logos.dark.src}
+          width={logos.dark.width}
+          height={logos.dark.height}
+        />
+        {!("src" in config.logo) && (
+          <img
+            class="dark:sl-hidden print:block"
+            alt={config.logo.alt}
+            src={logos.light?.src}
+            width={logos.light?.width}
+            height={logos.light?.height}
+          />
+        )}
+      </>
+    )
+  }
+  {/* On one line: a space between the two parts would be read, and seen. */}
+  <span class="wordmark" translate="no"><span class="word">{word}</span><span class="suffix">{suffix}</span></span>
+</a>
+
+<style>
+  .site-title {
+    align-items: center;
+    gap: var(--sl-nav-gap);
+    font-size: var(--sl-text-h4);
+    text-decoration: none;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .wordmark {
+    overflow: hidden;
+  }
+
+  /* Basalt on a light page and bone on a dark one: Starlight's first grey is
+     each, by the theme. */
+  .word {
+    font-weight: 700;
+    color: var(--sl-color-gray-1);
+  }
+
+  /* Ochre on a light page and ember on a dark one: the accent is each. */
+  .suffix {
+    font-weight: 400;
+    color: var(--sl-color-accent);
+  }
+
+  img {
+    height: calc(var(--sl-nav-height) - 2 * var(--sl-nav-pad-y));
+    width: auto;
+    max-width: 100%;
+    object-fit: contain;
+    object-position: 0 50%;
+  }
+</style>

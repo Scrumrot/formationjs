@@ -53,17 +53,24 @@ Name colours by mineral, and do not add hues outside this table.
 
 Every pair the site uses for text meets WCAG AA (4.5:1) or better:
 
-| Text on background  | Ratio  |
-| ------------------- | ------ |
-| ochre on limestone  | 4.81:1 |
-| white on ochre      | 5.55:1 |
-| lichen on limestone | 5.14:1 |
-| basalt on deep sand | 8.75:1 |
-| ember on basalt     | 6.25:1 |
-| basalt on ember     | 6.25:1 |
-| bone on shale       | 11.2:1 |
+| Text on background             | Ratio  |
+| ------------------------------ | ------ |
+| ochre on limestone             | 4.81:1 |
+| ochre on the header (light)    | 4.60:1 |
+| deep ochre on a raised surface | 7.32:1 |
+| white on ochre                 | 5.55:1 |
+| bone on ochre                  | 4.52:1 |
+| bone on lichen                 | 4.84:1 |
+| lichen on limestone            | 5.14:1 |
+| basalt on deep sand            | 8.75:1 |
+| ember on basalt                | 6.25:1 |
+| ember on the header (dark)     | 5.65:1 |
+| basalt on ember                | 6.25:1 |
+| bone on shale                  | 11.2:1 |
 
-Nothing paler than ochre carries text or a thin line on limestone.
+Nothing paler than ochre carries text on limestone. And ochre itself does not carry text on
+a raised surface, where it is 4.28:1: a link that is code is written there in deep ochre
+(`#7a2d10`), with its underline left ochre.
 
 ## Type
 
@@ -99,15 +106,28 @@ it beyond the two versions above, outline it, rotate it or put it on a busy pict
 
 The word `formationjs`, lower case, in Bricolage Grotesque: `formation` at weight 700 in
 basalt (bone on dark) and `js` at weight 400 in ochre (ember on dark), set beside the mark.
-Use live text, not an outlined drawing.
+Use live text, not an outlined drawing. The site's header draws it
+(`site/src/components/SiteTitle.astro`).
 
 ## The cross-section
 
 The home page opens on a cross-section (`site/src/components/Hero.astro`): the schema a
 person writes, and under it the five beds formation lays down, from sand at the top through
-deep sand, lichen and ochre to shale at the bottom. The same five colours, in the same
-order, run as a thin line under every page's header. Pale beds are written on in basalt and
+deep sand, lichen and ochre to shale at the bottom. Pale beds are written on in basalt and
 the rest in bone.
+
+The same five beds, in the same order, run as a line three pixels high under every page's
+header. A bed that is nearly the colour of what it lies on cannot be seen at that height,
+so the line has shades of its own for those, and only for those:
+
+| Bed       | As a bed  | As the line, light | As the line, dark |
+| --------- | --------- | ------------------ | ----------------- |
+| sand      | `#e6dccb` | `#c4b497`          | `#e6dccb`         |
+| deep sand | `#cdba9d` | `#a8926d`          | `#cdba9d`         |
+| shale     | `#332c25` | `#332c25`          | `#5a4f44`         |
+
+Lichen and ochre are the same in the line as in the bed. Sand stays the palest of the five
+and shale the deepest, in both.
 
 ## Motion
 

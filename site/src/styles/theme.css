@@ -40,6 +40,13 @@
   /* A keyboard's focus: ember, which is lit enough to find on basalt. */
   --strata-focus: var(--strata-ember);
 
+  /* The beds as the line under the header, where one of them would be lost.
+     Three pixels of shale on a basalt header cannot be seen, so the line's
+     shale is lifted here. It stays the darkest of the five. */
+  --strata-line-sand: var(--strata-sand);
+  --strata-line-sand-deep: var(--strata-sand-deep);
+  --strata-line-shale: #5a4f44;
+
   /* Dark: the page is basalt, and the accent is ochre lit as ember. */
   --sl-color-accent-low: #4a2414;
   --sl-color-accent: #f0763a;
@@ -58,6 +65,13 @@
   /* Light: limestone, written on in basalt. Ochre on limestone is 4.8:1, so
      it carries links and buttons; nothing paler than it may. */
   --strata-focus: var(--strata-ochre);
+
+  /* And on limestone it is the two sands that are lost: as beds they are a
+     hand high and written on, as a line they are three pixels of nearly the
+     page's own colour. The line's sands are deepened, and stay the palest. */
+  --strata-line-sand: #c4b497;
+  --strata-line-sand-deep: #a8926d;
+  --strata-line-shale: var(--strata-shale);
 
   --sl-color-accent-low: #f3d9cc;
   --sl-color-accent: #b4441a;
@@ -116,12 +130,22 @@ header.header::after {
   height: 3px;
   background: linear-gradient(
     to right,
-    var(--strata-sand) 0 22%,
-    var(--strata-sand-deep) 22% 41%,
+    var(--strata-line-sand) 0 22%,
+    var(--strata-line-sand-deep) 22% 41%,
     var(--strata-lichen) 41% 68%,
     var(--strata-ochre) 68% 84%,
-    var(--strata-shale) 84% 100%
+    var(--strata-line-shale) 84% 100%
   );
+}
+
+/*
+ * A link that is code, on a light page. Code stands on a raised surface, and
+ * ochre on that is 4.3:1, under what small text needs. So there it is
+ * written in the accent's deep shade (7.3:1), and the link's underline stays
+ * ochre. Dark needs nothing: a link there is already the accent's pale shade.
+ */
+:root[data-theme="light"] .sl-markdown-content a code {
+  color: var(--sl-color-accent-high);
 }
 
 /* A keyboard's focus, in the theme's own focus colour (set above per theme). */
