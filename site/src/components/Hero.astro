@@ -14,13 +14,14 @@ const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, actions = [] } = data.hero ?? {};
 
 // Each stratum: what formation writes, the command that writes it, and the
-// mineral it is drawn in. `pale` says the band is light enough to be written
-// on in shale; the others are written on in chalk.
+// mineral it is drawn in. The beds darken with depth, as beds do, from pale
+// sand through lichen and ochre to shale. `pale` says the band is light
+// enough to be written on in basalt; the others are written on in bone.
 const STRATA = [
-  { wrote: "A typed form", command: "formation generate", mineral: "limestone", pale: true },
-  { wrote: "Routes, checks and a client", command: "formation resource", mineral: "ochre", pale: true },
-  { wrote: "A table and its migrations", command: "formation add", mineral: "malachite", pale: false },
-  { wrote: "A container, compose and CI", command: "npm create formation", mineral: "garnet", pale: false },
+  { wrote: "A typed form", command: "formation generate", mineral: "sand", pale: true },
+  { wrote: "Routes, checks and a client", command: "formation resource", mineral: "sand-deep", pale: true },
+  { wrote: "A table and its migrations", command: "formation add", mineral: "lichen", pale: false },
+  { wrote: "A container, compose and CI", command: "npm create formation", mineral: "ochre", pale: false },
   { wrote: "A cluster and its Terraform", command: "npm create formation", mineral: "shale", pale: false },
 ] as const;
 ---
@@ -176,11 +177,11 @@ const STRATA = [
     gap: 0.25rem 1rem;
     margin: 0;
     padding: 1.6rem 1.25rem 1.2rem;
-    color: var(--strata-chalk);
+    color: var(--strata-bone);
   }
 
   .stratum.pale {
-    color: var(--strata-ink);
+    color: var(--strata-basalt);
   }
 
   /* Deeper than the deepest cut below (16% of a bed), or the page shows
@@ -204,17 +205,17 @@ const STRATA = [
     padding-bottom: 1.75rem;
   }
 
-  .limestone {
-    background: var(--strata-limestone);
+  .sand {
+    background: var(--strata-sand);
+  }
+  .sand-deep {
+    background: var(--strata-sand-deep);
+  }
+  .lichen {
+    background: var(--strata-lichen);
   }
   .ochre {
     background: var(--strata-ochre);
-  }
-  .malachite {
-    background: var(--strata-malachite);
-  }
-  .garnet {
-    background: var(--strata-garnet);
   }
   .shale {
     background: var(--strata-shale);

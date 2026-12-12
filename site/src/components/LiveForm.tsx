@@ -28,17 +28,17 @@ const usePageMode = (): Mode => useSyncExternalStore(watchPage, modeOfPage, () =
 export const LiveForm = () => {
   const mode = usePageMode();
   // The site's own accent (src/styles/theme.css), so the form sits in the page
-  // it is on: malachite, lit where the page is dark.
+  // it is on: ochre, lit as ember where the page is dark.
   const theme = useMemo(
     () =>
       createTheme({
         palette: {
           mode,
-          primary: { main: mode === "dark" ? "#6fd3bb" : "#1b7a66" },
+          primary: { main: mode === "dark" ? "#f0763a" : "#b4441a" },
           // MUI's own dark surface is a neutral near-black, which on a page
-          // of shale is a hole in it. The form stands on the page's own
+          // of basalt is a hole in it. The form stands on the page's own
           // raised surface in the dark, and on white in the light.
-          background: { paper: mode === "dark" ? "#1c2e3c" : "#ffffff" },
+          background: { paper: mode === "dark" ? "#262019" : "#ffffff" },
         },
         shape: { borderRadius: 6 },
       }),
