@@ -28,10 +28,6 @@ getting started, a guide to each of the three, the reference, and a form formati
 generated, running in the page. This file is the longer account, and says of each thing
 how far it has been run.
 
-**What has changed and what is planned is at [waymark-420m.onrender.com](https://waymark-420m.onrender.com)**:
-the changelog, the roadmap, and where to say what broke or what is wanted. It is itself
-built with formation, and is on a host that takes up to a minute to wake.
-
 It began as the first of those. [formstand-cli](https://github.com/Scrumrot/formstand)
 generates a form for one form library, and formation is the same idea with the stack as a
 parameter: what holds the form's state and what draws it are independent choices, each
