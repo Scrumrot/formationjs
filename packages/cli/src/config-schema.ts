@@ -1,4 +1,4 @@
-import { AXUM_LOGS, DEFAULT_AXUM_LOGS } from "@formationjs/api-axum";
+import { AXUM_LOGS } from "@formationjs/api-axum";
 import type { RESOURCE_KEYS, ROOT_KEYS, SERVER_KEYS, WEB_KEYS } from "@formationjs/project";
 import { CONFIG_FILE, DEFAULT_OUT, NO_AUTH } from "@formationjs/project";
 import {
@@ -17,7 +17,7 @@ import {
   uiLibraries,
   uiLibraryIds,
 } from "@formationjs/registry";
-import { AUDITED, DEFAULT_AUDITED, accessRules, operations } from "@formationjs/resource";
+import { AUDITED, accessRules, operations } from "@formationjs/resource";
 
 import { listKinds } from "./resource.js";
 
@@ -119,6 +119,12 @@ const stateChoices: readonly string[] = available(stateLibraryIds, stateLibrarie
   stateLibraries[id].frameworks.includes("react"),
 );
 
+// A `default` is stated only where writing it down is the same as leaving the
+// key out, in every project. "logs" and "audit" each mean something when left
+// out and state none: "logs" is refused in a TypeScript project and "audit"
+// in one with no routes, and whatever reads a default as a value to start
+// from (a form generated from this schema does) would write a config that is
+// refused for a key nobody chose.
 const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   api: oneOf(
     "What answers HTTP. Left out, no routes are written. axum makes the project a Rust crate.",
@@ -150,12 +156,10 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   logs: oneOf(
     'A Rust project only: how a route says why it answered 500. Left out, it is "stderr".',
     AXUM_LOGS,
-    { default: DEFAULT_AXUM_LOGS },
   ),
   audit: oneOf(
     'What the routes put on record: every attempt to change a record, or every read as well. Left out, it is "writes". It needs "api".',
     AUDITED,
-    { default: DEFAULT_AUDITED },
   ),
 };
 
