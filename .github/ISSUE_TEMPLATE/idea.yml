@@ -1,0 +1,27 @@
+name: Something is missing
+description: A library, a framework, a keyword or a command formation does not have yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        What formation writes for is listed by `npx formation describe`, with what is planned beside what is available. A report that something planned is wanted counts: it is how the order gets decided.
+  - type: textarea
+    id: wanted
+    attributes:
+      label: What you were trying to build
+      description: The app or the screen, in a sentence or two. This says more than the feature's name does.
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was missing
+      description: The library, the schema keyword, the flag, or the step you had to do by hand.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What you did instead
+      description: If you got around it, how. Left empty if it stopped you.

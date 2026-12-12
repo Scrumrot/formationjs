@@ -15,6 +15,10 @@
     "packages/project/templates/service/base/README.md#On AWS": "a92ade11b258d56c",
     "docs/deploy-role.md#How much of this has been seen": "c6b06882256c3723"
   },
+  "guides/existing-app.md": {
+    "site/src/content/docs/guides/forms.md": "703575195e5027d5",
+    "site/src/content/docs/guides/resources.md": "2a17457a10c9f383"
+  },
   "guides/forms.md": {
     "README.md#Use it": "42d1870d803a1a8c",
     "README.md#What you get": "f63c3ee06434af52"
@@ -49,7 +53,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/SKILL.md#The config file": "8c3903c5814cc97c"
+    "skills/formation/SKILL.md#The config file": "874f8f8f81d7257b"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

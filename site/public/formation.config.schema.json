@@ -1,0 +1,394 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "formation.config.json",
+  "description": "A formation project: which schemas are resources, and what is generated for each. Read by `formation add` and `formation sync`.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "Where an editor finds this schema. formation does not read it, and keeps it when it writes the file back.",
+      "type": "string",
+      "minLength": 1
+    },
+    "server": {
+      "description": "The service: what answers HTTP, what stores records, and where the files go.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "description": "What answers HTTP. Left out, no routes are written. axum makes the project a Rust crate.",
+          "type": "string",
+          "enum": [
+            "hono",
+            "express",
+            "fastify",
+            "axum"
+          ]
+        },
+        "db": {
+          "description": "What stores records.",
+          "type": "string",
+          "enum": [
+            "postgres"
+          ]
+        },
+        "client": {
+          "description": "A typed client for the routes. It needs \"api\", and in a Rust project a \"web\" section.",
+          "type": "string",
+          "enum": [
+            "fetch"
+          ]
+        },
+        "auth": {
+          "description": "How a caller is identified. Left out, it is \"none\": the routes are open. With anything else, every resource says who each of its operations is open to (\"access\").",
+          "type": "string",
+          "enum": [
+            "none",
+            "oidc",
+            "client-certificate"
+          ],
+          "default": "none"
+        },
+        "out": {
+          "description": "The folder each resource's folder is created in, relative to this file.",
+          "type": "string",
+          "minLength": 1,
+          "default": "src/resources"
+        },
+        "app": {
+          "description": "The module that mounts every resource, such as src/app.ts, or src/app.rs in a Rust project. It is regenerated on every run. Left out, none is written and the project mounts its resources itself.",
+          "type": "string",
+          "minLength": 1
+        },
+        "migrations": {
+          "description": "The folder migrations are written to, relative to this file. Left out, none are written.",
+          "type": "string",
+          "minLength": 1
+        },
+        "openapi": {
+          "description": "The path the app serves its OpenAPI description at, such as /openapi.json. Left out, no description is generated or served.",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "/openapi.json"
+          ]
+        },
+        "logs": {
+          "description": "A Rust project only: how a route says why it answered 500. Left out, it is \"stderr\".",
+          "type": "string",
+          "enum": [
+            "stderr",
+            "tracing"
+          ],
+          "default": "stderr"
+        },
+        "audit": {
+          "description": "What the routes put on record: every attempt to change a record, or every read as well. Left out, it is \"writes\". It needs \"api\".",
+          "type": "string",
+          "enum": [
+            "writes",
+            "reads-and-writes"
+          ],
+          "default": "writes"
+        }
+      }
+    },
+    "web": {
+      "description": "What is written for a browser, for every resource. Left out, nothing is. It needs \"state\", \"list\" or both.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "description": "What holds a form's values. Given, each resource that takes writes gets its form. It needs \"api\" under \"server\".",
+          "type": "string",
+          "enum": [
+            "zustand",
+            "formstand",
+            "react-hook-form",
+            "tanstack-form"
+          ]
+        },
+        "ui": {
+          "description": "What draws every component, alone or with the major version it is generated for.",
+          "type": "string",
+          "enum": [
+            "mui",
+            "mui@7",
+            "mui@9",
+            "shadcn"
+          ]
+        },
+        "list": {
+          "description": "A table of each resource's records, or the table and the page they are managed on. It needs \"client\" under \"server\".",
+          "type": "string",
+          "enum": [
+            "table",
+            "page"
+          ]
+        },
+        "out": {
+          "description": "A Rust project only, and required there: the folder each resource's TypeScript goes in, such as web/src/resources.",
+          "type": "string",
+          "minLength": 1
+        },
+        "app": {
+          "description": "A .tsx module that lists every resource's page, for an app to mount. It needs \"list\" to be \"page\".",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "ui"
+      ]
+    },
+    "resources": {
+      "description": "The resources, one entry for each schema.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "description": "The schema file, relative to this file.",
+            "type": "string",
+            "minLength": 1,
+            "examples": [
+              "schemas/task.json"
+            ]
+          },
+          "library": {
+            "description": "What the schema is written in, where its extension does not say.",
+            "type": "string",
+            "enum": [
+              "zod",
+              "json-schema",
+              "openapi"
+            ]
+          },
+          "select": {
+            "description": "For a document that holds several schemas: which one.",
+            "type": "string",
+            "minLength": 1
+          },
+          "export": {
+            "description": "For a Zod module: which export.",
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "description": "The resource's name, where it is not to be the schema's own.",
+            "type": "string",
+            "minLength": 1
+          },
+          "key": {
+            "description": "The property a record is known by. Left out, it is id.",
+            "type": "string",
+            "minLength": 1
+          },
+          "plural": {
+            "description": "The name's plural, where adding an s is not it.",
+            "type": "string",
+            "minLength": 1
+          },
+          "operations": {
+            "description": "Which operations the resource has. Left out, it has all of them.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "list",
+                "read",
+                "create",
+                "update",
+                "delete"
+              ]
+            }
+          },
+          "access": {
+            "description": "Who may do what: a rule for an operation, or \"read\" for reading and listing and \"write\" for the three that change a record. Required in a project that identifies its callers.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "read": {
+                "description": "Who \"read\" is open to: \"anyone\", \"signed-in\", or a list of the roles that may.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anyone",
+                      "signed-in"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "not": {
+                        "enum": [
+                          "anyone",
+                          "signed-in"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "write": {
+                "description": "Who \"write\" is open to: \"anyone\", \"signed-in\", or a list of the roles that may.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anyone",
+                      "signed-in"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "not": {
+                        "enum": [
+                          "anyone",
+                          "signed-in"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "list": {
+                "description": "Who \"list\" is open to: \"anyone\", \"signed-in\", or a list of the roles that may.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anyone",
+                      "signed-in"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "not": {
+                        "enum": [
+                          "anyone",
+                          "signed-in"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "create": {
+                "description": "Who \"create\" is open to: \"anyone\", \"signed-in\", or a list of the roles that may.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anyone",
+                      "signed-in"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "not": {
+                        "enum": [
+                          "anyone",
+                          "signed-in"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "update": {
+                "description": "Who \"update\" is open to: \"anyone\", \"signed-in\", or a list of the roles that may.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anyone",
+                      "signed-in"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "not": {
+                        "enum": [
+                          "anyone",
+                          "signed-in"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "delete": {
+                "description": "Who \"delete\" is open to: \"anyone\", \"signed-in\", or a list of the roles that may.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "anyone",
+                      "signed-in"
+                    ]
+                  },
+                  {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "not": {
+                        "enum": [
+                          "anyone",
+                          "signed-in"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "examples": [
+              {
+                "read": "signed-in",
+                "write": [
+                  "maintainer"
+                ],
+                "delete": [
+                  "admin"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "schema"
+        ]
+      }
+    }
+  }
+}

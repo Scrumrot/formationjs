@@ -209,14 +209,18 @@ const optionalString = (
         };
 };
 
-const ROOT_KEYS = ["$schema", "server", "web", "resources"] as const;
+// The four lists below are every key the file may hold, and are exported for
+// whoever describes the file to somebody else: the JSON Schema an editor checks
+// it against is built from them (`configSchema` in `@formationjs/cli`), so a key
+// added here is a key that schema has, or a test fails.
+export const ROOT_KEYS = ["$schema", "server", "web", "resources"] as const;
 // `out` before `app`, as under `server`: where each resource goes, then the
 // one module that is about all of them.
-const WEB_KEYS = ["state", "ui", "list", "out", "app"] as const;
+export const WEB_KEYS = ["state", "ui", "list", "out", "app"] as const;
 // `logs` and then `audit` last, in the order they came: a key added at the
 // end is one line added to a config written back, where anywhere else it
 // would move others.
-const SERVER_KEYS = [
+export const SERVER_KEYS = [
   "api",
   "db",
   "client",
@@ -229,7 +233,7 @@ const SERVER_KEYS = [
   "audit",
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural"] as const;
-const RESOURCE_KEYS = ["schema", ...RESOURCE_STRINGS, "operations", "access"] as const;
+export const RESOURCE_KEYS = ["schema", ...RESOURCE_STRINGS, "operations", "access"] as const;
 
 /** What `auth` says when routes are open: the same as saying nothing. */
 export const NO_AUTH = "none";

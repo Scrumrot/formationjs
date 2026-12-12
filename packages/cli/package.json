@@ -31,10 +31,12 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./formation.config.schema.json": "./formation.config.schema.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "formation.config.schema.json"
   ],
   "scripts": {
     "build": "tsc --build",
