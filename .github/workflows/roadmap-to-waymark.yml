@@ -1,0 +1,77 @@
+name: Roadmap to Waymark
+
+# Puts one item on the roadmap this project keeps in public
+# (https://waymark-420m.onrender.com): see scripts/publish-waymark.mjs, which
+# sends it. Beside publish-to-waymark.yml, which sends a release.
+#
+# By hand only, from the Actions tab: nothing GitHub knows of says what is
+# planned. What is planned, and how far along each thing is, is in
+# docs/product.md.
+#
+# It needs the same two secrets of the repository's as the other:
+# WAYMARK_AUTH0_CLIENT_ID and WAYMARK_AUTH0_CLIENT_SECRET.
+#
+# An item Waymark already holds under exactly this title is not sent again.
+# It is added here and never changed: to move one along a stage, change it
+# in Waymark.
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "What is planned, 4 to 140 characters"
+        required: true
+        type: string
+      stage:
+        description: "How far along it is"
+        required: true
+        type: choice
+        options: [planned, in-progress, beta, shipped]
+        default: planned
+      # Waymark's own list, written for a product that is an API. Choose the
+      # closest: the command line and what it generates are `sdk`, a
+      # service's routes and its database `api`, a form or a page
+      # `dashboard`, sign-in and deployment `security`.
+      area:
+        description: "Which part, of Waymark's own list: choose the closest"
+        required: true
+        type: choice
+        options: [api, sdk, dashboard, webhooks, security]
+      target_date:
+        description: "When it is meant for, as 2027-03-01. Empty: no date is promised"
+        required: false
+        type: string
+      description:
+        description: "More about it, up to 2000 characters"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      # What was typed goes to the script through the environment and is
+      # never written into a command, as in publish-to-waymark.yml.
+      - name: Put the item on Waymark's roadmap
+        env:
+          WAYMARK_AUTH0_CLIENT_ID: ${{ secrets.WAYMARK_AUTH0_CLIENT_ID }}
+          WAYMARK_AUTH0_CLIENT_SECRET: ${{ secrets.WAYMARK_AUTH0_CLIENT_SECRET }}
+          WAYMARK_ENTRY: roadmap-item
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_STAGE: ${{ inputs.stage }}
+          INPUT_AREA: ${{ inputs.area }}
+          INPUT_TARGET_DATE: ${{ inputs.target_date }}
+          INPUT_DESCRIPTION: ${{ inputs.description }}
+        run: node scripts/publish-waymark.mjs

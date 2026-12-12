@@ -176,6 +176,7 @@ describe("what a change reaches", () => {
         "scripts/publish-waymark.test.ts",
         ".github/workflows/advisories.yml",
         ".github/workflows/publish-to-waymark.yml",
+        ".github/workflows/roadmap-to-waymark.yml",
       ]),
     ).toEqual([]);
   });

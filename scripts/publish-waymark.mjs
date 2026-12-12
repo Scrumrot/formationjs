@@ -1,10 +1,13 @@
-// Tells Waymark, the changelog this project keeps in public, that a release
-// was published: one `Release` entry, sent to `POST /api/releases`.
+// Tells Waymark, the changelog and roadmap this project keeps in public,
+// that a release was published (one `Release` entry, sent to
+// `POST /api/releases`) or that something is planned (one roadmap item, sent
+// to `POST /api/roadmap-items`).
 //
 // Run by `.github/workflows/publish-to-waymark.yml`, on a GitHub Release and
 // by hand from the Actions tab. The first is read from what GitHub says of
 // the release (its tag, its name, its notes), the second from what whoever
-// ran it typed.
+// ran it typed. And by `.github/workflows/roadmap-to-waymark.yml`, by hand
+// only: nothing GitHub knows of says what is planned.
 //
 // What it is careful about:
 //
@@ -17,8 +20,9 @@
 //   until it answers, and nothing is written before it has.
 // - The token is asked for after that, since it is short-lived, and is never
 //   printed. Neither are the client's ID and secret.
-// - Waymark has no rule against a version being entered twice. Running this
-//   again for the same release makes a second entry.
+// - Waymark has no rule against a version, or a title, being entered twice.
+//   So it is asked first whether it already holds this one, and a run that
+//   was started again sends nothing and says so.
 //
 // Nothing is imported that is not Node's own, so the workflow installs
 // nothing. What is exported is what the tests hold: every step from the
@@ -39,6 +43,10 @@ const VERSION = /^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
 
 const CHANNELS = ["stable", "beta", "canary"];
 const KINDS = ["feature", "improvement", "breaking-change"];
+
+/** Waymark's own lists for a roadmap item. `AREAS` are its product's, and the closest is chosen. */
+const STAGES = ["planned", "in-progress", "beta", "shipped"];
+const AREAS = ["api", "sdk", "dashboard", "webhooks", "security"];
 
 // ---- Text --------------------------------------------------------------------
 
@@ -247,6 +255,7 @@ const problemsOfNotice = (notice) => {
  * what was typed.
  */
 export const problemsOf = (release) => [
+  ...(release.repo === undefined ? [] : between("repo", release.repo, 2, 100)),
   ...(VERSION.test(release.version) && points(release.version).length <= 32
     ? []
     : [
@@ -277,6 +286,22 @@ export const problemsOf = (release) => [
   ]),
 ];
 
+/** The same, for a roadmap item. */
+export const problemsOfItem = (item) => [
+  ...(item.repo === undefined ? [] : between("repo", item.repo, 2, 100)),
+  ...between("title", item.title, 4, 140),
+  ...(STAGES.includes(item.stage)
+    ? []
+    : [`stage has to be one of ${STAGES.join(", ")}, and is ${JSON.stringify(item.stage)}`]),
+  ...(AREAS.includes(item.area)
+    ? []
+    : [`area has to be one of ${AREAS.join(", ")}, and is ${JSON.stringify(item.area)}`]),
+  ...(item.targetDate === undefined || /^\d{4}-\d{2}-\d{2}$/.test(item.targetDate)
+    ? []
+    : [`targetDate has to be a date like 2027-03-01, and is ${JSON.stringify(item.targetDate)}`]),
+  ...(item.description === undefined ? [] : between("description", item.description, 0, 2000)),
+];
+
 // ---- From the event to the entry ----------------------------------------------
 
 /** The day in UTC, which is the day Waymark's `publishedOn` is read in. */
@@ -290,11 +315,15 @@ const dayOf = (milliseconds) => new Date(milliseconds).toISOString().slice(0, 10
 export const eventFrom = (env, now) => {
   const of = (name) => env[name] ?? "";
   const repository = of("REPO_URL").replace(/\/+$/, "");
+  // Whose entry it is, as `owner/name`: Waymark keeps more than one
+  // project's. Not said, it is Waymark's own default.
+  const repo = of("REPO").trim();
 
   switch (of("EVENT_NAME")) {
     case "release":
       return {
         kind: "release",
+        repo,
         version: of("RELEASE_TAG").trim(),
         name: of("RELEASE_NAME"),
         body: of("RELEASE_BODY"),
@@ -307,21 +336,34 @@ export const eventFrom = (env, now) => {
           : dayOf(now),
       };
     case "workflow_dispatch":
-      return {
-        kind: "dispatch",
-        version: of("INPUT_VERSION").trim(),
-        headline: of("INPUT_HEADLINE"),
-        channel: of("INPUT_CHANNEL").trim(),
-        impactScore: of("INPUT_IMPACT_SCORE"),
-        noticeKind: of("INPUT_NOTICE_KIND").trim(),
-        summary: of("INPUT_SUMMARY"),
-        affectedVersions: of("INPUT_AFFECTED_VERSIONS"),
-        migrationGuide: of("INPUT_MIGRATION_GUIDE"),
-        // No release is known to exist for what was typed, so the link is to
-        // where the releases are and not to a page that may not be there.
-        url: `${repository}/releases`,
-        publishedOn: dayOf(now),
-      };
+      // The two workflows that are run by hand, told apart by what each says
+      // it is sending. Saying nothing is a release, which came first.
+      return of("WAYMARK_ENTRY") === "roadmap-item"
+        ? {
+            kind: "roadmap",
+            repo,
+            title: of("INPUT_TITLE"),
+            stage: of("INPUT_STAGE").trim(),
+            area: of("INPUT_AREA").trim(),
+            targetDate: of("INPUT_TARGET_DATE").trim(),
+            description: of("INPUT_DESCRIPTION"),
+          }
+        : {
+            kind: "dispatch",
+            repo,
+            version: of("INPUT_VERSION").trim(),
+            headline: of("INPUT_HEADLINE"),
+            channel: of("INPUT_CHANNEL").trim(),
+            impactScore: of("INPUT_IMPACT_SCORE"),
+            noticeKind: of("INPUT_NOTICE_KIND").trim(),
+            summary: of("INPUT_SUMMARY"),
+            affectedVersions: of("INPUT_AFFECTED_VERSIONS"),
+            migrationGuide: of("INPUT_MIGRATION_GUIDE"),
+            // No release is known to exist for what was typed, so the link is to
+            // where the releases are and not to a page that may not be there.
+            url: `${repository}/releases`,
+            publishedOn: dayOf(now),
+          };
     default:
       // Every event the workflow is started by has its case above. Anything
       // else is this script run from somewhere it was not written for.
@@ -337,6 +379,7 @@ const entryOf = (event) => {
       const channel = channelOf(event.version, event.prerelease);
 
       return {
+        ...(event.repo === "" ? {} : { repo: event.repo }),
         version: event.version,
         headline,
         channel,
@@ -353,6 +396,7 @@ const entryOf = (event) => {
       const release = { version: event.version, headline };
 
       return {
+        ...(event.repo === "" ? {} : { repo: event.repo }),
         ...release,
         // Left empty, it is worked out from the version as a release's is.
         channel: event.channel === "" ? channelOf(event.version, false) : event.channel,
@@ -385,6 +429,76 @@ export const releaseFrom = (event) => {
       const problems = problemsOf(release);
 
       return problems.length === 0 ? { kind: "valid", release } : { kind: "invalid", problems };
+    }
+  }
+};
+
+/**
+ * The roadmap item somebody typed, or why there is none. What was left
+ * empty is left out, for Waymark's own default, and nothing is made up: no
+ * date is a plan with no date.
+ */
+export const roadmapItemFrom = (event) => {
+  const item = {
+    ...(event.repo === "" ? {} : { repo: event.repo }),
+    title: oneLine(event.title),
+    stage: event.stage === "" ? "planned" : event.stage,
+    area: event.area,
+    ...(event.targetDate === "" ? {} : { targetDate: event.targetDate }),
+    ...(asWritten(event.description) === "" ? {} : { description: asWritten(event.description) }),
+  };
+  const problems = problemsOfItem(item);
+
+  return problems.length === 0 ? { kind: "valid", item } : { kind: "invalid", problems };
+};
+
+const asked = (query) =>
+  Object.entries(query)
+    .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
+    .join("&");
+
+/**
+ * What is to be sent for an event, and where: the entry, the path it is
+ * posted to, the question that finds one Waymark already holds, and what to
+ * call it in what is printed. Or why nothing is.
+ */
+export const sendingFrom = (event) => {
+  switch (event.kind) {
+    case "roadmap": {
+      const built = roadmapItemFrom(event);
+
+      return built.kind === "invalid"
+        ? built
+        : {
+            kind: "valid",
+            name: `the roadmap item ${JSON.stringify(built.item.title)}`,
+            path: "/api/roadmap-items",
+            held: `/api/roadmap-items?${asked({
+              title: built.item.title,
+              ...(built.item.repo === undefined ? {} : { repo: built.item.repo }),
+              limit: "1",
+            })}`,
+            entry: built.item,
+          };
+    }
+    case "release":
+    case "dispatch":
+    case "unknown": {
+      const built = releaseFrom(event);
+
+      return built.kind === "invalid"
+        ? built
+        : {
+            kind: "valid",
+            name: `the release ${built.release.version}`,
+            path: "/api/releases",
+            held: `/api/releases?${asked({
+              version: built.release.version,
+              ...(built.release.repo === undefined ? {} : { repo: built.release.repo }),
+              limit: "1",
+            })}`,
+            entry: built.release,
+          };
     }
   }
 };
@@ -501,12 +615,31 @@ const tokenFor = ({ domain, audience, clientId, clientSecret }) =>
     (cause) => ({ kind: "refused", why: cause instanceof Error ? cause.message : String(cause) }),
   );
 
+/**
+ * Whether Waymark already holds this one: its lists are open to anybody,
+ * and are narrowed to exactly a version or a title. Not being able to tell
+ * is its own answer, and nothing is sent on it: the fault of a second entry
+ * is in public, and the fault of none is a run to start again.
+ */
+const heldBy = (waymark, held) =>
+  fetch(`${waymark}${held}`, { signal: AbortSignal.timeout(30_000) }).then(
+    async (answer) => {
+      const text = await answer.text();
+      const body = read(text);
+
+      return answer.ok && body.kind === "json" && Number.isInteger(body.value?.total)
+        ? { kind: body.value.total === 0 ? "absent" : "held" }
+        : { kind: "untold", why: `HTTP ${answer.status}: ${cut(text, 300)}` };
+    },
+    (cause) => ({ kind: "untold", why: cause instanceof Error ? cause.message : String(cause) }),
+  );
+
 /** The entry, sent. Only 201 is Waymark saying it was stored. */
-const send = (waymark, token, release) =>
-  fetch(`${waymark}/api/releases`, {
+const send = (waymark, token, path, entry) =>
+  fetch(`${waymark}${path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify(release),
+    body: JSON.stringify(entry),
     signal: AbortSignal.timeout(30_000),
   }).then(
     async (answer) => {
@@ -522,7 +655,7 @@ const send = (waymark, token, release) =>
 /** What a status Waymark answers with most often means here. */
 const HINTS = {
   401: "the token was not taken: is the audience the one Waymark checks?",
-  403: "the client is known and holds no role that may publish a release",
+  403: "the client is known and holds no role that may publish this",
   422: "an entry this script thought was good was refused: Waymark's schema has changed",
 };
 
@@ -534,7 +667,7 @@ const failed = (lines) => {
 
 const main = async (env) => {
   const settings = settingsFrom(env);
-  const built = releaseFrom(eventFrom(env, Date.now()));
+  const built = sendingFrom(eventFrom(env, Date.now()));
 
   if (settings.kind === "unset" || built.kind === "invalid") {
     return failed([
@@ -546,9 +679,9 @@ const main = async (env) => {
     ]);
   }
 
-  const { release } = built;
+  const { name, path, held, entry } = built;
 
-  console.log(`The entry for ${release.version}:\n${JSON.stringify(release, null, 2)}`);
+  console.log(`The entry for ${name}:\n${JSON.stringify(entry, null, 2)}`);
 
   const up = await awake({
     probe: probeOf(settings.waymark),
@@ -563,6 +696,23 @@ const main = async (env) => {
     ]);
   }
 
+  const there = await heldBy(settings.waymark, held);
+
+  switch (there.kind) {
+    case "held":
+      console.log(`Nothing was sent: Waymark already holds ${name}.`);
+
+      return 0;
+    case "untold":
+      return failed([
+        `Nothing was sent: whether Waymark already holds ${name} could not be told.`,
+        `  GET ${settings.waymark}${held}`,
+        `  ${there.why}`,
+      ]);
+    case "absent":
+      break;
+  }
+
   const token = await tokenFor(settings);
 
   if (token.kind === "refused") {
@@ -573,19 +723,19 @@ const main = async (env) => {
     ]);
   }
 
-  const sent = await send(settings.waymark, token.token, release);
+  const sent = await send(settings.waymark, token.token, path, entry);
 
   if (sent.kind === "refused") {
     const status = /^HTTP (\d+)/.exec(sent.why)?.[1];
 
     return failed([
-      `Waymark did not store ${release.version}: POST ${settings.waymark}/api/releases`,
+      `Waymark did not store ${name}: POST ${settings.waymark}${path}`,
       `  ${sent.why}`,
       ...(HINTS[status] === undefined ? [] : [`  ${HINTS[status]}`]),
     ]);
   }
 
-  console.log(`Waymark stored ${release.version}: ${sent.text}`);
+  console.log(`Waymark stored ${name}: ${sent.text}`);
 
   return 0;
 };

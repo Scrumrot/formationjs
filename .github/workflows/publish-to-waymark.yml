@@ -12,8 +12,8 @@ name: Publish to Waymark
 # this workflow as: WAYMARK_AUTH0_CLIENT_ID and WAYMARK_AUTH0_CLIENT_SECRET.
 # Without them it stops before anything is sent, and says which is missing.
 #
-# Waymark does not refuse a version it already has. Running this twice for
-# one release makes two entries.
+# Waymark does not refuse a version it already has, so the script asks
+# first: run twice for one release, the second run sends nothing.
 
 on:
   release:
@@ -84,6 +84,7 @@ jobs:
           WAYMARK_AUTH0_CLIENT_ID: ${{ secrets.WAYMARK_AUTH0_CLIENT_ID }}
           WAYMARK_AUTH0_CLIENT_SECRET: ${{ secrets.WAYMARK_AUTH0_CLIENT_SECRET }}
           EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_NAME: ${{ github.event.release.name }}
