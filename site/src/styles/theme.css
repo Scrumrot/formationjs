@@ -5,7 +5,12 @@
  * laid down in order), and a formation in the ground is the same thing drawn:
  * a surface, and strata under it. So the colours are minerals, the home page
  * opens on a cross-section (src/components/Hero.astro), and every page
- * carries the four bands as a thin line under its header.
+ * carries the beds as a thin line under its header.
+ *
+ * The minerals are warm on purpose: sandstone, ochre and lichen read as
+ * ground a person stands on, where the earlier cool palette read as a
+ * diagram. docs/brand.md is the guide these values come from; change them
+ * there first.
  *
  * Starlight is dark first: `:root` is the dark theme and
  * `:root[data-theme="light"]` the light one. It names its greys from white
@@ -15,48 +20,71 @@
 
 :root {
   /* The strata, named once and used by name everywhere. */
-  --strata-limestone: #d9d3c1;
-  --strata-ochre: #d8a024;
-  --strata-malachite: #1b7a66;
-  --strata-garnet: #9a3454;
-  --strata-shale: #35546b;
-  /* Limestone as a line and not a bed: darker, or it is lost on a chalk page. */
-  --strata-limestone-line: #b9b196;
-  /* What is written on a band: shale on the two pale ones, chalk on the rest. */
-  --strata-ink: #1a2a36;
-  --strata-chalk: #f7f8f5;
+  --strata-limestone: #f3eee6;
+  --strata-sand: #e6dccb;
+  --strata-sandstone: #dccdb6;
+  --strata-sand-deep: #cdba9d;
+  --strata-ochre: #b4441a;
+  --strata-lichen: #4f6b4a;
+  --strata-shale: #332c25;
+  --strata-basalt: #221e1a;
+  /* What is written on a band: basalt on the pale ones, bone on the rest. */
+  --strata-bone: #efe7da;
+  /* Ochre and lichen lit, for a dark page: the plain ones sink into basalt. */
+  --strata-ember: #f0763a;
+  --strata-lichen-lit: #9db58f;
 
   --sl-font-heading: "Bricolage Grotesque Variable", var(--sl-font-system);
   --sl-font-mono: "IBM Plex Mono", var(--sl-font-system-mono);
 
-  /* Dark: the page is shale seen at depth, and the accent is malachite lit. */
-  --sl-color-accent-low: #12382f;
-  --sl-color-accent: #1b7a66;
-  --sl-color-accent-high: #a8e6d6;
-  --sl-color-white: #f4f6f3;
-  --sl-color-gray-1: #e3e8e6;
-  --sl-color-gray-2: #bfc9cc;
-  --sl-color-gray-3: #93a3ab;
-  --sl-color-gray-4: #5b7081;
-  --sl-color-gray-5: #2d4354;
-  --sl-color-gray-6: #1c2e3c;
-  --sl-color-black: #152330;
+  /* A keyboard's focus: ember, which is lit enough to find on basalt. */
+  --strata-focus: var(--strata-ember);
+
+  /* The beds as the line under the header, where one of them would be lost.
+     Three pixels of shale on a basalt header cannot be seen, so the line's
+     shale is lifted here. It stays the darkest of the five. */
+  --strata-line-sand: var(--strata-sand);
+  --strata-line-sand-deep: var(--strata-sand-deep);
+  --strata-line-shale: #5a4f44;
+
+  /* Dark: the page is basalt, and the accent is ochre lit as ember. */
+  --sl-color-accent-low: #4a2414;
+  --sl-color-accent: #f0763a;
+  --sl-color-accent-high: #fbc3a6;
+  --sl-color-white: #f7f2ea;
+  --sl-color-gray-1: #efe7da;
+  --sl-color-gray-2: #cfc4b3;
+  --sl-color-gray-3: #a39784;
+  --sl-color-gray-4: #6b5f52;
+  --sl-color-gray-5: #3e352d;
+  --sl-color-gray-6: #262019;
+  --sl-color-black: #1a1714;
 }
 
 :root[data-theme="light"] {
-  /* Light: chalk, written on in shale. */
-  --sl-color-accent-low: #cdebe3;
-  --sl-color-accent: #1b7a66;
-  --sl-color-accent-high: #0f4a3e;
-  --sl-color-white: #17242e;
-  --sl-color-gray-1: #24394a;
-  --sl-color-gray-2: #3a5061;
-  --sl-color-gray-3: #5c707e;
-  --sl-color-gray-4: #8797a0;
-  --sl-color-gray-5: #c3cccc;
-  --sl-color-gray-6: #e6eae7;
-  --sl-color-gray-7: #eef1ee;
-  --sl-color-black: #f7f8f5;
+  /* Light: limestone, written on in basalt. Ochre on limestone is 4.8:1, so
+     it carries links and buttons; nothing paler than it may. */
+  --strata-focus: var(--strata-ochre);
+
+  /* And on limestone it is the two sands that are lost: as beds they are a
+     hand high and written on, as a line they are three pixels of nearly the
+     page's own colour. The line's sands are deepened, and stay the palest. */
+  --strata-line-sand: #c4b497;
+  --strata-line-sand-deep: #a8926d;
+  --strata-line-shale: var(--strata-shale);
+
+  --sl-color-accent-low: #f3d9cc;
+  --sl-color-accent: #b4441a;
+  --sl-color-accent-high: #7a2d10;
+  --sl-color-white: #1a1714;
+  --sl-color-gray-1: #221e1a;
+  --sl-color-gray-2: #3e352d;
+  --sl-color-gray-3: #5c5045;
+  --sl-color-gray-4: #8a7e70;
+  --sl-color-gray-5: #d6cbb9;
+  --sl-color-gray-6: #e9e1d4;
+  --sl-color-gray-7: #efe9df;
+  --sl-color-black: #f3eee6;
 }
 
 /*
@@ -87,7 +115,7 @@ h4,
 }
 
 /*
- * The four bands, under the header of every page. It is the one mark the
+ * The five beds, under the header of every page. It is the one mark the
  * inner pages carry, and it is thin on purpose: the cross-section on the home
  * page is the picture, and this is its signature.
  */
@@ -102,16 +130,26 @@ header.header::after {
   height: 3px;
   background: linear-gradient(
     to right,
-    var(--strata-limestone-line) 0 22%,
-    var(--strata-ochre) 22% 41%,
-    var(--strata-malachite) 41% 68%,
-    var(--strata-garnet) 68% 84%,
-    var(--strata-shale) 84% 100%
+    var(--strata-line-sand) 0 22%,
+    var(--strata-line-sand-deep) 22% 41%,
+    var(--strata-lichen) 41% 68%,
+    var(--strata-ochre) 68% 84%,
+    var(--strata-line-shale) 84% 100%
   );
 }
 
-/* A keyboard's focus is seen in ochre, which nothing else on a page is. */
+/*
+ * A link that is code, on a light page. Code stands on a raised surface, and
+ * ochre on that is 4.3:1, under what small text needs. So there it is
+ * written in the accent's deep shade (7.3:1), and the link's underline stays
+ * ochre. Dark needs nothing: a link there is already the accent's pale shade.
+ */
+:root[data-theme="light"] .sl-markdown-content a code {
+  color: var(--sl-color-accent-high);
+}
+
+/* A keyboard's focus, in the theme's own focus colour (set above per theme). */
 :focus-visible {
-  outline: 2px solid var(--strata-ochre);
+  outline: 2px solid var(--strata-focus);
   outline-offset: 2px;
 }

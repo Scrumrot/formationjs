@@ -13,8 +13,9 @@ export default defineConfig({
   integrations: [
     starlight({
       title: "formationjs",
-      // The mark: the schema as the surface and three of the beds formation lays
-      // down under it, in the minerals theme.css names. The title stays beside it.
+      // The mark: four beds widening downward, three in basalt and the deepest in
+      // ochre, the colours docs/brand.md and theme.css name. The title stays
+      // beside it, drawn as the wordmark by src/components/SiteTitle.astro.
       logo: { light: "./src/assets/mark.svg", dark: "./src/assets/mark-dark.svg" },
       description:
         "From a schema to typed forms, a server, and a whole project with its container, its cluster files and its Terraform.",
@@ -30,8 +31,12 @@ export default defineConfig({
         "@fontsource/ibm-plex-mono/600.css",
         "./src/styles/theme.css",
       ],
-      // The home page opens on a cross-section in place of Starlight's hero.
-      components: { Hero: "./src/components/Hero.astro" },
+      // The home page opens on a cross-section in place of Starlight's hero,
+      // and the header's title is the wordmark docs/brand.md describes.
+      components: {
+        Hero: "./src/components/Hero.astro",
+        SiteTitle: "./src/components/SiteTitle.astro",
+      },
       editLink: { baseUrl: "https://github.com/Scrumrot/formationjs/edit/main/site/" },
       sidebar: [
         {
