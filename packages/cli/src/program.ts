@@ -310,6 +310,17 @@ export const buildProgram = (): Command => {
       list,
       [],
     )
+    .option(
+      "--all",
+      "document inputs: add every schema in the document that can be a resource, and say which were passed over",
+      false,
+    )
+    .option(
+      "--except <list>",
+      "with --all: comma-separated names of schemas to leave out",
+      list,
+      [],
+    )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
     .option("--json", JSON_HELP, false)
@@ -332,6 +343,8 @@ export const buildProgram = (): Command => {
       process.exitCode = render(
         await executeAdd(schema, {
           ...Object.fromEntries(pairs),
+          all: options["all"] === true,
+          except: options["except"] as readonly string[],
           operations: options["operations"] as readonly string[],
           force: options["force"] === true,
           dryRun: options["dryRun"] === true,

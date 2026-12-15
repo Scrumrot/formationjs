@@ -3145,6 +3145,195 @@ describe("adding a resource", () => {
     }));
 });
 
+describe("adding every resource in a document", () => {
+  const add = { ...run, operations: [], all: true };
+  const object = (properties: Record<string, unknown>) => ({ type: "object", properties });
+  const name = { type: "string", minLength: 1 };
+  const shop = {
+    openapi: "3.1.0",
+    info: { title: "Shop", version: "1" },
+    paths: {},
+    components: {
+      schemas: {
+        Status: { type: "string", enum: ["open", "closed"] },
+        Pet: object({ name }),
+        Pets: { type: "array", items: { $ref: "#/components/schemas/Pet" } },
+        Animal: { $ref: "#/components/schemas/Pet" },
+        Order: object({ name, status: { $ref: "#/components/schemas/Status" } }),
+        Error: object({ message: name }),
+      },
+    },
+  };
+  const at = "schemas/shop.json";
+  const write = (root: string, document: unknown): Promise<void> =>
+    writeFile(join(root, at), JSON.stringify(document), "utf8");
+  const entries = async (read: Project["read"]) =>
+    (
+      JSON.parse((await read("formation.config.json")) ?? "{}") as {
+        resources: { schema: string; select?: string; key?: string; access?: unknown }[];
+      }
+    ).resources.filter((entry) => entry.schema === at);
+  const passed = (result: RunResult): readonly string[] =>
+    result.diagnostics
+      .filter((diagnostic) => diagnostic.code === "project/schema-passed-over")
+      .map((diagnostic) => `${diagnostic.severity}: ${diagnostic.message}`);
+  const problems = (result: RunResult): string =>
+    result.diagnostics
+      .filter((diagnostic) => diagnostic.severity === "error")
+      .map((diagnostic) => diagnostic.message)
+      .join("\n");
+
+  it("adds each that can be one, and says why the rest were not", () =>
+    inProject(async ({ root, read }) => {
+      await write(root, shop);
+
+      const added = await executeAdd(at, add, root);
+
+      expect(added.ok).toBe(true);
+      expect(await entries(read)).toEqual([
+        { schema: at, select: "Pet" },
+        { schema: at, select: "Order" },
+      ]);
+
+      const app = await read("src/app.ts");
+
+      expect(app).toContain('"/pets"');
+      expect(app).toContain('"/orders"');
+
+      const said = passed(added);
+
+      expect(said).toHaveLength(3);
+      expect(said[0]).toMatch(/^info: .*not objects.*"Status", "Pets"\.$/);
+      expect(said[1]).toMatch(/^info: .*another name.*"Animal"\.$/);
+      expect(said[2]).toMatch(/^warning: "Error" was not added\. A resource cannot be called/);
+    }));
+
+  it("writes what adding them one at a time writes", () =>
+    inProject((together) =>
+      inProject(async (apart) => {
+        const single = { ...run, operations: [] };
+        const written = async ({ read }: Project): Promise<readonly string[]> =>
+          Object.entries(
+            (
+              JSON.parse((await read(".formation/manifest.json")) ?? "{}") as {
+                files: Record<string, string>;
+              }
+            ).files,
+          )
+            // All but the migrations: one run writes one, and two runs two.
+            .filter(([path]) => !path.startsWith("migrations/"))
+            .map(([path, hash]) => `${path} ${hash}`)
+            .sort();
+
+        await write(together.root, shop);
+        await write(apart.root, shop);
+        await executeAdd(at, add, together.root);
+        await executeAdd(at, { ...single, select: "Pet" }, apart.root);
+        await executeAdd(at, { ...single, select: "Order" }, apart.root);
+
+        const files = await written(together);
+
+        expect(files.some((file) => file.includes("resources/orders/"))).toBe(true);
+        expect(files).toEqual(await written(apart));
+      }),
+    ));
+
+  it("leaves out what it is told to, the thing itself and not what else it is called", () =>
+    inProject(async ({ root, read }) => {
+      await write(root, shop);
+
+      const added = await executeAdd(at, { ...add, except: ["Order", "Pet"] }, root);
+
+      expect(added.ok).toBe(true);
+      // With `Pet` left out, its other name is no longer a second one.
+      expect(await entries(read)).toEqual([{ schema: at, select: "Animal" }]);
+    }));
+
+  it("leaves an entry that is there as it is, however it selects its schema", () =>
+    inProject(async ({ root, read }) => {
+      const pointer = "#/components/schemas/Pet";
+
+      await write(root, shop);
+      await executeAdd(at, { ...run, operations: ["list"], select: pointer }, root);
+
+      const added = await executeAdd(at, add, root);
+
+      expect(added.ok).toBe(true);
+      expect(await entries(read)).toEqual([
+        { schema: at, select: pointer, operations: ["list"] },
+        { schema: at, select: "Order" },
+      ]);
+      expect(passed(added)[0]).toBe('info: "Pet" is in the config already, and was left as it is.');
+
+      // And again, with nothing new to add: a sync, and no failure.
+      const config = await read("formation.config.json");
+      const again = await executeAdd(at, add, root);
+
+      expect(again.ok).toBe(true);
+      expect(await read("formation.config.json")).toBe(config);
+    }));
+
+  it("reads a schema with definitions as itself and each of them", () =>
+    inProject(async ({ root, read }) => {
+      await write(root, { title: "Owner", ...object({ name }), $defs: { Pet: object({ name }) } });
+
+      expect((await executeAdd(at, add, root)).ok).toBe(true);
+      expect(await entries(read)).toEqual([{ schema: at }, { schema: at, select: "Pet" }]);
+    }));
+
+  it.each([
+    ["flags about one schema", { name: "X", select: "Pet" }, "--select, --name are about one"],
+    ["a name the document does not have", { except: ["Pett"] }, '--except names "Pett"'],
+    ["an operation there is none of", { operations: ["fly"] }, 'Unknown operation "fly"'],
+    ["--except by itself", { all: false, except: ["Pet"] }, "--all was not given"],
+  ])("refuses %s, and writes nothing", (_, options, message) =>
+    inProject(async ({ root, read }) => {
+      await write(root, shop);
+
+      const before = await read("formation.config.json");
+      const added = await executeAdd(at, { ...add, ...options }, root);
+
+      expect([added.ok, added.problem]).toEqual([false, "usage"]);
+      expect(problems(added)).toContain(message);
+      expect(await read("formation.config.json")).toBe(before);
+    }),
+  );
+
+  it("refuses a document with nothing in it for a resource, and a Zod module", () =>
+    inProject(async ({ root }) => {
+      await write(root, { $defs: { Status: shop.components.schemas.Status } });
+      expect(problems(await executeAdd(at, add, root))).toContain("None of the document's schemas");
+
+      await writeFile(join(root, "schemas/pet.ts"), "export {};\n", "utf8");
+      expect(problems(await executeAdd("schemas/pet.ts", add, root))).toContain("with --export");
+    }));
+
+  it("refuses two that cannot stand side by side, and says how to part them", () =>
+    inProject(async ({ root, read }) => {
+      const before = await read("formation.config.json");
+
+      await write(root, { $defs: { Pet: object({ name }), pet: object({ name }) } });
+
+      const added = await executeAdd(at, add, root);
+
+      expect(added.ok).toBe(false);
+      expect(problems(added)).toContain('both named "Pet"');
+      expect(passed(added)[0]).toContain("--except");
+      expect(await read("formation.config.json")).toBe(before);
+    }));
+
+  it("does not open a document outside the directory it is confined to", () =>
+    inProject(async ({ root }) => {
+      await writeFile(join(root, "../shop.json"), JSON.stringify(shop), "utf8");
+
+      const added = await executeAdd("../shop.json", { ...add, except: ["Pett"] }, root, root);
+
+      expect(added.ok).toBe(false);
+      // Not the refusal of "Pett", which takes having read it.
+      expect(problems(added)).not.toContain("Pett");
+    }));
+});
+
 describe("names across a project", () => {
   type Config = { server: Record<string, unknown>; resources: Record<string, unknown>[] };
 

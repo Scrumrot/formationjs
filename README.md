@@ -240,8 +240,15 @@ ones it replaced that formation had not written.
 
 ```bash
 formation add schemas/customer.json     # a new resource: generated, saved, mounted
+formation add api/openapi.yaml --all    # one for every schema in a document that can be one
 formation sync                          # after changing a schema or the config
 ```
+
+With `--all` (from 0.4.0), every object the document names becomes a resource, and the run says what it
+passed over and why: the words of an enum, a list, a name already taken. It cannot tell a
+record from a request body (`NewPet` beside `Pet`), so look with `--dry-run` first and leave
+those out with `--except NewPet,PetUpdate`. Entries that are in the config already are left
+as they are, so the same command run again adds what the document has gained since.
 
 A project is described by `formation.config.json`: which schemas are resources and what
 each is generated for. `sync` regenerates every resource and `src/app.ts`, the one file

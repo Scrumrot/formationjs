@@ -929,8 +929,8 @@ Each one ends with something a golden project checks.
 The form lane continues beside these and is not reordered by them: generated tests
 (`plan.md` §11, item 14), a second framework printer, and a v0.1 tag.
 
-What the owner has asked for after those, in the order it will be taken up. None of it is
-begun, and each ends, as a milestone does, with something a golden project checks.
+What the owner has asked for after those. What is built says so, the rest is not begun,
+and each ends, as a milestone does, with something a golden project or a test checks.
 
 - **Bring a created project up to the template it came from.** A project is created from a
   template once and never hears of it again: a fix to how a caller is identified reaches
@@ -946,8 +946,13 @@ begun, and each ends, as a milestone does, with something a golden project check
 - **A web side for an API that is somebody else's.** The client is written beside
   formation's own routes. From an OpenAPI document alone: the client, the forms and the
   pages, and no server at all.
-- **Every resource in a document at once.** `--select` takes one schema out of an OpenAPI
-  document, and a first prototype wants all of them.
+- **Every resource in a document at once. Built.** `--select` takes one schema out of an
+  OpenAPI document, and a first prototype wants all of them: `formation add <document>
+--all`, with `--except` for the ones that are no record. Each schema is asked for by the
+  call that would generate it, so what can be a resource is decided in one place, and one
+  that cannot is passed over with its reason and does not stop the rest. Which of those
+  that can were _meant_ as one (`NewPet` beside `Pet`) nothing in a document says: it is
+  for `--except`, and one day a question for `formation suggest`.
 - **A part added later.** Deployment files, or another way of signing in, for a project
   created without: what a template is put together from can be laid over a project that
   exists as well as over one being created.

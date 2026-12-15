@@ -71,6 +71,7 @@ export type DiagnosticCode =
   | "project/cli-range-invalid"
   | "project/template-invalid"
   | "project/access-started"
+  | "project/schema-passed-over"
   | "project/resource-unguarded"
   | "project/resource-unrecorded"
   // Migration: from the tables a database has to the ones the schemas describe

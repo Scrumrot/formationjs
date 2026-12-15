@@ -605,6 +605,13 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           .array(z.string())
           .optional()
           .describe("A subset of list, read, create, update, delete. Default: all five."),
+        all: z
+          .boolean()
+          .optional()
+          .describe(
+            "For a JSON Schema / OpenAPI document: add every schema in it that can be a resource, in place of one named by select. The result says which were passed over and why. Not with select, exportName, name or plural. Run it with write: false first, since it also adds request bodies such as NewPet.",
+          ),
+        except: z.array(z.string()).optional().describe("With all: names of schemas to leave out."),
         ...run,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -636,6 +643,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.name === undefined ? {} : { name: args.name }),
           ...(args.key === undefined ? {} : { key: args.key }),
           ...(args.plural === undefined ? {} : { plural: args.plural }),
+          ...(args.all === undefined ? {} : { all: args.all }),
+          ...(args.except === undefined ? {} : { except: args.except }),
         },
         // The project is where the run works; this server's directory is what
         // nothing the project's config names may leave.
