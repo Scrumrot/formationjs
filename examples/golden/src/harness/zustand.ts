@@ -1,5 +1,6 @@
 import { useBookingStore } from "@generated/BookingForm";
 import { useConsentStore } from "@generated/ConsentForm";
+import { useDeliveryStore } from "@generated/DeliveryForm";
 import { useNewPetStore } from "@generated/NewPetForm";
 import type { NewPetValues } from "@generated/NewPetForm";
 import { useOrderStore } from "@generated/OrderForm";
@@ -49,4 +50,8 @@ export const booking = {
 
 export const consent = {
   reset: (): void => useConsentStore.getState().reset(),
+};
+
+export const delivery = {
+  reset: (): void => useDeliveryStore.getState().reset(),
 };

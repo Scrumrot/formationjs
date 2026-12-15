@@ -45,8 +45,8 @@ config is refused.
 ### A schema for the file
 
 Everything on this page is also a JSON Schema, which is how an editor completes a key as
-you type it and marks a wrong one before any command runs. `@formationjs/cli` ships it, so
-in a project that has the package installed:
+you type it and marks a wrong one before any command runs. Releases of `@formationjs/cli`
+after 0.1.0 ship it, so in a project that has one installed:
 
 ```json
 {
@@ -54,8 +54,8 @@ in a project that has the package installed:
 }
 ```
 
-That file is the schema of the version the project runs. Where there is no `node_modules`
-at the root (a Rust project), the newest is at
+That file is the schema of the version the project runs. On 0.1.0, and where there is no
+`node_modules` at the root (a Rust project), the newest is at
 `https://scrumrot.github.io/formationjs/formation.config.schema.json`. In code it is
 `configSchema()` from `@formationjs/cli`.
 

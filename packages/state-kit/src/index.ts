@@ -17,6 +17,8 @@ export {
   unionsTable,
   valuesSection,
 } from "./sections.js";
+export type { Checked, LeftOut } from "./sent.js";
+export { checkedSchema, leftOutOf } from "./sent.js";
 export type { Usage } from "./usage.js";
 export { CONTROL_KINDS, usageOf } from "./usage.js";
 export type { BlankPolicy } from "./values.js";

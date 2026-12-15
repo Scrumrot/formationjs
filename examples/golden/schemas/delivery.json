@@ -1,0 +1,26 @@
+{
+  "title": "Delivery",
+  "type": "object",
+  "required": ["recipient"],
+  "properties": {
+    "recipient": { "type": "string", "title": "Recipient", "minLength": 1 },
+    "giftNote": {
+      "type": "object",
+      "title": "Gift note",
+      "description": "Left blank, the parcel goes without one.",
+      "required": ["message"],
+      "properties": {
+        "message": { "type": "string", "title": "Message", "minLength": 1 },
+        "signedBy": { "type": "string", "title": "Signed by" },
+        "wrapped": { "type": "boolean", "title": "Gift wrap" }
+      }
+    },
+    "neighbours": {
+      "type": "array",
+      "title": "Neighbours",
+      "description": "Who may take it in. Left empty, nobody is asked.",
+      "minItems": 1,
+      "items": { "type": "string", "title": "Neighbour", "minLength": 1 }
+    }
+  }
+}

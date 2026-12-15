@@ -1,7 +1,8 @@
 import type { FormBindings, StateAdapterInput } from "@formationjs/core";
 import { collectBindings } from "@formationjs/core";
-import type { Usage } from "@formationjs/state-kit";
+import type { Checked, Usage } from "@formationjs/state-kit";
 import {
+  checkedSchema,
   DATE_HELPERS,
   DICT_TYPE,
   PATTERN_OF,
@@ -84,7 +85,12 @@ ${when(usage.date, dateEncodingsTable(bindings))}${when(
   );
 };
 
-const formSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => `
+const formSection = (
+  input: StateAdapterInput,
+  names: FormNames,
+  usage: Usage,
+  checked: Checked,
+): string => `
 ${section("Form")}
 /**
  * The formstand form. One per module, created at load: it outlives the
@@ -95,7 +101,7 @@ ${section("Form")}
  * verdict only the server knows, \`useIsDirty(${names.instance})\`, \`diff()\`,
  * the devtools panel.
  */
-export const ${names.instance} = createForm(${input.schemaExport}, {
+export const ${names.instance} = createForm(${checked.schema}, {
   // The cast is deliberate. A form starts blank, and "blank" has no spelling in
   // the schema's input type for a required number or a required choice; the
   // working values admit \`undefined\` there and validation reports the gap.
@@ -338,11 +344,12 @@ export const ${names.form} = (): FormHandle => {
 export const emitForm = (input: StateAdapterInput, names: FormNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
+  const checked = checkedSchema(input, BLANKS);
 
   return `import {
   ${formstandImports(usage)},
 } from "formstand";
-${when(usage.number, `import { useState } from "react";\n`)}import type { z } from "zod";
+${when(usage.number, `import { useState } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
 ${valuesSection(input, names, BLANKS)}${pathsSection(
@@ -350,5 +357,5 @@ ${valuesSection(input, names, BLANKS)}${pathsSection(
     names,
     usage,
     `They are in the form; bind them with formstand's own \`useField(${names.instance}, path)\`.`,
-  )}${tablesSection(bindings, usage)}${formSection(input, names, usage)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
 };

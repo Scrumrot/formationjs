@@ -31,7 +31,7 @@ const lastSegment = (field: FieldNode): string => field.path[field.path.length -
 const key = (name: string): string => (isIdentifier(name) ? name : tsString(name));
 
 /** `null` or `undefined`: what "no value" is for a field, where it is not `""`. */
-const emptyOf = (field: FieldNode, policy: BlankPolicy): null | undefined =>
+export const emptyOf = (field: FieldNode, policy: BlankPolicy): null | undefined =>
   field.nullable && !(field.optional && policy === "prefer-undefined") ? null : undefined;
 
 /**

@@ -2,6 +2,8 @@ import { bookingForm, bookingInitialValues } from "@generated/BookingForm";
 import type { BookingValues } from "@generated/BookingForm";
 import { consentForm, consentInitialValues } from "@generated/ConsentForm";
 import type { ConsentValues } from "@generated/ConsentForm";
+import { deliveryForm, deliveryInitialValues } from "@generated/DeliveryForm";
+import type { DeliveryValues } from "@generated/DeliveryForm";
 import { newPetForm, newPetInitialValues } from "@generated/NewPetForm";
 import type { NewPetValues } from "@generated/NewPetForm";
 import { orderForm, orderInitialValues } from "@generated/OrderForm";
@@ -59,3 +61,5 @@ export const newPet = stateOf<NewPetValues>(newPetForm, newPetInitialValues);
 export const booking = stateOf<BookingValues>(bookingForm, bookingInitialValues);
 
 export const consent = stateOf<ConsentValues>(consentForm, consentInitialValues);
+
+export const delivery = stateOf<DeliveryValues>(deliveryForm, deliveryInitialValues);
