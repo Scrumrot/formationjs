@@ -103,6 +103,43 @@ These were one-time steps. The first three are done, and the fourth is not.
    in this repository yet: nothing is offered here that has not been run. Until there is
    one, a release is published as the first was.
 
+## The second release
+
+Published on 15 December 2026, the way the first was: `@formationjs/cli` and
+`@formationjs/project` 0.2.0, and `@formationjs/state-kit`, the four state adapters,
+`create-formation` and `@formationjs/mcp` 0.1.1. The other 17 packages stayed at 0.1.0
+and were not sent again.
+
+What it took, in order:
+
+1. Each change came with its changeset, in the pull request that made the change.
+2. A pull request of its own for `pnpm changeset version`, which CI ran in full. Merging
+   it published nothing.
+3. Before publishing, `node scripts/check-base-images.mjs`: the scheduled run had found
+   `node:26-slim` moved on from the pin the templates held, and the pin was moved first.
+   That change's line was written by hand under the version not yet published, since a
+   changeset would have made a 0.2.1 of a version nobody had.
+4. `pnpm -r publish --dry-run --access public` from `main` listed the nine packages, in
+   dependency order, and no others.
+5. `npm login`, `pnpm install --frozen-lockfile`, `pnpm build`,
+   `pnpm -r publish --access public`, in a terminal.
+
+The registry did not have them when the terminal said they were sent. Asked a little
+after, it had none of the nine; two minutes later it had six, and a minute after that
+all of them, stamped between 15:52:51 and 15:54:53 UTC. `@formationjs/project` was
+among the last three, so for about a minute the new CLI was there and what it depends
+on was not. Each was asked for by name (`https://registry.npmjs.org/<name>`) until its
+version was listed.
+
+Then the tarballs were fetched and looked at: the CLI's dependencies are versions and
+not `workspace:*`, it holds `formation.config.schema.json` byte for byte as the
+repository has it, and the `service` template in `@formationjs/project` holds the new
+pin and the `$schema` line. The docs site depends on the CLI by range (`^0.1.0` does
+not take 0.2.0), so it is moved in a pull request after each release that changes the
+minor version, with `node scripts/check-docs.mjs --write`.
+
+No git tags were made, as none were for the first.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).
