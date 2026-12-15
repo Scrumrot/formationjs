@@ -1,0 +1,20 @@
+# What the guides mean by "an OpenAPI document you may already have".
+openapi: 3.1.0
+info:
+  title: Pets
+  version: "1"
+paths: {}
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        name: { type: string, minLength: 1 }
+    NewPet:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        tag: { type: string, minLength: 1 }

@@ -50,8 +50,16 @@ for anything. Text is in the reader's own system face.
 
 ## Keeping the pages true
 
-`npm run check`, after a build, runs `scripts/check-docs.mjs` from the repository's root.
-It asks what can be asked of a page without reading it:
+`npm run check`, after a build, runs two scripts from the repository's root.
+
+`scripts/shown-commands.mjs` runs every formation command the pages show, page by page from
+the top down, with the installed release. A `text` block straight after a command is what it
+has to print (`...` for lines left out). A schema a command reads is one a page prints under
+its path (`title="schemas/customer.json"`), or a file in `shown/`. Commands that need a
+network, a database or a cluster are passed over by name, so a new one fails until it is
+named or can be run. One page alone: `node ../scripts/shown-commands.mjs guides/forms.md`.
+
+`scripts/check-docs.mjs` asks what can be asked of a page without reading it:
 
 - **The commands page is written, not kept.** `reference/commands.md` is what `--help`
   prints. After a new release, `node ../scripts/check-docs.mjs --write` writes it again,
