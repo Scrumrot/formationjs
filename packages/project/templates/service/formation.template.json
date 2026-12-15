@@ -3,6 +3,7 @@
   "label": "Service",
   "summary": "An HTTP API on Hono, Express or Fastify and Postgres, with an embedded database for local runs",
   "config": {
+    "$schema": "./node_modules/@formationjs/cli/formation.config.schema.json",
     "server": {
       "api": "hono",
       "db": "postgres",

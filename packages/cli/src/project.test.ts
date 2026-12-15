@@ -3016,7 +3016,9 @@ describe("adding a resource", () => {
 
       await writeFile(
         join(root, "formation.config.json"),
-        `${JSON.stringify({ $schema: address, ...before }, null, 2)}\n`,
+        // Over the one the template wrote: a project may point its editor
+        // somewhere else, and that is the one that has to be kept.
+        `${JSON.stringify({ ...before, $schema: address }, null, 2)}\n`,
         "utf8",
       );
       await copyFile(fixture("product.json"), join(root, "schemas/product.json"));

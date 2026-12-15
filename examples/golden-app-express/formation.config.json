@@ -1,4 +1,5 @@
 {
+  "$schema": "./node_modules/@formationjs/cli/formation.config.schema.json",
   "server": {
     "api": "express",
     "db": "postgres",

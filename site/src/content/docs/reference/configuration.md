@@ -54,7 +54,8 @@ after 0.1.0 ship it, so in a project that has one installed:
 }
 ```
 
-That file is the schema of the version the project runs. On 0.1.0, and where there is no
+A project created from the `service` or `fullstack` template by such a release starts
+with that line. That file is the schema of the version the project runs. On 0.1.0, and where there is no
 `node_modules` at the root (a Rust project), the newest is at
 `https://scrumrot.github.io/formationjs/formation.config.schema.json`. In code it is
 `configSchema()` from `@formationjs/cli`.

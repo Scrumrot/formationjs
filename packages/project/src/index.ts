@@ -32,6 +32,7 @@ export type {
   TemplateVariables,
 } from "./template.js";
 export {
+  CONFIG_SCHEMA_AT,
   builtIn,
   chooseOptions,
   configFor,
