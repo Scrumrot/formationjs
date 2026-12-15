@@ -65,3 +65,128 @@ export const orderExample: Readonly<{
     ],
   },
 };
+
+/**
+ * What is wrong with an order, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const orderRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] = [
+  {
+    field: "customer",
+    that: "left out",
+  },
+  {
+    field: "customer",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "customer",
+    that: "not an object",
+    value: "none of these",
+  },
+  {
+    field: "currency",
+    that: "left out",
+  },
+  {
+    field: "currency",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "currency",
+    that: "none of its options",
+    value: "none of these",
+  },
+  {
+    field: "priority",
+    that: "none of its options",
+    value: "none of these",
+  },
+  {
+    field: "placedAt",
+    that: "left out",
+  },
+  {
+    field: "placedAt",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "placedAt",
+    that: "not a date",
+    value: "none of these",
+  },
+  {
+    field: "deliverBy",
+    that: "not a date",
+    value: "none of these",
+  },
+  {
+    field: "express",
+    that: "left out",
+  },
+  {
+    field: "express",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "express",
+    that: "neither true nor false",
+    value: "none of these",
+  },
+  {
+    field: "discount",
+    that: "not a number",
+    value: "none of these",
+  },
+  {
+    field: "discount",
+    that: "too small",
+    value: 0,
+  },
+  {
+    field: "discount",
+    that: "too large",
+    value: 101,
+  },
+  {
+    field: "notes",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "reference",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "reference",
+    that: "longer than 40",
+    value: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  },
+  {
+    field: "lines",
+    that: "left out",
+  },
+  {
+    field: "lines",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "lines",
+    that: "not a list",
+    value: "none of these",
+  },
+  {
+    field: "lines",
+    that: "fewer than 1",
+    value: [],
+  },
+];

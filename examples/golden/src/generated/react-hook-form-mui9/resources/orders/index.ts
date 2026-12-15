@@ -23,7 +23,7 @@ export type {
   Audit,
   OrderHandlers,
 } from "./handlers";
-export { orderExample } from "./example";
+export { orderExample, orderRefused } from "./example";
 export { createOrderRoutes } from "./routes";
 export { createOrderClient } from "./client";
 export type {
