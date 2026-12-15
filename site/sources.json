@@ -1,4 +1,7 @@
 {
+  "configures-itself.mdx": {
+    "packages/cli/src/config-schema.ts": "4c8c78ff2b1d099a"
+  },
   "getting-started.mdx": {
     "README.md#Use it": "42d1870d803a1a8c",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "5934a06d288361a8",

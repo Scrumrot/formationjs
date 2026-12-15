@@ -16,14 +16,25 @@ const out = join(site, "src", "generated");
 
 // Each form the site shows: the schema it is made from and the stack it is
 // made for. src/content/docs/see-it-work.mdx prints the same command.
-const FORMS = [{ schema: "schemas/signup.json", state: "zustand", ui: "mui" }];
+// The second is formation's own: the schema of formation.config.json, as the
+// CLI publishes it (public/ holds the copy this site serves). It is named,
+// since a form called after its title would be FormationConfigJsonForm.
+const FORMS = [
+  { schema: "schemas/signup.json", state: "zustand", ui: "mui", more: [] },
+  {
+    schema: "public/formation.config.schema.json",
+    state: "zustand",
+    ui: "mui",
+    more: ["--name", "Config"],
+  },
+];
 
 rmSync(out, { recursive: true, force: true });
 
-const failed = FORMS.map(({ schema, state, ui }) =>
+const failed = FORMS.map(({ schema, state, ui, more }) =>
   spawnSync(
     process.execPath,
-    [cli, "generate", schema, "--state", state, "--ui", ui, "--out", "src/generated"],
+    [cli, "generate", schema, "--state", state, "--ui", ui, ...more, "--out", "src/generated"],
     { cwd: site, stdio: "inherit" },
   ),
 ).filter((run) => run.status !== 0);
