@@ -1,5 +1,16 @@
 # @formationjs/api-axum
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [8dc6c10]
+  - @formationjs/core@0.2.0
+  - @formationjs/schema-zod@0.2.0
+  - @formationjs/db-postgres@0.1.1
+  - @formationjs/resource@0.1.1
+  - @formationjs/server-kit@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes
