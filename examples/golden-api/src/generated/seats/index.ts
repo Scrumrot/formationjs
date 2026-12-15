@@ -24,7 +24,7 @@ export type {
   SeatHandlers,
 } from "./handlers";
 export { seatOpenApi } from "./openapi";
-export { seatExample } from "./example";
+export { seatExample, seatRefused } from "./example";
 export { createPostgresSeatRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createSeatRoutes } from "./routes";

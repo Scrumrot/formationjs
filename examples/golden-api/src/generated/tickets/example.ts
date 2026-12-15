@@ -33,3 +33,71 @@ export const ticketExample: Readonly<{
     email: "second.email@example.com",
   },
 };
+
+/**
+ * What is wrong with a ticket, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const ticketRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] =
+  [
+    {
+      field: "subject",
+      that: "left out",
+    },
+    {
+      field: "subject",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "subject",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "subject",
+      that: "shorter than 3",
+      value: "Lo",
+    },
+    {
+      field: "body",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "priority",
+      that: "left out",
+    },
+    {
+      field: "priority",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "priority",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "email",
+      that: "left out",
+    },
+    {
+      field: "email",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "email",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "email",
+      that: "not an email",
+      value: "not one",
+    },
+  ];

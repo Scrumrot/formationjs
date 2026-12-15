@@ -24,5 +24,5 @@ export type {
   OrderHandlers,
 } from "./handlers";
 export { orderOpenApi } from "./openapi";
-export { orderExample } from "./example";
+export { orderExample, orderRefused } from "./example";
 export { createOrderRoutes } from "./routes";

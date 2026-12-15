@@ -709,6 +709,57 @@ async fn every_resource_lives_a_whole_life_in_memory() {
     }
 }
 
+// The other half of what a schema says: what is kept out. Each case is the
+// example with one thing wrong with it, and the answer has to name the field it
+// is wrong with, which is what puts a message beside the right control. Every
+// case is asked before any is judged, so that a failure lists each rule that is
+// not held to and not only the first.
+#[tokio::test]
+async fn a_body_that_breaks_any_one_rule_is_refused_and_told_where() {
+    let app = served();
+
+    for example in app::examples() {
+        if !example.operations.contains(&"create") {
+            continue;
+        }
+
+        let mut let_in = Vec::new();
+
+        for case in example.refused.as_array().into_iter().flatten() {
+            let field = case["field"].as_str().unwrap_or_default();
+            let mut body = example.create.clone();
+
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove(field);
+                if let Some(value) = case.get("value") {
+                    fields.insert(field.to_owned(), value.clone());
+                }
+            }
+
+            let collection = format!("/{}", example.resource);
+            let answer = send(&app, "POST", &collection, Some(&body)).await;
+            let inside = format!("{field}.");
+            let named = answer.body["issues"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|issue| issue["path"].as_str())
+                .any(|path| path == field || path.starts_with(&inside));
+
+            if answer.status != StatusCode::UNPROCESSABLE_ENTITY || !named {
+                let_in.push(format!("{case}: {} {}", answer.status, answer.body));
+            }
+        }
+
+        assert!(
+            let_in.is_empty(),
+            "{}: not refused, or not by name:\n{}",
+            example.resource,
+            let_in.join("\n")
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_key_that_cannot_be_decoded_names_no_record() {
     let app = served();

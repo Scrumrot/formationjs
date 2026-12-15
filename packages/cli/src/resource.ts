@@ -564,6 +564,7 @@ const emitServed = (
         : {
             example: {
               bodies: kit.binding.names.example,
+              refused: kit.binding.names.refused,
               inputSchema: kit.binding.names.inputSchema,
               key: resource.key.name,
               operations: resource.operations,

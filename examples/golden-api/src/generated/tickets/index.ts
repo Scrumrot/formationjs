@@ -25,7 +25,7 @@ export type {
   TicketHandlers,
 } from "./handlers";
 export { ticketOpenApi } from "./openapi";
-export { ticketExample } from "./example";
+export { ticketExample, ticketRefused } from "./example";
 export { createPostgresTicketRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createTicketRoutes } from "./routes";

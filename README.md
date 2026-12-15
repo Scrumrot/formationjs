@@ -1772,6 +1772,13 @@ answered 422 at create.
   and on Postgres, without a line written by hand. Where the rules do not say what a valid
   value is (a refinement, a field with no type), state `examples` in the schema and they
   are used as written; where no example can be made, the run says which field stopped it.
+- **And what is wrong with one, a rule at a time.** The same file lists changes to that
+  body, each of which breaks one rule the schema states: a field left out, a text one
+  character too long, a number under its least, a value that is no option. A created
+  project's tests send every one and want a 422 that names the field, so a validator that
+  has lost a rule fails them, in TypeScript and in Rust. A rule written as code (a
+  refinement), one inside a nested value and a length past 1,000 characters have no case,
+  and are yours to test.
 - **A description that cannot fall behind.** `openapi.ts` does not restate a schema. When
   the document is asked for, it asks the validators the routes run for their JSON Schema,
   so a field added to the schema is in the document with nothing regenerated. It says what

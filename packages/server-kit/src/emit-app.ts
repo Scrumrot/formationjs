@@ -144,7 +144,9 @@ const imports = (
     ...(withDatabase && entry.database !== undefined ? [entry.database.factory] : []),
     entry.routes,
     ...(withDescription && entry.openapi !== undefined ? [entry.openapi] : []),
-    ...(entry.example === undefined ? [] : [entry.example.bodies, entry.example.inputSchema]),
+    ...(entry.example === undefined
+      ? []
+      : [entry.example.bodies, entry.example.refused, entry.example.inputSchema]),
   ];
 
   return [
@@ -182,6 +184,11 @@ const examples = (mounted: readonly Mounted[]): readonly string[] => [
   "/** Two bodies its validator accepts: one to create a record, one to replace it with. */",
   "bodies: Readonly<{ create: unknown; replace: unknown }>;",
   "/**",
+  " * Changes to the body that creates one, each of which its validator refuses",
+  " * for the one rule it names. With no `value`, the field is left out.",
+  " */",
+  "refused: readonly Readonly<{ field: string; that: string; value?: unknown }>[];",
+  "/**",
   " * What the validator makes of a body: what a repository is handed, and so",
   " * what the record holds. Not always what was sent. A validator fills in",
   " * defaults, and one you wrote may change a value on its way in.",
@@ -207,6 +214,7 @@ const examples = (mounted: readonly Mounted[]): readonly string[] => [
           `key: ${jsonText(entry.example.key)},`,
           `operations: [${entry.example.operations.map((operation) => tsString(operation)).join(", ")}],`,
           `bodies: ${entry.example.bodies},`,
+          `refused: ${entry.example.refused},`,
           `accepted: (body) => ${entry.example.inputSchema}.parseAsync(body),`,
           "},",
         ],

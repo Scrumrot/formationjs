@@ -449,6 +449,10 @@ export const composeAxumApp = (
     "pub create: Value,",
     "/// A body that replaces that record, different wherever the schema allows.",
     "pub replace: Value,",
+    "/// Changes to `create`, each of which is refused for the one rule it breaks:",
+    "/// a list of `{ field, that, value }`, with no `value` where the field is",
+    "/// left out.",
+    "pub refused: Value,",
     "}",
     "",
     "/// Every resource's example. A project's tests walk this, so a resource added",
@@ -473,6 +477,7 @@ export const composeAxumApp = (
                   `operations: &[${example.operations.map((operation) => rustString(operation)).join(", ")}],`,
                   "create: example.create,",
                   "replace: example.replace,",
+                  "refused: example.refused,",
                   "}",
                   "},",
                 ];

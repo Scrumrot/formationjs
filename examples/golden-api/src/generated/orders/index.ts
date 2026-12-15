@@ -24,7 +24,7 @@ export type {
   OrderHandlers,
 } from "./handlers";
 export { orderOpenApi } from "./openapi";
-export { orderExample } from "./example";
+export { orderExample, orderRefused } from "./example";
 export { createPostgresOrderRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createOrderRoutes } from "./routes";

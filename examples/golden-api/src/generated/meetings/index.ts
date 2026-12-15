@@ -24,7 +24,7 @@ export type {
   MeetingHandlers,
 } from "./handlers";
 export { meetingOpenApi } from "./openapi";
-export { meetingExample } from "./example";
+export { meetingExample, meetingRefused } from "./example";
 export { createPostgresMeetingRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createMeetingRoutes } from "./routes";

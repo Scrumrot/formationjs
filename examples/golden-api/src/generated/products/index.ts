@@ -24,7 +24,7 @@ export type {
   ProductHandlers,
 } from "./handlers";
 export { productOpenApi } from "./openapi";
-export { productExample } from "./example";
+export { productExample, productRefused } from "./example";
 export { createPostgresProductRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createProductRoutes } from "./routes";

@@ -33,3 +33,42 @@ export const tagExample: Readonly<{
     display_name: "second display_name",
   },
 };
+
+/**
+ * What is wrong with a tag, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const tagRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] = [
+  {
+    field: "slug",
+    that: "left out",
+  },
+  {
+    field: "slug",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "slug",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "名前",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "displayName",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "display_name",
+    that: "not a text",
+    value: 7,
+  },
+];

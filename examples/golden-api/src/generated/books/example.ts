@@ -39,3 +39,71 @@ export const bookExample: Readonly<{
     },
   },
 };
+
+/**
+ * What is wrong with a book, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const bookRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] = [
+  {
+    field: "title",
+    that: "left out",
+  },
+  {
+    field: "title",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "title",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "title",
+    that: "shorter than 1",
+    value: "",
+  },
+  {
+    field: "isbn",
+    that: "left out",
+  },
+  {
+    field: "isbn",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "isbn",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "isbn",
+    that: "not of its pattern",
+    value: "?",
+  },
+  {
+    field: "pages",
+    that: "not a number",
+    value: "none of these",
+  },
+  {
+    field: "pages",
+    that: "not a whole number",
+    value: 1.5,
+  },
+  {
+    field: "pages",
+    that: "too small",
+    value: 0,
+  },
+  {
+    field: "shelf",
+    that: "not an object",
+    value: "none of these",
+  },
+];

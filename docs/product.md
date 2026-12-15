@@ -1048,9 +1048,18 @@ And for tests. A created project has them (every route of every resource against
 example its schema gives, each way of signing in, the app against the running service),
 and what a schema itself rules has none of its own:
 
-- **A case per rule.** `plan.md` §7 derives cases from a form's fields (a required field
-  left empty, a number under its minimum). The same cases asked of the routes too, so that
-  the form and the service are held to one list.
+- **A case per rule.** Built for the routes (2026-12-15), in both languages. Beside a
+  resource's example is a list of changes to it, each of which breaks one rule the schema
+  states (a field left out, a text past its longest, a value that is no option), and a
+  created project's tests send every one and want a 422 that names the field
+  (`refused.ts` in `packages/resource`). It is data and not a test per rule, so one list
+  serves the routes, the Rust reader and whatever is written next, and it follows the
+  schema with no test regenerated. A schema written in Zod is asked about each case first,
+  since it may turn what it is sent into what it wants. Not there: what is inside a nested
+  value, a bound past 1,000 characters, a refinement, and the forms, which are to be held to
+  the same list (`plan.md` §7, whose `TestCase` this stands in for). A form cannot be sent
+  some of it (a checkbox holds no text), so each kind of case has to say whether a control
+  can make it.
 - **Tests with a form or a resource written outside a project**, which today is written
   with none.
 - **A browser's own run of the app**, for the whole-app templates. It brings a dependency

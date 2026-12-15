@@ -44,3 +44,87 @@ export const deviceExample: Readonly<{
     seenAt: "2031-06-26T14:45:00.000Z",
   },
 };
+
+/**
+ * What is wrong with a device, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const deviceRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] =
+  [
+    {
+      field: "id",
+      that: "left out",
+    },
+    {
+      field: "id",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "id",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "id",
+      that: "not a uuid",
+      value: "not one",
+    },
+    {
+      field: "name",
+      that: "left out",
+    },
+    {
+      field: "name",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "name",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "name",
+      that: "shorter than 1",
+      value: "",
+    },
+    {
+      field: "frequency",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "interval",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "interval",
+      that: "not a whole number",
+      value: 1.5,
+    },
+    {
+      field: "interval",
+      that: "too small",
+      value: 4,
+    },
+    {
+      field: "pairedWith",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "pairedWith",
+      that: "not a uuid",
+      value: "not one",
+    },
+    {
+      field: "seenAt",
+      that: "not a date",
+      value: "none of these",
+    },
+  ];

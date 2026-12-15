@@ -2,6 +2,7 @@ import type { Audited, Resource } from "@formationjs/resource";
 import {
   closedWhereUnstated,
   exampleOf,
+  refusedOf,
   isGuarded,
   narrowsList,
   supports,
@@ -56,7 +57,7 @@ export const bindingOf = (
     [REPOSITORY_MODULE]: [names.memoryRepository],
     [HANDLERS_MODULE]: handlersExports(resource, names, guard, audited).values,
     ...(openapi ? { [OPENAPI_MODULE]: [names.openApiFactory] } : {}),
-    ...(example ? { [EXAMPLE_MODULE]: [names.example] } : {}),
+    ...(example ? { [EXAMPLE_MODULE]: [names.example, names.refused] } : {}),
   },
   publicTypes: {
     [MODEL_MODULE]: [names.recordType, names.inputType, names.keyType],
@@ -120,7 +121,17 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
         ? [{ path: `${OPENAPI_MODULE}.ts`, content: emitOpenApi(input, names, guard) }]
         : []),
       ...(exampled.kind === "made"
-        ? [{ path: `${EXAMPLE_MODULE}.ts`, content: emitExample(input, names, exampled.bodies) }]
+        ? [
+            {
+              path: `${EXAMPLE_MODULE}.ts`,
+              content: emitExample(
+                input,
+                names,
+                exampled.bodies,
+                refusedOf(input.resource, exampled.bodies, input.askValidator),
+              ),
+            },
+          ]
         : []),
     ],
     diagnostics: [...modelDiagnostics(input, names), ...exampled.diagnostics],

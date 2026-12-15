@@ -1125,7 +1125,7 @@ describe("the example module", () => {
       ),
     );
     expect(output.binding.exampleModule).toBe("example");
-    expect(output.binding.publicValues["example"]).toEqual(["orderExample"]);
+    expect(output.binding.publicValues["example"]).toEqual(["orderExample", "orderRefused"]);
   });
 
   it("declares no type of its own: a name a module declares is a name no resource can have", () => {

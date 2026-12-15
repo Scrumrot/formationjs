@@ -24,7 +24,7 @@ export type {
   DeviceHandlers,
 } from "./handlers";
 export { deviceOpenApi } from "./openapi";
-export { deviceExample } from "./example";
+export { deviceExample, deviceRefused } from "./example";
 export { createPostgresDeviceRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createDeviceRoutes } from "./routes";

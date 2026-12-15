@@ -89,3 +89,232 @@ export const oddityExample: Readonly<{
     sign: "\t",
   },
 };
+
+/**
+ * What is wrong with an oddity, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const oddityRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] =
+  [
+    {
+      field: "type",
+      that: "left out",
+    },
+    {
+      field: "type",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "type",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "path",
+      that: "left out",
+    },
+    {
+      field: "path",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "path",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "path",
+      that: "longer than 5",
+      value: "xxxxxx",
+    },
+    {
+      field: "value",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "value",
+      that: "not a whole number",
+      value: 1.5,
+    },
+    {
+      field: "pair",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "pair",
+      that: "not of its pattern",
+      value: "?",
+    },
+    {
+      field: "issues",
+      that: "not a list",
+      value: "none of these",
+    },
+    {
+      field: "fields",
+      that: "not an object",
+      value: "none of these",
+    },
+    {
+      field: "ratio",
+      that: "left out",
+    },
+    {
+      field: "ratio",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "ratio",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "ratio",
+      that: "too small",
+      value: 0,
+    },
+    {
+      field: "ratio",
+      that: "too large",
+      value: 1,
+    },
+    {
+      field: "level",
+      that: "left out",
+    },
+    {
+      field: "level",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "level",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "mixed",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "codes",
+      that: "left out",
+    },
+    {
+      field: "codes",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "codes",
+      that: "not a list",
+      value: "none of these",
+    },
+    {
+      field: "codes",
+      that: "more than 3",
+      value: ["b", "b", "b", "b"],
+    },
+    {
+      field: "matrix",
+      that: "left out",
+    },
+    {
+      field: "matrix",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "matrix",
+      that: "not a list",
+      value: "none of these",
+    },
+    {
+      field: "maybe",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "maybe",
+      that: "not a uuid",
+      value: "not one",
+    },
+    {
+      field: "others",
+      that: "not a list",
+      value: "none of these",
+    },
+    {
+      field: "flag",
+      that: "left out",
+    },
+    {
+      field: "flag",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "flag",
+      that: "neither true nor false",
+      value: "none of these",
+    },
+    {
+      field: "-rank",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "-rank",
+      that: "not a whole number",
+      value: 1.5,
+    },
+    {
+      field: "mode",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "retries",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "retries",
+      that: "not a whole number",
+      value: 1.5,
+    },
+    {
+      field: "label",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "weight",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "active",
+      that: "neither true nor false",
+      value: "none of these",
+    },
+    {
+      field: "wish",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "sign",
+      that: "none of its options",
+      value: "none of these",
+    },
+  ];

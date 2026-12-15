@@ -35,3 +35,58 @@ export const taskExample: Readonly<{
     dueOn: "2031-06-24",
   },
 };
+
+/**
+ * What is wrong with a task, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const taskRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] = [
+  {
+    field: "title",
+    that: "left out",
+  },
+  {
+    field: "title",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "title",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "title",
+    that: "shorter than 1",
+    value: "",
+  },
+  {
+    field: "title",
+    that: "longer than 200",
+    value:
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  },
+  {
+    field: "notes",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "done",
+    that: "neither true nor false",
+    value: "none of these",
+  },
+  {
+    field: "priority",
+    that: "none of its options",
+    value: "none of these",
+  },
+  {
+    field: "dueOn",
+    that: "not a date",
+    value: "none of these",
+  },
+];

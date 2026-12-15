@@ -315,6 +315,7 @@ const variants = [
 
 const POSTGRES = "src/resources/tasks/repository.postgres.ts";
 const MEMORY = "src/resources/tasks/repository.ts";
+const SCHEMA = "src/resources/tasks/schema.ts";
 
 const faults = [
   {
@@ -377,6 +378,22 @@ const faults = [
     file: MEMORY,
     from: "records.set(id, record);",
     to: "",
+  },
+  // A validator that has lost a rule, which every test made of good records
+  // passes. Each is one the cases beside the example are there to notice: a
+  // bound, and a set of options read as any text. (The table checks the second
+  // as well, and answers a 500 for it, which is no refusal.)
+  {
+    name: "a title that may be empty",
+    file: SCHEMA,
+    from: 'z.string().min(1, "Required").max(200,',
+    to: "z.string().max(200,",
+  },
+  {
+    name: "a date that may be any text",
+    file: SCHEMA,
+    from: 'dueOn: z.iso.date("Enter a date").optional(),',
+    to: "dueOn: z.string().optional(),",
   },
 ];
 

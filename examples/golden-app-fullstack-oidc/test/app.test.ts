@@ -506,6 +506,52 @@ describe("the app", () => {
     lifeOf(await serving(memoryRepositories()), example),
   );
 
+  // The other half of what a schema says: what is kept out. Each case is the
+  // example with one thing wrong with it, and the answer has to name the field
+  // it is wrong with, which is what puts a message beside the right control.
+  // All of one resource's are asked before any is judged, so that a failure
+  // lists every rule that is not held to and not only the first.
+  it.each(
+    examples.filter(
+      (example) => example.refused.length > 0 && example.operations.includes("create"),
+    ),
+  )(
+    "refuses for $resource a body that breaks any one rule of the schema, and says where",
+    async (example) => {
+      const ask = await serving(memoryRepositories());
+      const answers = await Promise.all(
+        example.refused.map(async ({ field, that, value }) => {
+          const { [field]: _, ...rest } = example.bodies.create as Readonly<
+            Record<string, unknown>
+          >;
+          const answer = await send(
+            ask,
+            "POST",
+            `/${example.resource}`,
+            value === undefined ? rest : { ...rest, [field]: value },
+          );
+          const { issues = [] } = answer.body as Readonly<{
+            issues?: readonly Readonly<{ path: string }>[];
+          }>;
+
+          return {
+            case: `${field}: ${that}`,
+            status: answer.status,
+            named: issues.some(({ path }) => path === field || path.startsWith(`${field}.`)),
+          };
+        }),
+      );
+
+      expect(answers).toEqual(
+        example.refused.map(({ field, that }) => ({
+          case: `${field}: ${that}`,
+          status: 422,
+          named: true,
+        })),
+      );
+    },
+  );
+
   it.each(examples)(
     "keeps a record of $resource, in a Postgres its own migrations set up",
     (example) =>

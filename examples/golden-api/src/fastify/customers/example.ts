@@ -43,3 +43,55 @@ export const customerExample: Readonly<{
     },
   },
 };
+
+/**
+ * What is wrong with a customer, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const customerRefused: readonly Readonly<{
+  field: string;
+  that: string;
+  value?: unknown;
+}>[] = [
+  {
+    field: "name",
+    that: "left out",
+  },
+  {
+    field: "name",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "name",
+    that: "not a text",
+    value: 7,
+  },
+  {
+    field: "name",
+    that: "shorter than 1",
+    value: "",
+  },
+  {
+    field: "billing",
+    that: "left out",
+  },
+  {
+    field: "billing",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "billing",
+    that: "not an object",
+    value: "none of these",
+  },
+  {
+    field: "shipping",
+    that: "not an object",
+    value: "none of these",
+  },
+];

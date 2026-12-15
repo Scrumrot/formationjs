@@ -338,6 +338,8 @@ export type Mounted = Readonly<{
   example?: Readonly<{
     /** The exported bodies: `{ create, replace }`. */
     bodies: string;
+    /** The exported changes to `create` that the validator refuses, a rule at a time. */
+    refused: string;
     /** The exported validator of what a client sends. */
     inputSchema: string;
     /** The property a record is identified by. */

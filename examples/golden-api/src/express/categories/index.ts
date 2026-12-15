@@ -24,5 +24,5 @@ export type {
   CategoryHandlers,
 } from "./handlers";
 export { categoryOpenApi } from "./openapi";
-export { categoryExample } from "./example";
+export { categoryExample, categoryRefused } from "./example";
 export { createCategoryRoutes } from "./routes";

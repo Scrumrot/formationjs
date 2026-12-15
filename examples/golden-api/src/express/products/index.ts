@@ -24,5 +24,5 @@ export type {
   ProductHandlers,
 } from "./handlers";
 export { productOpenApi } from "./openapi";
-export { productExample } from "./example";
+export { productExample, productRefused } from "./example";
 export { createProductRoutes } from "./routes";
