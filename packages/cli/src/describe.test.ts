@@ -258,7 +258,9 @@ describe("what a run writes", () => {
         "it is refused",
       ].filter((part) => !said.description.includes(part)),
     ).toEqual([]);
-    expect(option("resource", "--client").description).toContain("beside --api axum it needs --web-out");
+    expect(option("resource", "--client").description).toContain(
+      "beside --api axum it needs --web-out",
+    );
     expect(description.result["files"]).toContain("--web-out has two folders");
   });
 
