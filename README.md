@@ -137,6 +137,10 @@ and the state library you chose:
 - **Discriminated unions** (`z.discriminatedUnion`, or `oneOf` with a discriminator) as a
   branch picker plus that branch's fields, including as the rows of a list. Changing branch
   starts the new one blank instead of carrying the old one's fields along.
+- **A word or a list** (`anyOf` of some options and one array, or
+  `z.union([z.enum([...]), z.array(...)])`) as one picker: an option for each word, and one
+  for the list, whose rows then stand under it. What is sent is the word or the list, as the
+  schema has it.
 - **Nothing silently dropped.** A field with no control (a record, a tuple, a file, an
   external `$ref`) stays in the store and the schema, leaves a `TODO` in the component, and
   is reported on stderr.

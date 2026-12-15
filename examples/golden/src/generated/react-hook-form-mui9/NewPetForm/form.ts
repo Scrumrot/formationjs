@@ -159,8 +159,15 @@ const blankRows: Dict<unknown> = {
   nicknames: "",
 };
 
-/** Each union's tag property, and the blank value each of its branches starts from. */
-const unions: Dict<Readonly<{ tag: string; blanks: Readonly<Record<string, unknown>> }>> = {
+/**
+ * How each union says which branch it is in, and the value each of its
+ * branches starts from. `tag` names the property that says, where the
+ * branches are objects. `list` is what the picker calls the list, where a
+ * union is one of some words or a list and the value itself says.
+ */
+const unions: Dict<
+  Readonly<{ tag?: string; list?: string; blanks: Readonly<Record<string, unknown>> }>
+> = {
   housing: {
     tag: "kind",
     blanks: {
@@ -169,6 +176,41 @@ const unions: Dict<Readonly<{ tag: string; blanks: Readonly<Record<string, unkno
     },
   },
 };
+
+/** Where the value that says a union's branch is: at its tag, or the union's own where the value itself says. */
+const branchPath = (path: string): string => {
+  const tag = unions[patternOf(path)]?.tag;
+
+  return tag === undefined ? path : `${path}.${tag}`;
+};
+
+/**
+ * The branch a union is in, as its picker names it, from what was read at
+ * `branchPath`. "" is none of them, which is what a blank union is and what
+ * a word nobody lists is taken for.
+ */
+const branchOf = (path: string, read: unknown): string => {
+  const union = unions[patternOf(path)];
+  const spelled = typeof read === "string" || typeof read === "number" ? String(read) : "";
+
+  return union === undefined
+    ? ""
+    : union.tag !== undefined
+      ? spelled
+      : Array.isArray(read)
+        ? (union.list ?? "")
+        : spelled !== union.list && Object.hasOwn(union.blanks, spelled)
+          ? spelled
+          : "";
+};
+
+/**
+ * Whether the branch a union is in is its list. What is wrong at the union's
+ * path is then the list's to say, under its rows, and a picker that said it
+ * too would say it twice.
+ */
+const listChosen = (path: string, branch: string): boolean =>
+  branch !== "" && branch === unions[patternOf(path)]?.list;
 
 /** A concrete path's table key: row indexes become "*". */
 const patternOf = (path: string): string =>
@@ -567,19 +609,22 @@ export const useNewPetList = (path: NewPetListPath): ListHandle => {
 
 export const useNewPetVariant = (path: NewPetVariantPath): FieldHandle<string> => {
   const union = unions[patternOf(path)];
-  const tagPath = union === undefined ? path : `${path}.${union.tag}`;
-  // Only the tag is watched, so typing in one of the branch's fields does not
-  // re-render the branch picker.
-  const tag: unknown = useWatch({ control: untyped.control, name: tagPath });
+  const tagPath = branchPath(path);
+  // Only what says the branch is watched, so typing in one of the branch's
+  // fields does not re-render the branch picker. Where the branch is a list
+  // that is the list, and a row typed in does: nothing narrower says it is one.
+  const tag = branchOf(path, useWatch({ control: untyped.control, name: tagPath }));
   const { errors } = useFormState({ control: untyped.control, name: path });
-  const chosen = typeof tag === "string" || typeof tag === "number";
+  const chosen = tag !== "";
 
   return {
     name: path,
-    value: chosen ? String(tag) : "",
+    value: tag,
     // Zod reports a union with no branch at the union's own path, and a branch
     // it does not recognise at the tag's. Either belongs under this control.
-    error: messageAt(errors, path) ?? messageAt(errors, tagPath),
+    error: listChosen(path, tag)
+      ? undefined
+      : (messageAt(errors, path) ?? messageAt(errors, tagPath)),
     setValue: (text) => {
       // Whatever was said about the old choice, or about the old branch's
       // fields, no longer describes what is there.
@@ -587,13 +632,19 @@ export const useNewPetVariant = (path: NewPetVariantPath): FieldHandle<string> =
       // Choosing a branch replaces the whole union with that branch's blank.
       // Keeping the old branch's fields would send them along on submit, where
       // a strict schema rejects them and a loose one accepts stale data.
-      untyped.setValue(
-        path,
+      const next =
         union !== undefined && Object.keys(union.blanks).includes(text)
           ? union.blanks[text]
-          : emptyOf(path, undefined),
-        { shouldDirty: true },
-      );
+          : emptyOf(path, undefined);
+
+      // A branch that is a word, and not an object or a list. Over a path
+      // that has fields under it, react-hook-form writes a value one key at a
+      // time, and a word has a key for each of its letters: "signed-in"
+      // chosen in place of a list of rows came out as a list of nine letters,
+      // and the rows stayed. With the rows forgotten first, it is written whole.
+      if (typeof next === "string" || typeof next === "number") untyped.unregister(path);
+
+      untyped.setValue(path, next, { shouldDirty: true });
     },
     onBlur: () => {
       // Leaving the picker with nothing chosen is the one case judged here.

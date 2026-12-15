@@ -6,6 +6,8 @@ import type { NewPetValues } from "@generated/NewPetForm";
 import { useOrderStore } from "@generated/OrderForm";
 import type { OrderValues } from "@generated/OrderForm";
 import { useProfileStore } from "@generated/ProfileForm";
+import { useSharingStore } from "@generated/SharingForm";
+import type { SharingValues } from "@generated/SharingForm";
 import type { ProfilePath, ProfileValues } from "@generated/ProfileForm";
 
 /**
@@ -54,4 +56,9 @@ export const consent = {
 
 export const delivery = {
   reset: (): void => useDeliveryStore.getState().reset(),
+};
+
+export const sharing = {
+  values: (): SharingValues => useSharingStore.getState().values,
+  reset: (values?: SharingValues): void => useSharingStore.getState().reset(values),
 };

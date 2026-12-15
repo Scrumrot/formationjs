@@ -171,6 +171,35 @@ const EVERYTHING: readonly FieldNode[] = [
       },
     ],
   }),
+  // Some words or a list, which no property tells apart. Twice, since the
+  // second is refused as a list and the first as neither.
+  field("read", {
+    kind: "union",
+    variants: [
+      {
+        kind: "enum",
+        options: [
+          { value: "anyone", label: "Anyone" },
+          { value: "signed-in", label: "Signed in" },
+        ],
+      },
+      { kind: "array", of: { kind: "string", min: { value: 1 } }, min: { value: 1 } },
+    ],
+    labels: [undefined, "Named roles"],
+  }),
+  field("write", {
+    kind: "union",
+    variants: [
+      { kind: "enum", options: [{ value: "anyone", label: "Anyone" }] },
+      { kind: "array", of: { kind: "string", min: { value: 1 } }, min: { value: 1 } },
+    ],
+  }),
+  // And a union that is neither kind a form offers, which has no message of
+  // its own to be given.
+  field("either", {
+    kind: "union",
+    variants: [{ kind: "string" }, { kind: "number", integer: false }],
+  }),
 ];
 
 const GOOD = {
@@ -208,6 +237,9 @@ const GOOD = {
   blank: null,
   choice: 4,
   pet: { kind: "dog", good: true },
+  read: "signed-in",
+  write: ["editor"],
+  either: 1,
 };
 
 // Each value wrong in its own way, so every message of both schemas is said.
@@ -247,6 +279,9 @@ const BAD = {
   neither: "no",
   choice: true,
   pet: { kind: "fish" },
+  read: "everyone",
+  write: ["editor", ""],
+  either: true,
 };
 
 describe("zodSchemaOf", () => {
@@ -314,6 +349,40 @@ describe("zodSchemaOf", () => {
 // with the function every object has, and Zod reads a key that way. Held by
 // parsing, with the schema that is built and with the one that is written:
 // what either says in its source is not what is at stake.
+describe("some words or a list", () => {
+  const schema = zodSchemaOf(EVERYTHING);
+  const issuesAt = (value: unknown, at: string): readonly string[] => {
+    const parsed = schema.safeParse({ ...GOOD, ...(value as object) });
+
+    return parsed.success
+      ? []
+      : parsed.error.issues
+          .filter((issue) => issue.path.join(".").startsWith(at))
+          .map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+  };
+
+  // A form draws these as a select, with the list's rows under it. What is
+  // wrong has to be said where it is, in the words the list or the row would
+  // use for it, and not as "Invalid input" at the top of both.
+  it("is told what an unpicked select is, when it is neither", () => {
+    expect(issuesAt({ read: undefined }, "read")).toEqual(["read: Select an option"]);
+    expect(issuesAt({ read: "everyone" }, "read")).toEqual(["read: Select an option"]);
+  });
+
+  it("is told what the list is told, once it is a list", () => {
+    expect(issuesAt({ read: [] }, "read")).toEqual(["read: Add at least 1 item"]);
+  });
+
+  it("is told what a row is told, at the row", () => {
+    expect(issuesAt({ write: ["editor", ""] }, "write")).toEqual(["write.1: Required"]);
+  });
+
+  it("takes a word and takes a list", () => {
+    expect(issuesAt({ read: "anyone", write: ["editor"] }, "")).toEqual([]);
+    expect(issuesAt({ read: ["editor"], write: "anyone" }, "")).toEqual([]);
+  });
+});
+
 describe("a field called what every object already has", () => {
   // Asked of the runtime, as the code under test asks: a name an engine adds
   // one day is covered that day.

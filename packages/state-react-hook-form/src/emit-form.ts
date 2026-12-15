@@ -341,19 +341,22 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
   `
 export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
   const union = unions[patternOf(path)];
-  const tagPath = union === undefined ? path : \`\${path}.\${union.tag}\`;
-  // Only the tag is watched, so typing in one of the branch's fields does not
-  // re-render the branch picker.
-  const tag: unknown = useWatch({ control: untyped.control, name: tagPath });
+  const tagPath = branchPath(path);
+  // Only what says the branch is watched, so typing in one of the branch's
+  // fields does not re-render the branch picker. Where the branch is a list
+  // that is the list, and a row typed in does: nothing narrower says it is one.
+  const tag = branchOf(path, useWatch({ control: untyped.control, name: tagPath }));
   const { errors } = useFormState({ control: untyped.control, name: path });
-  const chosen = typeof tag === "string" || typeof tag === "number";
+  const chosen = tag !== "";
 
   return {
     name: path,
-    value: chosen ? String(tag) : "",
+    value: tag,
     // Zod reports a union with no branch at the union's own path, and a branch
     // it does not recognise at the tag's. Either belongs under this control.
-    error: messageAt(errors, path) ?? messageAt(errors, tagPath),
+    error: listChosen(path, tag)
+      ? undefined
+      : (messageAt(errors, path) ?? messageAt(errors, tagPath)),
     setValue: (text) => {
       // Whatever was said about the old choice, or about the old branch's
       // fields, no longer describes what is there.
@@ -361,13 +364,19 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
       // Choosing a branch replaces the whole union with that branch's blank.
       // Keeping the old branch's fields would send them along on submit, where
       // a strict schema rejects them and a loose one accepts stale data.
-      untyped.setValue(
-        path,
+      const next =
         union !== undefined && Object.keys(union.blanks).includes(text)
           ? union.blanks[text]
-          : emptyOf(path, undefined),
-        { shouldDirty: true },
-      );
+          : emptyOf(path, undefined);
+
+      // A branch that is a word, and not an object or a list. Over a path
+      // that has fields under it, react-hook-form writes a value one key at a
+      // time, and a word has a key for each of its letters: "signed-in"
+      // chosen in place of a list of rows came out as a list of nine letters,
+      // and the rows stayed. With the rows forgotten first, it is written whole.
+      if (typeof next === "string" || typeof next === "number") untyped.unregister(path);
+
+      untyped.setValue(path, next, { shouldDirty: true });
     },
     onBlur: () => {
       // Leaving the picker with nothing chosen is the one case judged here.

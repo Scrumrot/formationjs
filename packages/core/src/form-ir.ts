@@ -100,6 +100,14 @@ export type FieldShape =
       /** Property name when the source was a discriminated union; absent otherwise. */
       discriminator?: string;
       variants: readonly FieldShape[];
+      /**
+       * What the source called each variant, in the variants' order, where it
+       * called any of them anything (a JSON Schema `title`). A variant is a
+       * bare shape with no label of its own, and one that is no object has
+       * no property to be named by either: a list a value may be in place of
+       * a word is "Named roles" only if this says so.
+       */
+      labels?: readonly (string | undefined)[];
     }>
   /**
    * Not an error and not a dropped field. A `z.custom()`, an unresolvable

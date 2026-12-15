@@ -115,7 +115,11 @@ export type ${names.unboundPathType} =\n${union(bindings.unbound.map((field) => 
   );
   const variants = when(
     usage.variant,
-    `export type ${names.variant.pathType} =\n${union(bindings.variants.map((entry) => pathTypeText(entry.field.path)))};`,
+    `export type ${names.variant.pathType} =\n${union(
+      [...bindings.variants, ...bindings.alternatives].map((entry) =>
+        pathTypeText(entry.field.path),
+      ),
+    )};`,
   );
   const all = [
     ...kinds.map((kind) => names.hooks[kind].pathType),
@@ -160,7 +164,7 @@ const emptyEntries = (
       return [tableKey(control.field.path), printValue(effectiveBlank(sharing, policy))] as const;
     }),
   // A union clears like a choice does: to undefined unless the schema allows null.
-  ...bindings.variants
+  ...[...bindings.variants, ...bindings.alternatives]
     .filter((entry) => blankOf(entry.field, policy) !== undefined)
     .map(
       (entry) => [tableKey(entry.field.path), printValue(blankOf(entry.field, policy))] as const,
@@ -235,7 +239,15 @@ const blankRows: Dict<unknown> = ${table(
 `;
 
 /**
- * Each union's tag and branch blanks.
+ * Each union's tag and branch blanks, and the two functions that say which
+ * branch a union is in.
+ *
+ * A union is one of two things. Its branches are objects told apart by a
+ * property (`tag`), or they are some words and a list, told apart by the
+ * value itself (`list`, which is what the picker calls the list's branch).
+ * Choosing a branch is the same either way, which is why one table holds
+ * both: the union is replaced by that branch's blank, and for a word that is
+ * the word.
  *
  * `withEmpty` adds what the union itself clears to. An adapter that emits
  * `emptyValuesTable` reads it from there; one that leaves field blanks to its
@@ -247,23 +259,77 @@ export const unionsTable = (
   policy: BlankPolicy,
   withEmpty: boolean,
 ): string => `
-/** Each union's tag property, ${when(withEmpty, "what it clears to, ")}and the blank value each of its branches starts from. */
-const unions: Dict<Readonly<{ tag: string; ${when(withEmpty, "empty: null | undefined; ")}blanks: Readonly<Record<string, unknown>> }>> = ${table(
-  bindings.variants.map((entry) => [
-    tableKey(entry.field.path),
-    `{ tag: ${tsString(entry.discriminator)}, ${when(
-      withEmpty,
-      `empty: ${printValue(blankOf(entry.field, policy))}, `,
-    )}blanks: ${printValue(
-      Object.fromEntries(
-        entry.variants.map((variant) => [
-          String(variant.tag),
-          blankVariantOf(entry, variant, policy),
+/**
+ * How each union says which branch it is in, ${when(withEmpty, "what it clears to, ")}and the value each of its
+ * branches starts from. \`tag\` names the property that says, where the
+ * branches are objects. \`list\` is what the picker calls the list, where a
+ * union is one of some words or a list and the value itself says.
+ */
+const unions: Dict<Readonly<{ tag?: string; list?: string; ${when(withEmpty, "empty: null | undefined; ")}blanks: Readonly<Record<string, unknown>> }>> = ${table(
+  [
+    ...bindings.variants.map((entry): readonly [string, string] => [
+      tableKey(entry.field.path),
+      `{ tag: ${tsString(entry.discriminator)}, ${when(
+        withEmpty,
+        `empty: ${printValue(blankOf(entry.field, policy))}, `,
+      )}blanks: ${printValue(
+        Object.fromEntries(
+          entry.variants.map((variant) => [
+            String(variant.tag),
+            blankVariantOf(entry, variant, policy),
+          ]),
+        ),
+      )} }`,
+    ]),
+    ...bindings.alternatives.map((entry): readonly [string, string] => [
+      tableKey(entry.field.path),
+      `{ list: ${tsString(entry.listTag)}, ${when(
+        withEmpty,
+        `empty: ${printValue(blankOf(entry.field, policy))}, `,
+      )}blanks: ${printValue(
+        Object.fromEntries([
+          ...entry.words.map((word) => [String(word.value), word.value] as const),
+          [entry.listTag, blankOf(entry.list, policy)] as const,
         ]),
-      ),
-    )} }`,
-  ]),
+      )} }`,
+    ]),
+  ],
 )};
+
+/** Where the value that says a union's branch is: at its tag, or the union's own where the value itself says. */
+const branchPath = (path: string): string => {
+  const tag = unions[patternOf(path)]?.tag;
+
+  return tag === undefined ? path : \`\${path}.\${tag}\`;
+};
+
+/**
+ * The branch a union is in, as its picker names it, from what was read at
+ * \`branchPath\`. "" is none of them, which is what a blank union is and what
+ * a word nobody lists is taken for.
+ */
+const branchOf = (path: string, read: unknown): string => {
+  const union = unions[patternOf(path)];
+  const spelled = typeof read === "string" || typeof read === "number" ? String(read) : "";
+
+  return union === undefined
+    ? ""
+    : union.tag !== undefined
+      ? spelled
+      : Array.isArray(read)
+        ? (union.list ?? "")
+        : spelled !== union.list && Object.hasOwn(union.blanks, spelled)
+          ? spelled
+          : "";
+};
+
+/**
+ * Whether the branch a union is in is its list. What is wrong at the union's
+ * path is then the list's to say, under its rows, and a picker that said it
+ * too would say it twice.
+ */
+const listChosen = (path: string, branch: string): boolean =>
+  branch !== "" && branch === unions[patternOf(path)]?.list;
 `;
 
 /** Reads what was typed into a number control, for an adapter whose library has no reader of its own. */
@@ -342,6 +408,8 @@ const shownAt = (bindings: FormBindings): readonly string[] => [
         entry.field.path,
         [...entry.field.path, entry.discriminator],
       ]),
+      // A word or a list is shown at its own path, which its list has too.
+      ...bindings.alternatives.map((entry) => entry.field.path),
     ].map(pathPattern),
   ),
 ];

@@ -1858,6 +1858,87 @@ describe("unions", () => {
     expect(fieldAt(form, "value").shape.kind).toBe("unsupported");
   });
 
+  describe("that are some words or a list", () => {
+    // No property says which: the value does, by being a list or not. That is
+    // enough for a form to offer the choice, and is the one such case read.
+    const roles = { type: "array", title: "Named roles", minItems: 1, items: { type: "string" } };
+    const words = { enum: ["anyone", "signed-in"] };
+
+    it("reads them as a union of the options and the list, with what each was called", () => {
+      const form = ingest(object({ read: { anyOf: [words, roles] } }));
+
+      expect(fieldAt(form, "read").shape).toEqual({
+        kind: "union",
+        variants: [
+          {
+            kind: "enum",
+            options: [
+              { value: "anyone", label: "Anyone" },
+              { value: "signed-in", label: "Signed In" },
+            ],
+          },
+          { kind: "array", of: { kind: "string" }, min: { value: 1 } },
+        ],
+        labels: [undefined, "Named roles"],
+      });
+    });
+
+    it("states no labels where no alternative has a title", () => {
+      const form = ingest(
+        object({
+          read: { oneOf: [{ const: "anyone" }, { type: "array", items: { type: "string" } }] },
+        }),
+      );
+
+      expect(fieldAt(form, "read").shape).toEqual({
+        kind: "union",
+        variants: [
+          { kind: "enum", options: [{ value: "anyone", label: "Anyone" }] },
+          { kind: "array", of: { kind: "string" } },
+        ],
+      });
+    });
+
+    it("addresses the list's rows under the field itself", () => {
+      const form = ingest(
+        object({
+          read: {
+            anyOf: [words, { type: "array", items: object({ role: { type: "string" } }) }],
+          },
+        }),
+      );
+      const shape = fieldAt(form, "read").shape;
+      const list = shape.kind === "union" ? shape.variants[1] : undefined;
+
+      expect(list).toMatchObject({
+        kind: "array",
+        of: { kind: "object", fields: [{ path: ["read", "*", "role"] }] },
+      });
+    });
+
+    it.each([
+      ["two lists", [words, roles, roles]],
+      ["free text beside the list", [{ type: "string" }, roles]],
+      ["a list of positions", [words, { type: "array", prefixItems: [{ type: "string" }] }]],
+      ["options that are true and false, which is a switch", [{ enum: [true, false] }, roles]],
+      ["a branch that is both options and a list", [{ ...roles, enum: [["a"]] }, words]],
+    ])("leaves %s unread, and says so", (_, alternatives) => {
+      const outcome = fromJsonSchema(object({ read: { anyOf: alternatives } }), { name: "Share" });
+      const form = outcome.kind === "ok" ? outcome.value : undefined;
+
+      expect(form === undefined ? undefined : fieldAt(form, "read").shape.kind).toBe("unsupported");
+      expect(outcome.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
+        "schema/unsupported-node",
+      );
+    });
+
+    it("leaves them unread where a type stated beside them refuses one", () => {
+      const form = ingest(object({ read: { type: "string", anyOf: [words, roles] } }));
+
+      expect(fieldAt(form, "read").shape.kind).toBe("unsupported");
+    });
+  });
+
   describe("whose variants take the tag from a base and narrow it", () => {
     // The base says the tag is text, and each variant says which text. The
     // variant's own statement is then `allOf: [base's, { const }]`, and a tag

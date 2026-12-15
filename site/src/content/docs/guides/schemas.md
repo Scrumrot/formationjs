@@ -137,6 +137,26 @@ come from `oneOf` of `{ "const", "title" }`, or from `enum` with `x-enumNames`. 
 discriminated union (`z.discriminatedUnion`, or `oneOf` with a `discriminator`) is drawn as
 a picker for the branch and then that branch's fields.
 
+A value that is one of some words or a list, with nothing but the value to say which, is
+drawn the same way from 0.3.0:
+
+```json
+"read": {
+  "anyOf": [
+    { "enum": ["anyone", "signed-in"] },
+    { "type": "array", "title": "Named roles", "minItems": 1, "items": { "type": "string" } }
+  ]
+}
+```
+
+The picker offers "Anyone", "Signed In" and "Named roles", and the rows of the list stand
+under it while the list is what is chosen. The array's `title` is what the picker calls
+it; without one it is "A list". The form sends `"anyone"` or `["editor", "admin"]`, as
+the schema has it. In Zod that is `z.union([z.enum(["anyone", "signed-in"]), z.array(z.string())])`.
+It is the one choice without a discriminator that is drawn: any other (two lists, free text
+beside a list, two objects) has nothing to tell its branches apart by, is reported, and
+gets no control.
+
 A section the schema does not require is left out of what the form submits while nothing
 in it is filled in, so what an optional section requires is required only of somebody who
 starts filling it in. A switch that is off counts as nothing. A list that may be left out

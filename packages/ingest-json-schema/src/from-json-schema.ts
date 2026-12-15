@@ -2301,6 +2301,66 @@ const discriminatorOf = (
       });
 };
 
+/**
+ * Alternatives that no property tells apart, read as the one choice of that
+ * kind a form can offer: some words, or a list. `"anyone"`, or
+ * `["editor", "admin"]`. Nothing where they are not that, and the caller
+ * then says what it always said.
+ *
+ * It is the value that tells these apart (a list is a list), so nothing has
+ * to be held beside it to remember which was chosen. Two lists, or text
+ * beside a list of options, have no such tell, and stay unread.
+ *
+ * A branch is taken for what its keywords say and then for what it was read
+ * as: an `enum` of true and false is a switch and a `prefixItems` is no
+ * list, and either leaves the whole choice unread.
+ */
+const wordsOrList = (
+  record: JsonRecord,
+  records: readonly JsonRecord[],
+  context: Context,
+  trail: readonly unknown[],
+): Shaped | undefined => {
+  const listed = (branch: JsonRecord): boolean =>
+    own(branch, "type") === "array" ||
+    (own(branch, "type") === undefined && own(branch, "items") !== undefined);
+  const worded = (branch: JsonRecord): boolean =>
+    own(branch, "const") !== undefined || Array.isArray(own(branch, "enum"));
+  // A `type` stated beside the alternatives refuses one branch or the other,
+  // or says nothing they do not. Neither is worth a reading of its own.
+  const held = (typesOf(own(record, "type")) ?? []).filter((type) => type !== "null");
+
+  if (
+    held.length > 0 ||
+    records.filter(listed).length !== 1 ||
+    !records.every((branch) => listed(branch) !== worded(branch))
+  ) {
+    return undefined;
+  }
+
+  const variants = records.map((branch) => shapeOfRecord(branch, context, trail));
+
+  if (
+    !variants.every(
+      (variant) =>
+        variant.shape.kind === (variant === variants[records.findIndex(listed)] ? "array" : "enum"),
+    )
+  ) {
+    return undefined;
+  }
+
+  const labels = records.map((branch) => stringOf(own(branch, "title")));
+
+  return {
+    shape: {
+      kind: "union",
+      variants: variants.map((variant) => variant.shape),
+      ...(labels.some((label) => label !== undefined) ? { labels } : {}),
+    },
+    diagnostics: variants.flatMap((variant) => variant.diagnostics),
+  };
+};
+
 const alternativesShape = (
   record: JsonRecord,
   branches: readonly unknown[],
@@ -2338,9 +2398,12 @@ const alternativesShape = (
     : undefined;
 
   if (discriminator === undefined) {
-    return unsupported(
-      context,
-      "the alternatives (oneOf/anyOf) share no discriminator property to choose between them",
+    return (
+      wordsOrList(record, records, context, trail) ??
+      unsupported(
+        context,
+        "the alternatives (oneOf/anyOf) share no discriminator property to choose between them, and are not some options beside one list",
+      )
     );
   }
 

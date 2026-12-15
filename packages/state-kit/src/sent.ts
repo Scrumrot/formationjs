@@ -1,5 +1,12 @@
 import type { FieldNode, StateAdapterInput } from "@formationjs/core";
-import { isListField, jsonText, pathPattern, rowField, variantFieldOf } from "@formationjs/core";
+import {
+  alternativeFieldOf,
+  isListField,
+  jsonText,
+  pathPattern,
+  rowField,
+  variantFieldOf,
+} from "@formationjs/core";
 
 import { section } from "./emit.js";
 import type { BlankPolicy } from "./values.js";
@@ -42,9 +49,15 @@ const mayBeLeftOut = (field: FieldNode): boolean =>
   (field.shape.kind === "object" ||
     (field.shape.kind === "array" && (field.shape.min?.value ?? 0) > 0));
 
-/** A field and every field under it: through sections, rows, and the branches of a union. */
+/**
+ * A field and every field under it: through sections, rows, and the branches
+ * of a union. Of a word or a list, that is the list's rows: the list itself
+ * is the union's own value, at the union's own path, and is not a second
+ * field there.
+ */
 const everyField = (field: FieldNode): readonly FieldNode[] => {
   const variant = variantFieldOf(field);
+  const alternative = alternativeFieldOf(field);
 
   return [
     field,
@@ -52,9 +65,11 @@ const everyField = (field: FieldNode): readonly FieldNode[] => {
       ? field.shape.fields.flatMap(everyField)
       : isListField(field)
         ? everyField(rowField(field))
-        : variant === undefined
-          ? []
-          : variant.variants.flatMap((branch) => branch.fields.flatMap(everyField))),
+        : variant !== undefined
+          ? variant.variants.flatMap((branch) => branch.fields.flatMap(everyField))
+          : alternative !== undefined
+            ? everyField(rowField(alternative.list))
+            : []),
   ];
 };
 

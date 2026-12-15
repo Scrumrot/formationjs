@@ -4,7 +4,8 @@ import { DeliveryForm } from "@generated/DeliveryForm";
 import { NewPetForm } from "@generated/NewPetForm";
 import { OrderForm } from "@generated/OrderForm";
 import { ProfileForm } from "@generated/ProfileForm";
-import { blanks, booking, consent, delivery, newPet, order, profile } from "@harness";
+import { SharingForm, sharingValuesFrom } from "@generated/SharingForm";
+import { blanks, booking, consent, delivery, newPet, order, profile, sharing } from "@harness";
 import { kit } from "@kit";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -34,6 +35,7 @@ afterEach(() => {
   consent.reset();
   booking.reset();
   delivery.reset();
+  sharing.reset();
 });
 
 describe("the test environment", () => {
@@ -807,5 +809,154 @@ describe("what a server found wrong with a submit", () => {
 
     expect(await screen.findByText("This warehouse ships two lines or more")).toBeTruthy();
     expect(descriptionOf(screen.getByLabelText(/SKU/))).toContain("No such product");
+  });
+});
+
+/**
+ * Chooses, and waits for the menu to be gone. While a menu is open (and under
+ * MUI 7 for a moment after, as it fades) the rest of the page is hidden from
+ * a query by role, which is how what the choice uncovered is asked after.
+ */
+const pick = async (
+  user: ReturnType<typeof userEvent.setup>,
+  label: RegExp,
+  option: string,
+): Promise<void> => {
+  await choose(user, label, option);
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+};
+
+/** The inputs of a list of roles' rows. By role: a select's own name can hold the words "Named roles". */
+const roles = (): readonly HTMLElement[] => screen.getAllByRole("textbox", { name: /^Named role/ });
+
+describe("SharingForm (a value that is one of some words, or a list)", () => {
+  // Who may read is "anyone", "signed-in", or a list of roles. No property
+  // says which: the value does. One picker offers the two words and the list,
+  // and the list's rows stand under it while the list is what is chosen.
+  it("sends a word as the word", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<SharingForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Document/), "Minutes");
+    await pick(user, /^Who may read/, "Signed In");
+
+    expect(screen.queryByRole("button", { name: "Add named role" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    // And nothing of who may write, which was left unset.
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ document: "Minutes", read: "signed-in" });
+  });
+
+  it("sends the list as a list, row by row", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<SharingForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Document/), "Minutes");
+    await pick(user, /^Who may read/, "Named roles");
+    await user.click(screen.getByRole("button", { name: "Add named role" }));
+    await user.type(roles()[0] as HTMLElement, "editor");
+    await user.click(screen.getByRole("button", { name: "Add named role" }));
+    await user.type(roles()[1] as HTMLElement, "admin");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ document: "Minutes", read: ["editor", "admin"] });
+  });
+
+  it("holds the list to what the schema asks of it and of each row", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<SharingForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Document/), "Minutes");
+    await pick(user, /^Who may read/, "Named roles");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    // A list with no row is not a list the schema takes, and the form says
+    // that and not only that something is wrong.
+    expect(await screen.findByText(/at least 1/i)).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Add named role" }));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    // Nor is a role with no name one, and that is said at the row.
+    expect(await screen.findByText("Required")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.type(roles()[0] as HTMLElement, "editor");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ document: "Minutes", read: ["editor"] });
+  });
+
+  it("drops the list when a word is chosen in its place, and can be unset where the schema allows", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<SharingForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Document/), "Minutes");
+    await pick(user, /^Who may read/, "Anyone");
+    await pick(user, /^Who may write/, "Named roles");
+    await user.click(screen.getByRole("button", { name: "Add named role" }));
+    await user.type(roles()[0] as HTMLElement, "editor");
+    await pick(user, /^Who may write/, "Signed In");
+
+    expect(screen.queryByRole("textbox", { name: /^Named role/ })).toBeNull();
+    expect(sharing.values().write).toBe("signed-in");
+
+    // Who may write is not required, so it has a way back to nothing.
+    await pick(user, /^Who may write/, "None");
+    expect(sharing.values().write).toBeUndefined();
+
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ document: "Minutes", read: "anyone" });
+  });
+
+  it("requires a choice where the schema requires the value", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<SharingForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Document/), "Minutes");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    // What an unpicked select says, and once: who may write is unset too, and
+    // may be.
+    expect(await screen.findAllByText("Select an option")).toHaveLength(1);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("opens on a stored word, a stored list, and a word the schema no longer lists", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    expect(sharingValuesFrom({ document: "Minutes", read: "anyone" }).read).toBe("anyone");
+    // A record written before a word was taken out of the schema. It opens
+    // with nothing chosen and does not stop the form opening.
+    expect(
+      sharingValuesFrom({ document: "Minutes", read: "everyone" } as never).read,
+    ).toBeUndefined();
+
+    sharing.reset(sharingValuesFrom({ document: "Minutes", read: ["editor"], write: "signed-in" }));
+    render(<SharingForm onSubmit={onSubmit} />);
+
+    expect((roles()[0] as HTMLInputElement).value).toBe("editor");
+
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+      document: "Minutes",
+      read: ["editor"],
+      write: "signed-in",
+    });
   });
 });

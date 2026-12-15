@@ -33,7 +33,8 @@ export const usageOf = (bindings: FormBindings): Usage => {
     bindings.controls.some((control) => control.kind === kind);
 
   const list = bindings.lists.length > 0;
-  const variant = bindings.variants.length > 0;
+  // One hook picks a branch of either kind of union, so either kind asks for it.
+  const variant = bindings.variants.length > 0 || bindings.alternatives.length > 0;
   const empties = has("text") || has("number") || has("choice") || has("date") || variant;
 
   return {

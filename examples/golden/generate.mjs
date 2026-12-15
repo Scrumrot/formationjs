@@ -13,6 +13,7 @@ const forms = [
   ["schemas/petstore.yaml", "--select", "NewPet"],
   ["schemas/consent.json"],
   ["schemas/delivery.json"],
+  ["schemas/sharing.json"],
 ];
 
 // Not the full state × UI product, on purpose. The two axes are independent by

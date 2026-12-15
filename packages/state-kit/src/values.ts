@@ -1,5 +1,12 @@
 import type { FieldNode, ListField, Variant, VariantField } from "@formationjs/core";
-import { isIdentifier, isListField, rowField, tsString, variantFieldOf } from "@formationjs/core";
+import {
+  alternativeFieldOf,
+  isIdentifier,
+  isListField,
+  rowField,
+  tsString,
+  variantFieldOf,
+} from "@formationjs/core";
 
 /**
  * A form's *working* values: what their type is, and what a blank form starts
@@ -168,6 +175,15 @@ export const typeOf = (field: FieldNode, policy: BlankPolicy): string => {
       return objectType(field.shape.fields, policy);
     case "union": {
       const union = variantFieldOf(field);
+      const alternative = alternativeFieldOf(field);
+
+      // A word or a list is held as whichever it is, with nothing around it.
+      if (alternative !== undefined) {
+        return `${[
+          ...alternative.words.map((word) => literalType(word.value)),
+          typeOf(alternative.list, policy),
+        ].join(" | ")}${blank}`;
+      }
 
       // A union the generator cannot offer as a choice is typed like any other
       // field it could not model: wide, so nothing pretends to know its shape.
@@ -265,6 +281,15 @@ export const storedTypeOf = (field: FieldNode): string => {
       return `${storedObjectType(field.shape.fields)}${MAYBE}`;
     case "union": {
       const union = variantFieldOf(field);
+      const alternative = alternativeFieldOf(field);
+
+      // The list's own stored type ends in "or nothing", which is the union's too.
+      if (alternative !== undefined) {
+        return [
+          ...alternative.words.map((word) => literalType(word.value)),
+          storedTypeOf(alternative.list),
+        ].join(" | ");
+      }
 
       return union === undefined
         ? "unknown"
@@ -299,10 +324,14 @@ export const readsDates = (fields: readonly FieldNode[]): boolean =>
         return readsDates(field.shape.fields);
       case "array":
         return isListField(field) && readsDates([rowField(field)]);
-      case "union":
-        return (variantFieldOf(field)?.variants ?? []).some((variant) =>
-          readsDates(variant.fields),
+      case "union": {
+        const alternative = alternativeFieldOf(field);
+
+        return (
+          (variantFieldOf(field)?.variants ?? []).some((variant) => readsDates(variant.fields)) ||
+          (alternative !== undefined && readsDates([alternative.list]))
         );
+      }
       // The rest hold no date. Listed, so that a new shape has to say.
       case "string":
       case "number":
@@ -356,11 +385,31 @@ const fromStored = (
       return objectFrom(field.shape.fields, access, false, policy, depth);
     case "union": {
       const union = variantFieldOf(field);
+      const alternative = alternativeFieldOf(field);
+      const held = depth === 0 ? "union" : `union${depth + 1}`;
+
+      if (alternative !== undefined) {
+        const word = alternative.words
+          .map((option) => `${held} === ${literalType(option.value)}`)
+          .join(" || ");
+
+        // The words are asked after first, by name, which is what leaves the
+        // compiler knowing the rest is the list. `Array.isArray` is asked all
+        // the same: a record may hold a word the schema no longer lists, and
+        // that one opens blank, as a tag nobody recognises does, and does not
+        // stop the form opening by being read as rows.
+        // Its rows are read as any list's are. Written here and not by the
+        // list's own case, which first asks whether there is a list at all:
+        // that has just been asked.
+        const row = `row${depth + 2}`;
+        const rows = `${held}.map((${row}) => (${fromStored(rowField(alternative.list), row, policy, depth + 2)}))`;
+
+        return `((${held}) => ${held} === undefined || ${held} === null ? ${blank} : ${word} ? ${held} : Array.isArray(${held}) ? ${rows} : ${blank})(${access})`;
+      }
 
       // A union the form cannot offer as a choice is held as it came.
       if (union === undefined) return access;
 
-      const held = depth === 0 ? "union" : `union${depth + 1}`;
       const branches = union.variants.map(
         (variant) =>
           `${reach(held, union.discriminator, true)} === ${literalType(variant.tag)} ? { ${key(union.discriminator)}: ${literalType(variant.tag)} as const, ${variant.fields
