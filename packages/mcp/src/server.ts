@@ -522,6 +522,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         {
           template: args.template ?? "service",
           cli: `^${buildProgram().version() ?? "0.0.0"}`,
+          version: buildProgram().version() ?? "0.0.0",
           force: args.force === true,
           dryRun: args.write === false,
           ...(args.name === undefined ? {} : { name: args.name }),

@@ -74,6 +74,9 @@ export type DiagnosticCode =
   | "project/template-invalid"
   | "project/access-started"
   | "project/schema-passed-over"
+  | "project/upgrade-refused"
+  | "project/upgraded"
+  | "project/upgrade-left"
   | "project/resource-unguarded"
   | "project/resource-unrecorded"
   // Migration: from the tables a database has to the ones the schemas describe

@@ -1764,7 +1764,7 @@ export const generateProject = async (
 
 // ---- Commands ----------------------------------------------------------------
 
-const readConfig = async (root: string): Promise<Outcome<ProjectConfig> | undefined> => {
+export const readConfig = async (root: string): Promise<Outcome<ProjectConfig> | undefined> => {
   const read = await readText(join(root, CONFIG_FILE));
 
   return configRead(read)?.parsed;
@@ -1800,7 +1800,7 @@ const configRead = (
   }
 };
 
-const missingConfig = (command: RunResult["command"]): RunResult =>
+export const missingConfig = (command: RunResult["command"]): RunResult =>
   failedRun({ command }, "usage", [
     {
       severity: "error",
@@ -2032,7 +2032,8 @@ const recordOf = (
   },
 });
 
-const syncProject = async (
+/** What `sync` does once it holds the lock, for a run that already does (`upgrade`). */
+export const syncProject = async (
   options: ProjectRunOptions,
   cwd: string,
   within: string | undefined,
@@ -2377,6 +2378,8 @@ export type CreateOptions = ProjectRunOptions &
     name?: string;
     /** The version range of @formationjs/cli the project depends on. */
     cli: string;
+    /** This version of formation, exactly, for the project's record of what made it. */
+    version?: string;
     /** What answers HTTP, where the template leaves that open. Default: the template's first. */
     api?: string;
     /** How callers are identified, where the template leaves that open. Default: the template's first. */
@@ -2831,6 +2834,13 @@ export const executeCreate = async (
       cwd: root,
       force: options.force,
       dryRun: options.dryRun,
+      // And which template it was, so that `upgrade` need not be told.
+      template: {
+        ...(ours ? { id: options.template } : {}),
+        ...(options.version === undefined ? {} : { version: options.version }),
+        name,
+        files: skeleton.map((file) => file.path),
+      },
       // Recorded, so that the project's first `sync` already knows which files
       // came from the config, which directories it named for them, and
       // which file each `app` was. Nothing is removed by a create.

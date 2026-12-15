@@ -14,6 +14,7 @@ import type { RunResult } from "./run.js";
 import { crashedRun, failedRun, printRun, printRunJson } from "./run.js";
 import { reserveStdout } from "./stdout.js";
 import { KEY_VARIABLE, executeSuggest } from "./suggest.js";
+import { executeUpgrade } from "./upgrade.js";
 import { runWizard } from "./wizard.js";
 import { complain, say, written } from "./terminal.js";
 
@@ -245,6 +246,7 @@ export const buildProgram = (): Command => {
           template: String(options["template"]),
           ...(api === undefined ? {} : { api }),
           ...(auth === undefined ? {} : { auth }),
+          ...(program.version() === undefined ? {} : { version: String(program.version()) }),
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,
           dryRun: options["dryRun"] === true,
@@ -285,6 +287,45 @@ export const buildProgram = (): Command => {
     .action(async (options: Record<string, unknown>) => {
       process.exitCode = render(
         await executeSync({
+          force: options["force"] === true,
+          dryRun: options["dryRun"] === true,
+        }),
+        options,
+      );
+    });
+
+  program
+    .command("upgrade")
+    .description(
+      "carry what has changed in the template a project was created from into the project, then sync. A file nobody edited is replaced, one edited here and changed there is merged, and one that cannot be merged is left as it is with the template's version put beside it",
+    )
+    .option(
+      "--template <id>",
+      "the template the project was created from, where its record does not say: one created before version 0.4, or from the directory of a template of your own",
+    )
+    .option(
+      "--from <directory>",
+      "a fresh project made with the version that created this one, to merge from where an edited file's first text is not in the project's git history",
+    )
+    .option("--cli <range>", "the version range of @formationjs/cli the project is to depend on")
+    .option(
+      "--force",
+      "overwrite generated files that were edited, as sync does. Never a file of the template's",
+      false,
+    )
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (options: Record<string, unknown>) => {
+      const template = optionalString(options["template"]);
+      const from = optionalString(options["from"]);
+      const version = program.version();
+
+      process.exitCode = render(
+        await executeUpgrade({
+          ...(template === undefined ? {} : { template }),
+          ...(from === undefined ? {} : { from }),
+          ...(version === undefined ? {} : { version }),
+          cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,
           dryRun: options["dryRun"] === true,
         }),
@@ -447,6 +488,7 @@ const NAMED: Readonly<Record<Exclude<RunResult["command"], "formation">, true>> 
   sync: true,
   add: true,
   create: true,
+  upgrade: true,
   "check-template": true,
   suggest: true,
 };

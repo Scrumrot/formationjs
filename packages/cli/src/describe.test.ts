@@ -51,6 +51,7 @@ describe("what is read off the program", () => {
       "create",
       "check-template",
       "sync",
+      "upgrade",
       "add",
       "suggest",
       "describe",

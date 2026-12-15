@@ -84,6 +84,7 @@ export type RunResult = Readonly<{
     | "sync"
     | "add"
     | "create"
+    | "upgrade"
     | "check-template"
     | "suggest"
     | "formation";
@@ -341,8 +342,18 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
       ? "Would generate"
       : "Generated";
 
+  // An upgrade generates too, and that is not what it was run for.
+  const done =
+    result.command !== "upgrade"
+      ? verb
+      : dry
+        ? "Would upgrade"
+        : verb === "Generated"
+          ? "Upgraded"
+          : verb;
+
   say(
-    `${pc.green(verb)} ${pc.bold(seen(result.name ?? ""))}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}`,
+    `${pc.green(done)} ${pc.bold(seen(result.name ?? ""))}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}`,
   );
   // Changed files first, as the old two-list report had them.
   [
