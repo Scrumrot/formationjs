@@ -548,6 +548,23 @@ describe("a whole project", () => {
     }
   };
 
+  it("adds every schema in a document but the ones it is told to leave out", () =>
+    inShop(async ({ root, client }) => {
+      const added = await call(client, "add_resource", {
+        schema: "schemas/library.yaml",
+        all: true,
+        except: ["Unrelated"],
+      });
+
+      expect(added.failed).toBe(false);
+
+      const config = JSON.parse(
+        await readFile(join(root, "formation.config.json"), "utf8"),
+      ) as Readonly<{ resources: readonly Readonly<{ select?: string }>[] }>;
+
+      expect(config.resources.map((entry) => entry.select)).toEqual([undefined, "Book", "Shelf"]);
+    }));
+
   it("keeps both resources when a model adds two in one turn", () =>
     inShop(async ({ root, client }) => {
       // The SDK starts the tool calls of one turn together. Each run read the

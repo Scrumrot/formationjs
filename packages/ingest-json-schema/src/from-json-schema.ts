@@ -2619,6 +2619,18 @@ const blankAllowed = (
       ];
 };
 
+/**
+ * Whether a schema in a document is an object, which is what `fromJsonSchema`
+ * asks of the one it is given. For whoever goes through all of a document's
+ * schemas: one that is a word out of a list, or a list of something, was not
+ * written to be a record, and that is not a fault in it to report.
+ */
+export const readsAsObject = (schema: unknown, document: unknown): boolean => {
+  const normalized = normalize(schema, document, [schema]);
+
+  return normalized.kind !== "unsupported" && looksLikeObject(normalized.record);
+};
+
 export const fromJsonSchema = (
   document: unknown,
   options: JsonSchemaIngestOptions = {},

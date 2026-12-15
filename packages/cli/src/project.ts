@@ -49,6 +49,7 @@ import type {
   CallerAuthId,
   DatabaseId,
   SchemaLibraryId,
+  ServerStack,
 } from "@formationjs/registry";
 import {
   apiFrameworkIds,
@@ -66,6 +67,7 @@ import { AUDITED, operations as allOperations, isAudited, readAccess } from "@fo
 import type { AppComposer, MigrationPlanner, Mounted } from "@formationjs/server-kit";
 import { CALLER_PATH, HEALTH_PATH, MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
 
+import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
 import type { DeliveredFile } from "./deliver.js";
@@ -76,6 +78,7 @@ import {
   copyInCommand,
   inferSchemaLibrary,
 } from "./generate.js";
+import { schemasInDocument } from "./ingest.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { ViewTarget } from "./pipeline.js";
 import type { GeneratedResource, ListKind, ResourceRequest } from "./resource.js";
@@ -1337,26 +1340,29 @@ const webRequest = (
   });
 };
 
+/** What a config settles before any schema is read, and how one entry is then generated. */
+type SettledProject = Readonly<{
+  server: ServerStack;
+  language: "typescript" | "rust";
+  logs: AxumLogs | undefined;
+  audited: Audited | undefined;
+  web: Web | undefined;
+  webOut: string | undefined;
+  resource: (entry: ResourceEntry, index: number) => Promise<Outcome<GeneratedResource>>;
+}>;
+
 /**
- * Every resource in the config, and the module that mounts them.
- *
- * `schemaRoot` is where the config's schema paths are resolved from. It is the
- * project root in every case but one: a project that is being created does not
- * exist yet, so its starter schemas are read from the template they will be
- * copied from.
- *
- * `within`, when given, is a directory no path of the config may leave. A
- * config that names one outside it is refused before any schema is opened,
- * which for a Zod module means before it is run. Left out, nothing is
- * confined: a person at a terminal may keep a schema beside the project, in a
- * sibling package say, and that is theirs to decide.
+ * Everything about a project that is not a resource, held to the config's
+ * rules. Apart from `generateProject` so that `add --all` can ask one schema
+ * at a time whether it can be a resource in this project, by the very call
+ * that will generate it.
  */
-export const generateProject = async (
+const settleProject = async (
   config: ProjectConfig,
   root: string,
-  schemaRoot: string = root,
-  within?: string,
-): Promise<Outcome<GeneratedProject>> => {
+  schemaRoot: string,
+  within: string | undefined,
+): Promise<Outcome<SettledProject>> => {
   const resolution = resolveServer({
     ...(config.server.api === undefined ? {} : { api: config.server.api }),
     ...(config.server.db === undefined ? {} : { database: config.server.db }),
@@ -1444,8 +1450,15 @@ export const generateProject = async (
   const webOut = web.value?.out === undefined ? undefined : posixPath(web.value.out);
   // Set only when callers are identified: `none` and nothing resolve alike.
   const auth = resolution.server.auth;
-  const generated = await Promise.all(
-    config.resources.map(async (entry, index) => {
+
+  return ok({
+    server: resolution.server,
+    language,
+    logs: logs.value,
+    audited: audited.value,
+    web: web.value,
+    webOut,
+    resource: async (entry, index) => {
       const path = ["resources", String(index)];
       const schemaPath = resolve(schemaRoot, entry.schema);
       const library = await schemaLibraryOf(entry, schemaPath, path);
@@ -1486,8 +1499,38 @@ export const generateProject = async (
           ? { appModule: cratePath(config.server.app) }
           : {}),
       });
-    }),
-  );
+    },
+  });
+};
+
+/**
+ * Every resource in the config, and the module that mounts them.
+ *
+ * `schemaRoot` is where the config's schema paths are resolved from. It is the
+ * project root in every case but one: a project that is being created does not
+ * exist yet, so its starter schemas are read from the template they will be
+ * copied from.
+ *
+ * `within`, when given, is a directory no path of the config may leave. A
+ * config that names one outside it is refused before any schema is opened,
+ * which for a Zod module means before it is run. Left out, nothing is
+ * confined: a person at a terminal may keep a schema beside the project, in a
+ * sibling package say, and that is theirs to decide.
+ */
+export const generateProject = async (
+  config: ProjectConfig,
+  root: string,
+  schemaRoot: string = root,
+  within?: string,
+): Promise<Outcome<GeneratedProject>> => {
+  const settled = await settleProject(config, root, schemaRoot, within);
+
+  if (settled.kind === "failed") return settled;
+
+  const { server, language, logs, audited, web, webOut } = settled.value;
+  // Set only when callers are identified: `none` and nothing resolve alike.
+  const auth = server.auth;
+  const generated = await Promise.all(config.resources.map(settled.value.resource));
   const diagnostics = generated.flatMap((outcome) => outcome.diagnostics);
   const resources = generated.flatMap((outcome) => (outcome.kind === "ok" ? [outcome.value] : []));
   const entries: readonly Entry[] = generated.flatMap((outcome, index) =>
@@ -1522,9 +1565,9 @@ export const generateProject = async (
 
   const out = posixPath(config.server.out);
   const composer =
-    config.server.app === undefined || resolution.server.api === undefined
+    config.server.app === undefined || server.api === undefined
       ? undefined
-      : appComposers[resolution.server.api];
+      : appComposers[server.api];
   const appModule = config.server.app;
   const mounted: readonly Mounted[] =
     appModule === undefined
@@ -1541,9 +1584,9 @@ export const generateProject = async (
   // that are about the past.
   const migrationsDir = config.server.migrations;
   const planner =
-    migrationsDir === undefined || resolution.server.database === undefined
+    migrationsDir === undefined || server.database === undefined
       ? undefined
-      : migrationPlanners[resolution.server.database];
+      : migrationPlanners[server.database];
   // Only "it is not there" reads as "there is none". Any other failure (no
   // permission, a directory where the file should be) is a past that exists
   // and could not be read, and a planner told there is none starts over: 0001
@@ -1637,7 +1680,7 @@ export const generateProject = async (
               path: posixPath(appModule),
               content: composer(mounted, {
                 ...(config.server.openapi === undefined ? {} : { openapi: config.server.openapi }),
-                ...(audited.value === undefined ? {} : { audited: audited.value }),
+                ...(audited === undefined ? {} : { audited }),
                 ...(auth === undefined
                   ? {}
                   : { auth: { id: auth, securityScheme: SECURITY_SCHEMES[auth] } }),
@@ -1648,15 +1691,15 @@ export const generateProject = async (
             named: true,
           },
         ]),
-    ...(web.value?.app === undefined
+    ...(web?.app === undefined
       ? []
       : [
           {
             file: withHeader({
-              path: posixPath(web.value.app),
+              path: posixPath(web.app),
               content: emitAppPages({
                 ...(auth === undefined ? {} : { authentication: auth, callerPath: CALLER_PATH }),
-                pages: pagesOf(resources, web.value.app, out, webOut),
+                pages: pagesOf(resources, web.app, out, webOut),
               }),
             }),
             what: "the module that lists every resource's page",
@@ -1664,7 +1707,7 @@ export const generateProject = async (
             named: true,
           },
         ]),
-    ...(language === "rust" ? rustModules(config, resources, auth, logs.value, audited.value) : []),
+    ...(language === "rust" ? rustModules(config, resources, auth, logs, audited) : []),
     ...(planned?.migration === undefined
       ? []
       : [
@@ -2053,6 +2096,10 @@ export type AddOptions = ProjectRunOptions &
     key?: string;
     plural?: string;
     operations: readonly string[];
+    /** Every schema the document holds, where it is otherwise the one `select` names. */
+    all?: boolean;
+    /** With `all`: schemas to leave out, by name or pointer. */
+    except?: readonly string[];
   }>;
 
 /** The config file itself as a run reports it: it travels beside the delivery, not in it. */
@@ -2065,6 +2112,100 @@ const configFile = (
   content,
   status: existing === content ? "unchanged" : dryRun ? "planned" : "written",
 });
+
+/**
+ * The flags `--all` cannot be given with, each about one schema: a name every
+ * resource would share, or a choice of the one to read. Refused and not passed
+ * over, like any flag that would do nothing.
+ */
+const notWithAll = (options: AddOptions): readonly string[] =>
+  (
+    [
+      ["--select", options.select],
+      ["--export", options.exportName],
+      ["--name", options.name],
+      ["--plural", options.plural],
+    ] as const
+  ).flatMap(([flag, value]) => (value === undefined ? [] : [flag]));
+
+/**
+ * The entries a run adds: the one its flags describe, or with `--all` one for
+ * each of the document's schemas that can be a resource here.
+ */
+const entriesToAdd = async (
+  config: ProjectConfig,
+  stated: ResourceEntry,
+  options: AddOptions,
+  cwd: string,
+  within: string | undefined,
+): Promise<Outcome<readonly ResourceEntry[]>> => {
+  const except = options.except ?? [];
+
+  if (options.all !== true) {
+    return except.length === 0
+      ? ok([stated])
+      : failed([invalidConfig("--except says what --all leaves out, and --all was not given.")]);
+  }
+
+  const unfit = notWithAll(options);
+
+  if (unfit.length > 0) {
+    return failed([
+      invalidConfig(
+        `${unfit.join(", ")} ${unfit.length === 1 ? "is" : "are"} about one schema, and --all adds every one. Leave that one out with --except and add it by itself.`,
+      ),
+    ]);
+  }
+
+  // With the new entry in it, so that a run that is confined has refused the
+  // document's path before the document is opened.
+  const path = ["resources", String(config.resources.length)];
+  const settled = await settleProject(
+    { ...config, resources: [...config.resources, stated] },
+    cwd,
+    cwd,
+    within,
+  );
+
+  if (settled.kind === "failed") return settled;
+
+  // Asked once and here. Each is the same for every schema, so left to be
+  // found schema by schema it would pass over the whole document, in as many
+  // warnings as there are schemas.
+  const file = resolve(cwd, stated.schema);
+  const library = await schemaLibraryOf(stated, file, path);
+  const operations = operationsOf(stated, path);
+
+  if (library.kind === "problem") return failed([library.problem]);
+  if (operations.kind === "problem") return failed([operations.problem]);
+
+  if (library.value === "zod") {
+    return failed([
+      invalidConfig(
+        "--all reads a JSON Schema or OpenAPI document. A Zod module's schemas are added one at a time, with --export.",
+      ),
+    ]);
+  }
+
+  const read = await schemasInDocument(file);
+
+  if (read.kind === "failed") return read;
+
+  return everyEntry({
+    path: stated.schema,
+    read: read.value,
+    shared: stated,
+    present: config.resources.filter((entry) => resolve(cwd, entry.schema) === file),
+    except,
+    // With the starter rules it will be given: without any, a project that
+    // identifies its callers refuses every one.
+    attempt: (entry) =>
+      settled.value.resource(
+        withStarterAccess({ ...config, resources: [entry] }).resources[0] ?? entry,
+        0,
+      ),
+  });
+};
 
 const addResource = async (
   schemaArgument: string,
@@ -2080,7 +2221,7 @@ const addResource = async (
 
   if (parsed.kind === "failed") return failedRun({ command: "add" }, "usage", parsed.diagnostics);
 
-  const added: ResourceEntry = {
+  const described: ResourceEntry = {
     // Relative to the config file, whatever directory the path was typed from.
     schema: posixPath(relative(cwd, resolve(cwd, schemaArgument))),
     ...(options.schema === undefined ? {} : { library: options.schema }),
@@ -2091,7 +2232,14 @@ const addResource = async (
     ...(options.plural === undefined ? {} : { plural: options.plural }),
     ...(options.operations.length === 0 ? {} : { operations: options.operations }),
   };
-  const stated = withResource(parsed.value, added);
+  const adding = await entriesToAdd(parsed.value, described, options, cwd, within);
+
+  if (adding.kind === "failed") {
+    return failedRun({ command: "add" }, generationProblem(adding.diagnostics), adding.diagnostics);
+  }
+
+  const added = adding.value;
+  const stated = added.reduce(withResource, parsed.value);
   // The entry is about to be written into the config, so it is held to what
   // the config is held to, by reading back what would be written. Without
   // this a path with a zero-width space in it was added without a word, and
@@ -2105,29 +2253,53 @@ const addResource = async (
   // is given the starter rules if it has none, written into the config where
   // they are read and changed, and the run says that it did. Only that entry:
   // another one with no rules is refused below, by name, as `sync` refuses it.
-  const config = withStarterAccess(stated, (entry) => sameResource(entry, added));
-  const started: readonly Diagnostic[] = config.resources.flatMap((entry, index) =>
+  const config = withStarterAccess(stated, (entry) =>
+    added.some((one) => sameResource(entry, one)),
+  );
+  const given = config.resources.flatMap((entry, index) =>
     entry.access !== undefined && stated.resources[index]?.access === undefined
-      ? [
+      ? [{ entry, index }]
+      : [],
+  );
+  const [first] = given;
+  // Once, however many were added: the rules are the same for each, and one
+  // line apiece would bury what the run says of the schemas themselves.
+  const started: readonly Diagnostic[] =
+    first === undefined
+      ? []
+      : [
           {
             severity: "info",
             code: "project/access-started",
-            message: `This project identifies its callers, and "${entry.schema}" came with no access rules, so it was given the starter ones: ${JSON.stringify(STARTER_ACCESS)}. Change them in ${CONFIG_FILE}, then run sync.`,
-            path: ["resources", String(index), "access"],
+            message: `This project identifies its callers, and ${
+              given.length === 1
+                ? `"${first.entry.schema}" came with no access rules, so it was given the starter ones`
+                : `the ${given.length} resources added came with no access rules, so each was given the starter ones`
+            }: ${JSON.stringify(STARTER_ACCESS)}. Change them in ${CONFIG_FILE}, then run sync.`,
+            path: given.length === 1 ? ["resources", String(first.index), "access"] : ["resources"],
           },
-        ]
-      : [],
-  );
+        ];
   // The new entry's schema is one of the config's paths by now, so a run that
   // is confined holds it to the same rule as the ones that were there before.
   const project = await generateProject(config, cwd, cwd, within);
 
   if (project.kind === "failed") {
-    return failedRun(
-      { command: "add" },
-      generationProblem(project.diagnostics),
-      project.diagnostics,
-    );
+    return failedRun({ command: "add" }, generationProblem(project.diagnostics), [
+      ...project.diagnostics,
+      // Each schema was fine by itself, so unless something was wrong before
+      // this run, it is two of them together. The message above then asks for
+      // a key of a config entry that was never written.
+      ...(options.all === true && added.length > 0
+        ? [
+            {
+              severity: "info" as const,
+              code: "project/schema-passed-over" as const,
+              message:
+                "Nothing was added. Where it is two of the document's schemas that cannot stand side by side, leave one out with --except, then add it by itself with a --name or --plural of its own.",
+            },
+          ]
+        : []),
+    ]);
   }
 
   const content = serializeConfig(config);
@@ -2146,7 +2318,7 @@ const addResource = async (
         prune: pruneScope(config, cwd),
       },
     }),
-    [...started, ...project.diagnostics],
+    [...adding.diagnostics, ...started, ...project.diagnostics],
   );
 
   if (!run.ok) return run;

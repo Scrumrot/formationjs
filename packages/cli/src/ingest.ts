@@ -1,7 +1,8 @@
 import type { AskValidator, Diagnostic, FormIR, GeneratedFile, Outcome } from "@formationjs/core";
 import { camelCase, failed, ok, tsString } from "@formationjs/core";
 import { notText, readText } from "./read-text.js";
-import { fromJsonSchema } from "@formationjs/ingest-json-schema";
+import type { NamedSchema } from "@formationjs/ingest-json-schema";
+import { everySchema, fromJsonSchema, readsAsObject } from "@formationjs/ingest-json-schema";
 import { fromZodModule } from "@formationjs/ingest-zod";
 import type { SchemaLibraryId } from "@formationjs/registry";
 import { emitZodSchema } from "@formationjs/schema-zod";
@@ -143,23 +144,53 @@ const parseDocument = (
   }
 };
 
-const ingestDocument = async (request: IngestRequest): Promise<Outcome<IngestedSchema>> => {
-  const read = await readText(request.schemaPath);
+const readDocument = async (schemaPath: string): Promise<Outcome<unknown>> => {
+  const read = await readText(schemaPath);
   const refused = notText(read, "The schema file");
 
   if (read.kind !== "text" || refused !== undefined) {
-    return failed([unreadable(refused ?? "", request.schemaPath)]);
+    return failed([unreadable(refused ?? "", schemaPath)]);
   }
 
-  const parsed = parseDocument(read.text, request.schemaPath);
+  const parsed = parseDocument(read.text, schemaPath);
 
-  if (parsed.kind === "invalid") {
-    return failed([
-      unreadable(`The schema file is not valid: ${parsed.message}`, request.schemaPath),
-    ]);
-  }
+  return parsed.kind === "invalid"
+    ? failed([unreadable(`The schema file is not valid: ${parsed.message}`, schemaPath)])
+    : ok(parsed.document);
+};
 
-  const outcome = fromJsonSchema(parsed.document, {
+export type DocumentSchema = NamedSchema &
+  Readonly<{
+    /** Whether it is an object, which a record has to be. */
+    object: boolean;
+  }>;
+
+export type DocumentSchemas = Readonly<{
+  document: unknown;
+  schemas: readonly DocumentSchema[];
+}>;
+
+/** Every schema a JSON Schema or OpenAPI document holds, for a run that wants all of them. */
+export const schemasInDocument = async (schemaPath: string): Promise<Outcome<DocumentSchemas>> => {
+  const read = await readDocument(schemaPath);
+
+  return read.kind === "failed"
+    ? read
+    : ok({
+        document: read.value,
+        schemas: everySchema(read.value).map((entry) => ({
+          ...entry,
+          object: readsAsObject(entry.schema, read.value),
+        })),
+      });
+};
+
+const ingestDocument = async (request: IngestRequest): Promise<Outcome<IngestedSchema>> => {
+  const read = await readDocument(request.schemaPath);
+
+  if (read.kind === "failed") return read;
+
+  const outcome = fromJsonSchema(read.value, {
     source: request.schemaPath,
     ...(request.select === undefined ? {} : { select: request.select }),
     ...(request.name === undefined ? {} : { name: request.name }),

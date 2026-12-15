@@ -71,6 +71,80 @@ const storeAt = (root: unknown, segments: readonly string[]): JsonRecord | undef
   return isRecord(node) ? node : undefined;
 };
 
+export type NamedSchema = Readonly<{
+  /** The name it has in the document, or its title where it is the document. */
+  name: string;
+  /** What `selectSchema` finds it by. Left out where the schema is the document itself. */
+  select?: string;
+  schema: unknown;
+  /** Where the schema is a reference to another of these and nothing else: what selects that one. */
+  aliasOf?: string;
+}>;
+
+// What may stand beside a `$ref` without adding a rule to it.
+const ANNOTATIONS: readonly string[] = ["title", "description", "summary", "deprecated"];
+
+/** What a schema that is only a reference refers to. */
+const referredTo = (document: unknown, schema: unknown): unknown => {
+  const ref = isRecord(schema) ? own(schema, "$ref") : undefined;
+
+  return isRecord(schema) &&
+    typeof ref === "string" &&
+    ref.startsWith("#") &&
+    Object.keys(schema).every((key) => key === "$ref" || ANNOTATIONS.includes(key))
+    ? resolvePointer(document, ref)
+    : undefined;
+};
+
+const encodeSegment = (segment: string): string =>
+  // A fragment may hold a `$` as it is, and `#/$defs/…` is how people write one.
+  encodeURIComponent(segment.replace(/~/g, "~0").replace(/\//g, "~1")).replace(/%24/g, "$");
+
+/**
+ * Every schema a document holds under a name, and the document itself where it
+ * is a schema, each with what selects it.
+ *
+ * By its name, which is what somebody would type, wherever the name finds it.
+ * A pointer where it does not: a name a second store has as well (a document
+ * with both `$defs` and `definitions`) finds the first of the two, and one
+ * that starts with a `#` would be read as a pointer.
+ */
+export const everySchema = (document: unknown): readonly NamedSchema[] => {
+  if (!isRecord(document)) return [];
+
+  const stored = NAME_STORES.flatMap((store) =>
+    Object.entries(storeAt(document, store) ?? {}).map(([name, schema]) => ({
+      name,
+      schema,
+      pointer: `#/${[...store, name].map(encodeSegment).join("/")}`,
+    })),
+  );
+  const title = own(document, "title");
+  const selected = stored.map(({ name, schema, pointer }, index) => ({
+    name,
+    schema,
+    select:
+      name.startsWith("#") || stored.slice(0, index).some((before) => before.name === name)
+        ? pointer
+        : name,
+  }));
+
+  return [
+    ...(isContainer(document)
+      ? []
+      : [{ name: typeof title === "string" ? title : "the document itself", schema: document }]),
+    ...selected.map((entry) => {
+      const target = referredTo(document, entry.schema);
+      const other =
+        target === undefined
+          ? undefined
+          : selected.find((one) => one !== entry && one.schema === target);
+
+      return other === undefined ? entry : { ...entry, aliasOf: other.select };
+    }),
+  ];
+};
+
 const namedSchemas = (root: unknown): readonly (readonly [string, unknown])[] =>
   NAME_STORES.flatMap((segments) => Object.entries(storeAt(root, segments) ?? {}));
 
