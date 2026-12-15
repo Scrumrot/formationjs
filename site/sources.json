@@ -12,7 +12,7 @@
   "guides/deploying.md": {
     "packages/project/templates/service/base/README.md#In a container": "f2290475b1eb9be8",
     "packages/project/templates/service/base/README.md#On Kubernetes": "d8825b7769c251c4",
-    "packages/project/templates/service/base/README.md#On AWS": "a92ade11b258d56c",
+    "packages/project/templates/service/base/README.md#On AWS": "09b6d4c172f23cd5",
     "docs/deploy-role.md#How much of this has been seen": "c6b06882256c3723"
   },
   "guides/existing-app.md": {

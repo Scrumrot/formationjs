@@ -1,5 +1,16 @@
 # @formationjs/project
 
+## 0.2.1
+
+### Patch Changes
+
+- A created project's README says what an apply has shown of the permissions it lists. It
+  said three times that no apply had shown the list to be all of them. One has, on 10
+  December 2026, under the policies of `docs/deploy-role.md`, and was refused nothing: each
+  paragraph now says which of its actions that run made, and the first links the policies.
+- Updated dependencies [8dc6c10]
+  - @formationjs/core@0.2.0
+
 ## 0.2.0
 
 ### Minor Changes

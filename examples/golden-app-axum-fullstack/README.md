@@ -1182,7 +1182,13 @@ through S3 and not otherwise, so a policy of yours that allows them only that wa
 (`kms:ViaService`) is enough. KMS makes no key whose policy would keep its maker from
 changing that policy afterwards, which is why `kms:PutKeyPolicy` is on the list from the
 start. The list is read from the provider's source and from AWS's pages for each service.
-No apply has shown it to be all of them.
+An apply has since shown it to be enough. On 10 December 2026 a project created with
+`--template rust-service` was applied in `us-east-1`, and destroyed, by a role that held
+three policies written for the purpose (and three lines more, for what the script that
+ran it does by itself), and none of its calls was refused. Every action named in this
+paragraph is in those policies and was among the calls it made. They are written out in
+full, to fill in and paste, with what that run used of them and what it did not, in
+[formation's repository](https://github.com/Scrumrot/formationjs/blob/main/docs/deploy-role.md).
 
 The database's password adds to it once more. A fourth role to hand over, the one the
 pods read the password as (`iam:PassRole`, to `pods.eks.amazonaws.com`). What mounts the
@@ -1196,13 +1202,17 @@ applies: `secretsmanager:CreateSecret` and `secretsmanager:TagResource`, and on 
 what RDS's page asks for a secret under a key of the account's own. The key's policy
 allows the middle two through Secrets Manager and not otherwise. Changing the password at
 a time of your own choosing is `secretsmanager:RotateSecret`. These are the calls each
-thing is made, read back, changed and deleted with, and what AWS's pages ask for. No
-apply has shown the list to be all of them.
+thing is made, read back, changed and deleted with, and what AWS's pages ask for. That
+apply was refused none of them, and made every one but three. `eks:UpdateAddon` and
+`eks:UpdatePodIdentityAssociation` change what is already there, and it changed nothing.
+`secretsmanager:RotateSecret` is no call of an apply's: it is for whoever changes the
+password by hand, and the policies there leave it out.
 
 Keeping what the containers print adds a fifth role to hand over, the one the add-on's
 Fluent Bit writes as (`iam:PassRole`, to `pods.eks.amazonaws.com`), a second add-on with
 what ties it to that role, which are the same calls as the first, and three more log
-groups, which are the same calls as the others. No apply has shown that either.
+groups, which are the same calls as the others. That apply did all of this too, and was
+refused nothing.
 
 If you have added anything that makes the cluster create something in AWS (an Ingress
 makes a load balancer, a volume claim a disk), delete that from the cluster first, or the

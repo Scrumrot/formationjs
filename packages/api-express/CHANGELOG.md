@@ -1,5 +1,12 @@
 # @formationjs/api-express
 
+## 0.1.1
+
+### Patch Changes
+
+- @formationjs/resource@0.1.1
+- @formationjs/server-kit@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes
