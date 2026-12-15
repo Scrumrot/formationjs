@@ -81,6 +81,18 @@ export type Template = Readonly<{
   options: TemplateOptions;
 }>;
 
+/**
+ * Where a created TypeScript project's config says its schema is: the file
+ * `@formationjs/cli` ships, in the copy the project itself installs, so an
+ * editor checks the config against the version the project runs and reads
+ * nothing over a network.
+ *
+ * Only the templates whose project has that folder say it. A Rust project
+ * has no `node_modules` at its root, and a path that leads nowhere is a
+ * warning in every editor that opens the file.
+ */
+export const CONFIG_SCHEMA_AT = "./node_modules/@formationjs/cli/formation.config.schema.json";
+
 export const templates: Readonly<Record<TemplateId, Template>> = {
   service: {
     label: "Service",
@@ -88,6 +100,7 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
       "An HTTP API on Hono, Express or Fastify and Postgres, with an embedded database for local runs",
     status: "available",
     config: {
+      $schema: CONFIG_SCHEMA_AT,
       server: {
         api: "hono",
         db: "postgres",
@@ -157,6 +170,7 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
       "The service, and a React app in front of it: a page for every resource, on Vite and MUI",
     status: "available",
     config: {
+      $schema: CONFIG_SCHEMA_AT,
       server: {
         api: "hono",
         db: "postgres",

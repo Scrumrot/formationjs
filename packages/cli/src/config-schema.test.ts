@@ -2,7 +2,14 @@ import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
-import { RESOURCE_KEYS, ROOT_KEYS, SERVER_KEYS, WEB_KEYS, parseConfig } from "@formationjs/project";
+import {
+  CONFIG_SCHEMA_AT,
+  RESOURCE_KEYS,
+  ROOT_KEYS,
+  SERVER_KEYS,
+  WEB_KEYS,
+  parseConfig,
+} from "@formationjs/project";
 import {
   apiClientIds,
   apiFrameworkIds,
@@ -199,6 +206,20 @@ describe("the config's schema: the file it is kept in", () => {
       );
     },
   );
+});
+
+describe("the config's schema: where a created project says it is", () => {
+  // A template writes this path into a project's config. It is a promise
+  // about this package's tarball, which nothing else would hold it to.
+  it("is a file this package ships, under the name it is published by", async () => {
+    const manifest = JSON.parse(await readFile(root("packages/cli/package.json"), "utf8")) as {
+      name: string;
+      files: readonly string[];
+    };
+
+    expect(CONFIG_SCHEMA_AT).toBe(`./node_modules/${manifest.name}/${CONFIG_SCHEMA_FILE}`);
+    expect(manifest.files).toContain(CONFIG_SCHEMA_FILE);
+  });
 });
 
 describe("the config's schema: its keys are the ones the file is read by", () => {
