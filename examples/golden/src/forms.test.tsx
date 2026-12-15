@@ -1,9 +1,10 @@
 import { BookingForm } from "@generated/BookingForm";
 import { ConsentForm } from "@generated/ConsentForm";
+import { DeliveryForm } from "@generated/DeliveryForm";
 import { NewPetForm } from "@generated/NewPetForm";
 import { OrderForm } from "@generated/OrderForm";
 import { ProfileForm } from "@generated/ProfileForm";
-import { blanks, booking, consent, newPet, order, profile } from "@harness";
+import { blanks, booking, consent, delivery, newPet, order, profile } from "@harness";
 import { kit } from "@kit";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -32,6 +33,7 @@ afterEach(() => {
   newPet.reset();
   consent.reset();
   booking.reset();
+  delivery.reset();
 });
 
 describe("the test environment", () => {
@@ -584,6 +586,100 @@ describe("ConsentForm (booleans only)", () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0]?.[0]).toEqual({ terms: true, marketing: false });
+  });
+});
+
+describe("DeliveryForm (parts the schema lets be left out)", () => {
+  // The form holds a gift note always, blank until somebody writes one, and
+  // the schema says a delivery may have none. Checked as held, the blank note
+  // was a note, its message was required of every delivery, and the form could
+  // not be submitted without one.
+  it("sends no section that nobody filled in, though the section requires something", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<DeliveryForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Recipient/), "Ada");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ recipient: "Ada" });
+    expect(screen.queryByText("Required")).toBeNull();
+  });
+
+  it("does not hold a blank section to what it requires when a field of it is visited and left", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<DeliveryForm onSubmit={onSubmit} />);
+    await user.click(screen.getByLabelText(/Message/));
+    await user.tab();
+    await user.type(screen.getByLabelText(/Recipient/), "Ada");
+    await user.tab();
+
+    // Leaving the recipient is a second chance for a verdict on the message
+    // to arrive, so that this does not pass by asking too soon.
+    expect(screen.queryByText("Required")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("Required")).toBeNull();
+  });
+
+  it("requires what a section requires once anything in it is filled in", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<DeliveryForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Recipient/), "Ada");
+    await user.type(screen.getByLabelText(/Signed by/), "Grace");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(await screen.findByText("Required")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText(/Message/), "Many happy returns");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+      recipient: "Ada",
+      giftNote: { message: "Many happy returns", signedBy: "Grace", wrapped: false },
+    });
+  });
+
+  it("takes a switch turned on as something filled in", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<DeliveryForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Recipient/), "Ada");
+    await user.click(screen.getByLabelText(/Gift wrap/));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(await screen.findByText("Required")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("leaves out a list that needs a row while it has none, and checks it once it has one", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<DeliveryForm onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText(/Recipient/), "Ada");
+    await user.click(screen.getByRole("button", { name: /Add neighbour/i }));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    // A row was added and left blank: the list is there now, and its row is judged.
+    expect(await screen.findByText("Required")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText(/Neighbour/), "Bo");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ recipient: "Ada", neighbours: ["Bo"] });
   });
 });
 

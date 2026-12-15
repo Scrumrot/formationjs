@@ -18,6 +18,7 @@ pnpm test            # render and drive every form, once per target
 | `schemas/order.json`    | JSON Schema | `$ref`, `allOf`, titled and numeric enums, bounds, defaults, a record                 |
 | `schemas/petstore.yaml` | OpenAPI 3.0 | `--select`, `nullable: true`, one-branch `allOf`, a required union by `discriminator` |
 | `schemas/consent.json`  | JSON Schema | a form with one control kind, so unused runtime must not be emitted                   |
+| `schemas/delivery.json` | JSON Schema | a section and a list the schema lets be left out, which a blank form has to leave out |
 | `schemas/booking.ts`    | Zod module  | a refinement that names no field, so the error belongs to the form as a whole         |
 
 ## Targets

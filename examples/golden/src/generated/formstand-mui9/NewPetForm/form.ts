@@ -13,7 +13,7 @@ import {
   useIsSubmitting,
 } from "formstand";
 import { useState } from "react";
-import type { z } from "zod";
+import { z } from "zod";
 
 import { newPetSchema } from "./schema";
 
@@ -171,6 +171,61 @@ const patternOf = (path: string): string =>
     .map((segment) => (/^\d+$/.test(segment) ? "*" : segment))
     .join(".");
 
+// ---- What is checked ---------------------------------------------------------
+
+/**
+ * The parts of this form the schema lets be left out, by path ("*" stands for
+ * any row). The form holds each of them always, blank until somebody fills it
+ * in, and a blank one is left out of what is checked and handed to
+ * `onSubmit`. Without that, whatever such a part requires would be required
+ * of everybody, and the form could not be submitted without it.
+ */
+const leftOutAt: readonly string[] = ["owner"];
+
+/** A section, as opposed to a date or a file, which are objects too and are values. */
+const isSection = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether nobody has filled anything in: no text, nothing chosen, no switch
+ * on, no rows, and so on down. A switch that is off counts as nothing, since
+ * it is what a switch nobody touched holds.
+ */
+const nothingIn = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  value === "" ||
+  value === false ||
+  (Array.isArray(value)
+    ? value.length === 0
+    : isSection(value) && Object.values(value).every(nothingIn));
+
+/** A value as it is checked: from the inside out, so a section of blank sections is blank. */
+const sentAt = (value: unknown, pattern: string): unknown => {
+  const held = Array.isArray(value)
+    ? value.map((row) => sentAt(row, `${pattern}.*`))
+    : isSection(value)
+      ? Object.fromEntries(
+          Object.entries(value).map(([key, child]) => [
+            key,
+            sentAt(child, pattern === "" ? key : `${pattern}.${key}`),
+          ]),
+        )
+      : value;
+
+  return leftOutAt.includes(pattern) && nothingIn(held) ? undefined : held;
+};
+
+/**
+ * The schema, as this form is checked by it: the same rules, asked of the
+ * values with every blank part above left out. The cast says it is the same
+ * schema to everything that uses it, which it is but for what it is handed.
+ */
+const checked = z.preprocess(
+  (values) => sentAt(values, ""),
+  newPetSchema,
+) as unknown as typeof newPetSchema;
+
 // ---- Form --------------------------------------------------------------------
 
 /**
@@ -182,7 +237,7 @@ const patternOf = (path: string): string =>
  * verdict only the server knows, `useIsDirty(newPetForm)`, `diff()`,
  * the devtools panel.
  */
-export const newPetForm = createForm(newPetSchema, {
+export const newPetForm = createForm(checked, {
   // The cast is deliberate. A form starts blank, and "blank" has no spelling in
   // the schema's input type for a required number or a required choice; the
   // working values admit `undefined` there and validation reports the gap.

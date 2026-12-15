@@ -1,7 +1,8 @@
 import type { FormBindings, StateAdapterInput } from "@formationjs/core";
 import { collectBindings } from "@formationjs/core";
-import type { Usage } from "@formationjs/state-kit";
+import type { Checked, Usage } from "@formationjs/state-kit";
 import {
+  checkedSchema,
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
@@ -80,7 +81,12 @@ ${when(usage.empties, emptyValuesTable(bindings, BLANKS))}${when(
     )}`,
   );
 
-const formSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => `
+const formSection = (
+  input: StateAdapterInput,
+  names: FormNames,
+  usage: Usage,
+  checked: Checked,
+): string => `
 ${section("Form")}
 // What a submit carries from the form hook to \`onSubmit\` below: the caller's
 // own handler. TanStack Form passes it through untouched as \`meta\`.
@@ -111,7 +117,7 @@ export const ${names.instance} = new FormApi({
     // The cast is deliberate too: a Standard Schema is typed by the schema's
     // input, and the form's working values are looser than that (a blank
     // required number is \`undefined\`) so that validation has a gap to report.
-    onChange: ${input.schemaExport} as unknown as StandardSchemaV1<${names.valuesType}>,
+    onChange: ${checked.schema} as unknown as StandardSchemaV1<${names.valuesType}>,
   },
   // Never read: it only gives \`meta\` in \`onSubmit\` its type. The value comes
   // from the form hook, on each submit.
@@ -119,7 +125,7 @@ export const ${names.instance} = new FormApi({
   // TanStack Form hands over the values as they stand. Parsing them here is
   // what makes \`onValid\` receive the schema's output — transforms applied,
   // defaults filled in — and it cannot fail: this runs only after validation.
-  onSubmit: async ({ value, meta }) => meta.onValid(${input.schemaExport}.parse(value)),
+  onSubmit: async ({ value, meta }) => meta.onValid(${checked.schema}.parse(value)),
 });
 
 // TanStack Form types a path against the form's values, and that type cannot
@@ -472,12 +478,13 @@ export const ${names.form} = (): FormHandle => {
 export const emitForm = (input: StateAdapterInput, names: FormNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
+  const checked = checkedSchema(input, BLANKS);
 
   return `import {
   ${libraryImports(usage)},
 } from "@tanstack/react-form";
 import { ${reactImports(usage)} } from "react";
-import type { z } from "zod";
+import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
 ${valuesSection(input, names, BLANKS)}${pathsSection(
@@ -485,5 +492,5 @@ ${valuesSection(input, names, BLANKS)}${pathsSection(
     names,
     usage,
     `They are in the form; reach them with \`${names.instance}.getFieldValue\` and \`${names.instance}.setFieldValue\`.`,
-  )}${tablesSection(bindings, usage)}${formSection(input, names, usage)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
 };

@@ -137,6 +137,13 @@ come from `oneOf` of `{ "const", "title" }`, or from `enum` with `x-enumNames`. 
 discriminated union (`z.discriminatedUnion`, or `oneOf` with a `discriminator`) is drawn as
 a picker for the branch and then that branch's fields.
 
+A section the schema does not require is left out of what the form submits while nothing
+in it is filled in, so what an optional section requires is required only of somebody who
+starts filling it in. A switch that is off counts as nothing. A list that may be left out
+and needs a row (`minItems`) is left out the same way while it has none; any other list
+is sent empty. On 0.1.0 a blank section is checked as it stands, so a required field in
+an optional section is required of everybody: releases after it fix that.
+
 ## Keys, stamps and values the server sets
 
 | To get this                                  | Write this                                                                                |

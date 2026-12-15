@@ -1,7 +1,8 @@
 import type { FormBindings, StateAdapterInput } from "@formationjs/core";
 import { collectBindings } from "@formationjs/core";
-import type { Usage } from "@formationjs/state-kit";
+import type { Checked, Usage } from "@formationjs/state-kit";
 import {
+  checkedSchema,
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
@@ -89,13 +90,18 @@ const dropKeys = <T>(dict: Dict<T>, drop: (key: string) => boolean): Dict<T> =>
   Object.fromEntries(Object.entries(dict).filter(([key]) => !drop(key)));
 ${when(usage.patterns, PATTERN_OF)}${when(usage.empties, EMPTY_OF)}${when(usage.number, NUMBER_HELPERS)}${when(usage.date, DATE_HELPERS)}`;
 
-const storeSection = (input: StateAdapterInput, names: StoreNames, usage: Usage): string => `
+const storeSection = (
+  input: StateAdapterInput,
+  names: StoreNames,
+  usage: Usage,
+  checked: Checked,
+): string => `
 ${section("Validation")}
 // The whole schema is parsed on every change. That keeps cross-field rules
 // (refinements, "end after start") correct with no dependency tracking, and it
 // is fast enough for forms; if a very large form ever drags, validate on blur.
 const errorsOf = (values: ${names.valuesType}): Dict<string> => {
-  const result = ${input.schemaExport}.safeParse(values);
+  const result = ${checked.schema}.safeParse(values);
 
   return result.success
     ? {}
@@ -243,7 +249,7 @@ ${when(
   reset: (values = ${names.initialValues}) => set(idle(values)),
 
   submit: async (onValid) => {
-    const result = ${input.schemaExport}.safeParse(get().values);
+    const result = ${checked.schema}.safeParse(get().values);
 
     // Counting the attempt is what reveals errors on fields never visited.
     set((state) => ({ submitCount: state.submitCount + 1 }));
@@ -488,8 +494,9 @@ export const ${names.form} = (): FormHandle => {
 export const emitStore = (input: StateAdapterInput, names: StoreNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
+  const checked = checkedSchema(input, BLANKS);
 
-  return `${when(usage.number, `import { useState } from "react";\n`)}import type { z } from "zod";
+  return `${when(usage.number, `import { useState } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 import { create } from "zustand";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
@@ -500,5 +507,5 @@ ${valuesSection(input, names, BLANKS)}${pathsSection(
     `They are in the store; bind them through \`${names.store}\`.`,
   )}
 ${DICT_TYPE}
-${when(usage.patterns, section("Field tables"))}${tablesSection(bindings, usage)}${helpersSection(usage)}${storeSection(input, names, usage)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+${when(usage.patterns, section("Field tables"))}${tablesSection(bindings, usage)}${helpersSection(usage)}${checked.source}${storeSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
 };
