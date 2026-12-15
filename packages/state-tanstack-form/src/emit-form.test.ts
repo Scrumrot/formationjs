@@ -190,9 +190,10 @@ describe("the list hook", () => {
 describe("the variant hook", () => {
   const source = moduleFor(kitchenSink);
 
-  it("watches only the tag", () => {
+  it("selects only the branch, as text, read from what says it", () => {
+    expect(source).toContain("const tagPath = branchPath(path);");
     expect(source).toContain(
-      "const tag: unknown = useStore(untyped.store, () => untyped.getFieldValue(nameOf(tagPath)));",
+      "const tag = useStore(untyped.store, () => branchOf(path, untyped.getFieldValue(nameOf(tagPath))), );",
     );
   });
 
@@ -203,8 +204,10 @@ describe("the variant hook", () => {
     );
   });
 
-  it("shows the union's own error only while no branch is chosen", () => {
-    expect(source).toContain("error: chosen ? tagError : (unionError ?? tagError),");
+  it("shows the union's own error only while no branch is chosen, and none of a list's", () => {
+    expect(source).toContain(
+      "error: listChosen(path, tag) ? undefined : chosen ? tagError : (unionError ?? tagError),",
+    );
   });
 });
 

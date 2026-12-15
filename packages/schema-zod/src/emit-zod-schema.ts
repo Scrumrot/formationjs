@@ -12,6 +12,7 @@ import {
   INHERITED_NAMES,
   isIdentifier,
   tsString,
+  wordsOrListOf,
 } from "@formationjs/core";
 
 import {
@@ -177,7 +178,13 @@ const shapeSchema = (shape: FieldShape): string => {
       const variants = shape.variants.map(shapeSchema).join(",\n");
 
       return shape.discriminator === undefined
-        ? `z.union([\n${variants}\n])`
+        ? // Some words or a list is drawn as a select, and with nothing picked
+          // it is told what an unpicked select is. Once a branch is picked,
+          // what Zod reports is that branch's own (a list with no row, a row
+          // with nothing in it), since it is the one branch the value could be.
+          wordsOrListOf(shape) === undefined
+          ? `z.union([\n${variants}\n])`
+          : `z.union([\n${variants}\n], ${quote(OPTION_MESSAGE)})`
         : // The message is what a union with no branch chosen reports, so it
           // reads like the unpicked select it is shown under.
           `z.discriminatedUnion(${quote(shape.discriminator)}, [\n${variants}\n], ${quote(OPTION_MESSAGE)})`;

@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
+import { collectBindings } from "@formationjs/core";
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
 import {
   CONFIG_SCHEMA_AT,
@@ -179,13 +180,23 @@ describe("the config's schema: read by formation itself", () => {
   // The schema is a JSON Schema like any a project hands formation, so
   // formation's own reader is a second opinion on whether it is one. It is
   // also the first step of generating the form that fills a config in.
-  it("is a schema formation can read, all of it but who an operation is open to", () => {
+  it("is a schema formation can read, all of it, with a control for every key", () => {
     const read = fromJsonSchema(schema, { name: "Config" });
 
     expect(read.kind).toBe("ok");
-    // A grant is a word or a list of roles, which the reader has no field
-    // for and says so. Anything else it left out would be something wrong
-    // with the schema.
+    // Who an operation is open to was the one key with no control: a grant is
+    // a word or a list of roles, and the reader had no field for that.
+    expect(
+      read.kind === "ok"
+        ? collectBindings(read.value.fields).unbound.map((field) => field.path.join("."))
+        : ["not read"],
+    ).toEqual([]);
+    // What it still says is said of a grant's list: that no role is to be
+    // there twice and none spelled as one of the two words, which are rules
+    // no generated form checks. formation checks both when it reads the file.
+    expect([...new Set(read.diagnostics.map((diagnostic) => diagnostic.code))]).toEqual([
+      "schema/dialect-approximated",
+    ]);
     expect(
       read.diagnostics
         .filter((diagnostic) => !(diagnostic.path ?? []).includes("access"))

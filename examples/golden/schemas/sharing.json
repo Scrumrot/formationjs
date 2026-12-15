@@ -1,0 +1,33 @@
+{
+  "title": "Sharing",
+  "type": "object",
+  "required": ["document", "read"],
+  "properties": {
+    "document": { "type": "string", "title": "Document", "minLength": 1 },
+    "read": {
+      "title": "Who may read",
+      "anyOf": [
+        { "enum": ["anyone", "signed-in"] },
+        {
+          "type": "array",
+          "title": "Named roles",
+          "minItems": 1,
+          "items": { "type": "string", "title": "Role", "minLength": 1 }
+        }
+      ]
+    },
+    "write": {
+      "title": "Who may write",
+      "description": "Left unset, nobody may.",
+      "anyOf": [
+        { "enum": ["anyone", "signed-in"] },
+        {
+          "type": "array",
+          "title": "Named roles",
+          "minItems": 1,
+          "items": { "type": "string", "title": "Role", "minLength": 1 }
+        }
+      ]
+    }
+  }
+}

@@ -73,12 +73,15 @@ export {
 export type {
   ControlBinding,
   ControlKind,
+  AlternativeField,
   FormBindings,
   ListField,
   Variant,
   VariantField,
+  WordsOrList,
 } from "./bindings.js";
 export {
+  alternativeFieldOf,
   collectBindings,
   controlKindOf,
   controlKinds,
@@ -89,6 +92,7 @@ export {
   rowField,
   isProse,
   variantFieldOf,
+  wordsOrListOf,
 } from "./bindings.js";
 
 export type {

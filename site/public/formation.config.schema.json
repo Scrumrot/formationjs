@@ -218,6 +218,7 @@
                     ]
                   },
                   {
+                    "title": "Named roles",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
@@ -245,6 +246,7 @@
                     ]
                   },
                   {
+                    "title": "Named roles",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
@@ -272,6 +274,7 @@
                     ]
                   },
                   {
+                    "title": "Named roles",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
@@ -299,6 +302,7 @@
                     ]
                   },
                   {
+                    "title": "Named roles",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
@@ -326,6 +330,7 @@
                     ]
                   },
                   {
+                    "title": "Named roles",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
@@ -353,6 +358,7 @@
                     ]
                   },
                   {
+                    "title": "Named roles",
                     "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,

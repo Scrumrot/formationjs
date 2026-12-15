@@ -365,22 +365,25 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
 export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
   const union = unions[patternOf(path)];
   const name = nameOf(path);
-  const tagPath = union === undefined ? path : \`\${path}.\${union.tag}\`;
-  // Only the tag is selected, so typing in one of the branch's fields does not
-  // re-render the branch picker.
-  const tag: unknown = useStore(untyped.store, () => untyped.getFieldValue(nameOf(tagPath)));
+  const tagPath = branchPath(path);
+  // Only the branch is selected, as text, so typing in one of the branch's
+  // fields (or in a row, where the branch is a list) does not re-render the
+  // branch picker.
+  const tag = useStore(untyped.store, () =>
+    branchOf(path, untyped.getFieldValue(nameOf(tagPath))),
+  );
   const unionError = useError(path);
   const tagError = useError(tagPath);
-  const chosen = typeof tag === "string" || typeof tag === "number";
+  const chosen = tag !== "";
 
   return {
     name: path,
-    value: chosen ? String(tag) : "",
+    value: tag,
     // Zod reports a union with no branch at the union's own path. That verdict
     // is shown only while no branch is chosen: choosing one answers it, and
     // the new branch's fields are then judged as they are left rather than
     // all at once the moment they appear.
-    error: chosen ? tagError : (unionError ?? tagError),
+    error: listChosen(path, tag) ? undefined : chosen ? tagError : (unionError ?? tagError),
     // Choosing a branch replaces the whole union with that branch's blank.
     // Keeping the old branch's fields would send them along on submit, where a
     // strict schema rejects them and a loose one silently accepts stale data.

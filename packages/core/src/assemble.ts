@@ -1,6 +1,7 @@
 import type { StateBinding, UiAdapter } from "./adapters.js";
-import type { ControlKind, ListField, VariantField } from "./bindings.js";
+import type { AlternativeField, ControlKind, ListField, VariantField } from "./bindings.js";
 import {
+  alternativeFieldOf,
   collectBindings,
   controlKindOf,
   controlKinds,
@@ -58,11 +59,20 @@ type Context = Readonly<{
   ui: UiAdapter;
   state: StateBinding;
   /**
-   * Component name for each list and each union, keyed by path pattern —
-   * assigned up front so names are unique across the whole form.
+   * Component name for each list and each union, keyed by what it is and its
+   * path pattern (see `nameKey`), assigned up front so names are unique
+   * across the whole form.
    */
   componentNames: ReadonlyMap<string, string>;
 }>;
+
+type Named = "List" | "Variants";
+
+/**
+ * A path alone does not say which component is meant: a word-or-list union
+ * has a picker and a list at the one path.
+ */
+const nameKey = (path: readonly string[], named: Named): string => `${named} ${path.join(".")}`;
 
 const lastSegment = (field: FieldNode): string => field.path[field.path.length - 1] ?? "";
 
@@ -85,10 +95,11 @@ const unboundReason = (field: FieldNode): Readonly<{ reason: string; report: boo
       // would read as two problems when there is one.
       return { reason: field.shape.reason, report: false };
     case "union":
-      // Only a union `variantFieldOf` turned down reaches here.
+      // Only a union `variantFieldOf` and `alternativeFieldOf` both turned
+      // down reaches here.
       return {
         reason:
-          "the union's branches are not told apart by one property with a distinct fixed value each, so there is nothing to choose a branch by",
+          "the union's branches are not told apart by one property with a distinct fixed value each, and are not a set of options beside one list, so there is nothing to choose a branch by",
         report: true,
       };
     case "file":
@@ -142,7 +153,7 @@ const renderRow = (list: ListField, context: Context): ReturnType<typeof gather>
 };
 
 const renderList = (list: ListField, parts: PathParts, context: Context): Rendered => {
-  const name = context.componentNames.get(list.path.join(".")) ?? "List";
+  const name = context.componentNames.get(nameKey(list.path, "List")) ?? "List";
   const row = renderRow(list, context);
   // Every list is its own component, even a top-level one. Rows need the list
   // hook, a nested list needs it once per parent row, and hooks cannot run
@@ -194,9 +205,13 @@ const renderField = (field: FieldNode, parts: PathParts, context: Context): Rend
 
   const variantField = variantFieldOf(field);
 
-  return variantField === undefined
+  if (variantField !== undefined) return renderVariants(variantField, parts, context);
+
+  const alternative = alternativeFieldOf(field);
+
+  return alternative === undefined
     ? renderUnbound(field, context)
-    : renderVariants(variantField, parts, context);
+    : renderAlternative(alternative, parts, context);
 };
 
 const renderVariants = (
@@ -205,7 +220,7 @@ const renderVariants = (
   context: Context,
 ): Rendered => {
   const { field, variants } = variantField;
-  const name = context.componentNames.get(field.path.join(".")) ?? "Variants";
+  const name = context.componentNames.get(nameKey(field.path, "Variants")) ?? "Variants";
   const branches = variants.map((variant) => ({
     variant,
     rendered: gather(
@@ -242,6 +257,45 @@ const renderVariants = (
 };
 
 /**
+ * A word or a list, drawn with the picker a discriminated union has: a branch
+ * for each word, which is nothing but its option, and one for the list, which
+ * is the list's own component at the path the picker is at.
+ */
+const renderAlternative = (
+  alternative: AlternativeField,
+  parts: PathParts,
+  context: Context,
+): Rendered => {
+  const { field, words, list, listTag, listLabel } = alternative;
+  const name = context.componentNames.get(nameKey(field.path, "Variants")) ?? "Variants";
+  const rows = renderList(list, [ref(PATH_PROP)], context);
+  // Its own component for the reason a discriminated union has one: the hook
+  // runs once per union, and a union can sit inside a list row.
+  const component: ComponentIR = {
+    name,
+    props: [{ name: PATH_PROP, type: pathTypeText(field.path), optional: false }],
+    setup: [
+      { name: VARIANT_HANDLE, init: call(ref(context.state.variant.name), [ref(PATH_PROP)]) },
+      ...context.ui.variantSetup,
+    ],
+    root: context.ui.variants({
+      field,
+      handle: ref(VARIANT_HANDLE),
+      branches: [
+        ...words.map((word) => ({ tag: word.value, label: word.label, children: [] })),
+        { tag: listTag, label: listLabel, children: [rows.node] },
+      ],
+    }),
+  };
+
+  return {
+    node: element(name, [exprProp(PATH_PROP, pathExpr(parts))]),
+    components: [...rows.components, component],
+    diagnostics: rows.diagnostics,
+  };
+};
+
+/**
  * `ProfileContactsList`, `ProfileTeamsMembersList`, `ProfilePaymentVariants`.
  * Two paths can PascalCase to the same name (`a_b` and `aB`), so later
  * collisions take a numeric suffix rather than silently shadowing an earlier
@@ -249,7 +303,7 @@ const renderVariants = (
  */
 const nameComponents = (
   formName: string,
-  entries: readonly Readonly<{ path: readonly string[]; suffix: string }>[],
+  entries: readonly Readonly<{ path: readonly string[]; suffix: Named }>[],
 ): ReadonlyMap<string, string> =>
   entries.reduce<ReadonlyMap<string, string>>((names, entry) => {
     const base = `${formName}${entry.path
@@ -262,7 +316,7 @@ const nameComponents = (
     );
     const name = attempt === undefined || attempt === 1 ? base : `${base}${attempt}`;
 
-    return new Map([...names, [entry.path.join("."), name]]);
+    return new Map([...names, [nameKey(entry.path, entry.suffix), name]]);
   }, new Map());
 
 export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): AssembledForm => {
@@ -272,8 +326,11 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
     ui,
     state,
     componentNames: nameComponents(form.name, [
-      ...bindings.lists.map((list) => ({ path: list.path, suffix: "List" })),
-      ...bindings.variants.map((entry) => ({ path: entry.field.path, suffix: "Variants" })),
+      ...bindings.lists.map((list) => ({ path: list.path, suffix: "List" as const })),
+      ...[...bindings.variants, ...bindings.alternatives].map((entry) => ({
+        path: entry.field.path,
+        suffix: "Variants" as const,
+      })),
     ]),
   };
 

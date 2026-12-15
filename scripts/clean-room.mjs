@@ -2753,6 +2753,36 @@ const inContainers = (variant) => {
           return held(result, [succeeded(result)]);
         };
         /**
+         * What was written, asked for once the database can be reached again.
+         *
+         * For the moment after the database's pod was replaced. A pod that is
+         * Ready is not yet one its Service leads to: the Service's address
+         * goes on refusing connections until the cluster has pointed it at
+         * the new pod. Seen on CI on 15 December 2026, three seconds after
+         * the pod came back: the server's pool was refused at the Service's
+         * address (ECONNREFUSED) and the list answered 500, where a run
+         * before and the run after it answered 200.
+         *
+         * That 500 is the server telling the truth about a moment, and is not
+         * what this step asks. What it asks is whether the data was kept,
+         * and data that was not kept answers 200 with nothing in it, which
+         * is never asked again. So a 500 is, for a minute, and a server that
+         * still answers one then has failed the step as it would have.
+         */
+        const lifeOnceReached = async (base, mode, until = Date.now() + MINUTE) => {
+          const result = await run(`npx tsx ${LIFE_SCRIPT} ${base} ${mode}`, project, {
+            env: lifeAs(somebody),
+          });
+
+          if (result.code === 0 || !result.output.includes('"status":500') || Date.now() >= until) {
+            return held(result, [succeeded(result)]);
+          }
+
+          await sleep(2 * SECOND);
+
+          return lifeOnceReached(base, mode, until);
+        };
+        /**
          * Where the stand-in for a provider is on the network the cluster's
          * container is on, for a project that checks tokens: asked of Docker
          * each time, once the step that puts it there has. Nothing, for a
@@ -3008,7 +3038,7 @@ const inContainers = (variant) => {
               const { base, health } = await through(30081);
 
               return health.status === 200
-                ? life(base, "left")
+                ? lifeOnceReached(base, "left")
                 : held(replaced, [
                     [false, answered("with every pod replaced, GET /health", health)],
                   ]);

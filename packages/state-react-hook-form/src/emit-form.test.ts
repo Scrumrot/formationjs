@@ -162,15 +162,21 @@ describe("the list hook", () => {
 describe("the variant hook", () => {
   const source = moduleFor(kitchenSink);
 
-  it("watches only the tag", () => {
+  it("watches only what says the branch, and reads the branch from it", () => {
+    expect(source).toContain("const tagPath = branchPath(path);");
     expect(source).toContain(
-      "const tag: unknown = useWatch({ control: untyped.control, name: tagPath });",
+      "const tag = branchOf(path, useWatch({ control: untyped.control, name: tagPath }));",
     );
   });
 
   it("replaces the whole union, and drops what was said about the old one", () => {
     expect(source).toContain("untyped.clearErrors(path);");
-    expect(source).toContain("untyped.setValue( path,");
+    expect(source).toContain("untyped.setValue(path, next, { shouldDirty: true });");
+    // A word written over a list's rows is written letter by letter unless
+    // the rows are forgotten first (see the hook).
+    expect(source).toContain(
+      'if (typeof next === "string" || typeof next === "number") untyped.unregister(path);',
+    );
     expect(source).toContain(
       'blanks: { card: { kind: "card", pan: "" }, bank: { kind: "bank", iban: "" } }',
     );

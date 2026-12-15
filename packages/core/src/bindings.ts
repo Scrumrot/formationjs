@@ -1,5 +1,5 @@
 import { singularize } from "./casing.js";
-import type { FieldNode, FieldShape } from "./form-ir.js";
+import type { EnumOption, FieldNode, FieldShape } from "./form-ir.js";
 import { INDEX_SEGMENT } from "./form-ir.js";
 import { tsString } from "./characters.js";
 
@@ -112,28 +112,134 @@ export const variantFieldOf = (field: FieldNode): VariantField | undefined => {
     : undefined;
 };
 
+/**
+ * A union whose branches no property tells apart and the value itself does:
+ * one of some words, or a list. `"read": "anyone"` or
+ * `"read": ["editor", "admin"]`.
+ *
+ * It is drawn as a discriminated union is, with one picker: an option for
+ * each word, which is the whole of that branch, and one more for the list,
+ * whose rows then stand under it. What it holds is what it sends. The word or
+ * the list sits at the union's own path, with no wrapper to say which, since
+ * `Array.isArray` says.
+ */
+export type AlternativeField = Readonly<{
+  field: FieldNode;
+  /** The values it may hold as they are, each a branch of the picker. */
+  words: readonly EnumOption[];
+  /** The list it may hold in their place, as a field at the union's own path. */
+  list: ListField;
+  /** What the picker calls the list's branch. Never the text of a word. */
+  listTag: string;
+  listLabel: string;
+}>;
+
+/** What the list's branch is called where the schema gave it no title. */
+const LIST_LABEL = "A list";
+
+/** The tags tried for the list's branch, in order: the first no word is spelled as. */
+const LIST_TAGS: readonly string[] = ["list", "a list", "the list", "list of values"];
+
+type UnionShape = Extract<FieldShape, { kind: "union" }>;
+type ArrayShape = Extract<FieldShape, { kind: "array" }>;
+
+/** A union's shape read as some words or a list: the words, the list, and what the source called the list. */
+export type WordsOrList = Readonly<{
+  words: readonly EnumOption[];
+  list: ArrayShape;
+  listLabel: string | undefined;
+}>;
+
+/**
+ * Reads a union's shape as "one of these words, or a list", or `undefined`
+ * when it is not one: every branch a set of options but one, and that one an
+ * array.
+ *
+ * Narrow on purpose. Two branches a form could not tell apart by looking at
+ * the value (two lists, text beside options, an object beside an object)
+ * would need a picker that remembers what was chosen, which is a value the
+ * form holds and the schema has no place for.
+ *
+ * Asked of the shape, and not only of a field, because the validator is
+ * written from shapes and has to agree on which unions these are: it is what
+ * gives one the message an unpicked select has.
+ */
+export const wordsOrListOf = (shape: FieldShape): WordsOrList | undefined => {
+  if (shape.kind !== "union" || shape.discriminator !== undefined) return undefined;
+
+  const union: UnionShape = shape;
+  const lists = union.variants.flatMap((variant, index) =>
+    variant.kind === "array" ? [{ variant, label: union.labels?.[index] }] : [],
+  );
+  const words = union.variants.flatMap((variant) =>
+    variant.kind === "enum" ? variant.options : [],
+  );
+  const [list] = lists;
+
+  return list === undefined ||
+    lists.length !== 1 ||
+    words.length === 0 ||
+    union.variants.some((variant) => variant.kind !== "array" && variant.kind !== "enum") ||
+    // Compared as text because that is how the picker carries them, and how
+    // the generated code looks a word up again.
+    new Set(words.map((word) => String(word.value))).size !== words.length
+    ? undefined
+    : { words, list: list.variant, listLabel: list.label };
+};
+
+/** A field read as some words or a list, or `undefined` when it is not one (see `wordsOrListOf`). */
+export const alternativeFieldOf = (field: FieldNode): AlternativeField | undefined => {
+  const read = wordsOrListOf(field.shape);
+  const spelled = new Set((read?.words ?? []).map((word) => String(word.value)));
+  const listTag = LIST_TAGS.find((tag) => !spelled.has(tag));
+
+  return read === undefined || listTag === undefined
+    ? undefined
+    : {
+        field,
+        words: read.words,
+        list: {
+          path: field.path,
+          // The list's own name where it has one: it heads the rows and names
+          // what "Add" adds. Without one the field's name is the only one there is.
+          label: read.listLabel ?? field.label,
+          // Never blank by its own leave. Whether the field may be left out is
+          // the union's to say, and it says so by holding no branch at all.
+          optional: false,
+          nullable: false,
+          shape: read.list,
+        },
+        listTag,
+        listLabel: read.listLabel ?? LIST_LABEL,
+      };
+};
+
 /** Everything in a form that generated code addresses by path, sorted by how it binds. */
 export type FormBindings = Readonly<{
   controls: readonly ControlBinding[];
   lists: readonly ListField[];
   /** Discriminated unions: a choice of branch, then that branch's fields. */
   variants: readonly VariantField[];
-  /** Fields with no control: files, undiscriminated unions, and whatever ingest could not represent. */
+  /** Unions told apart by the value: a word, or a list at the union's own path. */
+  alternatives: readonly AlternativeField[];
+  /** Fields with no control: files, unions nothing tells apart, and whatever ingest could not represent. */
   unbound: readonly FieldNode[];
 }>;
 
-const none: FormBindings = { controls: [], lists: [], variants: [], unbound: [] };
+const none: FormBindings = { controls: [], lists: [], variants: [], alternatives: [], unbound: [] };
 
 const merge = (parts: readonly FormBindings[]): FormBindings => ({
   controls: parts.flatMap((part) => part.controls),
   lists: parts.flatMap((part) => part.lists),
   variants: parts.flatMap((part) => part.variants),
+  alternatives: parts.flatMap((part) => part.alternatives),
   unbound: parts.flatMap((part) => part.unbound),
 });
 
 const bindingsOf = (field: FieldNode): FormBindings => {
   const kind = controlKindOf(field.shape);
   const variantField = variantFieldOf(field);
+  const alternative = alternativeFieldOf(field);
 
   return kind !== undefined
     ? { ...none, controls: [{ kind, field }] }
@@ -148,7 +254,15 @@ const bindingsOf = (field: FieldNode): FormBindings => {
               // bind exactly like any other field once their branch is active.
               ...variantField.variants.flatMap((variant) => variant.fields.map(bindingsOf)),
             ])
-          : { ...none, unbound: [field] };
+          : alternative !== undefined
+            ? merge([
+                { ...none, alternatives: [alternative] },
+                // The list binds as any list does, rows and all. It shares the
+                // union's path, which is what makes the picker and the rows
+                // two views of one value.
+                bindingsOf(alternative.list),
+              ])
+            : { ...none, unbound: [field] };
 };
 
 /**

@@ -1,4 +1,5 @@
 import type { Bound, EnumOption, FieldNode, FieldShape, StringFormat } from "@formationjs/core";
+import { wordsOrListOf } from "@formationjs/core";
 import { z } from "zod";
 
 import { isInheritedName } from "./emit-zod-schema.js";
@@ -182,7 +183,11 @@ const shapeSchema = (shape: FieldShape): z.ZodType => {
       return shape.discriminator === undefined ||
         first === undefined ||
         rest.length + 1 !== variants.length
-        ? z.union(variants)
+        ? // The message an unpicked select has, where the union is drawn as
+          // one: the emitted source says the same.
+          wordsOrListOf(shape) === undefined
+          ? z.union(variants)
+          : z.union(variants, OPTION_MESSAGE)
         : z.discriminatedUnion(shape.discriminator, [first, ...rest], OPTION_MESSAGE);
     }
     // Still part of the data, so it stays in the schema, as anything at all.

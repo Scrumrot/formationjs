@@ -197,6 +197,9 @@ const grant = (rule: string): ConfigSchema => ({
   anyOf: [
     { type: "string", enum: GRANT_WORDS },
     {
+      // What a form made from this schema calls the list, beside the two
+      // words: formation reads the choice as "one of these words, or a list".
+      title: "Named roles",
       type: "array",
       minItems: 1,
       uniqueItems: true,

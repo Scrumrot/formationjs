@@ -9,6 +9,8 @@ import type { NewPetValues } from "@generated/NewPetForm";
 import { orderForm, orderInitialValues } from "@generated/OrderForm";
 import type { OrderValues } from "@generated/OrderForm";
 import { profileForm, profileInitialValues } from "@generated/ProfileForm";
+import { sharingForm, sharingInitialValues } from "@generated/SharingForm";
+import type { SharingValues } from "@generated/SharingForm";
 import type { ProfilePath, ProfileValues } from "@generated/ProfileForm";
 
 /**
@@ -63,3 +65,5 @@ export const booking = stateOf<BookingValues>(bookingForm, bookingInitialValues)
 export const consent = stateOf<ConsentValues>(consentForm, consentInitialValues);
 
 export const delivery = stateOf<DeliveryValues>(deliveryForm, deliveryInitialValues);
+
+export const sharing = stateOf<SharingValues>(sharingForm, sharingInitialValues);

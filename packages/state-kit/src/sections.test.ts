@@ -4,7 +4,14 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { stateNames } from "./names.js";
-import { NUMBER_HELPERS, handlesSection, valuesSection } from "./sections.js";
+import {
+  DICT_TYPE,
+  NUMBER_HELPERS,
+  PATTERN_OF,
+  handlesSection,
+  unionsTable,
+  valuesSection,
+} from "./sections.js";
 import { usageOf } from "./usage.js";
 
 // The pattern is tested as emitted: what matters is the regex that lands in a
@@ -431,5 +438,175 @@ describe("the emitted reading of a stored record", () => {
 
     expect(emittedFor("prefer-null")).toContain("const dateFrom = (");
     expect(plain).not.toContain("dateFrom");
+  });
+});
+
+/**
+ * A union is in one of its branches, and two kinds of union say which in two
+ * ways: a property of the value, or the value itself. Every state adapter
+ * asks through the same three functions, emitted beside the table of unions,
+ * so they are run here as emitted.
+ */
+describe("the emitted reading of a union's branch", () => {
+  const leaf = (path: readonly string[], shape: FieldNode["shape"]): FieldNode => ({
+    path,
+    label: path[path.length - 1] ?? "",
+    optional: true,
+    nullable: false,
+    shape,
+  });
+  const pinned = (tag: string): FieldNode["shape"] => ({
+    kind: "enum",
+    options: [{ value: tag, label: tag }],
+  });
+  const fields: readonly FieldNode[] = [
+    leaf(["payment"], {
+      kind: "union",
+      discriminator: "kind",
+      variants: [
+        { kind: "object", fields: [leaf(["payment", "kind"], pinned("card"))] },
+        { kind: "object", fields: [leaf(["payment", "kind"], pinned("cash"))] },
+      ],
+    }),
+    leaf(["shares"], {
+      kind: "array",
+      of: {
+        kind: "object",
+        fields: [
+          leaf(["shares", "*", "read"], {
+            kind: "union",
+            variants: [
+              {
+                kind: "enum",
+                options: [
+                  { value: "anyone", label: "Anyone" },
+                  { value: 0, label: "Nobody" },
+                ],
+              },
+              { kind: "array", of: { kind: "string" } },
+            ],
+          }),
+        ],
+      },
+    }),
+  ];
+  const source = `${DICT_TYPE}${PATTERN_OF}${unionsTable(collectBindings(fields), "prefer-null", false)}`;
+  const emitted = new Function(
+    `${ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}
+return { unions, branchPath, branchOf, listChosen };`,
+  )() as Readonly<{
+    unions: Readonly<Record<string, unknown>>;
+    branchPath: (path: string) => string;
+    branchOf: (path: string, read: unknown) => string;
+    listChosen: (path: string, branch: string) => boolean;
+  }>;
+
+  it("tables a tagged union by its tag and a word or a list by what its list is called", () => {
+    expect(emitted.unions).toEqual({
+      payment: { tag: "kind", blanks: { card: { kind: "card" }, cash: { kind: "cash" } } },
+      // A word's blank is the word, kept as what it is: the number stays one.
+      "shares.*.read": { list: "list", blanks: { anyone: "anyone", "0": 0, list: [] } },
+    });
+  });
+
+  it("reads a tagged union's branch at its tag, and the other's at the union itself", () => {
+    expect(emitted.branchPath("payment")).toBe("payment.kind");
+    expect(emitted.branchPath("shares.3.read")).toBe("shares.3.read");
+  });
+
+  it("names a tagged union's branch by whatever its tag holds", () => {
+    expect(emitted.branchOf("payment", "card")).toBe("card");
+    // One the schema does not list is still what is there, and is refused by
+    // the schema where it is read.
+    expect(emitted.branchOf("payment", "cheque")).toBe("cheque");
+    expect(emitted.branchOf("payment", undefined)).toBe("");
+  });
+
+  it("names a word-or-list union's branch by what the value is", () => {
+    expect(emitted.branchOf("shares.0.read", "anyone")).toBe("anyone");
+    expect(emitted.branchOf("shares.0.read", 0)).toBe("0");
+    expect(emitted.branchOf("shares.0.read", [])).toBe("list");
+    expect(emitted.branchOf("shares.0.read", ["editor"])).toBe("list");
+  });
+
+  it("takes for no branch a blank, a word nobody lists, and the text the list goes by", () => {
+    expect(emitted.branchOf("shares.0.read", undefined)).toBe("");
+    expect(emitted.branchOf("shares.0.read", null)).toBe("");
+    expect(emitted.branchOf("shares.0.read", "everyone")).toBe("");
+    // "list" is the picker's name for the list, and a value spelled that way
+    // is a word the schema does not list, not the list.
+    expect(emitted.branchOf("shares.0.read", "list")).toBe("");
+    // What every object has is not a word either.
+    expect(emitted.branchOf("shares.0.read", "constructor")).toBe("");
+    expect(emitted.branchOf("nowhere", "anyone")).toBe("");
+  });
+
+  it("says the list is chosen only of a union that has one, in that branch", () => {
+    expect(emitted.listChosen("shares.0.read", "list")).toBe(true);
+    expect(emitted.listChosen("shares.0.read", "anyone")).toBe(false);
+    expect(emitted.listChosen("shares.0.read", "")).toBe(false);
+    expect(emitted.listChosen("payment", "card")).toBe(false);
+  });
+});
+
+describe("the emitted reading of a stored word or list", () => {
+  const read: FieldNode = {
+    path: ["read"],
+    label: "read",
+    optional: true,
+    nullable: false,
+    shape: {
+      kind: "union",
+      variants: [
+        { kind: "enum", options: [{ value: "anyone", label: "Anyone" }] },
+        { kind: "array", of: { kind: "string" } },
+      ],
+    },
+  };
+  const emitted = valuesSection(
+    {
+      form: { name: "Share", fields: [read], diagnostics: [] },
+      schemaModule: "schema",
+      schemaExport: "shareSchema",
+    },
+    stateNames("Share"),
+    "prefer-null",
+  );
+  const valuesFrom = new Function(
+    `${ts
+      .transpileModule(emitted, {
+        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+      })
+      .outputText.replace(/^export /gm, "")}
+return shareValuesFrom;`,
+  )() as (stored: unknown) => Readonly<Record<string, unknown>>;
+
+  it("types the value as a word or the list, held as whichever it is", () => {
+    expect(emitted.replace(/\s+/g, " ")).toContain(
+      'read: "anyone" | readonly (string)[] | undefined;',
+    );
+    expect(emitted.replace(/\s+/g, " ")).toContain(
+      'read?: "anyone" | readonly (string | null | undefined)[] | null | undefined;',
+    );
+  });
+
+  it("opens on the word, on the list, and on nothing", () => {
+    expect(valuesFrom({ read: "anyone" })).toEqual({ read: "anyone" });
+    expect(valuesFrom({ read: ["editor", "admin"] })).toEqual({ read: ["editor", "admin"] });
+    expect(valuesFrom({ read: [] })).toEqual({ read: [] });
+    expect(valuesFrom({})).toEqual({ read: undefined });
+    expect(valuesFrom({ read: null })).toEqual({ read: undefined });
+  });
+
+  it("gives a row that is missing its blank, as any list's rows are given", () => {
+    expect(valuesFrom({ read: ["editor", null] })).toEqual({ read: ["editor", ""] });
+  });
+
+  // A record written when the schema listed another word, or by something
+  // that did not ask the schema. Read as rows it would stop the form opening.
+  it("opens blank on a word the schema does not list", () => {
+    expect(valuesFrom({ read: "everyone" })).toEqual({ read: undefined });
+    expect(valuesFrom({ read: 5 })).toEqual({ read: undefined });
+    expect(valuesFrom({ read: { role: "editor" } })).toEqual({ read: undefined });
   });
 });

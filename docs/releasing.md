@@ -78,8 +78,9 @@ These were one-time steps. The first three are done, and the fourth is not.
    was there about ten minutes after the first was sent. So after a publish, ask the
    registry for each version before believing either answer.
 
-   `changeset publish` would also have made a git tag for each package. They have not been
-   made: `pnpm changeset tag` makes them, and they are pushed like any tag.
+   `changeset publish` would also have made a git tag for each package. They were made
+   afterwards, one for each of the 26 (`@formationjs/cli@0.1.0` and the rest), and are in
+   the repository: `pnpm changeset tag` makes them, and they are pushed like any tag.
 
 3. **"Not published" taken out of the README: done.** A created project depends on
    `@formationjs/cli`, so its own `Dockerfile` and CI workflow install it from the registry.
@@ -138,7 +139,10 @@ pin and the `$schema` line. The docs site depends on the CLI by range (`^0.1.0` 
 not take 0.2.0), so it is moved in a pull request after each release that changes the
 minor version, with `node scripts/check-docs.mjs --write`.
 
-No git tags were made, as none were for the first.
+A tag for each of the nine was made at the commit they were published from
+(`git tag "<name>@<version>" <commit>`) and pushed. The registry does not say which commit
+that is (`npm view <name>@<version> gitHead` answers nothing for these packages), so make
+the tags before `main` moves on, or note the commit.
 
 ## What a release is
 

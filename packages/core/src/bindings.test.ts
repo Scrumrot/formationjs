@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { collectBindings, mustBeFilled, pathTypeText, variantFieldOf } from "./bindings.js";
+import {
+  alternativeFieldOf,
+  collectBindings,
+  mustBeFilled,
+  pathTypeText,
+  variantFieldOf,
+  wordsOrListOf,
+} from "./bindings.js";
 import type { FieldNode } from "./form-ir.js";
 
 const field = (
@@ -122,6 +129,116 @@ describe("discriminated unions", () => {
   it("counts a required union with no branch chosen as a gap", () => {
     expect(mustBeFilled(pay)).toBe(true);
     expect(mustBeFilled({ ...pay, optional: true })).toBe(false);
+  });
+});
+
+describe("a union that is some words or a list", () => {
+  const words = {
+    kind: "enum",
+    options: [
+      { value: "anyone", label: "Anyone" },
+      { value: "signed-in", label: "Signed in" },
+    ],
+  } as const;
+  const roles = { kind: "array", of: { kind: "string" }, min: { value: 1 } } as const;
+  const read = field(["access", "read"], {
+    kind: "union",
+    variants: [words, roles],
+    labels: [undefined, "Named roles"],
+  });
+
+  it("reads the words as branches and the list as a field at the union's own path", () => {
+    expect(alternativeFieldOf(read)).toEqual({
+      field: read,
+      words: words.options,
+      list: {
+        path: ["access", "read"],
+        label: "Named roles",
+        optional: false,
+        nullable: false,
+        shape: roles,
+      },
+      listTag: "list",
+      listLabel: "Named roles",
+    });
+  });
+
+  it("binds the union as an alternative, and its list and the list's rows as any list's", () => {
+    const bindings = collectBindings([read]);
+
+    expect(bindings.alternatives.map((entry) => entry.field.path)).toEqual([["access", "read"]]);
+    expect(bindings.lists.map((list) => list.path)).toEqual([["access", "read"]]);
+    expect(bindings.controls.map((control) => [control.kind, control.field.path])).toEqual([
+      ["text", ["access", "read", "*"]],
+    ]);
+    expect(bindings.variants).toEqual([]);
+    expect(bindings.unbound).toEqual([]);
+  });
+
+  it("names the list after the field where the schema did not name it", () => {
+    const unnamed = field(["read"], { kind: "union", variants: [words, roles] });
+
+    expect(alternativeFieldOf(unnamed)?.list.label).toBe("read");
+    expect(alternativeFieldOf(unnamed)?.listLabel).toBe("A list");
+  });
+
+  it("gathers the words of several branches into one set of options", () => {
+    const other = { kind: "enum", options: [{ value: 0, label: "Nobody" }] } as const;
+
+    expect(
+      wordsOrListOf({ kind: "union", variants: [words, roles, other] })?.words.map(
+        (word) => word.value,
+      ),
+    ).toEqual(["anyone", "signed-in", 0]);
+  });
+
+  // The picker carries a branch as text, and the list's branch needs a text
+  // of its own that is not the text of any word.
+  it("does not call the list what a word is spelled as", () => {
+    const listed = {
+      kind: "enum",
+      options: [
+        { value: "list", label: "List" },
+        { value: "a list", label: "A list" },
+      ],
+    } as const;
+
+    expect(
+      alternativeFieldOf(field(["view"], { kind: "union", variants: [listed, roles] }))?.listTag,
+    ).toBe("the list");
+  });
+
+  it.each([
+    ["two lists", [words, roles, roles]],
+    ["a list and no word", [roles]],
+    ["words and no list", [words]],
+    ["free text beside the list", [{ kind: "string" }, roles]],
+    ["an object beside the list", [words, roles, { kind: "object", fields: [] }]],
+    [
+      "a word spelled twice, once as a number",
+      [
+        words,
+        roles,
+        { kind: "enum", options: [{ value: "1", label: "One" }] },
+        { kind: "enum", options: [{ value: 1, label: "One" }] },
+      ],
+    ],
+  ] as const)("is not read of %s, which stays unbound", (_, variants) => {
+    const refused = field(["view"], { kind: "union", variants });
+
+    expect(alternativeFieldOf(refused)).toBeUndefined();
+    expect(collectBindings([refused]).unbound).toEqual([refused]);
+  });
+
+  it("is not read of a union a property tells apart", () => {
+    expect(
+      wordsOrListOf({ kind: "union", discriminator: "kind", variants: [words, roles] }),
+    ).toBeUndefined();
+  });
+
+  it("counts a required one with nothing chosen as a gap", () => {
+    expect(mustBeFilled(read)).toBe(true);
+    expect(mustBeFilled({ ...read, optional: true })).toBe(false);
   });
 });
 

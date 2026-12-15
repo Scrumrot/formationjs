@@ -255,6 +255,7 @@ The generated code is decided by the schema. To change the output, change the sc
 | a select with readable options                    | `oneOf` of `{ const, title }`, or `enum` with `x-enumNames`                   |
 | a check constraint in the table                   | `minimum`, `maximum`, `minLength`, `maxLength`, `enum`, `minItems`            |
 | a branch picker in a form                         | a discriminated union (`z.discriminatedUnion`, or a `discriminator`)          |
+| one picker for "one of these words, or a list"    | `anyOf` of an `enum` and one array (its `title` names the list in the picker) |
 
 A value the server sets itself ("status starts as open") is JSON Schema `readOnly: true` with `default` on a field that is not listed in `required`, or Zod `.default("open").readonly()`. Every repository fills it from the default. Listed in `required` with no way to fill it, the field is asked of a `managed` function instead (see `resource/managed-unfilled`).
 

@@ -12,14 +12,15 @@ pnpm typecheck       # tsc over each target's generated tree
 pnpm test            # render and drive every form, once per target
 ```
 
-| Schema                  | Input kind  | What it exercises                                                                     |
-| ----------------------- | ----------- | ------------------------------------------------------------------------------------- |
-| `schemas/profile.ts`    | Zod module  | `z.date()`, a refinement, custom messages, lists in lists, unions (one as a list row) |
-| `schemas/order.json`    | JSON Schema | `$ref`, `allOf`, titled and numeric enums, bounds, defaults, a record                 |
-| `schemas/petstore.yaml` | OpenAPI 3.0 | `--select`, `nullable: true`, one-branch `allOf`, a required union by `discriminator` |
-| `schemas/consent.json`  | JSON Schema | a form with one control kind, so unused runtime must not be emitted                   |
-| `schemas/delivery.json` | JSON Schema | a section and a list the schema lets be left out, which a blank form has to leave out |
-| `schemas/booking.ts`    | Zod module  | a refinement that names no field, so the error belongs to the form as a whole         |
+| Schema                  | Input kind  | What it exercises                                                                                      |
+| ----------------------- | ----------- | ------------------------------------------------------------------------------------------------------ |
+| `schemas/profile.ts`    | Zod module  | `z.date()`, a refinement, custom messages, lists in lists, unions (one as a list row)                  |
+| `schemas/order.json`    | JSON Schema | `$ref`, `allOf`, titled and numeric enums, bounds, defaults, a record                                  |
+| `schemas/petstore.yaml` | OpenAPI 3.0 | `--select`, `nullable: true`, one-branch `allOf`, a required union by `discriminator`                  |
+| `schemas/consent.json`  | JSON Schema | a form with one control kind, so unused runtime must not be emitted                                    |
+| `schemas/delivery.json` | JSON Schema | a section and a list the schema lets be left out, which a blank form has to leave out                  |
+| `schemas/sharing.json`  | JSON Schema | a value that is one of some words or a list (`anyOf` with nothing to tell the two apart but the value) |
+| `schemas/booking.ts`    | Zod module  | a refinement that names no field, so the error belongs to the form as a whole                          |
 
 ## Targets
 
