@@ -11,6 +11,12 @@
   created from the `service` or `fullstack` template starts with `$schema` pointing at the
   copy it installs.
 
+### Patch Changes
+
+- The Dockerfiles of the `service`, `fullstack`, `rust-fullstack` and `rust-fullstack-single`
+  templates pin `node:26-slim` to the image that tag names on 15 December 2026
+  (`sha256:d1bc497d…`). The pin 0.1.0 shipped had been superseded.
+
 ## 0.1.0
 
 ### Minor Changes
