@@ -144,6 +144,29 @@ A tag for each of the nine was made at the commit they were published from
 that is (`npm view <name>@<version> gitHead` answers nothing for these packages), so make
 the tags before `main` moves on, or note the commit.
 
+## The third release
+
+Published on 15 December 2026, hours after the second: all 26 packages. A value that is
+one of some words or a list was a minor of `@formationjs/core` (0.2.0), and before 1.0 a
+minor is outside every dependent's range (`^0.1.0` does not take 0.2.0), so every
+package that depends on the core was sent again: eight more by a minor of their own
+(`@formationjs/cli` is 0.3.0) and seventeen by a patch.
+
+What was different from the second:
+
+1. `pnpm changeset version` rode in the last pull request before the release and had
+   none of its own, since both reached every job.
+2. `pnpm publish` refuses a working tree that is not clean, and refused this one: work
+   for the next pull request was staged in the same checkout. Publish from `main` with
+   nothing else in the tree.
+3. The registry had all 26 when it was first asked, a few minutes after.
+4. The 26 tags were made at the commit published from, in one loop over
+   `packages/*/package.json`, and pushed.
+5. What was published was read where the docs site's install put it
+   (`site/node_modules/@formationjs`): the CLI's dependencies are versions, its schema
+   file is the repository's byte for byte, and the `service` template's README is the new
+   one.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).
