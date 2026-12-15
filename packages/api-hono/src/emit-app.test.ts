@@ -20,6 +20,7 @@ const tasks: Mounted = {
   database: { factory: "createPostgresTaskRepository", clientType: "SqlClient" },
   example: {
     bodies: "taskExample",
+    refused: "taskRefused",
     inputSchema: "taskInputSchema",
     key: "id",
     operations: ["list", "read", "create"],
@@ -133,13 +134,14 @@ describe("examples", () => {
         'key: "id",',
         'operations: ["list", "read", "create"],',
         "bodies: taskExample,",
+        "refused: taskRefused,",
         "accepted: (body) => taskInputSchema.parseAsync(body),",
         "},",
         "];",
       ].join("\n"),
     );
     expect(app).toMatch(
-      /import \{ createMemoryTaskRepository, [^}]*taskExample, taskInputSchema \} from/,
+      /import \{ createMemoryTaskRepository, [^}]*taskExample, taskRefused, taskInputSchema \} from/,
     );
     // The resource with no example is mounted like the other and is not in
     // the list, and nothing is imported for it that it does not export.
