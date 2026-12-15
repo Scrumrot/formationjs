@@ -943,9 +943,14 @@ and each ends, as a milestone does, with something a golden project or a test ch
   manifest. `formation adopt` would write both into an app that exists (which framework
   answers HTTP, where generated folders go) and generate beside what is there, touching no
   file it did not write.
-- **A web side for an API that is somebody else's.** The client is written beside
+- **A web side for an API that is somebody else's. Built.** The client is written beside
   formation's own routes. From an OpenAPI document alone: the client, the forms and the
-  pages, and no server at all.
+  pages, and no server at all. It is a config with a `client` and no `api`. Which routes are
+  a record's is told by what they answer with (`routes.ts` in `ingest-json-schema`), and the
+  client turns that API's paging, wrapping and refusals into the replies every client gives,
+  so the pages did not have to change for it, but for one that cannot say how many records
+  there are. Not built: narrowing and sorting by the API's own parameters, a collection under
+  another record, and a template to start such a project from.
 - **Every resource in a document at once. Built.** `--select` takes one schema out of an
   OpenAPI document, and a first prototype wants all of them: `formation add <document>
 --all`, with `--except` for the ones that are no record. Each schema is asked for by the

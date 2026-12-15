@@ -250,6 +250,42 @@ record from a request body (`NewPet` beside `Pet`), so look with `--dry-run` fir
 those out with `--except NewPet,PetUpdate`. Entries that are in the config already are left
 as they are, so the same command run again adds what the document has gained since.
 
+#### A web side for an API that is somebody else's
+
+From 0.4.0. Leave `api` out of the config and keep `client`, and the client calls the routes
+the schema's own OpenAPI document describes. What is written is the client, the forms and the
+pages, and no server:
+
+```json
+{
+  "server": { "client": "fetch", "out": "src/resources" },
+  "web": { "state": "zustand", "ui": "mui", "list": "page", "app": "src/web/pages.tsx" },
+  "resources": []
+}
+```
+
+```bash
+formation add api/crm.yaml --all
+```
+
+- **Which routes are a record's** is read off what each answers with, and not off its path.
+  Contacts served at `/people` are found there. Here `--all` passes over a request body by
+  itself, since no route answers with one.
+- **Paging** is by the API's own parameters (a limit and an offset, or a page's number and
+  size), or done in the browser where the API only answers with everything. Where it does not
+  say how many records there are, the page says "1 to 20" and no total until the end is in view.
+- **A form** asks for what the API's bodies take. A field none of them does is shown and not
+  asked for.
+- **What cannot be called** is left out and the run says why: a route that needs a parameter
+  nobody on a page could give, a body with a required field the record does not have, an answer
+  that is not the record, a collection under another record (`/teams/{team}/contacts`).
+- There is no filter and no sorting: a document does not say which parameter compares what.
+
+The client has the API's address from you (`url`, or `api.url` for the pages), and whatever
+signs a request in goes in its `headers` or its `fetch`. The document's `servers` and
+`security` are not read. A browser calls the API directly, so the API has to allow the page's
+origin, and a secret the API asks for has no place in a page: put a service of yours between.
+
 A project is described by `formation.config.json`: which schemas are resources and what
 each is generated for. `sync` regenerates every resource and `src/app.ts`, the one file
 that is about all of them, in a single delivery under the usual rule: untouched files are
@@ -310,7 +346,8 @@ run ends with the one `npx shadcn@latest add …` line for everything the projec
 components import. Take the section out and the next `sync` removes what it wrote, the
 module of pages included.
 
-Two limits. The section needs routes (`api`) and, for `list`, a `client`. And the project
+Two limits. The section needs routes (`api`, or a `client` for
+somebody else's) and, for `list`, a `client`. And the project
 has to be able to compile what is written: React and the UI library installed, and JSX
 turned on. The `service` template is a server and has neither, so adding `web` to a
 project made from it means adding those by hand.
@@ -1247,16 +1284,16 @@ method, `query(text, values)` resolving `{ rows }`, which a node-postgres `Pool`
 and a PGlite instance already have. Tests can hand the same routes
 `createMemoryOrderRepository()` instead and need no database at all.
 
-| Flag            | Meaning                                                                     |
-| --------------- | --------------------------------------------------------------------------- |
-| `--api <id>`    | what answers HTTP: `hono`, `express`, `fastify`, or `axum` for Rust (below) |
-| `--db <id>`     | what stores records: `postgres`. At least one of `--api`, `--db`            |
-| `--client <id>` | a typed client for the routes: `fetch`. Needs `--api`                       |
-| `--openapi`     | also describe the routes, as part of an OpenAPI 3.1 document. Needs `--api` |
-| `--state <id>`  | also write the form for what a client may send. Needs `--ui` and `--api`    |
-| `--ui <id>`     | what draws that form, and the table: `mui`, `mui@7`, `mui@9`, `shadcn`      |
-| `--list table`  | also write a table of the records. Needs `--ui` and `--client`              |
-| `--list page`   | the table and the page around it, which opens the form given `--state`      |
+| Flag            | Meaning                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------- |
+| `--api <id>`    | what answers HTTP: `hono`, `express`, `fastify`, or `axum` for Rust (below)             |
+| `--db <id>`     | what stores records: `postgres`. At least one of `--api`, `--db`                        |
+| `--client <id>` | a typed client for the routes: `fetch`. Without `--api`, for the document's own (above) |
+| `--openapi`     | also describe the routes, as part of an OpenAPI 3.1 document. Needs `--api`             |
+| `--state <id>`  | also write the form for what a client may send. Needs `--ui`, and `--api` or `--client` |
+| `--ui <id>`     | what draws that form, and the table: `mui`, `mui@7`, `mui@9`, `shadcn`                  |
+| `--list table`  | also write a table of the records. Needs `--ui` and `--client`                          |
+| `--list page`   | the table and the page around it, which opens the form given `--state`                  |
 
 With `--state` and `--ui` the resource's folder also gets `<Name>Form/`, the same five files
 `formation generate` writes, with two differences. It has no control for a field the server

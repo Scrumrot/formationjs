@@ -36,6 +36,8 @@ export type AppPageInput = Readonly<{
   title: string;
   /** Its URL segment, in the app and under the API alike: `purchase-orders`. */
   slug: string;
+  /** Where the API has it, if that is not under `slug`: `/v2/people`, in an API with paths of its own. */
+  path?: string;
   client: Readonly<{
     /** The client's module, as this file imports it. */
     from: string;
@@ -107,7 +109,7 @@ const clientOf = (page: AppPageInput): readonly string[] => [
   "  // Made when the API it calls changes and not on every render: a new client",
   "  // is a reason for the page to load again.",
   "  const client = useMemo(",
-  `    () => ${page.client.factory}({ url: \`\${api.url}/${page.slug}\`, fetch: api.fetch }),`,
+  `    () => ${page.client.factory}({ url: \`\${api.url}${page.path ?? `/${page.slug}`}\`, fetch: api.fetch }),`,
   "    [api.url, api.fetch],",
   "  );",
   "",

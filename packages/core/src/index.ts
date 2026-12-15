@@ -188,3 +188,5 @@ export {
   singularize,
   splitWords,
 } from "./casing.js";
+
+export type { Held, RemoteList, RemotePaging, RemoteRecord, RemoteRoutes } from "./routes.js";

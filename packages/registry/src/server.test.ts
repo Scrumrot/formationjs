@@ -63,7 +63,12 @@ describe("resolving the server half of a stack", () => {
       kind: "valid",
       server: { api: "axum", database: "postgres", client: "fetch" },
     });
-    // Still only beside routes, in whatever language they are.
+    // And by itself, where it calls the routes the schema's document describes.
+    expect(resolveServer({ client: "fetch" })).toEqual({
+      kind: "valid",
+      server: { client: "fetch" },
+    });
+    // A database with nothing in front of it is routes that were forgotten.
     expect(messages({ database: "postgres", client: "fetch" })).toEqual([
       "A client calls routes, so --client needs --api (hono, express, fastify, axum) beside it.",
     ]);

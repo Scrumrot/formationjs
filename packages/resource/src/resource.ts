@@ -101,6 +101,12 @@ export type ResourceOptions = Readonly<{
   plural?: string;
   /** Default: all five. */
   operations?: readonly Operation[];
+  /**
+   * Set where an API formation did not write holds the records. What is said
+   * below of filling a record in is then nobody's to act on: no repository is
+   * generated, and the API mints whatever keys it likes.
+   */
+  heldElsewhere?: boolean;
 }>;
 
 const DEFAULT_KEY = "id";
@@ -260,12 +266,16 @@ type KeyLookup =
   | Readonly<{ kind: "found"; key: ResourceKey }>
   | Readonly<{ kind: "problem"; problem: Diagnostic }>;
 
-const resolveKey = (fields: readonly FieldNode[], requested: string | undefined): KeyLookup => {
+const resolveKey = (
+  fields: readonly FieldNode[],
+  requested: string | undefined,
+  heldElsewhere: boolean,
+): KeyLookup => {
   const name = requested ?? DEFAULT_KEY;
   const field = fields.find((candidate) => nameOf(candidate) === name);
 
   if (field === undefined) {
-    return requested === undefined
+    return requested === undefined && !heldElsewhere
       ? {
           kind: "found",
           key: { name: DEFAULT_KEY, type: "uuid", origin: "added", mintedBy: "server" },
@@ -305,7 +315,9 @@ const resolveKey = (fields: readonly FieldNode[], requested: string | undefined)
   // value *sometimes* would make "who owns this" depend on the request.
   const mintedBy = field.readOnly === true || field.optional ? "server" : "client";
   const unmet =
-    mintedBy === "server" && field.shape.kind === "string" ? beyondUuid(field.shape) : [];
+    mintedBy === "server" && field.shape.kind === "string" && !heldElsewhere
+      ? beyondUuid(field.shape)
+      : [];
 
   if (unmet.length > 0) {
     return {
@@ -857,7 +869,7 @@ export const resourceFromForm = (
   form: FormIR,
   options: ResourceOptions = {},
 ): Outcome<Resource> => {
-  const lookup = resolveKey(form.fields, options.key);
+  const lookup = resolveKey(form.fields, options.key, options.heldElsewhere === true);
   const empty = noFields(form);
   const plural = options.plural ?? pluralName(form.name);
   const hidden = hiddenInPlural(options.plural);
@@ -902,7 +914,7 @@ export const resourceFromForm = (
     },
     [
       ...pluralForm(options.plural),
-      ...unfilled(managed),
+      ...(options.heldElsewhere === true ? [] : unfilled(managed)),
       ...ignoredDefaults(form.fields),
       ...nestedReadOnly(form.fields),
     ],

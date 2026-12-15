@@ -12,6 +12,8 @@
 export type DiagnosticCode =
   // Ingest
   | "schema/unreadable"
+  | "schema/no-routes"
+  | "schema/route-passed-over"
   | "schema/unsupported-node"
   | "schema/message-lost"
   | "schema/ref-unresolved"

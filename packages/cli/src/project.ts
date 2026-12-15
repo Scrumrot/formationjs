@@ -914,6 +914,8 @@ type Browsed = Readonly<{
   folder: string;
   /** The path it is served under, by the API and in the app alike: `purchase-orders`. */
   slug: string;
+  /** Where an API that is somebody else's has it, when it is not served under `slug`. */
+  path?: string;
   /** Who each of its operations is open to, as its routes hold it. */
   access?: Access;
 }>;
@@ -939,7 +941,11 @@ const browsedAt = (
   out: string,
   webOut: string | undefined,
 ): Browsed | undefined => {
-  const { mount, module } = resource;
+  const { mount, module, called } = resource;
+
+  if (called !== undefined) {
+    return { folder: `${out}/${resource.folder}`, slug: resource.folder, path: called.path };
+  }
 
   if (mount !== undefined) {
     return {
@@ -995,6 +1001,7 @@ const pagesOf = (
         name: resource.name,
         title: page.title,
         slug: browsed.slug,
+        ...(browsed.path === undefined ? {} : { path: browsed.path }),
         client: { from: `${folder}/${page.client.module}`, factory: page.client.factory },
         page: {
           from: `${folder}/${page.componentName}`,
@@ -1203,7 +1210,10 @@ const webOf = async (
     ...(stack?.kind === "invalid"
       ? stack.diagnostics.map((diagnostic) => invalidConfig(diagnostic.message, ["web", "state"]))
       : []),
-    ...(web.state !== undefined && config.server.api === undefined
+    // A client with no API calls somebody else's routes, and the form is for what those accept.
+    ...(web.state !== undefined &&
+    config.server.api === undefined &&
+    config.server.client === undefined
       ? [
           invalidConfig(
             '"state" writes the form for what each resource\'s routes accept, and is checked by their validator: set "api" under "server" as well.',

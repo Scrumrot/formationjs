@@ -34,7 +34,7 @@
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources.md": {
-    "README.md#The server side": "0819aa8d32791760",
+    "README.md#The server side": "eb434084d6a79434",
     "skills/formation/SKILL.md#Generate an entity's server side": "5969d0c0f2a10b5d"
   },
   "guides/schemas.md": {
@@ -56,7 +56,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/SKILL.md#The config file": "1f0a0aa98b1f26d2"
+    "skills/formation/SKILL.md#The config file": "c27da985c99bb46b"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
