@@ -134,6 +134,45 @@ prices when the project's README was written). The logs are charged by how much 
 written and how long it is kept; `log_retention_days` is the number that changes that.
 :::
 
+What that comes to, for a month of 730 hours with the defaults in `variables.tf`, at AWS's
+prices for `us-east-1` on 15 December 2026:
+
+| What                                       | AWS's price                                 |     A month |
+| ------------------------------------------ | ------------------------------------------- | ----------: |
+| The cluster                                | $0.10 an hour                               |      $73.00 |
+| A machine for the pods, a `c6a.large`      | $0.0765 an hour, and $0.00918 for Auto Mode |      $62.55 |
+| That machine's 84 GB of disk               | $0.08 a gigabyte                            |       $6.72 |
+| The NAT gateway                            | $0.045 an hour                              |      $32.85 |
+| The gateway's public address               | $0.005 an hour                              |       $3.65 |
+| The database, a `db.t4g.micro` in one zone | $0.016 an hour                              |      $11.68 |
+| The database's 20 GB                       | $0.115 a gigabyte                           |       $2.30 |
+| The key                                    | $1                                          |       $1.00 |
+| The database's password, which AWS keeps   | $0.40                                       |       $0.40 |
+| **With nothing using it**                  |                                             | **$194.15** |
+
+That is about $6.40 a day. The machine is the cluster's to choose. The one priced is what
+it chose on 10 December for a `rust-service` project, one machine with two processors and
+4 GB; a project with more to run is given more, or bigger. `database_multi_az = true`
+doubles both of the database's lines.
+
+[A way in](#a-way-in) adds a load balancer at $0.0225 an hour ($16.43 a month), a public
+address in each of its two zones at $0.005 an hour ($7.30) unless `door_internal` is set,
+and, where it asks callers for a certificate, $0.005 an hour for the authorities it checks
+them against ($3.65): about $218 a month in all, or $222.
+
+Charged by use, and in none of those figures:
+
+- What goes through the NAT gateway, in either direction: $0.045 a gigabyte. Every image a
+  machine pulls comes in that way.
+- The logs: $0.50 for each gigabyte written, $0.03 a month for each gigabyte kept, and
+  $0.005 for each gigabyte a query reads.
+- Images in the registry: $0.10 a gigabyte a month.
+- What the load balancer carries: $0.008 for each capacity unit, each hour.
+- Data sent out to the internet, a Route 53 zone, and tax.
+
+The prices are from AWS's price list, which `aws pricing get-products` reads, and they
+change. Other regions are priced differently.
+
 Nothing is destroyed by accident: `terraform destroy` stops at the database until the
 deployment has been declared disposable. To take everything down, the data included:
 
