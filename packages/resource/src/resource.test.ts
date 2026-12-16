@@ -16,6 +16,7 @@ import {
   pluralize,
   rangeFields,
   referenceTarget,
+  referrersAmong,
   requiredInRecord,
   resourceFromForm,
   sortFields,
@@ -1277,6 +1278,41 @@ describe("one record that points at another", () => {
 
   it("is empty for a resource that points at nothing", () => {
     expect(resource([field("note", text)]).references).toEqual([]);
+    expect(resource([field("note", text)]).referencedBy).toEqual([]);
+  });
+
+  it("knows what points at it: its own fields, and those it is told of", () => {
+    const order = resource([field("customerId", uuid, { references: { resource: "Customer" } })], {
+      others,
+    });
+    const employee = resource(
+      [field("managerId", uuid, { nullable: true, references: { resource: "Employee" } })],
+      {},
+      "Employee",
+    );
+    const told = referrersAmong([order, employee]);
+
+    expect(told).toEqual([
+      { to: "Customer", referrer: { from: referenceTarget(order), field: "customerId" } },
+      { to: "Employee", referrer: { from: referenceTarget(employee), field: "managerId" } },
+    ]);
+    expect(
+      resource(
+        [field("name", text)],
+        { referrers: [told[0]?.referrer].flatMap((one) => one ?? []) },
+        "Customer",
+      ).referencedBy,
+    ).toEqual([{ from: referenceTarget(order), field: "customerId" }]);
+    // Its own, found without being told, and not twice where it is told too.
+    expect(
+      resource(
+        [field("managerId", uuid, { nullable: true, references: { resource: "Employee" } })],
+        {
+          referrers: told.map((one) => one.referrer).filter((one) => one.from.name === "Employee"),
+        },
+        "Employee",
+      ).referencedBy,
+    ).toEqual([{ from: referenceTarget(employee), field: "managerId" }]);
   });
 
   it("finds a resource by its name however the schema spelled it", () => {

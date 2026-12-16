@@ -105,6 +105,14 @@ export type Reference = Readonly<{
   to: ReferenceTarget;
 }>;
 
+/** A field of another resource's records, or of this one's own, that points at a record of this one. */
+export type Referrer = Readonly<{
+  /** The resource whose records point. */
+  from: ReferenceTarget;
+  /** Its field that holds the key. */
+  field: string;
+}>;
+
 export type Resource = Readonly<{
   /** PascalCase singular: `Order`. */
   name: string;
@@ -121,6 +129,13 @@ export type Resource = Readonly<{
   operations: readonly Operation[];
   /** The fields that point at another record, in schema order. Empty for most. */
   references: readonly Reference[];
+  /**
+   * What points at a record of this resource: its own fields that do, and the
+   * fields of the project's other resources that whoever read them all said
+   * do (`ResourceOptions.referrers`). A record that is pointed at is not
+   * deleted, so this is what a delete has to ask about.
+   */
+  referencedBy: readonly Referrer[];
   /**
    * The schema's examples of itself as a whole, as it wrote them and
    * unchecked: see `exampleOf`, which is what reads them.
@@ -149,6 +164,12 @@ export type ResourceOptions = Readonly<{
    * what that resource's records are known by.
    */
   others?: readonly ReferenceTarget[];
+  /**
+   * The fields of the project's other resources that point at a record of
+   * this one (see `referrersAmong`). One of this resource's own is found
+   * here without being told, and one given that is its own is left out.
+   */
+  referrers?: readonly Referrer[];
 }>;
 
 const DEFAULT_KEY = "id";
@@ -991,6 +1012,23 @@ const nestedReferences = (fields: readonly FieldNode[]): readonly Diagnostic[] =
     );
 
 /**
+ * Every field among a project's resources that points at a record, as the
+ * resource pointed at is told of it: read off the resources once each is
+ * known, and handed to each as it is read again to be generated
+ * (`ResourceOptions.referrers`). Twice, because what points at a resource is
+ * not in its own schema.
+ */
+export const referrersAmong = (
+  resources: readonly Pick<Resource, "name" | "plural" | "slug" | "key" | "references">[],
+): readonly Readonly<{ to: string; referrer: Referrer }>[] =>
+  resources.flatMap((resource) =>
+    resource.references.map((reference) => ({
+      to: reference.to.name,
+      referrer: { from: referenceTarget(resource), field: reference.field },
+    })),
+  );
+
+/**
  * What a schema is to another resource's field that points at it, where it
  * reads as a resource at all: none where it has no key that can be used, and
  * then reading it as a resource says why. Asked of every schema of a project
@@ -1047,6 +1085,10 @@ export const resourceFromForm = (
 
   if (unpointable.length > 0) return failed(unpointable);
 
+  const references = pointed.flatMap((entry) =>
+    entry.reference === undefined ? [] : [entry.reference],
+  );
+
   return ok(
     {
       name: form.name,
@@ -1062,9 +1104,13 @@ export const resourceFromForm = (
       operations: operations.filter((operation) =>
         (options.operations ?? operations).includes(operation),
       ),
-      references: pointed.flatMap((entry) =>
-        entry.reference === undefined ? [] : [entry.reference],
-      ),
+      references,
+      referencedBy: [
+        ...references
+          .filter((reference) => reference.to.name === form.name)
+          .map((reference) => ({ from: self, field: reference.field })),
+        ...(options.referrers ?? []).filter((referrer) => referrer.from.name !== form.name),
+      ],
     },
     [
       ...pluralForm(options.plural),

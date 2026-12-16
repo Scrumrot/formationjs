@@ -42,6 +42,7 @@ import type {
   Audited,
   Operation,
   ReferenceTarget,
+  Referrer,
   Resource,
 } from "@formationjs/resource";
 import {
@@ -56,6 +57,7 @@ import {
   rangeFields,
   readsRecords,
   resolveAccess,
+  referrersAmong,
   resourceFromForm,
   sortFields,
   supports,
@@ -181,6 +183,8 @@ export type ResourceRequest = Readonly<{
    * resource is refused (`resourceFromForm`).
    */
   others?: readonly ReferenceTarget[];
+  /** The fields of those resources that point at a record of this one. */
+  referrers?: readonly Referrer[];
   server: ServerStack;
   /** Absolute directory the resource's folder is created in. */
   outDir: string;
@@ -1133,6 +1137,7 @@ const generateCalled = (
     ...(request.key === undefined ? {} : { key: request.key }),
     ...(request.plural === undefined ? {} : { plural: request.plural }),
     ...(request.others === undefined ? {} : { others: request.others }),
+    ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
     operations: request.operations ?? offered,
     heldElsewhere: true,
   });
@@ -1221,6 +1226,31 @@ export const knownAs = (
           : {}),
       });
 
+/**
+ * The fields of a resource that point at a record, as the resources pointed
+ * at are told of them: read from its schema once every resource is known, and
+ * before any is generated. None where the schema reads as no resource, or
+ * points at what is not there: generating it says so.
+ */
+export const pointingFrom = (
+  request: Pick<ResourceRequest, "key" | "plural" | "server">,
+  ingested: Outcome<IngestedSchema>,
+  others: readonly ReferenceTarget[],
+): ReturnType<typeof referrersAmong> => {
+  if (ingested.kind === "failed") return [];
+
+  const read = resourceFromForm(ingested.value.form, {
+    ...(request.key === undefined ? {} : { key: request.key }),
+    ...(request.plural === undefined ? {} : { plural: request.plural }),
+    ...(request.server.client !== undefined && request.server.api === undefined
+      ? { heldElsewhere: true }
+      : {}),
+    others,
+  });
+
+  return read.kind === "failed" ? [] : referrersAmong([read.value]);
+};
+
 export const generateResource = async (
   request: ResourceRequest,
 ): Promise<Outcome<GeneratedResource>> => {
@@ -1240,6 +1270,7 @@ export const generateResource = async (
     ...(request.plural === undefined ? {} : { plural: request.plural }),
     ...(request.operations === undefined ? {} : { operations: request.operations }),
     ...(request.others === undefined ? {} : { others: request.others }),
+    ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
   });
 
   if (derived.kind === "failed") {

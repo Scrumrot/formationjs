@@ -96,6 +96,7 @@ import {
   LIST_PAGE,
   generateResource,
   knownAs,
+  pointingFrom,
   holds,
   listKindOf,
   listKinds,
@@ -1594,17 +1595,31 @@ const settleProject = async (
     read.request.kind === "failed" || read.ingested === undefined
       ? []
       : knownAs(read.request.value, read.ingested);
+  /** Every field of one entry that points at a record, with the name of the resource pointed at. */
+  const pointing = (read: Asked, others: readonly ReferenceTarget[]) =>
+    read.request.kind === "failed" || read.ingested === undefined
+      ? []
+      : pointingFrom(read.request.value, read.ingested, others);
   const generated = (
     read: Asked,
     others: readonly ReferenceTarget[],
-  ): Promise<Outcome<GeneratedResource>> =>
-    read.request.kind === "failed"
-      ? Promise.resolve(failed<never>(read.request.diagnostics))
-      : generateResource({
-          ...read.request.value,
-          ...(read.ingested === undefined ? {} : { ingested: read.ingested }),
-          others,
-        });
+    pointed: ReturnType<typeof pointing>,
+  ): Promise<Outcome<GeneratedResource>> => {
+    if (read.request.kind === "failed") {
+      return Promise.resolve(failed<never>(read.request.diagnostics));
+    }
+
+    // What this one is known as, to find what points at it. By name, which
+    // is how a field says what it points at.
+    const [self] = targetOf(read);
+
+    return generateResource({
+      ...read.request.value,
+      ...(read.ingested === undefined ? {} : { ingested: read.ingested }),
+      others,
+      referrers: pointed.filter((one) => one.to === self?.name).map((one) => one.referrer),
+    });
+  };
 
   return ok({
     server: resolution.server,
@@ -1617,11 +1632,14 @@ const settleProject = async (
     resources: async (entries) => {
       const read = await Promise.all(entries.map(asked));
       const others = read.flatMap(targetOf);
+      const pointed = read.flatMap((one) => pointing(one, others));
 
-      return Promise.all(read.map((one) => generated(one, others)));
+      return Promise.all(read.map((one) => generated(one, others, pointed)));
     },
     known: async (entries) => (await Promise.all(entries.map(asked))).flatMap(targetOf),
-    resource: async (entry, index, others) => generated(await asked(entry, index), others),
+    // Tried alone, to learn whether it can be a resource of this project:
+    // what points at it from the others is nothing that could stop it.
+    resource: async (entry, index, others) => generated(await asked(entry, index), others, []),
   });
 };
 
