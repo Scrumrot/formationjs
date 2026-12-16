@@ -32,7 +32,10 @@ import { composeAppWith } from "@formationjs/server-kit";
  * others is deprecated in fastify 5 and warns when the instance is made.
  */
 export const composeApp = composeAppWith({
-  imports: [`import Fastify from "fastify";`, `import type { FastifyInstance } from "fastify";`],
+  imports: [
+    `import Fastify from "fastify";`,
+    `import type { FastifyInstance, FastifyPluginCallback } from "fastify";`,
+  ],
   appType: "FastifyInstance",
   declarations: [
     "/**",
@@ -90,4 +93,21 @@ export const composeApp = composeAppWith({
   // `register` answers with something that can be awaited. It is not awaited,
   // on purpose (see above), and `void` says that it was not forgotten.
   mount: (path, routes) => `void app.register(${routes}, { prefix: ${JSON.stringify(path)} });`,
+  // An instance cannot be registered on another. A plugin can, and it is how
+  // an app that was there before formation takes these routes in.
+  apart: {
+    type: "FastifyPluginCallback",
+    open: "(app, _options, done) => {",
+    close: ["done();", "};"],
+    add: (routes) => `void app.register(${routes});`,
+    said: [
+      "Everything the app answers, as a plugin: for an app of your own to register,",
+      "under whatever path it likes (`app.register(appRoutes(repositories), { prefix:",
+      '"/api" })`). `createApp` registers it on an instance made for it.',
+      "",
+      "Two things are an instance's to decide and no plugin's. Made without the options",
+      "`createApp` gives, yours answers a key that cannot be decoded, and one longer than",
+      "its `maxParamLength`, before any of these routes is asked.",
+    ],
+  },
 });

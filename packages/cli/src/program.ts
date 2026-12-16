@@ -9,6 +9,7 @@ import { executeGenerate } from "./execute-generate.js";
 import type { GenerateOptions } from "./generate.js";
 import { runGenerate } from "./generate.js";
 import { runResource } from "./resource.js";
+import { executeAdopt } from "./adopt.js";
 import { executeAdd, executeCreate, executeSync } from "./project.js";
 import type { RunResult } from "./run.js";
 import { crashedRun, failedRun, printRun, printRunJson } from "./run.js";
@@ -295,6 +296,39 @@ export const buildProgram = (): Command => {
     });
 
   program
+    .command("adopt")
+    .description(
+      "bring formation into an app it did not create: reads package.json or Cargo.toml for what the app is built with, writes formation.config.json to match, and generates into a folder of its own. Changes no file that is there. What cannot be told from them is asked for with a flag, and who may call the routes always is (--auth)",
+    )
+    .option(
+      "--auth <id>",
+      "who may call the generated routes: none (no route asks), oidc or client-certificate. Required where routes are written: it is never assumed for an app that may already have records behind it",
+    )
+    .option("--api <id>", "what answers HTTP, where it is not plain or not installed yet, or none")
+    .option("--db <id>", "what stores records (postgres), or none")
+    .option("--ui <id>", "what draws pages (mui, mui@7, shadcn), or none")
+    .option("--state <id>", "what holds a form's values, or none for no forms")
+    .option("--out <directory>", "the folder to generate into, default src/formation")
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--json", JSON_HELP, false)
+    .action(async (options: Record<string, unknown>) => {
+      const pairs = (["api", "db", "auth", "ui", "state", "out"] as const).flatMap((key) => {
+        const value = optionalString(options[key]);
+
+        return value === undefined ? [] : [[key, value] as const];
+      });
+
+      process.exitCode = render(
+        await executeAdopt({
+          ...Object.fromEntries(pairs),
+          cli: `^${program.version() ?? "0.0.0"}`,
+          dryRun: options["dryRun"] === true,
+        }),
+        options,
+      );
+    });
+
+  program
     .command("upgrade")
     .description(
       "carry what has changed in the template a project was created from into the project, then sync. A file nobody edited is replaced, one edited here and changed there is merged, and one that cannot be merged is left as it is with the template's version put beside it",
@@ -489,6 +523,7 @@ const NAMED: Readonly<Record<Exclude<RunResult["command"], "formation">, true>> 
   add: true,
   create: true,
   upgrade: true,
+  adopt: true,
   "check-template": true,
   suggest: true,
 };

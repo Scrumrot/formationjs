@@ -150,7 +150,7 @@ describe("reading the config", () => {
     expect(problems({ server: { databse: "postgres" }, resources: [] })).toEqual([
       [
         "server.databse",
-        'Unknown key "databse". Known here: api, db, client, auth, out, app, migrations, openapi, logs, audit.',
+        'Unknown key "databse". Known here: api, db, client, auth, out, app, migrations, openapi, logs, audit, imports.',
       ],
     ]);
   });
@@ -382,6 +382,20 @@ describe("writing the config", () => {
     expect(problems({ server: { audit: true } })).toEqual([
       ["server.audit", expect.stringContaining('"audit"')],
     ]);
+  });
+
+  it('keeps "imports" where a project has it, after both, and gives none to a project that does not', () => {
+    const written = serializeConfig(
+      config({ server: { imports: "js", audit: "writes", api: "hono" }, resources: [] }),
+    );
+
+    expect(Object.keys((JSON.parse(written) as { server: object }).server)).toEqual([
+      "api",
+      "out",
+      "audit",
+      "imports",
+    ]);
+    expect(serializeConfig(config({ server: { api: "hono" } }))).not.toContain("imports");
   });
 });
 

@@ -78,5 +78,8 @@ describe("generating a resource", () => {
         ),
       ).toEqual([]);
     });
-  });
+    // Twenty seconds' work by itself, for the compiler's parser is loaded and
+    // every server written for each schema. Beside the rest of the suite it
+    // went over the thirty every test has, and failed for that alone.
+  }, 120_000);
 });

@@ -943,10 +943,16 @@ and each ends, as a milestone does, with something a golden project or a test ch
   and one had been edited before its first commit. Not built: a list of what each version
   changed and why, which is what somebody deciding whether to upgrade wants to read, and
   the lines themselves on a dry run ("what a run would change, shown", below).
-- **Adopt a project formation did not create.** `add` and `sync` need a config and a
-  manifest. `formation adopt` would write both into an app that exists (which framework
-  answers HTTP, where generated folders go) and generate beside what is there, touching no
-  file it did not write.
+- **Adopt a project formation did not create. Built.** `add` and `sync` need a config and a
+  manifest. `formation adopt` writes both into an app that exists, from what its own manifest
+  says it is built with, and generates into one folder beside what is there, touching no file
+  it did not write (`adopt-plan.ts` in `cli` holds what is decided, `adopt.ts` what is read).
+  Who may call the routes is asked and never assumed. Two things had to change for output to
+  fit an app that is not a template's: imports can end as Node's own resolution asks
+  (`"imports"` under `server`), and Fastify's routes are a plugin (`appRoutes`), since an
+  instance cannot be registered on another. Not built: the `web` section of a Rust project,
+  whose front end is another package; a Postgres client with no `query` (`postgres`); and the
+  description at `/openapi.json` does not know the path its app is mounted under.
 - **A web side for an API that is somebody else's. Built.** The client is written beside
   formation's own routes. From an OpenAPI document alone: the client, the forms and the
   pages, and no server at all. It is a config with a `client` and no `api`. Which routes are

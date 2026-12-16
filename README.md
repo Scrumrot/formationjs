@@ -250,6 +250,41 @@ record from a request body (`NewPet` beside `Pet`), so look with `--dry-run` fir
 those out with `--except NewPet,PetUpdate`. Entries that are in the config already are left
 as they are, so the same command run again adds what the document has gained since.
 
+#### An app that is already there
+
+From 0.4.0, `adopt` brings formation into an app it did not create:
+
+```bash
+npx @formationjs/cli adopt --dry-run --auth none    # what it found, and what it would write
+npx @formationjs/cli adopt --auth oidc
+```
+
+It reads what the app says of itself (`package.json` or `Cargo.toml`, the tsconfig, the
+versions installed), writes `formation.config.json` to match, and generates into one folder
+of its own, `src/formation`. **It changes no file that was there.** It prints what is left to
+you: the packages to install, and the one line that mounts every generated route in your app,
+which stays the same line as resources are added. After that it is a project like any other:
+`add`, `sync`.
+
+- **Who may call the routes is always asked** (`--auth`) and never assumed: your app may be
+  running already, with records behind it. `none` is for routes that middleware of your own
+  stands in front of. With `oidc` or `client-certificate` each operation states who it is
+  open to, and you hand in the function that finds out who is calling, whatever your app's
+  own way of signing in is.
+- **What it looks for:** Hono 4, Express 5, Fastify 5 or axum 0.8; a Postgres client; and React
+  with MUI 7 or 9, or shadcn/ui, with a form library. `--api`, `--db`, `--ui` and `--state`
+  name one that is not there yet, or turn one down (`none`). Where two would do, it asks.
+  Where a version is not one its output is tested against, it says so and writes nothing.
+- **A front end with no API of its own** gets pages for somebody else's, as below.
+- **Imports end as your project's do.** Under `"module": "NodeNext"` an import has to say
+  `./tasks/index.js`, so the config gets `"imports": "js"` under `server` (or `"ts"`, for a
+  program Node runs unbuilt). Any project can set it.
+- **Migrations are written and not run:** SQL files, in `src/formation/migrations`, for whatever
+  runs yours.
+
+A Rust crate needs the 2021 edition or later, and gets its routes; its front end is adopted in
+its own package. A project that is JavaScript is told that what is written is TypeScript.
+
 #### A web side for an API that is somebody else's
 
 From 0.4.0. Leave `api` out of the config and keep `client`, and the client calls the routes
