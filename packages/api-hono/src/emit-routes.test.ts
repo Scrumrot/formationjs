@@ -117,7 +117,9 @@ describe("the operations decide what is emitted", () => {
     expect(source).not.toContain('"/:id"');
     expect(source).not.toContain('param("id")');
     // And says so where a person mounting the routes will read it.
-    expect(source).toContain(" *   GET    /:orderKey  one record, with its version as its ETag, or 404");
+    expect(source).toContain(
+      " *   GET    /:orderKey  one record, with its version as its ETag, or 404",
+    );
     expect(source).toContain(" *   GET    /           a page of records");
   });
 

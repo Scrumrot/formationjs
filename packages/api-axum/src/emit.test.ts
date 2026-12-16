@@ -1740,9 +1740,7 @@ describe("a revise", () => {
     expect(handlers).toContain(
       'fields.retain(|name, value| !value.is_null() || matches!(name.as_str(), "room"));',
     );
-    expect(handlers).toContain(
-      ".revise(key, |current| accepted(OrderBody::Json(revised_by(current, &body))))",
-    );
+    expect(handlers).toContain("accepted(OrderBody::Json(revised_by(current, &body)))");
     expect(handlers).toContain("OrderRevised::Missing => NOT_FOUND,");
   });
 
@@ -1750,7 +1748,9 @@ describe("a revise", () => {
     const routes = fileOf(revisable, "routes.rs");
 
     expect(routes).toContain("put(update::<R, A>).patch(revise::<R, A>)");
-    expect(routes).toContain("let answer = handlers::revise(&*repository, &key, body).await;");
+    expect(routes).toContain(
+      "let answer = handlers::revise(&*repository, &key, body, if_match.as_deref()).await;",
+    );
   });
 
   it("restores the record's own key where a client mints it", () => {
@@ -2808,5 +2808,86 @@ describe("how many records a list handed over, in what is put on record", () => 
     expect(handlersOf("reads-and-writes")).toContain(
       '#[serde(skip_serializing_if = "Option::is_none")]\npub returned: Option<usize>,',
     );
+  });
+});
+
+describe("a record's version", () => {
+  const all = emit([field("total", whole)]);
+  const handlers = fileOf(all, "handlers.rs");
+  const routes = fileOf(all, "routes.rs");
+  const repository = fileOf(all, "repository.rs");
+
+  it("is a tag made of the record as it is answered, with no crate and nothing stored", () => {
+    expect(handlers).toContain("pub fn version_of(record: &Order) -> String {");
+    // FNV-1a, 64 bits: the offset it starts from and the prime it multiplies by.
+    expect(handlers).toContain(".fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {");
+    expect(handlers).toContain("(hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)");
+    // Quoted, as an `ETag` writes a strong tag.
+    expect(handlers).toContain('format!("\\"{hash:016x}\\"")');
+    expect(repository).not.toContain("version");
+  });
+
+  it("goes out with every record, and with no page of them", () => {
+    expect(routes.match(/\[\(header::ETAG, handlers::version_of\(&record\)\)\],/g)).toHaveLength(2);
+    expect(routes).toContain("OrderAnswer::Listed(page) => (status, Json(page)).into_response(),");
+  });
+
+  it("is read off every line of If-Match, so that one sent twice is not one never sent", () => {
+    expect(routes).toContain("fn if_match_of(headers: &HeaderMap) -> Option<String> {");
+    expect(routes).toContain(".get_all(header::IF_MATCH)");
+    expect(routes).toContain('Some(named.join(","))');
+    expect(routes).toContain(
+      "let answer = handlers::update(&*repository, &key, body, if_match.as_deref()).await;",
+    );
+    expect(routes).toContain(
+      "let answer = handlers::remove(&*repository, &key, if_match.as_deref()).await;",
+    );
+  });
+
+  it("holds a replace, a revise and a delete to the version they name, and answers 412", () => {
+    expect(handlers).toContain("fn matches(if_match: &str, record: &Order) -> bool {");
+    expect(handlers).toContain('.map(|tag| tag.strip_prefix("W/").unwrap_or(tag))');
+    expect(handlers).toContain('.any(|tag| tag == "*" || tag == version)');
+    expect(handlers).toContain("OrderAnswer::Refused(OrderProblem::Changed) => 412,");
+    expect(handlers.match(/Err\(OrderProblem::Changed\)/g)).toHaveLength(3);
+    // A write that names no version is the write it always was.
+    expect(handlers).toContain(
+      "return Ok(repository.update(key, input).await?.map_or(NOT_FOUND, OrderAnswer::Found));",
+    );
+    expect(handlers).toContain("return Ok(if repository.remove(key).await? {");
+  });
+
+  it("removes a record that is asked about first under the lock it is read under", () => {
+    expect(repository).toContain(
+      "fn remove_if<E: Send, F: Fn(&Order) -> Result<(), E> + Send>(&self, key: OrderKey, parting: F) -> impl Future<Output = Result<OrderRemoved<E>, OrderStorageError>> + Send;",
+    );
+    expect(repository).toContain(
+      ["pub enum OrderRemoved<E> {", "Removed,", "Refused(E),", "Missing,", "}"].join("\n"),
+    );
+    expect(repository).toContain(
+      [
+        "if let Err(refusal) = parting(existing) {",
+        "return Ok(OrderRemoved::Refused(refusal));",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("is said only by what answers a record, and asked only of what writes over one", () => {
+    const listed = emit([field("total", whole)], { operations: ["list"] });
+    const made = emit([field("total", whole)], { operations: ["list", "create"] });
+    const removed = emit([field("total", whole)], { operations: ["delete"] });
+
+    expect(fileOf(listed, "handlers.rs")).not.toContain("version_of");
+    expect(fileOf(listed, "routes.rs")).not.toContain("ETAG");
+    // A create answers a record and writes over none.
+    expect(fileOf(made, "handlers.rs")).toContain("pub fn version_of");
+    expect(fileOf(made, "handlers.rs")).not.toContain("fn matches");
+    expect(fileOf(made, "handlers.rs")).not.toContain("Changed");
+    expect(fileOf(made, "routes.rs")).not.toContain("IF_MATCH");
+    // A delete answers none, and is held to the version of one.
+    expect(fileOf(removed, "handlers.rs")).toContain("fn matches");
+    expect(fileOf(removed, "routes.rs")).toContain("IF_MATCH");
+    expect(fileOf(removed, "routes.rs")).not.toContain("ETAG");
   });
 });

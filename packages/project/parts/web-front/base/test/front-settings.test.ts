@@ -70,10 +70,10 @@ describe("which headers the service is sent, where it asks nobody who is calling
   });
 
   it("is also what the deployment adds, which is how a service that came to read a header is sent it", () => {
-    expect(sendsOn({ API_FORWARD_HEADERS: "Authorization, If-Match" })).toEqual([
+    expect(sendsOn({ API_FORWARD_HEADERS: "Authorization, Accept-Language" })).toEqual([
       ...SENT_ON,
       "authorization",
-      "if-match",
+      "accept-language",
     ]);
   });
 });

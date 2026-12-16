@@ -183,16 +183,18 @@ What the routes answer, on either framework:
 | Request        | Answers                                                                               |
 | -------------- | ------------------------------------------------------------------------------------- |
 | `GET /`        | 200 with `{ items, total }`; `?limit` (1 to 200, default 50), `?offset`, filters; 422 |
-| `GET /:key`    | 200 with the record, or 404                                                           |
+| `GET /:key`    | 200 with the record and its version as `ETag`, or 404                                 |
 | `POST /`       | 201 with the record and a `Location`, 400, 413, 422, or 409 for a client's key in use |
-| `PUT /:key`    | replaces the whole record: 200, 400, 404, 413 or 422                                  |
-| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 413 or 422                    |
-| `DELETE /:key` | 204, or 404                                                                           |
+| `PUT /:key`    | replaces the whole record: 200, 400, 404, 409, 412, 413 or 422                        |
+| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 412, 413 or 422               |
+| `DELETE /:key` | 204, 404, 409 or 412                                                                  |
 
 - 400 `{ "error": "malformed" }`: the body was not JSON.
 - 413 `{ "error": "too_large" }`: the body was over 100 kB (102400 bytes, `MAX_BODY_BYTES` in `handlers.ts`).
 - 422 `{ "error": "invalid", "issues": [{ "path", "message" }] }`: the schema rejected the body, or accepted one no storage could hold: nested more than 64 levels deep, text holding U+0000 or half a surrogate pair, a date in the year 0000, or a client-minted key no URL can address. Nothing is stored.
-- 404 `{ "error": "not_found" }`, 409 `{ "error": "conflict" }`.
+- 404 `{ "error": "not_found" }`, 409 `{ "error": "conflict" }`, 412 `{ "error": "changed" }`.
+
+Every answer that is one record carries its version as `ETag`: a tag made of the record as answered, stored nowhere. `PUT`, `PATCH` and `DELETE` take it back as `If-Match` and then write only over that version: 412 where the record was written to since, and 409 on a TypeScript server where it was written to every time the write was tried (a Rust server makes the write wait, and has no 409 here). Without `If-Match` a write goes over whatever is there. `If-Match: *` is any record there is; a weak tag (`W/`) and a list of tags are read as HTTP writes them. Do not add a version column or a `version` field to a schema for this.
 
 `PATCH` replaces the fields its body names and keeps the rest. A field sent as null is blanked: left out where a record may leave it out, back to its default where the schema states one, null where every record has the field and null is one of its values, and a 422 where the record cannot be without it. Only the record's own, top-level fields are put in place: an object in the body replaces the one held, whole. What results is validated as a whole record is, so a rule between two fields holds when only one is sent. Two `PATCH` requests to one record at the same moment are applied one after the other, each to what the other left. In TypeScript a record written to five times running while one request waits is answered 409 `{ "error": "conflict" }`, nothing written; send it again. Use `PATCH` to change some fields and `PUT` to replace the record; do not read, change and `PUT` back.
 
@@ -225,22 +227,24 @@ switch (reply.kind) {
 }
 ```
 
-| Method              | Reply kinds, besides `unreachable` and `unexpected`                             |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `list(query?)`      | `ok` (with `page`); `invalid` (with `issues`) where the list has filters        |
-| `read(id)`          | `found` (with `record`), `not_found`                                            |
-| `create(body)`      | `created` (with `record`), `invalid` (with `issues`), `too_large`, `conflict`   |
-| `update(id, body)`  | `replaced` (with `record`), `invalid` (with `issues`), `too_large`, `not_found` |
-| `revise(id, patch)` | `revised` (with `record`), `invalid`, `too_large`, `not_found`, `conflict`      |
-| `remove(id)`        | `removed`, `not_found`                                                          |
+| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `list(query?)`                | `ok` (with `page`); `invalid` (with `issues`) where the list has filters                                          |
+| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                                   |
+| `create(body)`                | `created` (with `record`), `invalid` (with `issues`), `too_large`, `conflict`                                     |
+| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid` (with `issues`), `too_large`, `not_found`, `conflict`, `changed` |
+| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`                  |
+| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`                                                                     |
 
 `list` takes `{ limit?, offset?, filter?, sort? }`. `filter` is typed `<Name>Filter`: only the fields the list is narrowed by, each as its own type, so a filter the routes would refuse by name does not compile. The ends of a range are in it under the parameters' own names, `{ "total.from": 10, "createdAt.to": "2030-01-21T00:00:00Z" }`: a number for a number, and text for a day or a point in time. `sort` is typed `<Name>Sort`, `{ by, descending? }`, where `by` is one of the names the list can be sorted by and no other string.
 
 `revise` sends a `PATCH`. Its `patch` is typed `<Name>Patch`: any of the body's fields, each as its own type or null.
 
+`version` is what a reply that carries a record carries beside it (`created` too): hand it to `update`, `revise` or `remove` and the write goes through only if the record is still that version. `changed` means somebody wrote to it since and nothing was written: read it again, show the user what is there now, and let them decide. A reply has no `version` where the answer had no `ETag` (a proxy took it off), and a call without one writes over whatever is there. The generated list page does this for an edit: it reads the record as the form opens, sends its version with the save, and says in the form when the reply is `changed`. The client of an API that is not formation's has no `version` and no `changed`.
+
 In a project that identifies its callers (`"auth"` in `formation.config.json`), a method whose rule is `"signed-in"` or a list of roles can also reply `unauthenticated` (send the user to sign in, then call again), and one whose rule is a list of roles can reply `forbidden` (the user is known and may not: say so, and do not retry). A method whose rule is `"anyone"` has neither kind. Pass the token with the client's `headers` option, as a function, so each call sends the current one.
 
-`conflict` is a reply of `create` only where the client mints the key, and of `revise` always. `unreachable` carries the `cause` and `unexpected` the `status`. A reply's record is typed `<Name>Wire`: the record with every `Date` as the ISO text JSON carries it as. `read`, `update` and `remove` answer `not_found` without sending a request when the key is `""`, `.` or `..`, for text and uuid keys: a URL parser rewrites those addresses, so the request would arrive somewhere else. A whole-number key has no such check.
+`conflict` is a reply of `create` only where the client mints the key, and of `update`, `revise` and `remove` always: there it means the record was written to every time the write was tried, and the same call can be made again. `unreachable` carries the `cause` and `unexpected` the `status`. A reply's record is typed `<Name>Wire`: the record with every `Date` as the ISO text JSON carries it as. `read`, `update` and `remove` answer `not_found` without sending a request when the key is `""`, `.` or `..`, for text and uuid keys: a URL parser rewrites those addresses, so the request would arrive somewhere else. A whole-number key has no such check.
 
 ## Shape the schema, not the output
 

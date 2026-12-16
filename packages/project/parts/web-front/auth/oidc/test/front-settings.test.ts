@@ -146,11 +146,9 @@ describe("which headers the service is sent, where it checks tokens", () => {
   });
 
   it("is also what the deployment adds, and is refused for a name that could never be sent on", () => {
-    expect(sendsOn({ ...SETTINGS, API_FORWARD_HEADERS: "If-Match, authorization" })).toEqual([
-      ...SENT_ON,
-      "authorization",
-      "if-match",
-    ]);
+    expect(sendsOn({ ...SETTINGS, API_FORWARD_HEADERS: "Accept-Language, authorization" })).toEqual(
+      [...SENT_ON, "authorization", "accept-language"],
+    );
     expect(sentOnFrom({ ...SETTINGS, API_FORWARD_HEADERS: "x-forwarded-proto" })).toEqual({
       kind: "invalid",
       problems: [

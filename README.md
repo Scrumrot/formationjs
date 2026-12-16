@@ -1393,6 +1393,11 @@ const edit = (order: OrderWire) => form.reset(orderValuesFrom(order));
 />;
 ```
 
+To keep that save from undoing somebody else's, hand `update` the version the record was
+read as, which every reply that carries a record carries too: `orders.update(id, data,
+found.version)`. The reply is then `changed` where the record has been written to since,
+and nothing was saved.
+
 With `--list table` the folder also gets `<Name>ListTable.tsx`, a table of the records the
 client's `list` returns. It needs `--ui` and no `--state`: a table is drawn and holds
 nothing, so the two can be asked for together or apart.
@@ -1683,8 +1688,10 @@ validator says of itself, as JSON. `order_open_api("/orders")` reads it under th
 routes are mounted at. It is written again whenever the schema is regenerated, and not
 before: unlike the TypeScript one, it describes the schema as it was then. The golden
 project holds what a running Rust service says of each of nine resources to what the
-TypeScript module says, part for part. They differ in one status: two revises of one
-record at once wait their turn in Rust, so a `PATCH` there has no `409` to describe.
+TypeScript module says, part for part. They differ in one status: two writes over one
+record at once wait their turn in Rust, so a `PATCH` there, and a `PUT` or a `DELETE`
+that names a version, has no `409` to describe. A record's version is each service's own
+tag, and the two answer every `If-Match` alike.
 
 Rust has no Zod, so `model.rs` states the schema's rules itself, as code meant to be read:
 
@@ -1796,6 +1803,19 @@ answered 422 at create.
   `not_found` without sending a request when a text or uuid key is `""`, `.` or `..`: a
   URL parser rewrites those addresses, so the request would arrive somewhere else. A
   whole-number key has no such check.
+- **A save that does not undo somebody else's.** Every answer that is one record says which
+  version of it that is, as its `ETag`: a tag made of the record as it is answered and
+  kept nowhere, so there is no column for it and a record written by a migration or by
+  another service has one all the same. A `PUT`, a `PATCH` or a `DELETE` sent with that
+  tag as `If-Match` writes only over that version, and answers 412
+  `{ "error": "changed" }` where the record has been written to since. The client hands
+  the version over beside the record (`reply.version`) and takes it back as the last
+  argument of `update`, `revise` and `remove`, whose reply is then `changed`. A generated
+  list page asks for the record as its form opens on one, sends that version with the
+  save, and says so in the form when somebody else saved first. A write that names no
+  version goes over whatever is there, as every write once did: `If-Match` is the
+  caller's to send, and `If-Match: *` is any record there is. The page holds a save to a
+  version and not a delete.
 - **A seam, not a framework.** The handlers call a repository _type_. Swapping the
   in-memory repository for Postgres does not touch them, and one spec is run against both
   to pin what must not differ: the order of a list (oldest first where records are

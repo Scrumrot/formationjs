@@ -151,11 +151,11 @@ describe("which headers the service is sent, where it goes by a certificate", ()
   });
 
   it("is also what the deployment adds", () => {
-    expect(sendsOn({ ...SETTINGS, API_FORWARD_HEADERS: "If-Match" })).toEqual([
+    expect(sendsOn({ ...SETTINGS, API_FORWARD_HEADERS: "Accept-Language" })).toEqual([
       ...SENT_ON,
       SUBJECT,
       ISSUER,
-      "if-match",
+      "accept-language",
     ]);
   });
 
