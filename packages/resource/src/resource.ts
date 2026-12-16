@@ -3,6 +3,7 @@ import type {
   FieldNode,
   FieldShape,
   FormIR,
+  OnDelete,
   Outcome,
   StringFormat,
 } from "@formationjs/core";
@@ -12,6 +13,7 @@ import {
   hiddenCharacters,
   keptAs,
   ok,
+  pascalCase,
   splitWords,
   legible,
   notNormalized,
@@ -74,6 +76,31 @@ export type ManagedField = Readonly<{
   field: FieldNode;
 }>;
 
+/**
+ * Another resource, as much of it as pointing at one of its records takes:
+ * what it is called, where it is served, and what its records are known by.
+ * Known before anything is generated for it, which is what lets two resources
+ * point at each other, and one at itself.
+ */
+export type ReferenceTarget = Readonly<{
+  /** PascalCase singular: `Customer`. */
+  name: string;
+  /** PascalCase plural: `Customers`. */
+  plural: string;
+  /** The plural as a URL segment: `customers`. */
+  slug: string;
+  key: ResourceKey;
+}>;
+
+/** A field of a record whose value is the key of another record. */
+export type Reference = Readonly<{
+  /** The top-level field that holds the key. */
+  field: string;
+  to: ReferenceTarget;
+  /** What becomes of this record when that one is deleted. `restrict` where the schema does not say. */
+  onDelete: OnDelete;
+}>;
+
 export type Resource = Readonly<{
   /** PascalCase singular: `Order`. */
   name: string;
@@ -88,6 +115,8 @@ export type Resource = Readonly<{
   /** The top-level fields a client never sends, the declared server-minted key included. */
   managed: readonly ManagedField[];
   operations: readonly Operation[];
+  /** The fields that point at another record, in schema order. Empty for most. */
+  references: readonly Reference[];
   /**
    * The schema's examples of itself as a whole, as it wrote them and
    * unchecked: see `exampleOf`, which is what reads them.
@@ -108,6 +137,14 @@ export type ResourceOptions = Readonly<{
    * generated, and the API mints whatever keys it likes.
    */
   heldElsewhere?: boolean;
+  /**
+   * The resources a field of this one may point at: a project's others (see
+   * `referenceTarget`). This one need not be among them, and is always one a
+   * field of its own may name. Left out where one schema is read alone, and
+   * then a field that names another resource is refused, since nothing says
+   * what that resource's records are known by.
+   */
+  others?: readonly ReferenceTarget[];
 }>;
 
 const DEFAULT_KEY = "id";
@@ -858,6 +895,107 @@ const pluralForm = (plural: string | undefined): readonly Diagnostic[] =>
     ? []
     : notNormalized(plural, `The plural "${legible(plural)}"`, [], undefined);
 
+// ---- One record that points at another -----------------------------------------
+//
+// A schema says of a field that its value is another record's key
+// (`FieldNode.references`). What that takes to be true is decided here, where
+// the other resource is known: that there is such a resource, that its key is
+// what this field holds, and that the rule for a delete is one the field can
+// keep. Each is refused and not passed over. A reference that was dropped
+// would be a foreign key its author believes is there.
+
+const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
+  severity: "error",
+  code: "resource/reference-unusable",
+  message,
+  path,
+});
+
+/** What of a resource another one's field has to know to point at it. */
+export const referenceTarget = (
+  resource: Pick<Resource, "name" | "plural" | "slug" | "key">,
+): ReferenceTarget => ({
+  name: resource.name,
+  plural: resource.plural,
+  slug: resource.slug,
+  key: resource.key,
+});
+
+const KEY_KINDS: Readonly<Record<KeyType, string>> = {
+  uuid: 'a UUID (`"type": "string", "format": "uuid"`, `z.uuid()`)',
+  integer: 'a whole number (`"type": "integer"`, `z.int()`)',
+  string: 'text (`"type": "string"`, `z.string()`)',
+};
+
+/**
+ * The reference one field makes, or why it cannot.
+ *
+ * A resource is found by its name, however the schema spelled it: `customer`,
+ * `Customer` and `purchase-order` are read as a schema's own name is.
+ */
+const referenceOf = (
+  field: FieldNode,
+  self: ReferenceTarget,
+  others: readonly ReferenceTarget[] | undefined,
+): Readonly<{ reference?: Reference; diagnostics: readonly Diagnostic[] }> => {
+  const stated = field.references;
+
+  if (stated === undefined) return { diagnostics: [] };
+
+  const name = nameOf(field);
+  const asked = pascalCase(stated.resource);
+  const known = [self, ...(others ?? []).filter((other) => other.name !== self.name)];
+  const to = known.find((candidate) => candidate.name === asked);
+  const refuse = (message: string) => ({ diagnostics: [unreferable(message, field.path)] });
+
+  if (to === undefined) {
+    return refuse(
+      others === undefined
+        ? `"${legible(name)}" points at a ${legible(stated.resource)}, and which resources there are is only known in a project: this schema was read alone. List both schemas in one formation.config.json and run \`formation sync\`, or take "x-formation-references" off the field.`
+        : `"${legible(name)}" points at a ${legible(stated.resource)}, and this project has no resource of that name. It has ${known.map((candidate) => candidate.name).join(", ")}. A resource is named as its schema is: by its title, the name it is selected by, or the "name" its entry in formation.config.json gives it.`,
+    );
+  }
+
+  const held = keyTypeOf(field.shape);
+
+  if (name === self.key.name) {
+    return refuse(
+      `"${legible(name)}" is the key of a ${self.name} and cannot also be the key of a ${to.name}: a record's own key is not another record's to delete or change. Give the ${self.name} a field of its own for the ${to.name} it points at.`,
+    );
+  }
+
+  if (held !== to.key.type) {
+    return refuse(
+      `"${legible(name)}" points at a ${to.name}, whose key "${legible(to.key.name)}" is ${KEY_KINDS[to.key.type]}, and this field is not. A field that points at a record holds that record's key, so the two are one type.`,
+    );
+  }
+
+  if (stated.onDelete === "set-null" && requiredInRecord(field) && !field.nullable) {
+    return refuse(
+      `"${legible(name)}" is to be blanked when the ${to.name} it points at is deleted ("set-null"), and every ${self.name} has to have one. Let the field be null or left out, or choose "restrict" or "cascade".`,
+    );
+  }
+
+  return {
+    reference: { field: name, to, onDelete: stated.onDelete ?? "restrict" },
+    diagnostics: [],
+  };
+};
+
+/**
+ * A reference is kept by a column of the record's own table. A field inside a
+ * nested value has none: the group or list it is in is one document column.
+ */
+const nestedReferences = (fields: readonly FieldNode[]): readonly Diagnostic[] =>
+  flattenFields(fields)
+    .filter((field) => field.references !== undefined && field.path.length > 1)
+    .map((field) =>
+      unreferable(
+        `"${legible(field.path.join("."))}" points at a ${legible(field.references?.resource ?? "")} from inside a nested value. Only a record's own fields can: a nested value is stored whole, in one column, and nothing can hold part of it to another table. Move the field to the top of the schema, or take "x-formation-references" off it.`,
+        field.path,
+      ),
+    );
+
 export const resourceFromForm = (
   form: FormIR,
   options: ResourceOptions = {},
@@ -888,6 +1026,14 @@ export const resourceFromForm = (
 
   const key = lookup.key;
   const managed = managedOf(form.fields, key);
+  const self = referenceTarget({ name: form.name, plural, slug: slugOf(plural), key });
+  const pointed = form.fields.map((field) => referenceOf(field, self, options.others));
+  const unpointable = [
+    ...pointed.flatMap((entry) => entry.diagnostics),
+    ...nestedReferences(form.fields),
+  ];
+
+  if (unpointable.length > 0) return failed(unpointable);
 
   return ok(
     {
@@ -903,6 +1049,9 @@ export const resourceFromForm = (
       // so `--operations create,list` and `list,create` are one output.
       operations: operations.filter((operation) =>
         (options.operations ?? operations).includes(operation),
+      ),
+      references: pointed.flatMap((entry) =>
+        entry.reference === undefined ? [] : [entry.reference],
       ),
     },
     [
