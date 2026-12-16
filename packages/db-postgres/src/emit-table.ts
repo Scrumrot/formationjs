@@ -1,6 +1,6 @@
 import type { Bound, Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
 import { commentText, holdsUnseen, LINE_FEED, splitWords, unseenEscaped } from "@formationjs/core";
-import type { ManagedRole, Resource, ResourceKey } from "@formationjs/resource";
+import type { ManagedRole, Referrer, Resource, ResourceKey } from "@formationjs/resource";
 import { fieldName, isInstant, requiredInRecord, statedDefault } from "@formationjs/resource";
 
 /**
@@ -893,6 +893,39 @@ const keyColumnName = (key: ResourceKey): string => {
   return SYSTEM_COLUMNS.includes(base) ? fingerprinted(base, key.name) : fitted(base);
 };
 
+/**
+ * A field's column where no other field of its table folds to the same name:
+ * from the field and the table's key column alone.
+ */
+const columnAlone = (keyColumn: string, field: string): string => {
+  const base = snake(field);
+
+  return base === ""
+    ? fingerprinted("field", field)
+    : base === keyColumn || SYSTEM_COLUMNS.includes(base) || byteLength(base) > IDENTIFIER_LIMIT
+      ? fingerprinted(base, field)
+      : base;
+};
+
+/** And where another does: by its fingerprint, whatever else is so. */
+const columnShared = (field: string): string => fingerprinted(snake(field) || "field", field);
+
+/**
+ * The names the foreign key from a field of another table can have, there
+ * being two: which it is depends on that table's other fields, and a table
+ * that is pointed at is not shown them. Whichever the key is called, it is
+ * one of these and no other field's, so a statement it refused can be laid at
+ * the right field without knowing which.
+ */
+export const constraintsFrom = (referrer: Referrer): readonly string[] => {
+  const table = tableName(referrer.from);
+  const key = keyColumnName(referrer.from.key);
+
+  return [...new Set([columnAlone(key, referrer.field), columnShared(referrer.field)])].map(
+    (column) => constraintName(table, column, "fkey"),
+  );
+};
+
 const naming = (resource: Resource): Naming => {
   const keyBase = snake(resource.key.name) || "id";
   const key = keyColumnName(resource.key);
@@ -902,11 +935,7 @@ const naming = (resource: Resource): Naming => {
     fields.filter((_, index) => bases[index] === base);
   const shared = (base: string): boolean => base === key || sharing(base).length > 1;
   const named = (field: string, base: string): string =>
-    base === ""
-      ? fingerprinted("field", field)
-      : shared(base) || SYSTEM_COLUMNS.includes(base) || byteLength(base) > IDENTIFIER_LIMIT
-        ? fingerprinted(base, field)
-        : base;
+    sharing(base).length > 1 ? columnShared(field) : columnAlone(key, field);
   const others = fields.map((field, index) => named(field, bases[index] ?? ""));
   // One sentence for a name taken by Postgres, whoever asked for it. A base
   // that several fields share is left to the warning below, which already
@@ -1051,6 +1080,25 @@ const heldTo = (
       column,
     })),
   };
+};
+
+/**
+ * This table's foreign keys by name, with the field each is on: what a write
+ * that one of them refused is laid at.
+ */
+export const foreignKeyFields = (
+  resource: Resource,
+): readonly Readonly<{ name: string; field: string }>[] => {
+  const table = tableName(resource);
+  const columns = draft(resource).map((entry) => entry.column);
+
+  return resource.references.flatMap((reference) => {
+    const column = columns.find((candidate) => candidate.field === reference.field);
+
+    return column === undefined
+      ? []
+      : [{ name: constraintName(table, column.name, "fkey"), field: reference.field }];
+  });
 };
 
 /** The table as a database would hold it: what a migration compares. */

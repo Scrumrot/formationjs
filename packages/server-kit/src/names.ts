@@ -24,6 +24,14 @@ export type ServerNames = Readonly<{
   listQueryType: string;
   pageType: string;
   createResultType: string;
+  /** What a replace comes to; only declared with an update. */
+  updateResultType: string;
+  /** The fields that hold another record's key; only declared where a write can point at nothing. */
+  referenceType: string;
+  /** What points at a record, that it is not removed for; only declared where something can. */
+  referrerType: string;
+  /** The in-memory repository with what the app's other ones ask of it; only declared where they do. */
+  memoryRepositoryType: string;
   /** What a revise is handed to decide with, and what it comes to; only declared with an update. */
   changeType: string;
   revisionType: string;
@@ -128,6 +136,10 @@ export const serverNames = (resource: Resource): ServerNames => {
     listQueryType: `${name}ListQuery`,
     pageType: `${name}Page`,
     createResultType: `${name}CreateResult`,
+    updateResultType: `${name}UpdateResult`,
+    referenceType: `${name}Reference`,
+    referrerType: `${name}Referrer`,
+    memoryRepositoryType: `Memory${name}Repository`,
     changeType: `${name}Change`,
     revisionType: `${name}Revision`,
     partingType: `${name}Parting`,
@@ -149,7 +161,7 @@ export const serverNames = (resource: Resource): ServerNames => {
 };
 
 /** "PurchaseOrder" → "purchase order", for comments and messages in generated code. */
-export const nounOf = (resource: Resource): string =>
+export const nounOf = (resource: Pick<Resource, "name">): string =>
   splitWords(resource.name)
     .map((word) => word.toLowerCase())
     .join(" ");
@@ -161,7 +173,8 @@ const KEY_TYPES: Readonly<Record<KeyType, string>> = {
   integer: "number",
 };
 
-export const keyTypeText = (resource: Resource): string => KEY_TYPES[resource.key.type];
+export const keyTypeText = (resource: Pick<Resource, "key">): string =>
+  KEY_TYPES[resource.key.type];
 
 const quote = (value: string): string => tsString(value);
 

@@ -314,6 +314,17 @@ export type Mounted = Readonly<{
   reads: boolean;
   repositoryType: string;
   memoryRepository: string;
+  /**
+   * What its in-memory repository asks the app's other ones, to keep what a
+   * database's foreign keys keep (`asksOthers`): for each field that holds
+   * another resource's key, whether there is such a record, and before a
+   * remove, what still points at the record. Each names the other resource by
+   * its `slug`. Left out where it asks nothing, which is most resources.
+   */
+  asks?: Readonly<{
+    holds: readonly Readonly<{ field: string; of: string }>[];
+    pointedAt: readonly Readonly<{ by: string; resource: string; field: string }>[];
+  }>;
   /** Present when a database adapter implemented the repository. */
   database?: Readonly<{ factory: string; clientType: string }>;
   /** Present when the repositories need a function only the app can write. */

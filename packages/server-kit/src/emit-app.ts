@@ -467,6 +467,75 @@ const factory = (
 ];
 
 /**
+ * What one resource's in-memory repository is handed to ask the others with,
+ * as the members of its options. Only what another mounted resource answers:
+ * a project is generated whole, so that is all of it, and a resource whose
+ * other half is somehow not here asks nothing and is told nothing.
+ */
+const asking = (entry: Mounted, mounted: readonly Mounted[]): readonly string[] => {
+  const other = (slug: string): Mounted | undefined => mounted.find((one) => one.slug === slug);
+  const holds = (entry.asks?.holds ?? []).flatMap((asked) => {
+    const of = other(asked.of);
+
+    return of === undefined
+      ? []
+      : [`${key(asked.field)}: (key) => ${dot("held", of.name)}.has(key),`];
+  });
+  const pointed = (entry.asks?.pointedAt ?? []).flatMap((asked) => {
+    const by = other(asked.by);
+
+    return by === undefined
+      ? []
+      : [
+          `${dot("held", by.name)}.pointing(${tsString(asked.field)}, key) ? { resource: ${tsString(asked.resource)}, field: ${tsString(asked.field)} }`,
+        ];
+  });
+
+  return [
+    ...(holds.length > 0 ? ["holds: {", ...holds, "},"] : []),
+    ...(pointed.length > 0 ? [`pointedAt: (key) => ${pointed.join(" : ")} : undefined,`] : []),
+  ];
+};
+
+/**
+ * `memoryRepositories` for an app in which one record points at another.
+ *
+ * A database holds one table to another by a foreign key. In memory there is
+ * no table, so each repository is handed questions to put to the others:
+ * whether there is a record with the key a write names, and what still holds
+ * the key of a record about to be removed. They are asked through `held`,
+ * which is every repository by its name, because each needs the ones made
+ * after it as much as the ones made before: nothing is asked until a request
+ * comes in, and by then all of them are there.
+ */
+const memoryFactory = (mounted: readonly Mounted[], managed: boolean): readonly string[] => [
+  `export const memoryRepositories = (${managed ? "managed: Managed" : ""}): Repositories => {`,
+  "// Each repository is handed what a database's foreign keys would keep for it: a",
+  "// write that names a record there is not is not made, and a record that another",
+  "// points at is not removed. Typed, and not inferred, because each is made",
+  "// from the others.",
+  "const held: Readonly<{",
+  ...mounted.map((entry) => `${key(entry.name)}: ReturnType<typeof ${entry.memoryRepository}>;`),
+  "}> = {",
+  ...mounted.map((entry) => {
+    const asks = asking(entry, mounted);
+    const given = [
+      ...(entry.managed === undefined ? [] : [`managed: ${dot("managed", entry.name)},`]),
+      ...asks,
+    ];
+
+    return given.length === 0
+      ? `${key(entry.name)}: ${entry.memoryRepository}(),`
+      : [`${key(entry.name)}: ${entry.memoryRepository}({`, ...given, "}),"].join("\n");
+  }),
+  "};",
+  "",
+  "return held;",
+  "};",
+  "",
+];
+
+/**
  * The API's description of itself: each resource's part, put in one document.
  * The parts are typed loosely on purpose. What is in a path or a schema is the
  * resource's business; all this function needs of a part is its three halves.
@@ -652,12 +721,14 @@ export const composeAppWith =
           ]
         : []),
       "/** Storage that lives in memory: for tests, and for a first run with no database. */",
-      ...factory(
-        "memoryRepositories",
-        managed ? ["managed: Managed"] : [],
-        mounted,
-        (entry) => `${entry.memoryRepository}(${supplied(entry)})`,
-      ),
+      ...(mounted.some((entry) => asking(entry, mounted).length > 0)
+        ? memoryFactory(mounted, managed)
+        : factory(
+            "memoryRepositories",
+            managed ? ["managed: Managed"] : [],
+            mounted,
+            (entry) => `${entry.memoryRepository}(${supplied(entry)})`,
+          )),
       ...(database && first?.database !== undefined
         ? [
             "/** Storage in Postgres, through any client with a `query` method. */",

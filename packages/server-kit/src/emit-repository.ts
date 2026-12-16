@@ -28,8 +28,9 @@ import {
   supports,
 } from "@formationjs/resource";
 
+import type { Mounted } from "./adapters.js";
 import type { ServerNames } from "./names.js";
-import { MODEL_MODULE, access, keyText, nounOf } from "./names.js";
+import { MODEL_MODULE, access, keyText, keyTypeText, nounOf } from "./names.js";
 
 /**
  * The repository module: the type the routes call, and an in-memory
@@ -47,7 +48,291 @@ import { MODEL_MODULE, access, keyText, nounOf } from "./names.js";
  * uuid's letters as having no case, and lists in the order the database
  * adapter's query asks for. Each of those was once left to "however a `Map`
  * does it", and each was a request the two answered differently.
+ *
+ * And it keeps what a database's foreign keys keep. A record is not written
+ * with the key of one there is not, and one that is pointed at is not removed:
+ * in a database the table refuses, and here each repository asks the next,
+ * which the app wires (`memoryRepositories`). Left unkept here, an app's tests
+ * would pass on writes its database refuses.
  */
+
+/**
+ * Whether a write can be refused for pointing at nothing: the resource can be
+ * written, and a field of its records holds another record's key.
+ */
+export const dangles = (resource: Resource): boolean =>
+  (supports(resource, "create") || supports(resource, "update")) &&
+  pointingFields(resource).length > 0;
+
+/**
+ * The fields that hold another record's key and that a client writes. One the
+ * server fills is not among them: a key it gets wrong is the app's mistake and
+ * no request's, and is thrown as any other fault of the app is.
+ */
+export const pointingFields = (resource: Resource): Resource["references"] =>
+  resource.references.filter((reference) =>
+    inputFields(resource).some((field) => fieldName(field) === reference.field),
+  );
+
+/** Whether a remove can be refused for what points at the record. */
+export const pinned = (resource: Resource): boolean =>
+  supports(resource, "delete") && resource.referencedBy.length > 0;
+
+/** The fields that hold the key of a record of another resource, and not of this one. */
+const outward = (resource: Resource): Resource["references"] =>
+  resource.references.filter((reference) => reference.to.name !== resource.name);
+
+/** Whether a client can write, in a field, the key of another record of this resource. */
+const pointsInward = (resource: Resource): boolean =>
+  pointingFields(resource).some((reference) => reference.to.name === resource.name);
+
+/** Whether another resource's records point at this one's. */
+const pointedAtByOthers = (resource: Resource): boolean =>
+  resource.referencedBy.some((referrer) => referrer.from.name !== resource.name);
+
+/**
+ * Whether the app's other in-memory repositories ask anything of this one:
+ * whether it has a record (they point at it), or whether one of its records
+ * holds a key (it points at them). It is then returned with the answers.
+ */
+export const asked = (resource: Resource): boolean =>
+  pointedAtByOthers(resource) || outward(resource).length > 0;
+
+/**
+ * What the memory repository is handed to ask the app's other ones with, as
+ * the members of its options. Exported for the app module, which fills them.
+ */
+export const asksOthers = (
+  resource: Resource,
+): Readonly<{ holds: Resource["references"]; pointedAt: boolean }> => ({
+  holds: dangles(resource)
+    ? pointingFields(resource).filter((reference) => reference.to.name !== resource.name)
+    : [],
+  pointedAt: pinned(resource) && pointedAtByOthers(resource),
+});
+
+/**
+ * The same, as the app module is told it (`Mounted.asks`): each other
+ * resource by the path it is mounted under. Nothing where nothing is asked.
+ */
+export const mountedAsks = (resource: Resource): Pick<Mounted, "asks"> => {
+  const asking = asksOthers(resource);
+  const holds = asking.holds.map((reference) => ({
+    field: reference.field,
+    of: reference.to.slug,
+  }));
+  const pointedAt = asking.pointedAt
+    ? resource.referencedBy
+        .filter((referrer) => referrer.from.name !== resource.name)
+        .map((referrer) => ({
+          by: referrer.from.slug,
+          resource: referrer.from.name,
+          field: referrer.field,
+        }))
+    : [];
+
+  return holds.length + pointedAt.length === 0 ? {} : { asks: { holds, pointedAt } };
+};
+
+/** The variant a write that points at nothing ends in, where one can. */
+const danglingVariant = (resource: Resource, names: ServerNames): readonly string[] =>
+  dangles(resource) ? [`  | Readonly<{ kind: "dangling"; field: ${names.referenceType} }>`] : [];
+
+/**
+ * The fields that point, as a type, and what points at a record, as another.
+ * Each is declared only where a write or a remove can be refused for it.
+ */
+const referenceTypes = (resource: Resource, names: ServerNames): readonly string[] => [
+  ...(dangles(resource)
+    ? [
+        "/**",
+        ` * The fields of ${article(nounOf(resource))} that hold the key of another record. A write that`,
+        " * names a record there is not is not made, and ends `dangling`, with the field.",
+        " */",
+        `export type ${names.referenceType} = ${pointingFields(resource)
+          .map((reference) => quote(reference.field))
+          .join(" | ")};`,
+        "",
+      ]
+    : []),
+  ...(pinned(resource)
+    ? [
+        "/**",
+        ` * What can point at ${article(nounOf(resource))}: a resource, and its field that holds the key. While`,
+        " * one does, the record is not removed, and the remove ends `referenced`.",
+        " */",
+        `export type ${names.referrerType} =`,
+        ...resource.referencedBy.map(
+          (referrer) =>
+            `  | Readonly<{ resource: ${quote(referrer.from.name)}; field: ${quote(referrer.field)} }>`,
+        ),
+        ";",
+        "",
+      ]
+    : []),
+];
+
+const capitalised = (text: string): string => text.slice(0, 1).toUpperCase() + text.slice(1);
+
+/** "a" or "an", with the noun: generated comments are read by people. */
+const article = (noun: string): string => `${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
+
+/** The module-level helper a write asks about each field that points with. */
+const absentFunction = (resource: Resource): readonly string[] =>
+  dangles(resource)
+    ? [
+        "/**",
+        " * Whether a field holds a key there is no record with. A blank points at",
+        " * nothing and is not asked about. Neither is a field nobody was given to ask",
+        " * about: a repository made by itself keeps what a table with no foreign key",
+        " * keeps.",
+        " */",
+        "const absent = <Key>(",
+        "  key: Key | null | undefined,",
+        "  holds: ((key: Key) => boolean) | undefined,",
+        "): boolean => key !== null && key !== undefined && holds !== undefined && !holds(key);",
+        "",
+      ]
+    : [];
+
+/** A key as the map of a resource with that key holds it. */
+const asHeld = (key: Resource["key"], value: string): string =>
+  key.type === "uuid" ? `${value}.toLowerCase()` : value;
+
+/**
+ * The function inside the memory repository that finds the first field of a
+ * write that points at nothing, in the schema's order: the order a database
+ * checks a new table's foreign keys in, which is the order they were added.
+ */
+const danglingFunction = (resource: Resource, names: ServerNames): readonly string[] => {
+  // The record's own key is one a write can name only where the client
+  // chooses it: a key the server mints is not known until the record is made.
+  const own = pointsInward(resource) && resource.key.mintedBy === "client";
+  const asks = (reference: Resource["references"][number]): string =>
+    reference.to.name !== resource.name
+      ? `options.holds?.${keyText(reference.field)}`
+      : own
+        ? // A record may point at itself, which a database allows too: the row
+          // is there by the time the key is looked for.
+          `(key) => ${asHeld(resource.key, "key")} === own || records.has(${asHeld(resource.key, "key")})`
+        : `(key) => records.has(${asHeld(resource.key, "key")})`;
+  const chain = pointingFields(resource).reduceRight(
+    (rest, reference) =>
+      `absent(${access("input", reference.field)}, ${asks(reference)}) ? ${quote(reference.field)} : ${rest}`,
+    "undefined",
+  );
+
+  return dangles(resource)
+    ? [
+        "// What a database's foreign keys ask of a write: that each field which holds",
+        "// another record's key holds one there is. Answers the first that does not.",
+        `const dangling = (input: ${names.inputType}${own ? `, own?: ${names.keyType}` : ""}): ${names.referenceType} | undefined =>`,
+        `  ${chain};`,
+        "",
+      ]
+    : [];
+};
+
+/**
+ * The function inside the memory repository that finds what points at a
+ * record: this resource's own records first, then the app's others, asked
+ * through what the repository was handed.
+ */
+const referrerFunction = (resource: Resource, names: ServerNames): readonly string[] => {
+  const key = access("record", resource.key.name);
+  const others = asksOthers(resource).pointedAt ? "options.pointedAt?.(id)" : "undefined";
+  const chain = resource.referencedBy
+    .filter((referrer) => referrer.from.name === resource.name)
+    .reduceRight(
+      (rest, referrer) =>
+        // Its own key apart: a record that points at itself is removed, as a
+        // database removes a row that only itself holds.
+        `[...records.values()].some((record) => ${access("record", referrer.field)} === id && ${key} !== id) ? { resource: ${quote(referrer.from.name)}, field: ${quote(referrer.field)} } : ${rest}`,
+      others,
+    );
+
+  return pinned(resource)
+    ? [
+        "// What a database's foreign keys ask of a remove: that no record holds the",
+        "// key of the one that goes. Answers the first thing found that does.",
+        `const referrer = (id: ${names.keyType}): ${names.referrerType} | undefined =>`,
+        `  ${chain};`,
+        "",
+      ]
+    : [];
+};
+
+/** What the app's other in-memory repositories ask of this one, as members. */
+const askedMembers = (resource: Resource): readonly string[] => [
+  ...(pointedAtByOthers(resource)
+    ? [`has: (key) => records.has(${asHeld(resource.key, "key")}),`]
+    : []),
+  ...(outward(resource).length > 0
+    ? ["pointing: (field, key) => [...records.values()].some((record) => record[field] === key),"]
+    : []),
+];
+
+/** The type of the in-memory repository where the app's other ones ask it anything. */
+const memoryType = (resource: Resource, names: ServerNames): readonly string[] =>
+  asked(resource)
+    ? [
+        "/**",
+        ` * The in-memory repository, and what the app's other ones ask of it. A database`,
+        " * holds one table to another by a foreign key. Here each repository asks the",
+        " * next, and the app's `memoryRepositories` is what puts the questions to them.",
+        " */",
+        `export type ${names.memoryRepositoryType} = ${names.repositoryType} &`,
+        "  Readonly<{",
+        ...(pointedAtByOthers(resource)
+          ? [
+              `/** Whether there is ${article(nounOf(resource))} with this key. */`,
+              `has: (key: ${names.keyType}) => boolean;`,
+            ]
+          : []),
+        ...(outward(resource).length > 0
+          ? [
+              `/** Whether ${article(nounOf(resource))} holds this key in the field. */`,
+              `pointing: (field: ${outward(resource)
+                .map((reference) => quote(reference.field))
+                .join(" | ")}, key: unknown) => boolean;`,
+            ]
+          : []),
+        "  }>;",
+        "",
+      ]
+    : [];
+
+/** The members of the memory repository's options that ask the app's other repositories. */
+const askingOptions = (resource: Resource, names: ServerNames): readonly string[] => {
+  const asking = asksOthers(resource);
+
+  return [
+    ...(asking.holds.length > 0
+      ? [
+          "/**",
+          " * Whether there is a record with a key, for each field that holds the key of",
+          " * another resource's: what a foreign key asks. A field left out is not asked",
+          " * about.",
+          " */",
+          `holds?: Readonly<{ ${asking.holds
+            .map(
+              (reference) =>
+                `${keyText(reference.field)}?: (key: ${keyTypeText(reference.to)}) => boolean;`,
+            )
+            .join(" ")} }>;`,
+        ]
+      : []),
+    ...(asking.pointedAt
+      ? [
+          "/**",
+          " * What among the other resources' records holds a key, asked before the",
+          " * record with it is removed. Left out, nothing is asked.",
+          " */",
+          `pointedAt?: (key: ${names.keyType}) => ${names.referrerType} | undefined;`,
+        ]
+      : []),
+  ];
+};
 
 // Exhaustive on purpose: a new kind of filter has to say what TypeScript calls it.
 const FILTER_TYPES: Readonly<Record<FilterKind, string>> = {
@@ -800,7 +1085,9 @@ const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] 
         `  | Readonly<{ kind: "revised"; record: ${names.recordType} }>`,
         `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
         `  | Readonly<{ kind: "missing" }>`,
-        `  | Readonly<{ kind: "contended" }>;`,
+        `  | Readonly<{ kind: "contended" }>`,
+        ...danglingVariant(resource, names),
+        ";",
         "",
       ]
     : [];
@@ -833,7 +1120,11 @@ const removeTypes = (resource: Resource, names: ServerNames): readonly string[] 
         `  | Readonly<{ kind: "removed" }>`,
         `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
         `  | Readonly<{ kind: "missing" }>`,
-        `  | Readonly<{ kind: "contended" }>;`,
+        `  | Readonly<{ kind: "contended" }>`,
+        ...(pinned(resource)
+          ? [`  | Readonly<{ kind: "referenced"; by: ${names.referrerType} }>`]
+          : []),
+        ";",
         "",
       ]
     : [];
@@ -843,7 +1134,7 @@ const removeTypes = (resource: Resource, names: ServerNames): readonly string[] 
  * revise below over again: the record goes only if the map still holds the
  * very one `parting` was shown.
  */
-const removeMethod = (names: ServerNames): readonly string[] => [
+const removeMethod = (resource: Resource, names: ServerNames): readonly string[] => [
   `remove: async <Refusal>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => {`,
   `const attempt = async (left: number): Promise<${names.removalType}<Refusal>> => {`,
   "const current = records.get(id);",
@@ -859,6 +1150,16 @@ const removeMethod = (names: ServerNames): readonly string[] => [
   `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
   "}",
   "",
+  ...(pinned(resource)
+    ? [
+        "// Asked last, as a database asks: a remove that was refused for another",
+        "// reason is answered with that one.",
+        "const by = referrer(id);",
+        "",
+        `if (by !== undefined) return { kind: "referenced", by };`,
+        "",
+      ]
+    : []),
   "records.delete(id);",
   `return { kind: "removed" };`,
   "};",
@@ -888,9 +1189,10 @@ const reviseMethod = (names: ServerNames): readonly string[] => [
   "// record that is gone: it is asked again, about the one held now.",
   `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
   "",
-  "const record = await repository.update(id, changed.input);",
+  "const written = await repository.update(id, changed.input);",
   "",
-  `return record === undefined ? { kind: "missing" } : { kind: "revised", record };`,
+  "// Whatever else a replace came to, a revise came to as well.",
+  `return written.kind === "updated" ? { kind: "revised", record: written.record } : written;`,
   "};",
   "",
   "return attempt(ATTEMPTS);",
@@ -905,7 +1207,7 @@ const typeMembers = (
   read: `read: (id: ${names.keyType}) => Promise<${names.recordType} | undefined>;`,
   create: `create: (input: ${names.inputType}) => Promise<${names.createResultType}>;`,
   update: [
-    `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.recordType} | undefined>;`,
+    `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.updateResultType}>;`,
     `revise: <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
   ].join("\n"),
   delete: `remove: <Refusal = never>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => Promise<${names.removalType}<Refusal>>;`,
@@ -930,6 +1232,22 @@ const createMethod = (resource: Resource, names: ServerNames): readonly string[]
       : key.mintedBy === "client"
         ? [`if (records.has(${sent})) return { kind: "conflict" };`, ""]
         : []),
+    ...(dangles(resource)
+      ? [
+          // The record's own key, where the client names it: a record may
+          // point at itself, and is then the record its field is the key of.
+          `const astray = dangling(input${
+            !pointsInward(resource) || key.mintedBy !== "client"
+              ? ""
+              : mintsUuid(resource)
+                ? ", key"
+                : `, ${sent}`
+          });`,
+          "",
+          `if (astray !== undefined) return { kind: "dangling", field: astray };`,
+          "",
+        ]
+      : []),
     ...(numbers(resource) ? ["numbered.last += 1;", ""] : []),
     ...(stamped.length > 0 ? ["const now = new Date();"] : []),
     `const record: ${names.recordType} = {`,
@@ -957,8 +1275,16 @@ const updateMethod = (resource: Resource, names: ServerNames): readonly string[]
     "update: async (id, input) => {",
     "const existing = records.get(id);",
     "",
-    "if (existing === undefined) return undefined;",
+    `if (existing === undefined) return { kind: "missing" };`,
     "",
+    ...(dangles(resource)
+      ? [
+          "const astray = dangling(input);",
+          "",
+          `if (astray !== undefined) return { kind: "dangling", field: astray };`,
+          "",
+        ]
+      : []),
     ...(touched.length > 0 ? ["const now = new Date();"] : []),
     `const record: ${names.recordType} = {`,
     spreadInput(resource),
@@ -970,7 +1296,7 @@ const updateMethod = (resource: Resource, names: ServerNames): readonly string[]
     "};",
     "",
     "records.set(id, record);",
-    "return record;",
+    `return { kind: "updated", record };`,
     "},",
   ];
 };
@@ -999,7 +1325,7 @@ const methods = (
   read: ["read: async (id) => records.get(id),"],
   create: createMethod(resource, names),
   update: [...updateMethod(resource, names), ...reviseMethod(names)],
-  delete: removeMethod(names),
+  delete: removeMethod(resource, names),
 });
 
 const modelImports = (resource: Resource, names: ServerNames): readonly string[] => [
@@ -1035,7 +1361,11 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
   const optionsType = [
     `seed?: readonly ${names.recordType}[];`,
     ...(managed ? [`managed: (input: ${names.inputType}) => ${names.managedType};`] : []),
-  ].join(" ");
+    ...askingOptions(resource, names),
+    // On one line where nothing is asked of another repository, as it always
+    // was: the members that ask carry comments, which need lines of their own.
+  ].join(askingOptions(resource, names).length === 0 ? " " : "\n");
+  const extras = askedMembers(resource);
 
   return [
     `import type { ${modelImports(resource, names).join(", ")} } from "./${MODEL_MODULE}";`,
@@ -1071,10 +1401,27 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           " */",
           `export type ${names.createResultType} =`,
           `  | Readonly<{ kind: "created"; record: ${names.recordType} }>`,
-          `  | Readonly<{ kind: "conflict" }>;`,
+          `  | Readonly<{ kind: "conflict" }>`,
+          ...danglingVariant(resource, names),
+          ";",
           "",
         ]
       : []),
+    ...(supports(resource, "update")
+      ? [
+          "/**",
+          " * What a replace came to. No record with that key is an ordinary answer to",
+          " * one, as a key already taken is to a create: callers switch on `kind`.",
+          " */",
+          `export type ${names.updateResultType} =`,
+          `  | Readonly<{ kind: "updated"; record: ${names.recordType} }>`,
+          `  | Readonly<{ kind: "missing" }>`,
+          ...danglingVariant(resource, names),
+          ";",
+          "",
+        ]
+      : []),
+    ...referenceTypes(resource, names),
     ...(managed
       ? [
           "/**",
@@ -1088,6 +1435,7 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
       : []),
     ...reviseTypes(resource, names),
     ...removeTypes(resource, names),
+    ...absentFunction(resource),
     ...instantFunctions(resource),
     ...uuidFunctions(resource),
     ...settledFunction(resource, names),
@@ -1099,8 +1447,8 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
     ...(supports(resource, "update")
       ? [
           " *",
-          ` * \`update\` replaces the whole ${noun} and resolves \`undefined\` when there is`,
-          " * none with that key. `revise` replaces it with what `change` makes of it as",
+          ` * \`update\` replaces the whole ${noun}, and says so when there is none with`,
+          " * that key. `revise` replaces it with what `change` makes of it as",
           " * it is held, and writes only over the record `change` was shown: two revises",
           " * of one record at the same moment are applied one after the other, each to",
           " * what the other left.",
@@ -1113,18 +1461,33 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           " * about the record as it is held, and removes that record and no other.",
         ]
       : []),
+    ...(dangles(resource)
+      ? [
+          " *",
+          " * A write that names, in a field which holds another record's key, a record",
+          " * there is not, is not made: it ends `dangling`, with the field.",
+        ]
+      : []),
+    ...(pinned(resource)
+      ? [
+          " *",
+          ` * ${capitalised(article(noun))} that another record points at is not removed: the remove ends`,
+          " * `referenced`, with what points.",
+        ]
+      : []),
     " */",
     `export type ${names.repositoryType} = Readonly<{`,
     ...resource.operations.map((operation) => members[operation]),
     "}>;",
     "",
+    ...memoryType(resource, names),
     "/**",
     ` * ${resource.plural} held in memory: for tests, and for running the routes before a`,
     " * database is chosen. Nothing here survives a restart.",
     " */",
     `export const ${names.memoryRepository} = (`,
     `  options: Readonly<{ ${optionsType} }>${managed ? "" : " = {}"},`,
-    `): ${names.repositoryType} => {`,
+    `): ${asked(resource) ? names.memoryRepositoryType : names.repositoryType} => {`,
     numbers(resource)
       ? "// One of the two mutable things in this module, on purpose: this map is the storage."
       : "// The one mutable thing in this module, on purpose: this map is the storage.",
@@ -1151,6 +1514,8 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           "",
         ]
       : []),
+    ...danglingFunction(resource, names),
+    ...referrerFunction(resource, names),
     ...(supports(resource, "update")
       ? [
           "// Named, where it would otherwise be returned as it is written, because a",
@@ -1159,9 +1524,16 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           ...resource.operations.flatMap((operation) => bodies[operation]),
           "};",
           "",
-          "return repository;",
+          extras.length === 0
+            ? "return repository;"
+            : ["return {", "...repository,", ...extras, "};"].join("\n"),
         ]
-      : ["return {", ...resource.operations.flatMap((operation) => bodies[operation]), "};"]),
+      : [
+          "return {",
+          ...resource.operations.flatMap((operation) => bodies[operation]),
+          ...extras,
+          "};",
+        ]),
     "};",
     "",
   ].join("\n");

@@ -79,6 +79,7 @@ import {
   WHOLE_PATTERN,
   emitServerKit,
   emitWebKit,
+  mountedAsks,
   needsManaged,
   writes,
 } from "@formationjs/server-kit";
@@ -580,6 +581,7 @@ const emitServed = (
       ...(guard === undefined ? {} : { access: guard.access }),
       repositoryType: kit.binding.names.repositoryType,
       memoryRepository: kit.binding.names.memoryRepository,
+      ...mountedAsks(resource),
       ...(kit.binding.openapiModule === undefined
         ? {}
         : { openapi: kit.binding.names.openApiFactory }),

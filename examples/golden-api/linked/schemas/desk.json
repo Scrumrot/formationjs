@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Desk",
+  "description": "A desk, known by its number: a key that is a whole number.",
+  "type": "object",
+  "required": ["number"],
+  "properties": {
+    "number": { "type": "integer", "minimum": 1 },
+    "floor": { "type": "integer" }
+  }
+}

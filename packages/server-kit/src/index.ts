@@ -45,7 +45,16 @@ export {
 } from "./names.js";
 
 export { bindingOf, emitServerKit, emitWebKit } from "./emit-server-kit.js";
-export { REVISE_ATTEMPTS, needsManaged } from "./emit-repository.js";
+export {
+  REVISE_ATTEMPTS,
+  asked,
+  asksOthers,
+  dangles,
+  mountedAsks,
+  needsManaged,
+  pinned,
+  pointingFields,
+} from "./emit-repository.js";
 export {
   DECIMAL_PATTERN,
   DEFAULT_LIMIT,

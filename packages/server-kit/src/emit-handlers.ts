@@ -31,6 +31,7 @@ import {
 
 import type { Guard } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
+import { dangles, pinned, pointingFields } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
 import {
   ARRIVED_TYPE,
@@ -246,6 +247,7 @@ const problemType = (
       : []),
     ...(addressesOne(resource) ? [`Readonly<{ error: "not_found" }>`] : []),
     ...(conflicts(resource) ? [`Readonly<{ error: "conflict" }>`] : []),
+    ...(pinned(resource) ? [`Readonly<{ error: "referenced"; by: ${names.referrerType} }>`] : []),
     ...(conditional(resource) ? [`Readonly<{ error: "changed" }>`] : []),
   ].map((variant) => `  | ${variant}`),
   // No operation is the one case with no failure to report, and no resource
@@ -983,6 +985,7 @@ const revising = (resource: Resource, names: ServerNames): readonly string[] => 
     "return NOT_FOUND;",
     `case "contended":`,
     "return CONTENDED;",
+    ...(dangles(resource) ? [`case "dangling":`, "return astray(revision.field);"] : []),
     "}",
     "};",
     "",
@@ -1086,6 +1089,26 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         "  status: 422,",
         `  body: { error: "invalid", issues },`,
         "});",
+        "",
+      ]
+    : []),
+  ...(dangles(resource)
+    ? [
+        "// What is said of a field that holds the key of a record there is not.",
+        `const NO_SUCH: Readonly<Record<${names.referenceType}, string>> = {`,
+        ...pointingFields(resource).map(
+          (reference) =>
+            `${keyText(reference.field)}: ${tsString(`There is no ${nounOf(reference.to)} with this key`)},`,
+        ),
+        "};",
+        "",
+        "/**",
+        " * A write that names a record there is not, as an answer. What is wrong with",
+        " * the request is the field, so it is answered as any other value that cannot",
+        " * be held is: a form shows it where the value was typed.",
+        " */",
+        `const astray = (field: ${names.referenceType}): ${names.answerType} =>`,
+        "  rejected([{ path: field, message: NO_SUCH[field] }]);",
         "",
       ]
     : []),
@@ -1814,6 +1837,9 @@ const bodies = (
     ...refuse(resource, true),
     "const result = await repository.create(parsed.data);",
     "",
+    ...(dangles(resource)
+      ? [`if (result.kind === "dangling") return astray(result.field);`, ""]
+      : []),
     `return result.kind === "conflict"`,
     `  ? { status: 409, body: { error: "conflict" } }`,
     "  : {",
@@ -1863,11 +1889,16 @@ const bodies = (
     "),",
     ");",
     "",
-    "const record = await repository.update(id, parsed.data);",
+    "const result = await repository.update(id, parsed.data);",
     "",
-    "return record === undefined",
-    "  ? NOT_FOUND",
-    "  : { status: 200, body: record, etag: versionOf(record) };",
+    "// No `default`: a new way for a replace to end has to be answered here.",
+    "switch (result.kind) {",
+    `case "updated":`,
+    "return { status: 200, body: result.record, etag: versionOf(result.record) };",
+    `case "missing":`,
+    "return NOT_FOUND;",
+    ...(dangles(resource) ? [`case "dangling":`, "return astray(result.field);"] : []),
+    "}",
     "},",
     `revise: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
     // A revise is an update, to whoever wrote the rules: one rule covers both.
@@ -1927,6 +1958,14 @@ const bodies = (
     "return NOT_FOUND;",
     `case "contended":`,
     "return CONTENDED;",
+    ...(pinned(resource)
+      ? [
+          `case "referenced":`,
+          "// Still there: something holds its key. What does is said, so that whoever",
+          "// asked knows what to remove or point elsewhere first.",
+          `return { status: 409, body: { error: "referenced", by: removal.by } };`,
+        ]
+      : []),
     "}",
     "},",
   ],
@@ -2021,6 +2060,8 @@ export const emitHandlers = (
     ...(supports(resource, "list") ? [names.sortType] : []),
     names.repositoryType,
     ...(supports(resource, "update") ? [names.revisionType] : []),
+    ...(dangles(resource) ? [names.referenceType] : []),
+    ...(pinned(resource) ? [names.referrerType] : []),
   ];
 
   return [
@@ -2087,6 +2128,20 @@ export const emitHandlers = (
           " * over that record as it was, and answers 412 where someone has written to",
           " * it since, with nothing written. A 409 is a record written to every time",
           " * this was about to write: the request can be sent again as it is.",
+        ]
+      : []),
+    ...(dangles(resource)
+      ? [
+          " *",
+          " * A write that names a record there is not, in a field that holds another",
+          " * record's key, is a 422 with that field: nothing was written.",
+        ]
+      : []),
+    ...(pinned(resource)
+      ? [
+          " *",
+          " * A remove of a record that another points at is a 409 that says what points",
+          " * at it (`referenced`): it is still there.",
         ]
       : []),
     ...(supports(resource, "list")

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Member",
+  "description": "A member of a team. Four of its fields hold the key of another record: a team's, which every member has; another member's, or null; a badge's and a desk's, which may be left out.",
+  "type": "object",
+  "required": ["name", "teamId", "mentorId"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "teamId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Team"
+    },
+    "mentorId": {
+      "type": ["string", "null"],
+      "format": "uuid",
+      "description": "The member who shows this one around: a record that points at one of its own kind.",
+      "x-formation-references": "Member"
+    },
+    "badgeCode": {
+      "type": "string",
+      "x-formation-references": "Badge"
+    },
+    "deskNumber": {
+      "type": ["integer", "null"],
+      "x-formation-references": "Desk"
+    }
+  }
+}

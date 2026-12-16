@@ -19,10 +19,26 @@ import {
   supports,
 } from "@formationjs/resource";
 import type { ServerBinding } from "@formationjs/server-kit";
-import { REVISE_ATTEMPTS, access, keyText, needsManaged } from "@formationjs/server-kit";
+import {
+  REVISE_ATTEMPTS,
+  access,
+  dangles,
+  keyText,
+  needsManaged,
+  pinned,
+  pointingFields,
+} from "@formationjs/server-kit";
 
 import type { MappedColumn } from "./emit-table.js";
-import { UTC_TODAY, ident, isInstant, mappedColumns, tableName } from "./emit-table.js";
+import {
+  UTC_TODAY,
+  constraintsFrom,
+  foreignKeyFields,
+  ident,
+  isInstant,
+  mappedColumns,
+  tableName,
+} from "./emit-table.js";
 import { tsString } from "@formationjs/core";
 
 /**
@@ -614,6 +630,129 @@ const withColumns = (line: string): string => line.replace(/\\\$\{COLUMNS\}/g, "
 
 // ---- The module -------------------------------------------------------------
 
+/**
+ * What reads, off whatever a client threw, which foreign key refused a
+ * statement. Declared where a statement of this module can be refused by one.
+ */
+const refusedBy = (resource: Resource): readonly string[] =>
+  dangles(resource) || pinned(resource)
+    ? [
+        "/**",
+        " * The name of the foreign key that refused a statement, or nothing where what",
+        " * was thrown is anything else. A database says which with a code and the",
+        " * key's name, and node-postgres and PGlite both throw an error that carries",
+        " * the two. `23503` is a key that no row has. A row that is still pointed at is",
+        " * `23001` from Postgres 18, and `23503` before it.",
+        " */",
+        "const refusedBy = (thrown: unknown): string | undefined => {",
+        "const said =",
+        `typeof thrown === "object" && thrown !== null`,
+        "? (thrown as Readonly<Record<string, unknown>>)",
+        ": {};",
+        `const constraint = said["constraint"];`,
+        "",
+        `return (said["code"] === "23503" || said["code"] === "23001") && typeof constraint === "string"`,
+        "? constraint",
+        ": undefined;",
+        "};",
+        "",
+      ]
+    : [];
+
+/**
+ * What turns a write a foreign key of this table refused into the answer a
+ * repository gives one: the field that names a record there is not.
+ */
+const pointingGuard = (resource: Resource, server: ServerBinding): readonly string[] => {
+  const written = pointingFields(resource).map((reference) => reference.field);
+
+  return dangles(resource)
+    ? [
+        "// This table's foreign keys, by name, and the field each is on.",
+        `const FOREIGN_KEYS: readonly (readonly [string, ${server.names.referenceType}])[] = [`,
+        ...foreignKeyFields(resource)
+          .filter((key) => written.includes(key.field))
+          .map((key) => `[${quote(key.name)}, ${quote(key.field)}],`),
+        "];",
+        "",
+        "/**",
+        " * Runs a write, and answers with the field where a foreign key of this table",
+        " * refused it: the record the field names is not there, or went while this",
+        " * was writing. Anything else thrown is thrown on.",
+        " */",
+        "const pointing = async <Result>(",
+        "  write: () => Promise<Result>,",
+        `): Promise<Result | Readonly<{ kind: "dangling"; field: ${server.names.referenceType} }>> => {`,
+        "try {",
+        "return await write();",
+        "} catch (thrown) {",
+        "const refused = refusedBy(thrown);",
+        "const field = FOREIGN_KEYS.find(([name]) => name === refused)?.[1];",
+        "",
+        "if (field === undefined) throw thrown;",
+        "",
+        `return { kind: "dangling", field };`,
+        "}",
+        "};",
+        "",
+      ]
+    : [];
+};
+
+/**
+ * The same for a remove: what still holds the key of the record that was to
+ * go. Each field that can has two names its key may go by (`constraintsFrom`).
+ */
+const pinnedGuard = (resource: Resource, server: ServerBinding): readonly string[] =>
+  pinned(resource)
+    ? [
+        "// The foreign keys that point at this table, by name, and what each is the",
+        "// key of. A field's key has one of two names, by whether another field of",
+        "// its table folds to the same column: both are here.",
+        `const HELD_BY: readonly (readonly [string, ${server.names.referrerType}])[] = [`,
+        ...resource.referencedBy.flatMap((referrer) =>
+          constraintsFrom(referrer).map(
+            (name) =>
+              `[${quote(name)}, { resource: ${quote(referrer.from.name)}, field: ${quote(referrer.field)} }],`,
+          ),
+        ),
+        "];",
+        "",
+        "/**",
+        " * Runs a remove, and answers with what points at the record where a foreign",
+        " * key refused it: the row is still there. Anything else thrown is thrown on.",
+        " */",
+        "const releasing = async <Result>(",
+        "  remove: () => Promise<Result>,",
+        `): Promise<Result | Readonly<{ kind: "referenced"; by: ${server.names.referrerType} }>> => {`,
+        "try {",
+        "return await remove();",
+        "} catch (thrown) {",
+        "const refused = refusedBy(thrown);",
+        "const by = HELD_BY.find(([name]) => name === refused)?.[1];",
+        "",
+        "if (by === undefined) throw thrown;",
+        "",
+        `return { kind: "referenced", by };`,
+        "}",
+        "};",
+        "",
+      ]
+    : [];
+
+/**
+ * A method's lines, run through one of the two above where a foreign key can
+ * refuse what it does, and as they always were where none can.
+ */
+const guarded = (
+  head: string,
+  body: readonly string[],
+  guard?: Readonly<{ by: string; result: string }>,
+): readonly string[] =>
+  guard === undefined
+    ? [`${head} => {`, ...body, "},"]
+    : [`${head} =>`, `${guard.by}<${guard.result}>(async () => {`, ...body, "}),"];
+
 /** The statement a list runs: its own, or the one for the order that was asked for. */
 const LISTED = "sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0]";
 
@@ -660,28 +799,36 @@ const methods = (
     "return row === undefined ? undefined : toRecord(row);",
     "},",
   ],
-  create: [
+  create: guarded(
     // The input is named only where it is read. Where every field is the
     // server's, the insert is `default values` and takes nothing from it, and
     // a parameter nothing reads does not compile under `noUnusedParameters`.
     // A value is the input's or the app's own function's, and that function is
     // handed the input, so one value of either kind means it is read.
-    `create: async (${built.createValues.length > 0 || needsManaged(resource) ? "input" : ""}) => {`,
-    ...(needsManaged(resource) ? ["const supplied = options.managed(input);"] : []),
-    `const [row] = await rows(CREATE, [${built.createValues.join(", ")}]);`,
-    "",
-    `return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };`,
-    "},",
-  ],
+    `create: async (${built.createValues.length > 0 || needsManaged(resource) ? "input" : ""})`,
+    [
+      ...(needsManaged(resource) ? ["const supplied = options.managed(input);"] : []),
+      `const [row] = await rows(CREATE, [${built.createValues.join(", ")}]);`,
+      "",
+      `return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };`,
+    ],
+    dangles(resource) ? { by: "pointing", result: server.names.createResultType } : undefined,
+  ),
   update: built.updates
     ? [
         // The same, for a replace that sets a stamp and nothing a client sent.
-        `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")}) => {`,
-        `const [row] = await rows(UPDATE, [${["id", ...built.updateValues].join(", ")}]);`,
-        "",
-        "return row === undefined ? undefined : toRecord(row);",
-        "},",
-        `revise: async <Refusal>(id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => {`,
+        ...guarded(
+          `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")})`,
+          [
+            `const [row] = await rows(UPDATE, [${["id", ...built.updateValues].join(", ")}]);`,
+            "",
+            `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
+          ],
+          dangles(resource) ? { by: "pointing", result: server.names.updateResultType } : undefined,
+        ),
+        `revise: async <Refusal>(id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => ${
+          dangles(resource) ? `pointing<${server.names.revisionType}<Refusal>>(async () => {` : "{"
+        }`,
         `const attempt = async (left: number): Promise<${server.names.revisionType}<Refusal>> => {`,
         "const [held] = await rows(HELD, [id]);",
         "",
@@ -704,7 +851,7 @@ const methods = (
         "};",
         "",
         "return attempt(ATTEMPTS);",
-        "},",
+        dangles(resource) ? "})," : "},",
       ]
     : [
         // Nothing in this resource is a client's to change, so replacing a
@@ -712,7 +859,7 @@ const methods = (
         "update: async (id) => {",
         "const [row] = await rows(READ, [id]);",
         "",
-        "return row === undefined ? undefined : toRecord(row);",
+        `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
         "},",
         // And a revise has nothing to write over, so nothing can come between:
         // `change` is still asked, because what it refuses is still refused.
@@ -730,7 +877,9 @@ const methods = (
         "},",
       ],
   delete: [
-    `remove: async <Refusal>(id: ${server.names.keyType}, parting?: ${server.names.partingType}<Refusal>) => {`,
+    `remove: async <Refusal>(id: ${server.names.keyType}, parting?: ${server.names.partingType}<Refusal>) => ${
+      pinned(resource) ? `releasing<${server.names.removalType}<Refusal>>(async () => {` : "{"
+    }`,
     "// With nothing to ask, one statement: it finds the row or it does not.",
     "if (parting === undefined)",
     `return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };`,
@@ -756,7 +905,7 @@ const methods = (
     "};",
     "",
     "return attempt(ATTEMPTS);",
-    "},",
+    pinned(resource) ? "})," : "},",
   ],
 });
 
@@ -791,7 +940,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
       : []),
     // The revision is named only where a revise tries again, and has to say
     // what each try comes to.
-    `import type { ${[...(revises ? [server.names.changeType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
     "",
     "/**",
     " * All this module asks of a Postgres client: run one statement with its",
@@ -839,6 +988,10 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
         ]
       : []),
     ...built.declarations.map(withColumns),
+    ...(dangles(resource) || pinned(resource) ? [""] : []),
+    ...refusedBy(resource),
+    ...pointingGuard(resource, server),
+    ...pinnedGuard(resource, server),
     ...((revises && built.updates) || removes
       ? [
           "",
