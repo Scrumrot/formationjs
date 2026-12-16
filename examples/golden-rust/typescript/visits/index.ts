@@ -24,7 +24,7 @@ export type {
   VisitHandlers,
 } from "./handlers";
 export { visitOpenApi } from "./openapi";
-export { visitExample } from "./example";
+export { visitExample, visitRefused } from "./example";
 export { createPostgresVisitRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createVisitRoutes } from "./routes";

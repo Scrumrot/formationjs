@@ -9,7 +9,7 @@
     "dev": "astro dev",
     "build": "npm run generate && astro build",
     "preview": "astro preview",
-    "check": "node ../scripts/check-docs.mjs --links"
+    "check": "node ../scripts/check-docs.mjs --links && node ../scripts/shown-commands.mjs"
   },
   "dependencies": {
     "@astrojs/react": "^7.1.10",

@@ -24,7 +24,7 @@ export type {
   CustomerHandlers,
 } from "./handlers";
 export { customerOpenApi } from "./openapi";
-export { customerExample } from "./example";
+export { customerExample, customerRefused } from "./example";
 export { createPostgresCustomerRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createCustomerRoutes } from "./routes";

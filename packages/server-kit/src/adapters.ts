@@ -1,4 +1,4 @@
-import type { AskValidator, Diagnostic, GeneratedFile } from "@formationjs/core";
+import type { AskValidator, Diagnostic, GeneratedFile, RemoteRoutes } from "@formationjs/core";
 import type { Access, Audited, Operation, Resource } from "@formationjs/resource";
 
 import type { ServerNames } from "./names.js";
@@ -156,6 +156,13 @@ export type ApiAdapter = (input: ApiAdapterInput) => ApiAdapterOutput;
 export type ClientAdapterInput = Readonly<{
   resource: Resource;
   server: ServerBinding;
+  /**
+   * The routes to call, where they are not formation's own: given, `resource`
+   * has only the operations these have. A client for them has the methods and
+   * the replies that one for formation's has, less `revise`, and its list takes
+   * no `filter` and no `sort`.
+   */
+  routes?: RemoteRoutes;
 }>;
 
 /** One method of a generated client, as far as generated code that calls it has to know it. */
@@ -222,6 +229,12 @@ export type ClientAdapterOutput = Readonly<{
      * has one that takes no order.
      */
     sort?: Readonly<{ type: string; module: string }>;
+    /**
+     * Set where the API does not say how many records there are. A page's
+     * `total` is then only known once its end is in view: it is one more than
+     * was seen for as long as there may be more.
+     */
+    uncounted?: boolean;
   }>;
 }>;
 
@@ -325,6 +338,8 @@ export type Mounted = Readonly<{
   example?: Readonly<{
     /** The exported bodies: `{ create, replace }`. */
     bodies: string;
+    /** The exported changes to `create` that the validator refuses, a rule at a time. */
+    refused: string;
     /** The exported validator of what a client sends. */
     inputSchema: string;
     /** The property a record is identified by. */

@@ -29,3 +29,37 @@ export const seatExample: Readonly<{
     label: "second label",
   },
 };
+
+/**
+ * What is wrong with a seat, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const seatRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] = [
+  {
+    field: "number",
+    that: "left out",
+  },
+  {
+    field: "number",
+    that: "null",
+    value: null,
+  },
+  {
+    field: "number",
+    that: "not a number",
+    value: "none of these",
+  },
+  {
+    field: "number",
+    that: "not a whole number",
+    value: 1.5,
+  },
+  {
+    field: "label",
+    that: "not a text",
+    value: 7,
+  },
+];

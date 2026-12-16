@@ -49,6 +49,8 @@ export type ServerNames = Readonly<{
   openApiFactory: string;
   /** Two request bodies the input validator accepts; only declared when they could be made. */
   example: string;
+  /** The changes to the example that the validator refuses, one rule broken by each. */
+  refused: string;
   /**
    * The route parameter a record's key is read from: `orderKey`, in
    * `/:orderKey` and in the description's `/{orderKey}`.
@@ -136,6 +138,7 @@ export const serverNames = (resource: Resource): ServerNames => {
     routesFactory: `create${name}Routes`,
     openApiFactory: `${camelCase(name)}OpenApi`,
     example: `${camelCase(name)}Example`,
+    refused: `${camelCase(name)}Refused`,
     keyParameter: `${camelCase(name)}Key`,
   };
 };

@@ -1,8 +1,14 @@
 import type { AskValidator, Diagnostic, FormIR, GeneratedFile, Outcome } from "@formationjs/core";
 import { camelCase, failed, ok, tsString } from "@formationjs/core";
 import { notText, readText } from "./read-text.js";
-import type { NamedSchema } from "@formationjs/ingest-json-schema";
-import { everySchema, fromJsonSchema, readsAsObject } from "@formationjs/ingest-json-schema";
+import type { NamedSchema, RoutesRead } from "@formationjs/ingest-json-schema";
+import {
+  everySchema,
+  fromJsonSchema,
+  readsAsObject,
+  routesOf,
+  selectSchema,
+} from "@formationjs/ingest-json-schema";
 import { fromZodModule } from "@formationjs/ingest-zod";
 import type { SchemaLibraryId } from "@formationjs/registry";
 import { emitZodSchema } from "@formationjs/schema-zod";
@@ -54,6 +60,8 @@ export type IngestedSchema = Readonly<{
    * and that is named after what the schema turned out to be called.
    */
   schemaFile: (folderDir: string) => GeneratedFile;
+  /** Which of its document's own routes are about it. Present for a document, whether or not it has any. */
+  routes?: RoutesRead;
   /** An authored schema, to ask about a value. A generated one knows nothing its IR does not. */
   askValidator?: AskValidator;
 }>;
@@ -200,6 +208,8 @@ const ingestDocument = async (request: IngestRequest): Promise<Outcome<IngestedS
 
   const form = outcome.value;
   const schemaExport = `${camelCase(form.name)}Schema`;
+  // Found, since the read above found it: there is no form out of a schema that is missing.
+  const selected = selectSchema(read.value, request.select);
   const content = emitZodSchema(form, schemaExport);
 
   return ok<IngestedSchema>(
@@ -208,6 +218,7 @@ const ingestDocument = async (request: IngestRequest): Promise<Outcome<IngestedS
       schemaExport,
       origin: "generated",
       schemaFile: () => ({ path: `${SCHEMA_MODULE}.ts`, content }),
+      ...(selected.kind === "found" ? { routes: routesOf(read.value, selected.schema) } : {}),
     },
     outcome.diagnostics,
   );

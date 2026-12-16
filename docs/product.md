@@ -943,9 +943,14 @@ and each ends, as a milestone does, with something a golden project or a test ch
   manifest. `formation adopt` would write both into an app that exists (which framework
   answers HTTP, where generated folders go) and generate beside what is there, touching no
   file it did not write.
-- **A web side for an API that is somebody else's.** The client is written beside
+- **A web side for an API that is somebody else's. Built.** The client is written beside
   formation's own routes. From an OpenAPI document alone: the client, the forms and the
-  pages, and no server at all.
+  pages, and no server at all. It is a config with a `client` and no `api`. Which routes are
+  a record's is told by what they answer with (`routes.ts` in `ingest-json-schema`), and the
+  client turns that API's paging, wrapping and refusals into the replies every client gives,
+  so the pages did not have to change for it, but for one that cannot say how many records
+  there are. Not built: narrowing and sorting by the API's own parameters, a collection under
+  another record, and a template to start such a project from.
 - **Every resource in a document at once. Built.** `--select` takes one schema out of an
   OpenAPI document, and a first prototype wants all of them: `formation add <document>
 --all`, with `--except` for the ones that are no record. Each schema is asked for by the
@@ -987,13 +992,74 @@ was measured. It is not built.
   none of 3,000 refusals. It ends with a test in each golden project that sends 1 MB to
   a route that refuses it and reads the refusal every time.
 
+And some taken (2026-12-15) from a list another model was asked for, each checked against
+what is here before it was. None is begun. In the order they are worth doing:
+
+- **A save that would undo somebody else's.** The form a page edits a record with sends the
+  whole record, and the replace behind it is `where "id" = $1`: of two people who open one
+  record, the second to save puts back what the first changed, and nobody is told. A revise
+  already reads a record's version and writes only over that one, so what is missing is the
+  version leaving the service and coming back: an `ETag` on a read, `If-Match` on a replace
+  and a delete, one more reply for the client (the record has changed since), and a page that
+  says so and offers what is there now. In both languages, and held to one answer.
+- **One record that points at another.** The first gap of §10 a prototype meets (an order
+  has a customer). The schema says which resource a field names, in the one place for what
+  its keywords cannot say (below). Then the column has a foreign key and an index, the routes
+  say which field named nothing, the form has a picker that searches, and a list shows the
+  other record's name and goes to it. Deleting what is pointed at is refused unless the
+  schema says otherwise.
+- **What a run would change, shown.** `--dry-run` names files. Before taking a new version or
+  a changed schema what somebody wants to read is the lines, and the SQL of the migration
+  first. It is also what `formation upgrade` needs, so it comes before that one or with it.
+- **Schemas from a database that exists.** `adopt` is for an app that exists, and beside most
+  of those is a database whose tables are the one true account of its records. Read from a
+  dump of the schema (`pg_dump --schema-only`) and not over a connection, so formation is
+  never given a way into it. What a column's type does not say (a format, a meaning) the run
+  lists as questions.
+- **Records in and out as a file.** A prototype replaces a spreadsheet more often than it
+  replaces an app. A list answered as CSV, narrowed as the list is, and a file of records
+  taken in with each row held to the same validator and its issues said by row. A cell a
+  spreadsheet would run as a formula is written so that it does not.
+- **The kit for somebody else's adapter.** `plan.md` §9 has `plugin-kit`, and nothing has
+  been built of it. The laws and the golden schemas are what an adapter has to satisfy, and
+  they can only be run from inside this repository. Given out, with a way for a project to
+  name an adapter that is not formation's, whoever has a UI kit or a framework of their own
+  can write it and know that it holds. That matters most where nothing can be sent here.
+- **A smaller place to run.** The two ways to deploy are a cluster and the same cluster on
+  AWS, whose standing cost is out of proportion to one small app. One machine with no
+  cluster (the two images, a proxy in front that checks certificates, and units `systemd`
+  keeps running) is also what a closed network tends to have. Then AWS's own way to run a
+  container without a cluster. The second is when the deployment IR (§9) has two targets to
+  be drawn from.
+- **USWDS, the U.S. Web Design System, as a third UI kit.** After MUI and shadcn/ui have what
+  is above, since each of those things is drawn by every kit there is. It brings a dependency
+  (`@uswds/uswds`), named to the owner before it is added.
+- **What is in a Rust project's build.** A Node project writes its SBOM and a Rust one has
+  none. The list is in `Cargo.lock`, so it may take no tool to write it.
+
+Left out, and why. Most of that list was one more adapter for a seam that has several:
+databases, UI kits, clouds, frameworks. Each is a thing to keep true for
+as long as it is offered, and the kit above is the better answer to wanting one. The third
+language stays Java and the next database SQLite. A live feed of changes, GraphQL's
+neighbours (tRPC, gRPC), desktop and mobile are each a different product until somebody
+needs one.
+
 And for tests. A created project has them (every route of every resource against the
 example its schema gives, each way of signing in, the app against the running service),
 and what a schema itself rules has none of its own:
 
-- **A case per rule.** `plan.md` §7 derives cases from a form's fields (a required field
-  left empty, a number under its minimum). The same cases asked of the routes too, so that
-  the form and the service are held to one list.
+- **A case per rule.** Built for the routes (2026-12-15), in both languages. Beside a
+  resource's example is a list of changes to it, each of which breaks one rule the schema
+  states (a field left out, a text past its longest, a value that is no option), and a
+  created project's tests send every one and want a 422 that names the field
+  (`refused.ts` in `packages/resource`). It is data and not a test per rule, so one list
+  serves the routes, the Rust reader and whatever is written next, and it follows the
+  schema with no test regenerated. A schema written in Zod is asked about each case first,
+  since it may turn what it is sent into what it wants. Not there: what is inside a nested
+  value, a bound past 1,000 characters, a refinement, and the forms, which are to be held to
+  the same list (`plan.md` §7, whose `TestCase` this stands in for). A form cannot be sent
+  some of it (a checkbox holds no text), so each kind of case has to say whether a control
+  can make it.
 - **Tests with a form or a resource written outside a project**, which today is written
   with none.
 - **A browser's own run of the app**, for the whole-app templates. It brings a dependency

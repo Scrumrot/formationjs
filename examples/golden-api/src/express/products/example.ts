@@ -39,3 +39,145 @@ export const productExample: Readonly<{
     releasedOn: "2031-06-26",
   },
 };
+
+/**
+ * What is wrong with a product, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const productRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] =
+  [
+    {
+      field: "sku",
+      that: "left out",
+    },
+    {
+      field: "sku",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "sku",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "sku",
+      that: "shorter than 3",
+      value: "AB",
+    },
+    {
+      field: "sku",
+      that: "longer than 32",
+      value: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    },
+    {
+      field: "sku",
+      that: "not of its pattern",
+      value: "?",
+    },
+    {
+      field: "name",
+      that: "left out",
+    },
+    {
+      field: "name",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "name",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "name",
+      that: "shorter than 1",
+      value: "",
+    },
+    {
+      field: "name",
+      that: "longer than 120",
+      value:
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    },
+    {
+      field: "price",
+      that: "left out",
+    },
+    {
+      field: "price",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "price",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "price",
+      that: "too small",
+      value: -1,
+    },
+    {
+      field: "stock",
+      that: "not a number",
+      value: "none of these",
+    },
+    {
+      field: "stock",
+      that: "not a whole number",
+      value: 1.5,
+    },
+    {
+      field: "stock",
+      that: "too small",
+      value: -1,
+    },
+    {
+      field: "stock",
+      that: "too large",
+      value: 100001,
+    },
+    {
+      field: "status",
+      that: "left out",
+    },
+    {
+      field: "status",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "status",
+      that: "none of its options",
+      value: "none of these",
+    },
+    {
+      field: "tags",
+      that: "left out",
+    },
+    {
+      field: "tags",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "tags",
+      that: "not a list",
+      value: "none of these",
+    },
+    {
+      field: "tags",
+      that: "more than 5",
+      value: ["first tags", "first tags", "first tags", "first tags", "first tags", "first tags"],
+    },
+    {
+      field: "releasedOn",
+      that: "not a date",
+      value: "none of these",
+    },
+  ];

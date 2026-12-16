@@ -24,5 +24,5 @@ export type {
   MeetingHandlers,
 } from "./handlers";
 export { meetingOpenApi } from "./openapi";
-export { meetingExample } from "./example";
+export { meetingExample, meetingRefused } from "./example";
 export { createMeetingRoutes } from "./routes";

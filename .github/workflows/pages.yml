@@ -27,6 +27,7 @@ on:
       - "site/**"
       - ".github/workflows/pages.yml"
       - "scripts/check-docs.mjs"
+      - "scripts/shown-commands.mjs"
       - "README.md"
       - "docs/**"
       - "skills/**"
@@ -38,6 +39,7 @@ on:
       - "site/**"
       - ".github/workflows/pages.yml"
       - "scripts/check-docs.mjs"
+      - "scripts/shown-commands.mjs"
       - "README.md"
       - "docs/**"
       - "skills/**"
@@ -98,7 +100,9 @@ jobs:
 
       # Whether the pages still say what is so, as far as that can be asked
       # without reading them: scripts/check-docs.mjs says what it asks. After
-      # the build, because the links it follows are the built site's.
+      # the build, because the links it follows are the built site's. Then every
+      # formation command a page shows is run, and held to the output the page
+      # prints under it (scripts/shown-commands.mjs).
       - run: npm run check
 
       # On the weekly run only: a pull request is not the place to be told

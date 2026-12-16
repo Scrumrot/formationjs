@@ -24,7 +24,7 @@ export type {
   OddityHandlers,
 } from "./handlers";
 export { oddityOpenApi } from "./openapi";
-export { oddityExample } from "./example";
+export { oddityExample, oddityRefused } from "./example";
 export { createPostgresOddityRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createOddityRoutes } from "./routes";

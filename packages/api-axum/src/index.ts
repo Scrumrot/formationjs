@@ -1,7 +1,13 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import { TABLE_FILE, emitTable } from "@formationjs/db-postgres";
 import type { Audited, Resource } from "@formationjs/resource";
-import { exampleOf, readsRecords, suppliedFields, supports } from "@formationjs/resource";
+import {
+  exampleOf,
+  readsRecords,
+  refusedOf,
+  suppliedFields,
+  supports,
+} from "@formationjs/resource";
 import { describeResource, serverNames } from "@formationjs/server-kit";
 
 import type { AccessSource } from "./emit-access.js";
@@ -346,7 +352,12 @@ export const emitAxumResource = ({
       { path: "handlers.rs", content: emitHandlers(resource, names, plan, audit, access, audited) },
       { path: "routes.rs", content: emitRoutes(resource, names, access, logs, audited) },
       ...(example?.kind === "made"
-        ? [{ path: "example.rs", content: emitExample(names, example.bodies) }]
+        ? [
+            {
+              path: "example.rs",
+              content: emitExample(names, example.bodies, refusedOf(resource, example.bodies)),
+            },
+          ]
         : []),
       ...(part === undefined ? [] : [{ path: "openapi.rs", content: emitOpenApi(names, part) }]),
       ...(table === undefined

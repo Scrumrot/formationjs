@@ -124,12 +124,12 @@ export const buildProgram = (): Command => {
     .option("--db <id>", "database the table is written for (postgres)")
     .option(
       "--client <id>",
-      "a typed client for the routes (fetch); needs --api, and beside --api axum --web-out as well",
+      "a typed client for the routes (fetch): the ones --api writes (beside --api axum it needs --web-out as well), or without --api the ones the schema's own OpenAPI document describes",
     )
     .option("--openapi", "also describe the routes, as part of an OpenAPI document; needs --api")
     .option(
       "--state <id>",
-      "also write the form for what a client may send: what holds its values (zustand, formstand, react-hook-form, tanstack-form); needs --ui and --api, and beside --api axum --web-out as well",
+      "also write the form for what a client may send: what holds its values (zustand, formstand, react-hook-form, tanstack-form); needs --ui, and --api or --client, and beside --api axum --web-out as well",
     )
     .option(
       "--ui <id>",

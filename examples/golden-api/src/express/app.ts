@@ -8,6 +8,7 @@ import {
   createOrderRoutes,
   orderOpenApi,
   orderExample,
+  orderRefused,
   orderInputSchema,
 } from "./orders";
 import type { ProductRepository } from "./products";
@@ -16,6 +17,7 @@ import {
   createProductRoutes,
   productOpenApi,
   productExample,
+  productRefused,
   productInputSchema,
 } from "./products";
 import type { BookRepository } from "./books";
@@ -24,6 +26,7 @@ import {
   createBookRoutes,
   bookOpenApi,
   bookExample,
+  bookRefused,
   bookInputSchema,
 } from "./books";
 import type { TicketRepository, TicketInput, TicketManaged } from "./tickets";
@@ -32,6 +35,7 @@ import {
   createTicketRoutes,
   ticketOpenApi,
   ticketExample,
+  ticketRefused,
   ticketInputSchema,
 } from "./tickets";
 import type { MeetingRepository } from "./meetings";
@@ -40,6 +44,7 @@ import {
   createMeetingRoutes,
   meetingOpenApi,
   meetingExample,
+  meetingRefused,
   meetingInputSchema,
 } from "./meetings";
 import type { DeviceRepository } from "./devices";
@@ -48,6 +53,7 @@ import {
   createDeviceRoutes,
   deviceOpenApi,
   deviceExample,
+  deviceRefused,
   deviceInputSchema,
 } from "./devices";
 import type { SeatRepository } from "./seats";
@@ -56,6 +62,7 @@ import {
   createSeatRoutes,
   seatOpenApi,
   seatExample,
+  seatRefused,
   seatInputSchema,
 } from "./seats";
 import type { TagRepository } from "./tags";
@@ -64,6 +71,7 @@ import {
   createTagRoutes,
   tagOpenApi,
   tagExample,
+  tagRefused,
   tagInputSchema,
 } from "./tags";
 import type { CategoryRepository } from "./categories";
@@ -72,6 +80,7 @@ import {
   createCategoryRoutes,
   categoryOpenApi,
   categoryExample,
+  categoryRefused,
   categoryInputSchema,
 } from "./categories";
 import type { CustomerRepository } from "./customers";
@@ -80,6 +89,7 @@ import {
   createCustomerRoutes,
   customerOpenApi,
   customerExample,
+  customerRefused,
   customerInputSchema,
 } from "./customers";
 
@@ -165,6 +175,11 @@ export type ResourceExample = Readonly<{
   /** Two bodies its validator accepts: one to create a record, one to replace it with. */
   bodies: Readonly<{ create: unknown; replace: unknown }>;
   /**
+   * Changes to the body that creates one, each of which its validator refuses
+   * for the one rule it names. With no `value`, the field is left out.
+   */
+  refused: readonly Readonly<{ field: string; that: string; value?: unknown }>[];
+  /**
    * What the validator makes of a body: what a repository is handed, and so
    * what the record holds. Not always what was sent. A validator fills in
    * defaults, and one you wrote may change a value on its way in.
@@ -186,6 +201,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: orderExample,
+    refused: orderRefused,
     accepted: (body) => orderInputSchema.parseAsync(body),
   },
   {
@@ -193,6 +209,7 @@ export const examples: readonly ResourceExample[] = [
     key: "sku",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: productExample,
+    refused: productRefused,
     accepted: (body) => productInputSchema.parseAsync(body),
   },
   {
@@ -200,6 +217,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: bookExample,
+    refused: bookRefused,
     accepted: (body) => bookInputSchema.parseAsync(body),
   },
   {
@@ -207,6 +225,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: ticketExample,
+    refused: ticketRefused,
     accepted: (body) => ticketInputSchema.parseAsync(body),
   },
   {
@@ -214,6 +233,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: meetingExample,
+    refused: meetingRefused,
     accepted: (body) => meetingInputSchema.parseAsync(body),
   },
   {
@@ -221,6 +241,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: deviceExample,
+    refused: deviceRefused,
     accepted: (body) => deviceInputSchema.parseAsync(body),
   },
   {
@@ -228,6 +249,7 @@ export const examples: readonly ResourceExample[] = [
     key: "number",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: seatExample,
+    refused: seatRefused,
     accepted: (body) => seatInputSchema.parseAsync(body),
   },
   {
@@ -235,6 +257,7 @@ export const examples: readonly ResourceExample[] = [
     key: "slug",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: tagExample,
+    refused: tagRefused,
     accepted: (body) => tagInputSchema.parseAsync(body),
   },
   {
@@ -242,6 +265,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: categoryExample,
+    refused: categoryRefused,
     accepted: (body) => categoryInputSchema.parseAsync(body),
   },
   {
@@ -249,6 +273,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: customerExample,
+    refused: customerRefused,
     accepted: (body) => customerInputSchema.parseAsync(body),
   },
 ];

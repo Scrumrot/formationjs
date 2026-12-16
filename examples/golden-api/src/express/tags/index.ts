@@ -24,5 +24,5 @@ export type {
   TagHandlers,
 } from "./handlers";
 export { tagOpenApi } from "./openapi";
-export { tagExample } from "./example";
+export { tagExample, tagRefused } from "./example";
 export { createTagRoutes } from "./routes";

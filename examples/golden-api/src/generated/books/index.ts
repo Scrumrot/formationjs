@@ -24,7 +24,7 @@ export type {
   BookHandlers,
 } from "./handlers";
 export { bookOpenApi } from "./openapi";
-export { bookExample } from "./example";
+export { bookExample, bookRefused } from "./example";
 export { createPostgresBookRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createBookRoutes } from "./routes";

@@ -238,7 +238,40 @@ describe("every resource has an example", () => {
   });
 });
 
+// The other claim an example makes: that each change listed beside it is one
+// the resource refuses, and refuses by the name of the field. A rule read
+// slightly wrong in making a case is a 201 here, or a 422 about something else.
 describe.each(FRAMEWORKS)("$name", (framework) => {
+  it.each(examples)("$resource: every rule its schema states is held to", async (example) => {
+    const ask = await framework.serving(memoryRepositories(managed));
+    const answers = await Promise.all(
+      example.refused.map(async ({ field, that, value }) => {
+        const { [field]: _, ...rest } = example.bodies.create as Readonly<Record<string, unknown>>;
+        const { status, body } = await send(
+          ask,
+          "POST",
+          `/${example.resource}`,
+          value === undefined ? rest : { ...rest, [field]: value },
+        );
+        const { issues = [] } = body as Readonly<{
+          issues?: readonly Readonly<{ path: string }>[];
+        }>;
+        const named = issues.some(({ path }) => path === field || path.startsWith(`${field}.`));
+
+        return { case: `${field}: ${that}`, status, named };
+      }),
+    );
+
+    expect(example.refused).not.toEqual([]);
+    expect(answers).toEqual(
+      example.refused.map(({ field, that }) => ({
+        case: `${field}: ${that}`,
+        status: 422,
+        named: true,
+      })),
+    );
+  });
+
   describe.each(BACKENDS)("$name", (backend) => {
     beforeEach(async () => {
       await Promise.all(

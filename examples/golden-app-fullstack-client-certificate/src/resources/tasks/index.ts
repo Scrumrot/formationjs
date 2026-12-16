@@ -26,7 +26,7 @@ export type {
   TaskHandlers,
 } from "./handlers";
 export { taskOpenApi } from "./openapi";
-export { taskExample } from "./example";
+export { taskExample, taskRefused } from "./example";
 export { createPostgresTaskRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createTaskRoutes } from "./routes";

@@ -1,4 +1,4 @@
-import type { ExampleBodies } from "@formationjs/resource";
+import type { ExampleBodies, Refused } from "@formationjs/resource";
 
 import { jsonConstant, jsonTests, readJson } from "./emit-openapi.js";
 import type { RustNames } from "./names.js";
@@ -37,7 +37,11 @@ import type { RustNames } from "./names.js";
 
 const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
-export const emitExample = (names: RustNames, bodies: ExampleBodies): string =>
+export const emitExample = (
+  names: RustNames,
+  bodies: ExampleBodies,
+  refused: readonly Refused[],
+): string =>
   [
     "use serde_json::Value;",
     "",
@@ -53,6 +57,16 @@ export const emitExample = (names: RustNames, bodies: ExampleBodies): string =>
       ["A body to replace that one with, which differs wherever the schema allows two values."],
       bodies.replace,
     ),
+    ...jsonConstant(
+      "REFUSED",
+      [
+        `What is wrong with ${article(names.noun)} ${names.noun}, a rule at a time: the body above that creates`,
+        "one with one `field` changed to `value`, or left out where there is none.",
+        "`that` names the rule. Made from the rules the schema states of its own",
+        "fields: what is inside a nested value has no case here.",
+      ],
+      refused,
+    ),
     ...readJson,
     `/// An example ${names.noun}, as two request bodies \`${names.parse}\` accepts: one to`,
     `/// create ${article(names.noun)} ${names.noun}, and one to replace it with, which differs wherever the`,
@@ -66,18 +80,23 @@ export const emitExample = (names: RustNames, bodies: ExampleBodies): string =>
     `pub struct ${names.exampleType} {`,
     "pub create: Value,",
     "pub replace: Value,",
+    "/// A list of changes to `create`, each of which the reader refuses for the",
+    "/// one rule it breaks: `{ field, that, value }`, with no `value` where the",
+    "/// field is left out.",
+    "pub refused: Value,",
     "}",
     "",
     `pub fn ${names.example}() -> ${names.exampleType} {`,
     `${names.exampleType} {`,
     "create: read(CREATE),",
     "replace: read(REPLACE),",
+    "refused: read(REFUSED),",
     "}",
     "}",
     "",
     // Before the module of tests and not after it: clippy reports what a file
     // declares after one (`items_after_test_module`).
-    ...jsonTests(["CREATE", "REPLACE"]),
+    ...jsonTests(["CREATE", "REPLACE", "REFUSED"]),
     "#[cfg(test)]",
     "mod tests {",
     `use super::super::model::${names.parse};`,
@@ -91,6 +110,32 @@ export const emitExample = (names: RustNames, bodies: ExampleBodies): string =>
     "",
     `assert_eq!(${names.parse}(&example.create).err(), None);`,
     `assert_eq!(${names.parse}(&example.replace).err(), None);`,
+    "}",
+    "",
+    "/// And a rule it let a body break would be one it does not restate. The",
+    "/// refusal has to name the field, or a form could not show where it is.",
+    "#[test]",
+    "fn the_reader_refuses_each_rule_broken_and_names_the_field() {",
+    `let example = ${names.example}();`,
+    "",
+    "for case in example.refused.as_array().into_iter().flatten() {",
+    'let field = case["field"].as_str().unwrap_or_default();',
+    "let mut body = example.create.clone();",
+    "",
+    "if let Some(fields) = body.as_object_mut() {",
+    "fields.remove(field);",
+    'if let Some(value) = case.get("value") {',
+    "fields.insert(field.to_owned(), value.clone());",
+    "}",
+    "}",
+    "",
+    `let issues = ${names.parse}(&body).err().unwrap_or_default();`,
+    "",
+    "assert!(",
+    'issues.iter().any(|issue| issue.path == field || issue.path.starts_with(&format!("{field}."))),',
+    '"not refused: {case}"',
+    ");",
+    "}",
     "}",
     "}",
     "",

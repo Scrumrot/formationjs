@@ -23,3 +23,13 @@ export const tokenExample: Readonly<{
   create: {},
   replace: {},
 };
+
+/**
+ * What is wrong with a token, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const tokenRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] =
+  [];

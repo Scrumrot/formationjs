@@ -64,4 +64,6 @@ export {
 } from "./resource.js";
 export type { ExampleBodies, Exampled, JsonValue } from "./example.js";
 export { exampleOf } from "./example.js";
+export type { Refused } from "./refused.js";
+export { changedBy, refusedOf } from "./refused.js";
 export { RESERVED_NAMES, isReservedName } from "./reserved.js";

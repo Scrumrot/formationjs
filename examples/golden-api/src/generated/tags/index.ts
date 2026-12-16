@@ -24,7 +24,7 @@ export type {
   TagHandlers,
 } from "./handlers";
 export { tagOpenApi } from "./openapi";
-export { tagExample } from "./example";
+export { tagExample, tagRefused } from "./example";
 export { createPostgresTagRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createTagRoutes } from "./routes";

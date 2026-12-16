@@ -19,7 +19,7 @@
     "docs/deploy-role.md#How much of this has been seen": "c6b06882256c3723"
   },
   "guides/existing-app.md": {
-    "site/src/content/docs/guides/forms.md": "2b508b6589f09f6f",
+    "site/src/content/docs/guides/forms.md": "077bca78fdfdc6cd",
     "site/src/content/docs/guides/resources.md": "2a17457a10c9f383"
   },
   "guides/forms.md": {
@@ -34,8 +34,8 @@
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources.md": {
-    "README.md#The server side": "0819aa8d32791760",
-    "skills/formation/SKILL.md#Generate an entity's server side": "5969d0c0f2a10b5d"
+    "README.md#The server side": "46af655d7ce6beaf",
+    "skills/formation/SKILL.md#Generate an entity's server side": "fed442cafa3b2572"
   },
   "guides/schemas.md": {
     "skills/formation/SKILL.md#Shape the schema, not the output": "aff542d9b6fa8a1c",
@@ -56,7 +56,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/SKILL.md#The config file": "1f0a0aa98b1f26d2"
+    "skills/formation/SKILL.md#The config file": "c27da985c99bb46b"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

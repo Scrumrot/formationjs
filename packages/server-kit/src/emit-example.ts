@@ -1,4 +1,4 @@
-import type { ExampleBodies } from "@formationjs/resource";
+import type { ExampleBodies, Refused } from "@formationjs/resource";
 
 import type { ServerKitInput } from "./adapters.js";
 import type { ServerNames } from "./names.js";
@@ -29,6 +29,7 @@ export const emitExample = (
   input: ServerKitInput,
   names: ServerNames,
   bodies: ExampleBodies,
+  refused: readonly Refused[],
 ): string => {
   const noun = nounOf(input.resource);
 
@@ -54,6 +55,15 @@ export const emitExample = (
     `  create: z.input<typeof ${names.inputSchema}>;`,
     `  replace: z.input<typeof ${names.inputSchema}>;`,
     `}> = ${jsonText(bodies, 2)};`,
+    "",
+    "/**",
+    ` * What is wrong with ${article(noun)} ${noun}, a rule at a time: the body that creates the`,
+    " * example with one field changed, and the answer has to name that field. A",
+    " * case with no `value` leaves the field out. Made from the rules the schema",
+    " * states of its own fields, and regenerated with them. What only the schema's",
+    " * code says (a refinement) or what is inside a nested value has no case here.",
+    " */",
+    `export const ${names.refused}: readonly Readonly<{ field: string; that: string; value?: unknown }>[] = ${jsonText(refused, 2)};`,
     "",
   ].join("\n");
 };

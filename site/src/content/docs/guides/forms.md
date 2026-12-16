@@ -21,7 +21,7 @@ Generated SignupForm (Zustand + MUI 9)
   wrote  src/components/forms/SignupForm/SignupForm.tsx
   wrote  src/components/forms/SignupForm/index.ts
 
-formation generate signup.json \
+formation generate schemas/signup.json \
   --state zustand \
   --ui mui@9 \
   --schema json-schema \

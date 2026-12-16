@@ -24,5 +24,5 @@ export type {
   BookHandlers,
 } from "./handlers";
 export { bookOpenApi } from "./openapi";
-export { bookExample } from "./example";
+export { bookExample, bookRefused } from "./example";
 export { createBookRoutes } from "./routes";

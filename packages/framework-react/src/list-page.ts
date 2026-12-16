@@ -164,6 +164,11 @@ export type ListPageStateInput = Readonly<{
     from: string;
   }>;
   /**
+   * Set where the list is of an API that does not say how many records there
+   * are, so that the page does not say a number either until it has seen the end.
+   */
+  uncounted?: boolean;
+  /**
    * Whether the page holds one record up to be read on its own. Nothing is
    * fetched for it: it is the row the list already has.
    */
@@ -319,7 +324,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const checked = controls.some((control) => control.rule !== undefined);
   const ruled = (rule: Rule): boolean => controls.some((control) => control.rule === rule);
   const views = input.details === true;
-  const { sort } = input;
+  const { sort, uncounted } = input;
   const sorts = sort !== undefined;
   // One statement for each module a type comes from, the client's first: the
   // filter's and the sort's are among the client's where that is where they
@@ -1085,7 +1090,11 @@ ${when(
     range:
       view.rows.length === 0
         ? ""
-        : \`\${view.offset + 1} to \${view.offset + view.rows.length} of \${view.total}\`,
+        : \`\${view.offset + 1} to \${view.offset + view.rows.length}${
+          uncounted === true
+            ? '${view.offset + view.rows.length < view.total ? "" : ` of ${view.total}`}'
+            : " of ${view.total}"
+        }\`,
     /**
      * What was last asked for, asked again: the page in view, or after a load
      * that failed, the one that did not arrive. What there is to do about a

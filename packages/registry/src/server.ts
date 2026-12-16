@@ -214,7 +214,10 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
 
   // Checked only once each option is known on its own, for the reason
   // `resolveStack` gives: one wrong flag should read as one problem.
-  if (client.kind === "found" && api.kind !== "found") {
+  // A client alone calls the routes the schema's own document describes. One
+  // beside a database and no API has been asked for by somebody who meant to
+  // have routes, and is told so.
+  if (client.kind === "found" && api.kind !== "found" && database.kind === "found") {
     return {
       kind: "invalid",
       diagnostics: [
@@ -274,7 +277,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
     };
   }
 
-  if (api.kind !== "found" && database.kind !== "found") {
+  if (api.kind !== "found" && database.kind !== "found" && client.kind !== "found") {
     return {
       kind: "invalid",
       diagnostics: [

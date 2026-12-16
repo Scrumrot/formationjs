@@ -24,5 +24,5 @@ export type {
   SeatHandlers,
 } from "./handlers";
 export { seatOpenApi } from "./openapi";
-export { seatExample } from "./example";
+export { seatExample, seatRefused } from "./example";
 export { createSeatRoutes } from "./routes";

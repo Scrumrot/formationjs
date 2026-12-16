@@ -24,7 +24,7 @@ export type {
   CategoryHandlers,
 } from "./handlers";
 export { categoryOpenApi } from "./openapi";
-export { categoryExample } from "./example";
+export { categoryExample, categoryRefused } from "./example";
 export { createPostgresCategoryRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createCategoryRoutes } from "./routes";

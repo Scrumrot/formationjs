@@ -31,6 +31,86 @@ const REPLACE: &str = r#"{
   "seenAt": "2031-06-26T14:45:00.000Z"
 }"#;
 
+/// What is wrong with a device, a rule at a time: the body above that creates
+/// one with one `field` changed to `value`, or left out where there is none.
+/// `that` names the rule. Made from the rules the schema states of its own
+/// fields: what is inside a nested value has no case here.
+const REFUSED: &str = r#"[
+  {
+    "field": "id",
+    "that": "left out"
+  },
+  {
+    "field": "id",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "id",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "id",
+    "that": "not a uuid",
+    "value": "not one"
+  },
+  {
+    "field": "name",
+    "that": "left out"
+  },
+  {
+    "field": "name",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "name",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "name",
+    "that": "shorter than 1",
+    "value": ""
+  },
+  {
+    "field": "frequency",
+    "that": "none of its options",
+    "value": "none of these"
+  },
+  {
+    "field": "interval",
+    "that": "not a number",
+    "value": "none of these"
+  },
+  {
+    "field": "interval",
+    "that": "not a whole number",
+    "value": 1.5
+  },
+  {
+    "field": "interval",
+    "that": "too small",
+    "value": 4
+  },
+  {
+    "field": "pairedWith",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "pairedWith",
+    "that": "not a uuid",
+    "value": "not one"
+  },
+  {
+    "field": "seenAt",
+    "that": "not a date",
+    "value": "none of these"
+  }
+]"#;
+
 /// One of the constants above, read. Each is JSON the generator wrote, and a
 /// test below reads every one, so the null this answers for text that is not
 /// JSON is not an answer it gives. It is there in place of a panic, which
@@ -51,12 +131,17 @@ fn read(text: &str) -> Value {
 pub struct DeviceExample {
     pub create: Value,
     pub replace: Value,
+    /// A list of changes to `create`, each of which the reader refuses for the
+    /// one rule it breaks: `{ field, that, value }`, with no `value` where the
+    /// field is left out.
+    pub refused: Value,
 }
 
 pub fn device_example() -> DeviceExample {
     DeviceExample {
         create: read(CREATE),
         replace: read(REPLACE),
+        refused: read(REFUSED),
     }
 }
 
@@ -66,6 +151,7 @@ pub fn device_example() -> DeviceExample {
 fn every_text_held_here_is_json() {
     assert!(serde_json::from_str::<Value>(CREATE).is_ok());
     assert!(serde_json::from_str::<Value>(REPLACE).is_ok());
+    assert!(serde_json::from_str::<Value>(REFUSED).is_ok());
 }
 
 #[cfg(test)]
@@ -81,5 +167,33 @@ mod tests {
 
         assert_eq!(parse_device_input(&example.create).err(), None);
         assert_eq!(parse_device_input(&example.replace).err(), None);
+    }
+
+    /// And a rule it let a body break would be one it does not restate. The
+    /// refusal has to name the field, or a form could not show where it is.
+    #[test]
+    fn the_reader_refuses_each_rule_broken_and_names_the_field() {
+        let example = device_example();
+
+        for case in example.refused.as_array().into_iter().flatten() {
+            let field = case["field"].as_str().unwrap_or_default();
+            let mut body = example.create.clone();
+
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove(field);
+                if let Some(value) = case.get("value") {
+                    fields.insert(field.to_owned(), value.clone());
+                }
+            }
+
+            let issues = parse_device_input(&body).err().unwrap_or_default();
+
+            assert!(
+                issues.iter().any(
+                    |issue| issue.path == field || issue.path.starts_with(&format!("{field}."))
+                ),
+                "not refused: {case}"
+            );
+        }
     }
 }

@@ -23,7 +23,7 @@ export type {
   TokenHandlers,
 } from "./handlers";
 export { tokenOpenApi } from "./openapi";
-export { tokenExample } from "./example";
+export { tokenExample, tokenRefused } from "./example";
 export { createPostgresTokenRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createTokenRoutes } from "./routes";

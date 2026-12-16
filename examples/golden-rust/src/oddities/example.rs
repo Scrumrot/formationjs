@@ -93,6 +93,236 @@ const REPLACE: &str = r#"{
   "sign": "\t"
 }"#;
 
+/// What is wrong with an oddity, a rule at a time: the body above that creates
+/// one with one `field` changed to `value`, or left out where there is none.
+/// `that` names the rule. Made from the rules the schema states of its own
+/// fields: what is inside a nested value has no case here.
+const REFUSED: &str = r#"[
+  {
+    "field": "type",
+    "that": "left out"
+  },
+  {
+    "field": "type",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "type",
+    "that": "none of its options",
+    "value": "none of these"
+  },
+  {
+    "field": "path",
+    "that": "left out"
+  },
+  {
+    "field": "path",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "path",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "path",
+    "that": "longer than 5",
+    "value": "xxxxxx"
+  },
+  {
+    "field": "value",
+    "that": "not a number",
+    "value": "none of these"
+  },
+  {
+    "field": "value",
+    "that": "not a whole number",
+    "value": 1.5
+  },
+  {
+    "field": "pair",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "pair",
+    "that": "not of its pattern",
+    "value": "?"
+  },
+  {
+    "field": "issues",
+    "that": "not a list",
+    "value": "none of these"
+  },
+  {
+    "field": "fields",
+    "that": "not an object",
+    "value": "none of these"
+  },
+  {
+    "field": "ratio",
+    "that": "left out"
+  },
+  {
+    "field": "ratio",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "ratio",
+    "that": "not a number",
+    "value": "none of these"
+  },
+  {
+    "field": "ratio",
+    "that": "too small",
+    "value": 0
+  },
+  {
+    "field": "ratio",
+    "that": "too large",
+    "value": 1
+  },
+  {
+    "field": "level",
+    "that": "left out"
+  },
+  {
+    "field": "level",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "level",
+    "that": "none of its options",
+    "value": "none of these"
+  },
+  {
+    "field": "mixed",
+    "that": "none of its options",
+    "value": "none of these"
+  },
+  {
+    "field": "codes",
+    "that": "left out"
+  },
+  {
+    "field": "codes",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "codes",
+    "that": "not a list",
+    "value": "none of these"
+  },
+  {
+    "field": "codes",
+    "that": "more than 3",
+    "value": [
+      "b",
+      "b",
+      "b",
+      "b"
+    ]
+  },
+  {
+    "field": "matrix",
+    "that": "left out"
+  },
+  {
+    "field": "matrix",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "matrix",
+    "that": "not a list",
+    "value": "none of these"
+  },
+  {
+    "field": "maybe",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "maybe",
+    "that": "not a uuid",
+    "value": "not one"
+  },
+  {
+    "field": "others",
+    "that": "not a list",
+    "value": "none of these"
+  },
+  {
+    "field": "flag",
+    "that": "left out"
+  },
+  {
+    "field": "flag",
+    "that": "null",
+    "value": null
+  },
+  {
+    "field": "flag",
+    "that": "neither true nor false",
+    "value": "none of these"
+  },
+  {
+    "field": "-rank",
+    "that": "not a number",
+    "value": "none of these"
+  },
+  {
+    "field": "-rank",
+    "that": "not a whole number",
+    "value": 1.5
+  },
+  {
+    "field": "mode",
+    "that": "none of its options",
+    "value": "none of these"
+  },
+  {
+    "field": "retries",
+    "that": "not a number",
+    "value": "none of these"
+  },
+  {
+    "field": "retries",
+    "that": "not a whole number",
+    "value": 1.5
+  },
+  {
+    "field": "label",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "weight",
+    "that": "not a number",
+    "value": "none of these"
+  },
+  {
+    "field": "active",
+    "that": "neither true nor false",
+    "value": "none of these"
+  },
+  {
+    "field": "wish",
+    "that": "none of its options",
+    "value": "none of these"
+  },
+  {
+    "field": "sign",
+    "that": "none of its options",
+    "value": "none of these"
+  }
+]"#;
+
 /// One of the constants above, read. Each is JSON the generator wrote, and a
 /// test below reads every one, so the null this answers for text that is not
 /// JSON is not an answer it gives. It is there in place of a panic, which
@@ -113,12 +343,17 @@ fn read(text: &str) -> Value {
 pub struct OddityExample {
     pub create: Value,
     pub replace: Value,
+    /// A list of changes to `create`, each of which the reader refuses for the
+    /// one rule it breaks: `{ field, that, value }`, with no `value` where the
+    /// field is left out.
+    pub refused: Value,
 }
 
 pub fn oddity_example() -> OddityExample {
     OddityExample {
         create: read(CREATE),
         replace: read(REPLACE),
+        refused: read(REFUSED),
     }
 }
 
@@ -128,6 +363,7 @@ pub fn oddity_example() -> OddityExample {
 fn every_text_held_here_is_json() {
     assert!(serde_json::from_str::<Value>(CREATE).is_ok());
     assert!(serde_json::from_str::<Value>(REPLACE).is_ok());
+    assert!(serde_json::from_str::<Value>(REFUSED).is_ok());
 }
 
 #[cfg(test)]
@@ -143,5 +379,33 @@ mod tests {
 
         assert_eq!(parse_oddity_input(&example.create).err(), None);
         assert_eq!(parse_oddity_input(&example.replace).err(), None);
+    }
+
+    /// And a rule it let a body break would be one it does not restate. The
+    /// refusal has to name the field, or a form could not show where it is.
+    #[test]
+    fn the_reader_refuses_each_rule_broken_and_names_the_field() {
+        let example = oddity_example();
+
+        for case in example.refused.as_array().into_iter().flatten() {
+            let field = case["field"].as_str().unwrap_or_default();
+            let mut body = example.create.clone();
+
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove(field);
+                if let Some(value) = case.get("value") {
+                    fields.insert(field.to_owned(), value.clone());
+                }
+            }
+
+            let issues = parse_oddity_input(&body).err().unwrap_or_default();
+
+            assert!(
+                issues.iter().any(
+                    |issue| issue.path == field || issue.path.starts_with(&format!("{field}."))
+                ),
+                "not refused: {case}"
+            );
+        }
     }
 }

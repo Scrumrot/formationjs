@@ -7,8 +7,8 @@ import { expressAdapter } from "@formationjs/api-express";
 import { fastifyAdapter } from "@formationjs/api-fastify";
 import { honoAdapter } from "@formationjs/api-hono";
 import { fetchAdapter } from "@formationjs/client-fetch";
-import type { Diagnostic, FormIR, GeneratedFile, Outcome } from "@formationjs/core";
-import { camelCase, failed, hasErrors, listFilterControl, ok } from "@formationjs/core";
+import type { Diagnostic, FormIR, GeneratedFile, Outcome, RemoteRoutes } from "@formationjs/core";
+import { camelCase, failed, hasErrors, legible, listFilterControl, ok } from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
 import type { ListPageFilterRules } from "@formationjs/framework-react";
 import type {
@@ -291,6 +291,11 @@ export type GeneratedResource = Readonly<{
   /** The database adapter's own description of the table, for its migration planner. */
   table?: unknown;
   /**
+   * Where the API that has its records has them, for a resource whose routes
+   * are somebody else's: the collection's path, under the API's own address.
+   */
+  called?: Readonly<{ path: string }>;
+  /**
    * The form that was written for it, when one was asked for: its component,
    * the folder inside the resource's that holds it, and what a copy-in UI kit
    * still has to add. Its files are among `files`, under that folder.
@@ -559,6 +564,7 @@ const emitServed = (
         : {
             example: {
               bodies: kit.binding.names.example,
+              refused: kit.binding.names.refused,
               inputSchema: kit.binding.names.inputSchema,
               key: resource.key.name,
               operations: resource.operations,
@@ -602,6 +608,7 @@ const emitBrowsed = (
   folderDir: string,
   clientAdapter: ClientAdapter | undefined,
   guard: Guard | undefined,
+  routes?: RemoteRoutes,
 ): Emitted => {
   const kit = emitWebKit({
     resource,
@@ -610,7 +617,11 @@ const emitBrowsed = (
     schemaOrigin: ingested.origin,
     ...(guard === undefined ? {} : { guard }),
   });
-  const client = clientAdapter?.({ resource, server: kit.binding });
+  const client = clientAdapter?.({
+    resource,
+    server: kit.binding,
+    ...(routes === undefined ? {} : { routes }),
+  });
 
   return {
     files: [
@@ -830,6 +841,7 @@ const listPageOf = (
         },
       },
       table: { component: listTable.componentName, from: `./${listTable.componentName}` },
+      ...(calls.uncounted === true ? { uncounted: true } : {}),
       // A control for each field the routes narrow a list by that a person
       // would type or pick a value for. The routes decide the first half of
       // that and the kit-neutral page the second; a field that fails either
@@ -1051,12 +1063,134 @@ const asksForWeb = (
   request.listTable !== undefined ||
   request.listPage !== undefined;
 
+/**
+ * The web side of a resource whose routes are somebody else's: what a client
+ * asked for with no API beside it is. The same files a Rust project's web
+ * side is, with a client written to the routes the schema's document describes.
+ */
+const generateCalled = (
+  request: ResourceRequest,
+  ingested: IngestedSchema,
+): Outcome<GeneratedResource> => {
+  const refuse = (message: string): Outcome<never> =>
+    failed([{ severity: "error", code: "schema/no-routes", message, source: request.schemaPath }]);
+  const read = ingested.routes;
+
+  if (read === undefined || read.kind === "none") {
+    return refuse(
+      `A client asked for with no "api" calls the routes the schema's own OpenAPI document describes, and there are none to call for "${legible(ingested.form.name)}". ${
+        read === undefined ? "A Zod schema describes no routes." : read.message
+      } For routes of this project's own, choose an API (${apiFrameworkIds.join(", ")}).`,
+    );
+  }
+
+  const { routes, passedOver } = read;
+  const offered = allOperations.filter((operation) => routes[operation] !== undefined);
+  const reasons = [...passedOver];
+  const absent = (request.operations ?? []).filter((operation) => !offered.includes(operation));
+  const because = reasons.length === 0 ? "" : ` ${reasons.join(". ")}.`;
+
+  if (offered.length === 0) return refuse(`None of the operations can be called.${because}`);
+  if (absent.length > 0) {
+    return refuse(
+      `The document has no ${absent.join(", ")} for "${legible(ingested.form.name)}" that can be called.${because}`,
+    );
+  }
+
+  const accepts = routes.accepts;
+  const form: FormIR = {
+    ...ingested.form,
+    // What no body holds, the API fills. Said as the schema would say it, so
+    // that everything after this has one way of asking.
+    fields: ingested.form.fields.map((field) =>
+      accepts === undefined || accepts.includes(fieldName(field))
+        ? field
+        : { ...field, readOnly: true },
+    ),
+  };
+  const derived = resourceFromForm(form, {
+    ...(request.key === undefined ? {} : { key: request.key }),
+    ...(request.plural === undefined ? {} : { plural: request.plural }),
+    operations: request.operations ?? offered,
+    heldElsewhere: true,
+  });
+
+  if (derived.kind === "failed") return failed(derived.diagnostics);
+
+  const resource = derived.value;
+  const client =
+    request.server.client === undefined ? undefined : clientAdapters[request.server.client];
+  const emitted = emitBrowsed(
+    resource,
+    { ...ingested, form },
+    join(request.outDir, resource.slug),
+    client,
+    undefined,
+    routes,
+  );
+  const views = viewsOf(
+    // A project asks for forms and pages once, for all of its resources. One
+    // whose API has no list, or takes no writes, has no use for the one or the other.
+    request.project === true ? usable(request, resource) : request,
+    resource,
+    form,
+    emitted,
+  );
+  const said: readonly Diagnostic[] = [
+    ...derived.diagnostics,
+    ...reasons.map((reason) => ({
+      severity: "info" as const,
+      code: "schema/route-passed-over" as const,
+      message: `Not called: ${reason}.`,
+      source: request.schemaPath,
+    })),
+    ...emitted.diagnostics,
+    ...views.diagnostics,
+  ];
+
+  return views.kind === "failed" || hasErrors(said)
+    ? failed(said)
+    : ok(
+        {
+          name: resource.name,
+          folder: resource.slug,
+          files: [...emitted.files, ...views.value.files].map(withHeader),
+          called: { path: routes.collection },
+          ...views.value.described,
+        },
+        said,
+      );
+};
+
+const usable = (
+  request: ResourceRequest,
+  resource: Resource,
+): Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project"> => ({
+  project: true,
+  ...(request.form === undefined || !(supports(resource, "create") || supports(resource, "update"))
+    ? {}
+    : { form: request.form }),
+  ...(supports(resource, "list")
+    ? {
+        ...(request.listTable === undefined ? {} : { listTable: request.listTable }),
+        ...(request.listPage === undefined ? {} : { listPage: request.listPage }),
+      }
+    : {}),
+});
+
 export const generateResource = async (
   request: ResourceRequest,
 ): Promise<Outcome<GeneratedResource>> => {
   const ingested = await ingestSchema(request);
 
   if (ingested.kind === "failed") return ingested;
+
+  if (request.server.client !== undefined && request.server.api === undefined) {
+    const called = generateCalled(request, ingested.value);
+    const said = [...ingested.diagnostics, ...called.diagnostics];
+
+    return called.kind === "failed" ? failed(said) : ok(called.value, said);
+  }
 
   const derived = resourceFromForm(ingested.value.form, {
     ...(request.key === undefined ? {} : { key: request.key }),
@@ -1384,7 +1518,7 @@ const checkOperations = (values: readonly string[]): Checked<readonly Operation[
  * combination legal" for every command.
  */
 const checkForm = (
-  options: Pick<ResourceOptions, "state" | "ui" | "api" | "list">,
+  options: Pick<ResourceOptions, "state" | "ui" | "api" | "client" | "list">,
   schema: string,
 ): Readonly<{ kind: "none" }> | StackResolution =>
   // `--ui` on its own is half a form, unless a table was asked for: that is
@@ -1400,7 +1534,7 @@ const checkForm = (
             ),
           ],
         }
-      : options.api === undefined
+      : options.api === undefined && options.client === undefined
         ? {
             kind: "invalid",
             diagnostics: [

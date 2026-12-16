@@ -8,6 +8,7 @@ import {
   createTaskRoutes,
   taskOpenApi,
   taskExample,
+  taskRefused,
   taskInputSchema,
 } from "./resources/tasks";
 import type { SqlClient } from "./resources/tasks";
@@ -53,6 +54,11 @@ export type ResourceExample = Readonly<{
   /** Two bodies its validator accepts: one to create a record, one to replace it with. */
   bodies: Readonly<{ create: unknown; replace: unknown }>;
   /**
+   * Changes to the body that creates one, each of which its validator refuses
+   * for the one rule it names. With no `value`, the field is left out.
+   */
+  refused: readonly Readonly<{ field: string; that: string; value?: unknown }>[];
+  /**
    * What the validator makes of a body: what a repository is handed, and so
    * what the record holds. Not always what was sent. A validator fills in
    * defaults, and one you wrote may change a value on its way in.
@@ -74,6 +80,7 @@ export const examples: readonly ResourceExample[] = [
     key: "id",
     operations: ["list", "read", "create", "update", "delete"],
     bodies: taskExample,
+    refused: taskRefused,
     accepted: (body) => taskInputSchema.parseAsync(body),
   },
 ];

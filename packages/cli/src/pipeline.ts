@@ -237,7 +237,7 @@ export type GeneratedListPage = Readonly<{
  * and the markup cannot be told different things.
  */
 export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "table"> &
-  Pick<ListPageStateInput, "key" | "client"> &
+  Pick<ListPageStateInput, "key" | "client" | "uncounted"> &
   Readonly<{
     form?: NonNullable<ListPageInput["form"]> & NonNullable<ListPageStateInput["form"]>;
     /**
@@ -556,6 +556,7 @@ export const listPageFrom = (
           },
         }),
     ...(source.sort === undefined ? {} : { sort: source.sort }),
+    ...(source.uncounted === undefined ? {} : { uncounted: source.uncounted }),
     details: detailed !== undefined,
   });
   const assembled = assembleListPage(

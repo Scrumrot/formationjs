@@ -35,3 +35,62 @@ export const meetingExample: Readonly<{
     room: "second room",
   },
 };
+
+/**
+ * What is wrong with a meeting, a rule at a time: the body that creates the
+ * example with one field changed, and the answer has to name that field. A
+ * case with no `value` leaves the field out. Made from the rules the schema
+ * states of its own fields, and regenerated with them. What only the schema's
+ * code says (a refinement) or what is inside a nested value has no case here.
+ */
+export const meetingRefused: readonly Readonly<{ field: string; that: string; value?: unknown }>[] =
+  [
+    {
+      field: "title",
+      that: "left out",
+    },
+    {
+      field: "title",
+      that: "null",
+      value: null,
+    },
+    {
+      field: "title",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "title",
+      that: "shorter than 1",
+      value: "",
+    },
+    {
+      field: "startsAt",
+      that: "left out",
+    },
+    {
+      field: "startsAt",
+      that: "not a date",
+      value: "none of these",
+    },
+    {
+      field: "endsAt",
+      that: "not a date",
+      value: "none of these",
+    },
+    {
+      field: "remindAt",
+      that: "not a date",
+      value: "none of these",
+    },
+    {
+      field: "online",
+      that: "neither true nor false",
+      value: "none of these",
+    },
+    {
+      field: "room",
+      that: "not a text",
+      value: 7,
+    },
+  ];

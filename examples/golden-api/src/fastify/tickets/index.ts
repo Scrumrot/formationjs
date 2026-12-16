@@ -25,5 +25,5 @@ export type {
   TicketHandlers,
 } from "./handlers";
 export { ticketOpenApi } from "./openapi";
-export { ticketExample } from "./example";
+export { ticketExample, ticketRefused } from "./example";
 export { createTicketRoutes } from "./routes";
