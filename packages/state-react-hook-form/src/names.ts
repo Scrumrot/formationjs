@@ -1,6 +1,5 @@
-import { camelCase } from "@formationjs/core";
 import type { BlankPolicy, StateNames } from "@formationjs/state-kit";
-import { stateNames } from "@formationjs/state-kit";
+import { instanceName, stateNames } from "@formationjs/state-kit";
 
 /**
  * react-hook-form has no opinion on what a cleared field holds — it stores
@@ -18,5 +17,5 @@ export type FormNames = StateNames & Readonly<{ instance: string }>;
 export const formNames = (formName: string): FormNames => ({
   ...stateNames(formName),
   // `profileForm`: what `useForm()` would have returned, minus `formState`.
-  instance: `${camelCase(formName)}Form`,
+  instance: instanceName(formName),
 });

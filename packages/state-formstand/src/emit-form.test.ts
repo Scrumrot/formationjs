@@ -219,15 +219,17 @@ describe("a field two union branches both declare", () => {
     }),
   ];
 
-  it("is warned about in formstand's terms: the first branch to declare it decides", () => {
+  it("is told of in formstand's terms: the chosen branch decides, or in a z.union the first", () => {
     const warning = adapt(conflicted).diagnostics.find(
       (entry) => entry.code === "emit/branch-conflict",
     );
 
     expect(warning?.path).toEqual(["pay", "ref"]);
-    expect(warning?.message).toContain("the first branch that declares it");
+    // The schema generated here is a z.discriminatedUnion, where nothing is wrong.
+    expect(warning?.severity).toBe("info");
+    expect(warning?.message).toContain("the first branch that declares the field");
     // Required in the first branch, so a cleared control keeps the empty string.
-    expect(warning?.message).toMatch(/writes ""\.$/);
+    expect(warning?.message).toMatch(/writes "" in every one\.$/);
   });
 });
 

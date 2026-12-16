@@ -9,14 +9,18 @@ import { BLANKS, FORM_MODULE, formNames } from "./names.js";
 export { FORM_MODULE } from "./names.js";
 
 /**
- * formstand reads a field's blank from the schema at its path, and inside a
- * union it reads the first branch that declares that key. So when two branches
- * disagree, the first one's answer serves both.
+ * formstand reads a field's blank from the schema at its path. Inside a
+ * `z.discriminatedUnion`, which is what a schema generated here has, that is
+ * the branch the form is in. Inside a `z.union`, which an authored schema may
+ * have, it is the first branch that declares the key, whose answer then serves
+ * every branch. The IR does not say which of the two it was read from.
  */
 const firstDeclared: BlankRule = {
   policy: BLANKS,
   pick: (sharing) => (sharing[0] === undefined ? undefined : blankOf(sharing[0].field, BLANKS)),
-  reason: "formstand reads a field's blank from the first branch that declares it",
+  says: (blank) =>
+    `formstand asks the branch that is chosen in a z.discriminatedUnion, so each clears to its own. In a z.union it asks the first branch that declares the field, and a cleared control writes ${blank} in every one.`,
+  severity: "info",
 };
 
 /**

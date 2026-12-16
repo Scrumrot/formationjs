@@ -60,6 +60,7 @@ export {
   isAddressable,
 } from "./form-ir.js";
 
+export { patternFlags, patternRegExp } from "./pattern.js";
 export {
   ZOD_DATE,
   ZOD_DATE_TIME,

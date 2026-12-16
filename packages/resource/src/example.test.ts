@@ -667,6 +667,46 @@ describe("an example the schema states for a field", () => {
   });
 });
 
+describe("an example the routes would refuse", () => {
+  it("is not used for a date in a year no database keeps", () => {
+    const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+    const moment: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+    const { create } = bodiesOf([
+      { ...field("on", day), examples: ["0000-01-01"] },
+      { ...field("at", moment), examples: ["+010000-01-01T00:00:00Z"] },
+    ]);
+
+    expect(create["on"]).toMatch(/^2\d{3}-/);
+    expect(create["at"]).toMatch(/^2\d{3}-/);
+  });
+
+  it("is not used for a key no URL can end in", () => {
+    const whole: FieldShape = { kind: "number", integer: true };
+
+    expect(
+      bodiesOf([{ ...field("slug", text), examples: ["."] }], { key: "slug" }).create["slug"],
+    ).not.toBe(".");
+    expect(
+      bodiesOf([{ ...field("code", whole), examples: [-1] }], { key: "code" }).create["code"],
+    ).toBeGreaterThanOrEqual(0);
+    // Any other field may be what it says.
+    expect(bodiesOf([{ ...field("note", text), examples: ["."] }]).create["note"]).toBe(".");
+  });
+
+  it("is a multiple of a step so small that it is written with an exponent", () => {
+    const { create } = bodiesOf([
+      field("rate", {
+        kind: "number",
+        integer: false,
+        step: 1e-7,
+        min: { value: 0, exclusive: true },
+      }),
+    ]);
+
+    expect(create["rate"]).toBeGreaterThan(0);
+  });
+});
+
 describe("an example the schema states of itself as a whole", () => {
   const fields = [
     field("id", { kind: "string", format: "uuid" }, { readOnly: true }),

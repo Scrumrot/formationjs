@@ -107,7 +107,10 @@ export const variantFieldOf = (field: FieldNode): VariantField | undefined => {
   // Tags are compared as text because that is how the select will carry them.
   const distinct = new Set(variants.map((variant) => String(variant.tag))).size;
 
-  return variants.length === shape.variants.length && distinct === variants.length
+  // And "" is what the select holds while nothing is chosen.
+  return variants.length === shape.variants.length &&
+    distinct === variants.length &&
+    variants.every((variant) => variant.tag !== "")
     ? { field, discriminator, variants }
     : undefined;
 };

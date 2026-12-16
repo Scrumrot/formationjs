@@ -47,15 +47,19 @@ export type BlankRule = Readonly<{
   policy: BlankPolicy;
   /** The blank every branch ends up with, given the declarations sharing a path. */
   pick: (sharing: readonly ControlBinding[]) => unknown;
-  /** Why, as a clause the warning completes: "A field's blank is looked up by path". */
-  reason: string;
+  /** Why, and what a cleared control then writes, given the blank `pick` picked. */
+  says: (blank: string) => string;
+  /** Not a warning where the disagreement is settled rightly for most schemas. */
+  severity: "warning" | "info";
 }>;
 
 /** The rule for an adapter that emits `emptyValuesTable`. */
 export const tabledBlank = (policy: BlankPolicy): BlankRule => ({
   policy,
   pick: (sharing) => effectiveBlank(sharing, policy),
-  reason: "A field's blank is looked up by path",
+  says: (blank) =>
+    `A field's blank is looked up by path, so in every branch a cleared control writes ${blank}.`,
+  severity: "warning",
 });
 
 export const branchConflicts = (bindings: FormBindings, rule: BlankRule): readonly Diagnostic[] => {
@@ -74,9 +78,9 @@ export const branchConflicts = (bindings: FormBindings, rule: BlankRule): readon
       ? []
       : [
           {
-            severity: "warning" as const,
+            severity: rule.severity,
             code: "emit/branch-conflict" as const,
-            message: `Branches of a union declare "${pattern}" with different blank values (${[...blanks].join(", ")}). ${rule.reason}, so in every branch a cleared control writes ${printValue(rule.pick(sharing))}.`,
+            message: `Branches of a union declare "${pattern}" with different blank values (${[...blanks].join(", ")}). ${rule.says(printValue(rule.pick(sharing)))}`,
             path: first.field.path,
           },
         ];

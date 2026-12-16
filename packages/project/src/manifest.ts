@@ -88,6 +88,8 @@ const configProblems = (config: ProjectConfig, source: string): readonly Diagnos
     { key: ["server", "out"], path: config.server.out },
     { key: ["server", "app"], path: config.server.app },
     { key: ["server", "migrations"], path: config.server.migrations },
+    { key: ["web", "out"], path: config.web?.out },
+    { key: ["web", "app"], path: config.web?.app },
     ...config.resources.map((entry, index) => ({
       key: ["resources", String(index), "schema"],
       path: entry.schema,

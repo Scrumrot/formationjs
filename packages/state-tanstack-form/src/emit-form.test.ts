@@ -91,8 +91,9 @@ describe("the form", () => {
     // By the library's own name for the path, a row's index in brackets.
     expect(source).toContain("untyped.setFieldMeta(nameOf(path), (meta) => ({");
     expect(source).toContain("errorMap: { ...meta?.errorMap, onServer: message },");
-    // The mark that has the library release it when the form next changes.
-    expect(source).toContain('errorSourceMap: { ...meta?.errorSourceMap, onServer: "form" },');
+    // Marked as the form's, the library released it with every other when any
+    // one field was left.
+    expect(source).toContain('errorSourceMap: { ...meta?.errorSourceMap, onServer: "field" },');
     expect(source).toContain(
       'if (placed[""] !== undefined) untyped.setErrorMap({ onServer: placed[""] });',
     );

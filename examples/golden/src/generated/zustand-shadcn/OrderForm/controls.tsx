@@ -220,7 +220,9 @@ export const ChoiceControl = ({
         name={field.name}
         value={field.value}
         required={required}
-        onValueChange={(value) => field.setValue(value === "__none__" ? "" : value)}
+        onValueChange={(value) =>
+          field.setValue(value === "__none__" || value === "__empty__" ? "" : value)
+        }
       >
         <SelectTrigger
           id={id}
@@ -236,7 +238,10 @@ export const ChoiceControl = ({
         <SelectContent>
           {clearable ? <SelectItem value="__none__">None</SelectItem> : null}
           {options.map((option) => (
-            <SelectItem key={option.value} value={String(option.value)}>
+            <SelectItem
+              key={option.value}
+              value={option.value === "" ? "__empty__" : String(option.value)}
+            >
               {option.label}
             </SelectItem>
           ))}

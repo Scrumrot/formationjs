@@ -1,6 +1,8 @@
 import type { AskValidator, Diagnostic, FormIR, GeneratedFile, Outcome } from "@formationjs/core";
 import { camelCase, failed, ok, tsString } from "@formationjs/core";
+import { parseDocument } from "./parse-document.js";
 import { notText, readText } from "./read-text.js";
+import { reexport, schemaExportFor } from "./schema-export.js";
 import type { NamedSchema, RoutesRead } from "@formationjs/ingest-json-schema";
 import {
   everySchema,
@@ -12,7 +14,6 @@ import {
 import { fromZodModule } from "@formationjs/ingest-zod";
 import type { SchemaLibraryId } from "@formationjs/registry";
 import { emitZodSchema } from "@formationjs/schema-zod";
-import { parse as parseYaml } from "yaml";
 
 import { importSpecifier } from "./import-specifier.js";
 
@@ -91,19 +92,7 @@ const ingestZod = async (request: IngestRequest): Promise<Outcome<IngestedSchema
   if (outcome.kind === "failed") return outcome;
 
   const { form, exportName, askValidator } = outcome.value;
-  // The name every generated module knows the schema by. It is the module's
-  // own export name except in two cases. A default export has no name. And an
-  // export named exactly like the record (`export const User = z.object(...)`
-  // beside `type User`, the idiom of Zod's own documentation) has one that is
-  // taken: the record type is `User` too, so the model imported `User` into
-  // the module that declares `type User`, and the index exported it twice.
-  // Both are given the name a schema read from a document gets, here, where
-  // the schema module is written, so that no emitter has to know there was a
-  // clash: they all read `schemaExport`.
-  const schemaExport =
-    exportName === "default" || exportName === form.name
-      ? `${camelCase(form.name)}Schema`
-      : exportName;
+  const schemaExport = schemaExportFor(exportName, form.name);
 
   return ok<IngestedSchema>(
     {
@@ -119,37 +108,12 @@ const ingestZod = async (request: IngestRequest): Promise<Outcome<IngestedSchema
 
         return {
           path: `${SCHEMA_MODULE}.ts`,
-          content:
-            exportName === schemaExport
-              ? `export { ${schemaExport} } from ${from};\n`
-              : `export { ${exportName} as ${schemaExport} } from ${from};\n`,
+          content: reexport(exportName, schemaExport, from),
         };
       },
     },
     outcome.diagnostics,
   );
-};
-
-const parseDocument = (
-  text: string,
-  path: string,
-):
-  | Readonly<{ kind: "parsed"; document: unknown }>
-  | Readonly<{ kind: "invalid"; message: string }> => {
-  // The text has no byte-order mark by now, and is UTF-8: `readText` took
-  // the one an editor writes and refused what it could not read as text.
-  try {
-    // YAML is a superset of JSON, but JSON.parse gives the better error
-    // message for a `.json` file, so each extension gets its own parser.
-    return {
-      kind: "parsed",
-      document: /\.ya?ml$/i.test(path)
-        ? (parseYaml(text) as unknown)
-        : (JSON.parse(text) as unknown),
-    };
-  } catch (cause) {
-    return { kind: "invalid", message: cause instanceof Error ? cause.message : String(cause) };
-  }
 };
 
 const readDocument = async (schemaPath: string): Promise<Outcome<unknown>> => {
@@ -160,7 +124,7 @@ const readDocument = async (schemaPath: string): Promise<Outcome<unknown>> => {
     return failed([unreadable(refused ?? "", schemaPath)]);
   }
 
-  const parsed = parseDocument(read.text, schemaPath);
+  const parsed = parseDocument(schemaPath, read.text);
 
   return parsed.kind === "invalid"
     ? failed([unreadable(`The schema file is not valid: ${parsed.message}`, schemaPath)])

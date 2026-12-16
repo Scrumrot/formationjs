@@ -55,20 +55,33 @@ const mayBeLeftOut = (field: FieldNode): boolean =>
  * is the union's own value, at the union's own path, and is not a second
  * field there.
  */
-const everyField = (field: FieldNode): readonly FieldNode[] => {
+const everyField = (field: FieldNode): readonly FieldNode[] =>
+  everyPlaced(field).map((placed) => placed.field);
+
+/** A field, with the branch of a union it is declared straight in, where it is. */
+type Placed = Readonly<{ field: FieldNode; branch?: Branch }>;
+
+/** The property that says which branch a union is in, and what it says of this one. */
+type Branch = Readonly<{ tag: string; is: string | number }>;
+
+const everyPlaced = (field: FieldNode, branch?: Branch): readonly Placed[] => {
   const variant = variantFieldOf(field);
   const alternative = alternativeFieldOf(field);
 
   return [
-    field,
+    { field, ...(branch === undefined ? {} : { branch }) },
     ...(field.shape.kind === "object"
-      ? field.shape.fields.flatMap(everyField)
+      ? field.shape.fields.flatMap((child) => everyPlaced(child))
       : isListField(field)
-        ? everyField(rowField(field))
+        ? everyPlaced(rowField(field))
         : variant !== undefined
-          ? variant.variants.flatMap((branch) => branch.fields.flatMap(everyField))
+          ? variant.variants.flatMap((one) =>
+              one.fields.flatMap((child) =>
+                everyPlaced(child, { tag: variant.discriminator, is: one.tag }),
+              ),
+            )
           : alternative !== undefined
-            ? everyField(rowField(alternative.list))
+            ? everyPlaced(rowField(alternative.list))
             : []),
   ];
 };
@@ -109,6 +122,40 @@ export const leftOutOf = (
   });
 };
 
+type BranchLeftOut = LeftOut & Branch;
+
+/**
+ * The parts left out in some branches of a union and not in others that
+ * declare a field of the same name: an address a pickup may have and a
+ * delivery must. These are asked of the branch that is chosen. Left to the
+ * rule above, such a part was left out of neither, and what the optional one
+ * requires was required of a pickup too.
+ */
+export const branchLeftOutOf = (
+  fields: readonly FieldNode[],
+  policy: BlankPolicy,
+): readonly BranchLeftOut[] => {
+  const everywhere = leftOutOf(fields, policy).map((part) => part.pattern);
+
+  return fields
+    .flatMap((field) => everyPlaced(field))
+    .flatMap(({ field, branch }) => {
+      const pattern = pathPattern(field.path);
+
+      return branch !== undefined && mayBeLeftOut(field) && !everywhere.includes(pattern)
+        ? [{ pattern, as: emptyOf(field, policy), ...branch }]
+        : [];
+    });
+};
+
+const branchTable = (parts: readonly BranchLeftOut[]): string =>
+  `[${parts
+    .map(
+      (part) =>
+        `{ at: ${jsonText(part.pattern)}, tag: ${jsonText(part.tag)}, is: ${jsonText(part.is)}, as: ${String(part.as)} }`,
+    )
+    .join(", ")}]`;
+
 const patternList = (parts: readonly LeftOut[]): string =>
   `[${parts.map((part) => jsonText(part.pattern)).join(", ")}]`;
 
@@ -132,9 +179,11 @@ export type Checked = Readonly<{
  */
 export const checkedSchema = (input: StateAdapterInput, policy: BlankPolicy): Checked => {
   const parts = leftOutOf(input.form.fields, policy);
+  const branched = branchLeftOutOf(input.form.fields, policy);
+  const inBranch = branched.length > 0;
   const asNull = parts.filter((part) => part.as === null);
 
-  return parts.length === 0
+  return parts.length === 0 && !inBranch
     ? { schema: input.schemaExport, source: "", callsZod: false }
     : {
         schema: CHECKED,
@@ -155,7 +204,23 @@ ${
 /** Of those, the ones the schema takes \`null\` for, and not \`undefined\`. */
 const nullAt: readonly string[] = ${patternList(asNull)};
 `
-}
+}${
+          inBranch
+            ? `
+/**
+ * The parts only some branches of a union let be left out, where another
+ * declares a field of the same name: which property says the branch, and what
+ * it says of the one that does.
+ */
+const leftOutInBranch: readonly Readonly<{
+  at: string;
+  tag: string;
+  is: string | number;
+  as: null | undefined;
+}>[] = ${branchTable(branched)};
+`
+            : ""
+        }
 /** A section, as opposed to a date or a file, which are objects too and are values. */
 const isSection = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
@@ -175,18 +240,27 @@ const nothingIn = (value: unknown): boolean =>
     : isSection(value) && Object.values(value).every(nothingIn));
 
 /** A value as it is checked: from the inside out, so a section of blank sections is blank. */
-const sentAt = (value: unknown, pattern: string): unknown => {
+const sentAt = (value: unknown, pattern: string${inBranch ? ", within?: unknown" : ""}): unknown => {
   const held = Array.isArray(value)
     ? value.map((row) => sentAt(row, \`\${pattern}.*\`))
     : isSection(value)
       ? Object.fromEntries(
           Object.entries(value).map(([key, child]) => [
             key,
-            sentAt(child, pattern === "" ? key : \`\${pattern}.\${key}\`),
+            sentAt(child, pattern === "" ? key : \`\${pattern}.\${key}\`${inBranch ? ", value" : ""}),
           ]),
         )
       : value;
+${
+  inBranch
+    ? `  const branch = leftOutInBranch.find(
+    (part) => part.at === pattern && isSection(within) && within[part.tag] === part.is,
+  );
 
+  if (branch !== undefined && nothingIn(held)) return branch.as;
+`
+    : ""
+}
   return leftOutAt.includes(pattern) && nothingIn(held)
     ? ${asNull.length === 0 ? "undefined" : "nullAt.includes(pattern)\n      ? null\n      : undefined"}
     : held;

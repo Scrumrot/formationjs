@@ -71,14 +71,16 @@ const literal = (text: string): string => `'${text.replace(/'/g, "''")}'`;
  * statement nobody could read or paste into a console.
  */
 const rawString = (sql: string): string => {
-  const longest = Math.max(
-    0,
-    ...[...sql.matchAll(/"(#*)/g)].map((match) => (match[1] ?? "").length),
-  );
-  const hashes = "#".repeat(longest + 1);
+  const hashes = "#".repeat(hashesFor(sql));
 
   return `r${hashes}"${sql}"${hashes}`;
 };
+
+const hashesFor = (sql: string): number =>
+  1 + Math.max(0, ...[...sql.matchAll(/"(#*)/g)].map((match) => (match[1] ?? "").length));
+
+/** The most `#` Rust reads around a raw string. */
+const MOST_HASHES = 255;
 
 /**
  * Whether a statement holds a character that cannot stand in Rust source as
@@ -103,7 +105,8 @@ const holdsUnseen = (sql: string): boolean =>
  * paste anywhere, and it is the same statement: the alternative is a module
  * that does not compile, for a name the table itself was made with.
  */
-const sqlLiteral = (sql: string): string => (holdsUnseen(sql) ? rustString(sql) : rawString(sql));
+const sqlLiteral = (sql: string): string =>
+  holdsUnseen(sql) || hashesFor(sql) > MOST_HASHES ? rustString(sql) : rawString(sql);
 
 /** `jsonb_build_object` takes a hundred arguments: fifty properties. */
 const PROPERTIES_PER_OBJECT = 50;

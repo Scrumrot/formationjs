@@ -3036,6 +3036,36 @@ describe("adding a resource", () => {
       expect(after["resources"]).toHaveLength(2);
     }));
 
+  it("refuses two plurals that are two folders and one table", () =>
+    inProject(async ({ root }) => {
+      // The Kelvin sign, which is a "k" once it is in lower case: to the folders
+      // "eys", and to the table "keys".
+      await writeFile(
+        join(root, "schemas", "lock.json"),
+        JSON.stringify({
+          title: "Lock",
+          type: "object",
+          properties: { label: { type: "string" } },
+        }),
+      );
+      await writeFile(
+        join(root, "schemas", "key.json"),
+        JSON.stringify({
+          title: "Opener",
+          type: "object",
+          properties: { label: { type: "string" } },
+        }),
+      );
+      const first = await executeAdd("schemas/key.json", { ...add, plural: "Keys" }, root);
+      const second = await executeAdd("schemas/lock.json", { ...add, plural: "\u212Aeys" }, root);
+
+      expect(first.ok).toBe(true);
+      expect(second.ok).toBe(false);
+      expect(second.diagnostics.map((entry) => entry.message).join(" ")).toContain(
+        'kept in the table "keys"',
+      );
+    }));
+
   it("refuses two resources that would share a folder and a path", () =>
     inProject(async ({ root }) => {
       await copyFile(fixture("product.json"), join(root, "schemas/product.json"));

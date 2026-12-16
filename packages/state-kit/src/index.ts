@@ -2,7 +2,13 @@ export type { BlankRule } from "./conflicts.js";
 export { branchConflicts, tabledBlank } from "./conflicts.js";
 export { section, table, tableKey, union, when } from "./emit.js";
 export type { StateNames } from "./names.js";
-export { SUBMIT_ISSUE_TYPE, SUBMIT_OUTCOME_TYPE, bindingOf, stateNames } from "./names.js";
+export {
+  SUBMIT_ISSUE_TYPE,
+  SUBMIT_OUTCOME_TYPE,
+  bindingOf,
+  instanceName,
+  stateNames,
+} from "./names.js";
 export {
   DATE_HELPERS,
   DICT_TYPE,

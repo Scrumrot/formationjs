@@ -650,8 +650,8 @@ describe("what is stated in more than one place", () => {
   it("refuses by name a property whose statements no one rule says, and reads the rest", () => {
     const form = ingest({
       allOf: [
-        object({ code: { type: "string", pattern: "^a" }, kept: { type: "string" } }),
-        object({ code: { pattern: "b$" }, mixed: { type: "string" } }),
+        object({ code: { type: "string", multipleOf: 2 }, kept: { type: "string" } }),
+        object({ code: { multipleOf: 3 }, mixed: { type: "string" } }),
         object({ mixed: { type: "number" } }),
       ],
     });
@@ -661,8 +661,8 @@ describe("what is stated in more than one place", () => {
     expect(fieldAt(form, "mixed").shape.kind).toBe("unsupported");
     expect(fieldAt(form, "kept").shape).toEqual({ kind: "string" });
     expect(warnings.map((entry) => entry.path?.join("/"))).toEqual(["code", "mixed"]);
-    expect(warnings[0]?.message).toContain('"pattern" for it more than once, differently');
-    expect(warnings[0]?.message).toContain('("^a" and "b$")');
+    expect(warnings[0]?.message).toContain('"multipleOf" for it more than once, differently');
+    expect(warnings[0]?.message).toContain("(2 and 3)");
     expect(warnings[1]?.message).toContain('"type" for it more than once, differently');
   });
 
@@ -2815,5 +2815,76 @@ describe("what a reason quotes of the schema", () => {
     expect(said({ size: { $ref: reference } })).toEqual([
       `Not generated: external $ref "${reference}" (only references inside the document resolve).`,
     ]);
+  });
+});
+
+describe("what a document says that was read as something else", () => {
+  const shapeOf = (schema: unknown): FieldNode["shape"] =>
+    fieldAt(ingest(object({ it: schema })), "it").shape;
+  const said = (schema: unknown): readonly string[] =>
+    ingest(object({ it: schema }))
+      .diagnostics.filter((entry) => entry.severity === "warning")
+      .map((entry) => entry.message);
+
+  it("gives each option its own name where the enum holds null", () => {
+    expect(shapeOf({ enum: [null, 1, 2], "x-enumNames": ["None", "Low", "High"] })).toMatchObject({
+      options: [
+        { value: 1, label: "Low" },
+        { value: 2, label: "High" },
+      ],
+    });
+  });
+
+  it("says that a switch pinned to one side is held to neither", () => {
+    expect(said({ type: "boolean", const: true })[0]).toContain("allows only true here");
+    expect(said({ type: "boolean" })).toEqual([]);
+  });
+
+  it("says that a number and a text of one spelling are one option to a control", () => {
+    expect(said({ enum: [0, "0"] })[0]).toContain("as a number and as text");
+  });
+
+  it("holds text to every pattern stated for it, and passes over none", () => {
+    const shape = shapeOf({ type: "string", allOf: [{ pattern: "^a" }, { pattern: "b$" }] });
+    const pattern = new RegExp(shape.kind === "string" ? (shape.pattern?.value ?? "") : "");
+
+    expect(["ab", "a-b", "a", "b", "ba"].map((text) => pattern.test(text))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    // A group referred to by number is another one once it follows others.
+    expect(
+      shapeOf({ type: "string", allOf: [{ pattern: "(a)" }, { pattern: "(b)\\1" }] }).kind,
+    ).toBe("unsupported");
+  });
+
+  it("chooses a union's branch by no property its branches leave open", () => {
+    const open = (extra: unknown): unknown => ({
+      type: "object",
+      required: ["kind"],
+      properties: { kind: extra },
+    });
+    const union = (one: unknown, other: unknown): unknown => ({
+      oneOf: [open(one), open(other)],
+      discriminator: { propertyName: "kind" },
+    });
+
+    expect(shapeOf(union({ type: "string" }, { type: "string" }))).not.toHaveProperty(
+      "discriminator",
+    );
+    expect(
+      shapeOf(
+        union(
+          { type: ["string", "null"], enum: ["cat", null] },
+          { type: ["string", "null"], enum: ["dog", null] },
+        ),
+      ),
+    ).not.toHaveProperty("discriminator");
+    expect(shapeOf(union({ const: "cat" }, { const: "dog" }))).toMatchObject({
+      discriminator: "kind",
+    });
   });
 });

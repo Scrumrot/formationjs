@@ -115,12 +115,26 @@ const clientOf = (page: AppPageInput): readonly string[] => [
   "",
 ];
 
+/**
+ * What the component for one record of a page is called: `OrderRecordPage`.
+ * With a second name for where a resource called `OrderRecord` has a page of
+ * its own, which is then the one of that name.
+ */
+const recordName = (page: AppPageInput, pages: readonly AppPageInput[]): string => {
+  const free = (words: string): string =>
+    pages.some(({ name }) => name === `${page.name}${words}`)
+      ? free(`One${words}`)
+      : `${page.name}${words}Page`;
+
+  return free("Record");
+};
+
 /** The component drawn at one record's address: the resource's own page for one, handed the key and the way back. */
-const recordOf = (page: AppPageInput): readonly string[] =>
+const recordOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] =>
   page.record === undefined
     ? []
     : [
-        `const ${page.name}RecordPage = ({ api, id, navigation }: RecordPageProps): ReactElement => {`,
+        `const ${recordName(page, pages)} = ({ api, id, navigation }: RecordPageProps): ReactElement => {`,
         ...clientOf(page),
         "  return (",
         `    <${page.record.component}`,
@@ -158,7 +172,7 @@ const rulesOf = (page: AppPageInput): readonly string[] => {
   ];
 };
 
-const componentOf = (page: AppPageInput): readonly string[] => {
+const componentOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] => {
   const buttons = buttonsOf(page);
   const rules = rulesName(page.name);
 
@@ -206,11 +220,11 @@ const componentOf = (page: AppPageInput): readonly string[] => {
         ]),
     "};",
     "",
-    ...recordOf(page),
+    ...recordOf(page, pages),
   ];
 };
 
-const entryOf = (page: AppPageInput): readonly string[] => [
+const entryOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] => [
   "  {",
   `    path: ${quoted(`/${page.slug}`)},`,
   `    title: ${quoted(page.title)},`,
@@ -225,7 +239,7 @@ const entryOf = (page: AppPageInput): readonly string[] => [
         page.access?.read === undefined
           ? "      shownTo: () => true,"
           : `      shownTo: (viewer) => allows(viewer, ${rulesName(page.name)}.read),`,
-        `      Page: ${page.name}RecordPage,`,
+        `      Page: ${recordName(page, pages)},`,
         "    },",
       ]),
   "  },",
@@ -354,10 +368,10 @@ export const emitAppPages = (input: AppPagesInput): string => {
           "",
         ]
       : []),
-    ...input.pages.flatMap(componentOf),
+    ...input.pages.flatMap((page) => componentOf(page, input.pages)),
     "/** In the order formation.config.json lists its resources, which is the navigation's order. */",
     "export const pages: readonly AppPage[] = [",
-    ...input.pages.flatMap(entryOf),
+    ...input.pages.flatMap((page) => entryOf(page, input.pages)),
     "];",
     "",
   ].join("\n");

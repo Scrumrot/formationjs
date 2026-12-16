@@ -886,6 +886,11 @@ const shapeSites = (shape: FieldShape, path: readonly string[]): readonly Site[]
       // is compared across them is the value that says which one it is.
       return [
         ...tagsOf(shape, path),
+        // What the picker calls each branch, where the schema gives it a title.
+        ...data(
+          "a branch's title",
+          (shape.labels ?? []).filter((label) => label !== undefined),
+        ),
         ...shape.variants.flatMap((variant) => shapeSites(variant, path)),
       ];
     case "boolean":

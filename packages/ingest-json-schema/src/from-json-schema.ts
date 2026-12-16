@@ -24,6 +24,7 @@ import {
   pascalCase,
   notNormalized,
   legible,
+  patternRegExp,
   schemaTextDiagnostics,
 } from "@formationjs/core";
 
@@ -112,20 +113,11 @@ const stringOf = (value: unknown): string | undefined =>
 
 /**
  * Whether JavaScript reads a pattern, asked the way every generated validator
- * asks it (`new RegExp(pattern)`, no flags).
- *
- * The `try` is the whole reason this is a function. A document's pattern
- * need not be one JavaScript takes: `(?i)^a` is one in Python and Java,
- * and plenty of documents are written out by services in those. The
- * constructor says so by throwing.
+ * asks it. A document's pattern need not be one JavaScript takes: `(?i)^a` is
+ * one in Python and Java, and plenty of documents are written out by services
+ * in those.
  */
-const compiles = (pattern: string): boolean => {
-  try {
-    return new RegExp(pattern) instanceof RegExp;
-  } catch {
-    return false;
-  }
-};
+const compiles = (pattern: string): boolean => patternRegExp(pattern) !== undefined;
 
 /**
  * The one property name an object written in JavaScript does not take as a
@@ -461,6 +453,23 @@ const one = (value: unknown, unread: readonly unknown[] = []): Joined => ({
 
 const APART: Joined = { kind: "apart" };
 
+/**
+ * Text held to several patterns, as one that asks each from the start of it:
+ * what Zod writes for `z.email().regex(…)`, which used to cost the field its
+ * control and its every rule. Not where a pattern refers to a group by its
+ * number or name, which is another group once it follows others.
+ */
+const everyPattern: Joiner = (stated) => {
+  const patterns = distinct(stated);
+  const joined = `^${patterns.map((pattern) => `(?=[\\s\\S]*?(?:${String(pattern)}))`).join("")}`;
+  const joins = patterns.every(
+    (pattern) =>
+      typeof pattern === "string" && compiles(pattern) && !/\\[1-9]|\\k<|\(\?<[^=!]/.test(pattern),
+  );
+
+  return joins && compiles(joined) ? one(joined) : APART;
+};
+
 const latest: Joiner = (stated) => one(stated[stated.length - 1]);
 
 /**
@@ -690,7 +699,7 @@ const JOINERS: Readonly<Record<string, Joiner>> = {
   enum: sharedOptions,
   ...Object.fromEntries(MEASURE_KEYWORDS.map((keyword) => [keyword, tightest(MEASURES[keyword])])),
   const: apart,
-  pattern: apart,
+  pattern: everyPattern,
   format: sharedFormat,
   multipleOf: apart,
   prefixItems: apart,
@@ -1720,7 +1729,7 @@ const itself = (schema: JsonRecord, root: unknown, trail: readonly unknown[]): N
     record: {
       ...typed,
       ...(alternativesKey === undefined ? {} : { [alternativesKey]: nonNull }),
-      ...(Array.isArray(enumValues) ? { enum: enumValues.filter((value) => value !== null) } : {}),
+      ...(Array.isArray(enumValues) ? enumWithoutNull(typed, enumValues) : {}),
     },
     nullable: nullable || enumNullable,
     trail,
@@ -1909,16 +1918,53 @@ const withUnkept = (record: JsonRecord, shaped: Shaped, context: Context): Shape
 
 // ---- Shapes -----------------------------------------------------------------
 
+/** The list of names a document may give its enum's values: not the standard's, and widespread. */
+const NAME_LISTS = ["x-enumNames", "enumNames"] as const;
+
+/**
+ * An enum without its null, and the names that go with it without null's. The
+ * names are matched by place, so taking out the one and not the other gave
+ * every value after it the name of the one before.
+ */
+const enumWithoutNull = (record: JsonRecord, values: readonly unknown[]): JsonRecord =>
+  Object.fromEntries([
+    ["enum", values.filter((value) => value !== null)],
+    ...NAME_LISTS.flatMap((keyword) => {
+      const names = own(record, keyword);
+
+      return Array.isArray(names)
+        ? [[keyword, names.filter((_, index) => values[index] !== null)] as const]
+        : [];
+    }),
+  ]);
+
 const optionLabel = (value: string | number, title: unknown): string =>
   stringOf(title) ?? (typeof value === "string" ? labelFromName(value) || value : String(value));
 
+// YAML has numbers JSON has not (`.inf`, `.nan`), and neither a request nor a
+// type in TypeScript can hold one.
 const isOptionValue = (value: unknown): value is string | number =>
-  typeof value === "string" || typeof value === "number";
+  typeof value === "string" || Number.isFinite(value);
 
 const enumShape = (record: JsonRecord, values: readonly unknown[], context: Context): Shaped => {
   if (values.length === 0) return unsupported(context, "the enum lists no values");
   if (values.every((value) => typeof value === "boolean")) {
-    return { shape: { kind: "boolean" }, diagnostics: [] };
+    const [only] = values;
+
+    return {
+      shape: { kind: "boolean" },
+      // "I accept the terms" is often written so, and the rule is the point of
+      // it. A switch has two positions and nothing here holds one to a side.
+      diagnostics: values.every((value) => value === only)
+        ? [
+            diagnose(
+              context,
+              "schema/dialect-approximated",
+              `The schema allows only ${String(only)} here, and that is a rule nothing generated checks: ${String(only !== true)} is accepted too. Check it in code of your own.`,
+            ),
+          ]
+        : [],
+    };
   }
   if (!values.every(isOptionValue)) {
     return unsupported(context, "the enum holds values that are not strings or numbers");
@@ -1926,13 +1972,29 @@ const enumShape = (record: JsonRecord, values: readonly unknown[], context: Cont
 
   // `x-enumNames` / `enumNames` is the widespread (non-standard) way to label
   // enum values; honoring it costs nothing and saves hand-editing every option.
-  const names = own(record, "x-enumNames") ?? own(record, "enumNames");
+  const names = own(record, NAME_LISTS[0]) ?? own(record, NAME_LISTS[1]);
   const options: readonly EnumOption[] = values.map((value, index) => ({
     value,
     label: optionLabel(value, Array.isArray(names) ? names[index] : undefined),
   }));
 
-  return { shape: { kind: "enum", options }, diagnostics: [] };
+  // A control holds text, and finds the option again by it.
+  const texts = values.map(String);
+  const twice = texts.find((text, index) => texts.indexOf(text) !== index);
+
+  return {
+    shape: { kind: "enum", options },
+    diagnostics:
+      twice === undefined || values.every((value) => typeof value === "string")
+        ? []
+        : [
+            diagnose(
+              context,
+              "schema/dialect-approximated",
+              `The options hold ${cited(twice)} as a number and as text. Both are accepted, and a form's control cannot tell them apart: choosing either gives the first.`,
+            ),
+          ],
+  };
 };
 
 const FORMATS: Readonly<Record<string, StringFormat>> = {
@@ -2255,7 +2317,9 @@ const pinnedValue = (
 ): string | number | undefined => {
   const resolved = normalize(schema, root, inside(trail));
 
-  if (resolved.kind === "unsupported") return undefined;
+  // One that may also be null is pinned to two values, and null in two
+  // branches tells neither from the other: Zod throws on such a pair.
+  if (resolved.kind === "unsupported" || resolved.nullable) return undefined;
 
   const fixed = own(resolved.record, "const");
   const values = own(resolved.record, "enum");
@@ -2271,10 +2335,14 @@ const propertiesOf = (record: JsonRecord): JsonRecord => {
 };
 
 /**
- * The property that tells a union's branches apart: OpenAPI's explicit
- * `discriminator.propertyName`, or — for plain JSON Schema and Zod's
- * `discriminatedUnion` output — the one property every branch pins to a
- * different value.
+ * The property that tells a union's branches apart: the one every branch
+ * pins to a different value. Of several, OpenAPI's `discriminator.propertyName`
+ * says which.
+ *
+ * It says which and no more. Plenty of documents name a property their
+ * branches leave as any text, or that one of them does not have, and a
+ * validator told to choose by it throws at the first value it is given: such
+ * a union is checked against each branch in turn, as one that names nothing.
  */
 const discriminatorOf = (
   site: JsonRecord,
@@ -2284,21 +2352,21 @@ const discriminatorOf = (
   const declared = own(site, "discriminator");
   const named = isRecord(declared) ? stringOf(own(declared, "propertyName")) : undefined;
 
-  if (named !== undefined) return named;
-
   const first = branches[0];
 
   return first === undefined
     ? undefined
-    : Object.keys(propertiesOf(first.record)).find((name) => {
-        const pins = branches.map((branch) =>
-          // `own` finds nothing for a branch without the property, and
-          // nothing is no schema, so it is pinned to no value.
-          pinnedValue(own(propertiesOf(branch.record), name), root, branch.trail),
-        );
+    : [...(named === undefined ? [] : [named]), ...Object.keys(propertiesOf(first.record))].find(
+        (name) => {
+          const pins = branches.map((branch) =>
+            // `own` finds nothing for a branch without the property, and
+            // nothing is no schema, so it is pinned to no value.
+            pinnedValue(own(propertiesOf(branch.record), name), root, branch.trail),
+          );
 
-        return pins.every((pin) => pin !== undefined) && new Set(pins).size === pins.length;
-      });
+          return pins.every((pin) => pin !== undefined) && new Set(pins).size === pins.length;
+        },
+      );
 };
 
 /**

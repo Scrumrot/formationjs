@@ -1207,3 +1207,19 @@ describe("how much is said", () => {
     ).toEqual(["warning", "error"]);
   });
 });
+
+describe("the title of a union's branch", () => {
+  it("is asked about as any other text the schema has a form show", () => {
+    const union: FieldShape = {
+      kind: "union",
+      labels: [`a${OVERRIDE}b`, undefined],
+      variants: [options("x"), { kind: "array", of: text }],
+    };
+
+    expect(
+      schemaTextDiagnostics(form([field(["read"], union)]))
+        .map((entry) => entry.message)
+        .join(" "),
+    ).toContain("a branch's title");
+  });
+});

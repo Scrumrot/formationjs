@@ -15,6 +15,7 @@ import {
   splitWords,
   legible,
   notNormalized,
+  patternRegExp,
 } from "@formationjs/core";
 
 import { isReservedName } from "./reserved.js";
@@ -173,20 +174,12 @@ type NumberShape = Extract<FieldShape, { kind: "number" }>;
 
 /**
  * Whether text matches a schema's pattern, tested the way the generated
- * validator tests it (`new RegExp(pattern)`, no flags).
- *
- * The `try` is the whole reason this is a function. A pattern comes from a
- * schema file and need not be one JavaScript can compile, and the constructor
- * reports that by throwing. Here it is an answer like any other: text matches
- * no pattern that is not a pattern.
+ * validator tests it (`patternRegExp`). A pattern comes from a schema file
+ * and need not be one JavaScript can compile, and text matches no pattern that
+ * is not a pattern.
  */
-const matches = (pattern: string, value: string): boolean => {
-  try {
-    return new RegExp(pattern).test(value);
-  } catch {
-    return false;
-  }
-};
+const matches = (pattern: string, value: string): boolean =>
+  patternRegExp(pattern)?.test(value) ?? false;
 
 // Exhaustive on purpose: a new format has to say here what a value of it is
 // called when one is not. The formats that check nothing are named too, and

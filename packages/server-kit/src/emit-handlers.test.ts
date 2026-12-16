@@ -678,7 +678,6 @@ describe("what storage cannot hold is refused before a repository is asked", () 
       field("due-by", day, { optional: true }),
       // The server's own stamp is never read from a body.
       field("createdAt", instant, { readOnly: true }),
-      // A `Date` object is not text with a year to spell.
       field("heldAt", { kind: "date", time: false, encoding: "date-object", coerce: true }),
     ]);
     const undated = handlers([field("total", text)]);
@@ -686,7 +685,16 @@ describe("what storage cannot hold is refused before a repository is asked", () 
     expect(dated).toContain('{ path: "placedAt", value: input.placedAt },');
     expect(dated).toContain('{ path: "due-by", value: input["due-by"] },');
     expect(dated).not.toContain('path: "createdAt"');
-    expect(dated).not.toContain('path: "heldAt"');
+    // Made of what was sent, so in whatever year that said.
+    expect(dated).toContain('{ path: "heldAt", value: input.heldAt },');
+    expect(dated).toContain("value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999");
+    // And no question about text is asked where no date is text.
+    const moments = handlers([
+      field("heldAt", { kind: "date", time: false, encoding: "date-object", coerce: true }),
+    ]);
+
+    expect(moments).toContain("value instanceof Date &&");
+    expect(moments).not.toContain('value.startsWith("0000-")');
     expect(dated).toContain(
       "const refused = [...unstorable(parsed.data), ...undatable(parsed.data)];",
     );

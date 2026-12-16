@@ -236,6 +236,13 @@ const dateControl = (state: StateBinding): ComponentIR => ({
  */
 const NONE = "__none__";
 
+/**
+ * And this one an option that is the empty string, which a schema may list
+ * beside others (`["", "v1"]`): drawn as it is, the whole form threw. Its own
+ * value and not `NONE`, since a menu may have both.
+ */
+const EMPTY = "__empty__";
+
 const noneItem: ElementNode = element("SelectItem", [staticProp("value", NONE)], [text("None")]);
 
 const clearing = (handle: Expr): Expr =>
@@ -243,6 +250,23 @@ const clearing = (handle: Expr): Expr =>
     ["value"],
     call(member(handle, "setValue"), [
       cond(binary("===", ref("value"), lit(NONE)), lit(""), ref("value")),
+    ]),
+  );
+
+/** For a choice whose options come from the schema, any of which may be "". */
+const choosing = (handle: Expr): Expr =>
+  arrow(
+    ["value"],
+    call(member(handle, "setValue"), [
+      cond(
+        binary(
+          "||",
+          binary("===", ref("value"), lit(NONE)),
+          binary("===", ref("value"), lit(EMPTY)),
+        ),
+        lit(""),
+        ref("value"),
+      ),
     ]),
   );
 
@@ -310,7 +334,7 @@ const choiceControl = (state: StateBinding): ComponentIR => ({
       handle: field,
       required: exprProp("required", ref("required")),
       describedBy: controlDescribedBy,
-      onValueChange: clearing(field),
+      onValueChange: choosing(field),
       items: [
         when(ref("clearable"), noneItem),
         {
@@ -322,7 +346,16 @@ const choiceControl = (state: StateBinding): ComponentIR => ({
           // own value, so a numeric enum is not submitted as a string.
           body: element(
             "SelectItem",
-            [exprProp("value", call(ref("String"), [member(ref("option"), "value")]))],
+            [
+              exprProp(
+                "value",
+                cond(
+                  binary("===", member(ref("option"), "value"), lit("")),
+                  lit(EMPTY),
+                  call(ref("String"), [member(ref("option"), "value")]),
+                ),
+              ),
+            ],
             [exprNode(member(ref("option"), "label"))],
           ),
         },
@@ -896,13 +929,17 @@ const filterField = (page: string, field: ListFilters["fields"][number]): Elemen
                 [],
                 [
                   element("SelectItem", [staticProp("value", ANY)], [text("Any")]),
-                  ...control.options.map((option) =>
-                    element(
-                      "SelectItem",
-                      [staticProp("value", option.value)],
-                      [text(option.label)],
+                  // "" is the filter left alone, here and in the address of the
+                  // list, so there is no asking for records that hold it.
+                  ...control.options
+                    .filter((option) => option.value !== "")
+                    .map((option) =>
+                      element(
+                        "SelectItem",
+                        [staticProp("value", option.value)],
+                        [text(option.label)],
+                      ),
                     ),
-                  ),
                 ],
               ),
             ],

@@ -220,7 +220,9 @@ describe("the UI library is a parameter", () => {
     // Radix refuses an item whose value is "".
     expect(controls).toContain('<SelectItem value="__none__">None</SelectItem>');
     expect(controls).not.toContain('<SelectItem value="">');
-    expect(controls).toContain('field.setValue((value === "__none__") ? "" : value)');
+    expect(controls).toContain(
+      'field.setValue(((value === "__none__") || (value === "__empty__")) ? "" : value)',
+    );
   });
 
   it("does not count a select opening its menu as leaving the field", async () => {

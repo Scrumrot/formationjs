@@ -311,12 +311,15 @@ const nameComponents = (
       .map(pascalCase)
       .join("")}${entry.suffix}`;
     const taken = new Set(names.values());
-    const attempt = [1, 2, 3, 4, 5, 6, 7, 8, 9].find(
-      (count) => !taken.has(count === 1 ? base : `${base}${count}`),
-    );
-    const name = attempt === undefined || attempt === 1 ? base : `${base}${attempt}`;
+    // For as long as it takes: names in a script with no capitals come to
+    // nothing in PascalCase, so a form can have any number of one name.
+    const free = (count: number): string =>
+      taken.has(`${base}${count}`) ? free(count + 1) : `${base}${count}`;
 
-    return new Map([...names, [nameKey(entry.path, entry.suffix), name]]);
+    return new Map([
+      ...names,
+      [nameKey(entry.path, entry.suffix), taken.has(base) ? free(2) : base],
+    ]);
   }, new Map());
 
 export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): AssembledForm => {

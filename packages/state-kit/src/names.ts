@@ -27,6 +27,22 @@ export type StateNames = Readonly<{
   valuesFrom: string;
 }>;
 
+/**
+ * What a library's form object is called in a form's own module: `profileForm`.
+ *
+ * Unless that is the name of the library's function the module makes it with.
+ * A schema called `Create` gave `createForm`, which formstand exports, and one
+ * called `Use` gave `useForm`: a module that imported a name and declared it.
+ */
+export const instanceName = (formName: string): string => {
+  const name = `${camelCase(formName)}Form`;
+
+  return LIBRARY_NAMES.includes(name) ? `${camelCase(formName)}FormInstance` : name;
+};
+
+/** Of what the form libraries export, the names a schema's could come out as. */
+const LIBRARY_NAMES: readonly string[] = ["createForm", "useForm"];
+
 export const stateNames = (formName: string): StateNames => {
   const hook = (kind: string): HookRef => ({
     name: `use${formName}${kind}`,

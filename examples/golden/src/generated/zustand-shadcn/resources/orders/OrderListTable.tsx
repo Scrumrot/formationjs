@@ -234,11 +234,17 @@ export const OrderListTable = ({
                       ? "Urgent"
                       : String(row.priority)}
             </TableCell>
-            <TableCell>{momentFormat.format(Date.parse(row.placedAt))}</TableCell>
+            <TableCell>
+              {Number.isNaN(Date.parse(row.placedAt))
+                ? row.placedAt
+                : momentFormat.format(Date.parse(row.placedAt))}
+            </TableCell>
             <TableCell>
               {row.deliverBy === undefined || row.deliverBy === null
                 ? ""
-                : writtenDayFormat.format(Date.parse(row.deliverBy))}
+                : Number.isNaN(Date.parse(row.deliverBy))
+                  ? row.deliverBy
+                  : writtenDayFormat.format(Date.parse(row.deliverBy))}
             </TableCell>
             <TableCell>{row.express ? "Yes" : "No"}</TableCell>
             <TableCell className="text-right">{row.discount ?? ""}</TableCell>
