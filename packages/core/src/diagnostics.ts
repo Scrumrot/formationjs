@@ -30,6 +30,11 @@ export type DiagnosticCode =
   | "schema/not-normalized"
   | "schema/mixed-script"
   | "schema/text-escaped"
+  // A keyword of formation's own (`x-formation-…`) that nothing reads, or
+  // one that holds what it cannot mean. Both stop a run: a hint that is
+  // misspelt and passed over is a rule the author believes is kept.
+  | "schema/keyword-unknown"
+  | "schema/keyword-unusable"
   // Stack selection
   | "stack/unknown-option"
   | "stack/incompatible"
@@ -65,6 +70,7 @@ export type DiagnosticCode =
   | "resource/constraint-not-enforced"
   | "resource/example-missing"
   | "resource/example-ignored"
+  | "resource/reference-unusable"
   // Project: a directory of resources described by one config file
   | "project/config-missing"
   | "project/config-invalid"

@@ -143,6 +143,23 @@ const DISCRIMINATOR_KEYWORDS: ReadonlySet<string> = new Set(["propertyName", "ma
 /** What every keyword of this generator's own begins with. */
 const OURS = "x-formation-";
 
+/** The record a field's value is the key of, and what becomes of this one when that one is deleted. */
+export const REFERENCES = "x-formation-references";
+export const ON_DELETE_KEYWORD = "x-formation-on-delete";
+
+/** The keywords a schema's author writes, which are the ones a message lists. */
+const WRITTEN: readonly string[] = [REFERENCES, ON_DELETE_KEYWORD];
+
+/**
+ * Every keyword of this generator's own that something reads: a closed set.
+ * The two after the written ones are how the Zod ingest says what a date is
+ * held as, and nobody writes them.
+ */
+const OWN: ReadonlySet<string> = new Set([...WRITTEN, "x-formation-date", "x-formation-coerce"]);
+
+/** The keywords that are said of a field, and mean nothing anywhere else. */
+const OF_A_FIELD: readonly string[] = WRITTEN;
+
 /**
  * Whether a key is a keyword spelled with a character nobody can see: not
  * one as it stands, and one once the character is taken out.
@@ -173,6 +190,9 @@ const ONE_SCHEMA: readonly string[] = [
 /** Keywords whose value is a list of schemas. `items` was one in older drafts. */
 const LIST_OF_SCHEMAS: readonly string[] = ["allOf", "anyOf", "oneOf", "prefixItems", "items"];
 
+/** Those of them whose schemas say what the schema holding them is. */
+const JOINED: readonly string[] = ["allOf", "anyOf", "oneOf"];
+
 /** Keywords whose value is schemas by name. Only `properties` adds its names to where a schema is. */
 const SCHEMAS_BY_NAME: readonly string[] = ["properties", "patternProperties", "dependentSchemas"];
 
@@ -196,6 +216,12 @@ type Where = Readonly<{
   path: readonly string[];
   depth: number;
   source: string | undefined;
+  /**
+   * Whether this schema is a property's own: a value of `properties`, or
+   * what one of those is by reference or is joined from. The schema of a
+   * list's items is not, nor the document's outermost.
+   */
+  field: boolean;
 }>;
 
 const ofField = (path: readonly string[]): string =>
@@ -219,6 +245,46 @@ const strings = (value: unknown): readonly string[] =>
     ? (value as readonly unknown[]).filter((entry): entry is string => typeof entry === "string")
     : [];
 
+const stops = (code: Diagnostic["code"], message: string, where: Where): Diagnostic => ({
+  severity: "error",
+  code,
+  message,
+  ...(where.path.length > 0 ? { path: where.path } : {}),
+  ...(where.source === undefined ? {} : { source: where.source }),
+});
+
+/**
+ * What is wrong with the keywords of formation's own on one schema object.
+ *
+ * One nothing reads is refused, where every other key nobody reads is passed
+ * over: a document's own extensions are its own business, and these are
+ * written for formation to act on. `x-formation-refrences` passed over is a
+ * foreign key its author believes is there. And one that is read only of a
+ * field is refused anywhere else for the same reason: on a list's items it
+ * would be a list of references, which nothing generated holds.
+ */
+const ownKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] => [
+  ...Object.keys(schema)
+    // One with a character nobody can see in it is refused for that, above.
+    .filter((keyword) => keyword.startsWith(OURS) && !OWN.has(keyword) && !holdsUnseen(keyword))
+    .map((keyword) =>
+      stops(
+        "schema/keyword-unknown",
+        `"${legible(keyword)}" of ${ofField(where.path)} is not a keyword formation has. Those it has are ${WRITTEN.map((known) => `"${known}"`).join(" and ")}. One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.`,
+        where,
+      ),
+    ),
+  ...(where.field
+    ? []
+    : OF_A_FIELD.filter((keyword) => own(schema, keyword) !== undefined).map((keyword) =>
+        stops(
+          "schema/keyword-unusable",
+          `"${keyword}" is said of a field, a property of the schema, and here it is said of ${where.path.length === 0 ? "the schema itself" : `something inside ${ofField(where.path)} (a list's items, say)`}. Nothing is generated from it there: a field that holds a list of keys is stored as a list, with no foreign key behind it. Take the keyword off, or make the field one key.`,
+          where,
+        ),
+      )),
+];
+
 /** What one schema object's own names hold, before anything inside it. */
 const namesOf = (schema: JsonRecord, where: Where): readonly Diagnostic[] => {
   const discriminator = own(schema, "discriminator");
@@ -228,6 +294,7 @@ const namesOf = (schema: JsonRecord, where: Where): readonly Diagnostic[] => {
   const declaredNames = isRecord(properties) ? properties : {};
 
   return [
+    ...ownKeywords(schema, where),
     ...Object.keys(schema)
       .filter((keyword) => isHiddenKeyword(keyword, KEYWORDS))
       .flatMap((keyword) =>
@@ -289,20 +356,31 @@ const alikeKeys = (schema: JsonRecord, where: Where): readonly Told[] => {
 const insideOf = (
   schema: JsonRecord,
   where: Where,
-): readonly Readonly<{ schema: unknown; path: readonly string[] }>[] => {
+): readonly Readonly<{ schema: unknown; path: readonly string[]; field: boolean }>[] => {
   const reference = own(schema, "$ref");
 
   return [
     // A reference is followed inside the document only, as the reading is.
+    // What a field is by reference is still the field.
     ...(typeof reference === "string" && reference.startsWith("#")
-      ? [{ schema: resolvePointer(where.root, reference), path: where.path }]
+      ? [{ schema: resolvePointer(where.root, reference), path: where.path, field: where.field }]
       : []),
-    ...ONE_SCHEMA.map((keyword) => ({ schema: own(schema, keyword), path: where.path })),
+    ...ONE_SCHEMA.map((keyword) => ({
+      schema: own(schema, keyword),
+      path: where.path,
+      field: false,
+    })),
     ...LIST_OF_SCHEMAS.flatMap((keyword) => {
       const listed = own(schema, keyword);
 
       return Array.isArray(listed)
-        ? (listed as readonly unknown[]).map((entry) => ({ schema: entry, path: where.path }))
+        ? (listed as readonly unknown[]).map((entry) => ({
+            schema: entry,
+            path: where.path,
+            // What a field is joined from, or is one of (a key, or null), is
+            // the field. The items of a list are not.
+            field: where.field && JOINED.includes(keyword),
+          }))
         : [];
     }),
     ...SCHEMAS_BY_NAME.flatMap((keyword) => {
@@ -311,6 +389,7 @@ const insideOf = (
       return Object.entries(isRecord(byName) ? byName : {}).map(([name, entry]) => ({
         schema: entry,
         path: keyword === "properties" ? [...where.path, name] : where.path,
+        field: keyword === "properties",
       }));
     }),
   ];
@@ -331,7 +410,12 @@ const walked = (walk: Walk, schema: unknown, where: Where): Walk => {
 
   return insideOf(schema, where).reduce(
     (state, inner) =>
-      walked(state, inner.schema, { ...where, path: inner.path, depth: where.depth + 1 }),
+      walked(state, inner.schema, {
+        ...where,
+        path: inner.path,
+        field: inner.field,
+        depth: where.depth + 1,
+      }),
     walk,
   );
 };
@@ -353,6 +437,7 @@ export const keywordNames = (
     path: [],
     depth: 0,
     source,
+    field: false,
   });
 
   return fewest(walk.found, walk.about);

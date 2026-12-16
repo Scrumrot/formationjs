@@ -277,3 +277,116 @@ describe("the names a document is written in", () => {
     expect(read.kind).toBe("ok");
   });
 });
+
+describe("the keywords of formation's own", () => {
+  const key = { type: "string", format: "uuid" };
+  const fieldsOf = (document: unknown) => {
+    const read = fromJsonSchema(document);
+
+    return read.kind === "ok"
+      ? read.value.fields.map((field) => [field.path.join("."), field.nullable, field.references])
+      : read.diagnostics.map((entry) => entry.code);
+  };
+
+  it("reads the record a field points at, and what becomes of this one when that one is deleted", () => {
+    expect(
+      fieldsOf(
+        object({
+          customerId: { ...key, "x-formation-references": "Customer" },
+          agentId: {
+            ...key,
+            "x-formation-references": "Agent",
+            "x-formation-on-delete": "cascade",
+          },
+          note: { type: "string" },
+        }),
+      ),
+    ).toEqual([
+      ["customerId", false, { resource: "Customer" }],
+      ["agentId", false, { resource: "Agent", onDelete: "cascade" }],
+      ["note", false, undefined],
+    ]);
+  });
+
+  it("reads it of a field that is a key by reference, joined from one, or one or null", () => {
+    const named = { ...key, "x-formation-references": "Customer" };
+
+    expect(
+      fieldsOf(
+        object(
+          {
+            byReference: { $ref: "#/$defs/CustomerId" },
+            // Said beside the reference, of a type that names the record.
+            joined: {
+              allOf: [{ $ref: "#/$defs/CustomerId" }],
+              "x-formation-on-delete": "set-null",
+            },
+            // How a Zod `.nullable()` is written out.
+            orNull: { anyOf: [named, { type: "null" }] },
+            typedNull: { type: ["string", "null"], "x-formation-references": "Customer" },
+          },
+          { $defs: { CustomerId: named } },
+        ),
+      ),
+    ).toEqual([
+      ["byReference", false, { resource: "Customer" }],
+      ["joined", false, { resource: "Customer", onDelete: "set-null" }],
+      ["orNull", true, { resource: "Customer" }],
+      ["typedNull", true, { resource: "Customer" }],
+    ]);
+  });
+
+  it("refuses one nothing reads, where a document's own extension is passed over", () => {
+    refusedAs(object({ customerId: { ...key, "x-formation-refrences": "Customer" } }), [
+      'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. Those it has are "x-formation-references" and "x-formation-on-delete". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
+    ]);
+    expect(
+      fromJsonSchema(object({ customerId: { ...key, "x-internal-owner": "billing" } })).kind,
+    ).toBe("ok");
+  });
+
+  it("refuses one said of a list's items or of the schema, where nothing is generated from it", () => {
+    refusedAs(
+      object({
+        tagIds: { type: "array", items: { ...key, "x-formation-references": "Tag" } },
+      }),
+      [
+        'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of something inside "tagIds" (a list\'s items, say).',
+      ],
+    );
+    refusedAs(object({ id: key }, { "x-formation-references": "Tag" }), [
+      'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of the schema itself.',
+    ]);
+  });
+
+  it("refuses a value the keyword cannot have, and a rule for a delete with nothing pointed at", () => {
+    refusedAs(
+      object({
+        a: { ...key, "x-formation-references": 3 },
+        b: { ...key, "x-formation-references": "Customer", "x-formation-on-delete": "drop" },
+        c: { ...key, "x-formation-on-delete": "cascade" },
+      }),
+      [
+        'schema/keyword-unusable: "x-formation-references" names the resource a field\'s value is the key of, as text ("Customer"), and here it is 3.',
+        'schema/keyword-unusable: "x-formation-on-delete" is one of "restrict", "cascade", "set-null", and here it is "drop".',
+        'schema/keyword-unusable: "x-formation-on-delete" says what becomes of a record when the one it points at is deleted, and this field points at none',
+      ],
+    );
+  });
+
+  it("reads one on a field of a group, which is a resource's to refuse or not", () => {
+    const read = fromJsonSchema(
+      object({
+        address: {
+          type: "object",
+          properties: { countryId: { ...key, "x-formation-references": "Country" } },
+        },
+      }),
+    );
+    const address = read.kind === "ok" ? read.value.fields[0] : undefined;
+
+    expect(
+      address?.shape.kind === "object" ? address.shape.fields[0]?.references : undefined,
+    ).toEqual({ resource: "Country" });
+  });
+});

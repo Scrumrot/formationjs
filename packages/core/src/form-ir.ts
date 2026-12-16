@@ -128,6 +128,30 @@ export type FieldShape =
  */
 export const INDEX_SEGMENT = "*";
 
+/**
+ * What becomes of a record when the one it points at is deleted. The words
+ * are SQL's, since the rule is kept by a foreign key and whoever reads the
+ * schema is likeliest to know them from there: `restrict` refuses the
+ * delete, `cascade` deletes this record with it, `set-null` blanks the
+ * field, which then has to be one that can be blank.
+ */
+export type OnDelete = "restrict" | "cascade" | "set-null";
+
+export const ON_DELETE: readonly OnDelete[] = ["restrict", "cascade", "set-null"];
+
+/**
+ * A field whose value is the key of a record of another resource.
+ *
+ * `resource` is the name as the schema wrote it, unchecked: an ingest reads
+ * one schema, and which resources there are is only known where several are
+ * read together (`@formationjs/resource`, given a project's others).
+ */
+export type FieldReference = Readonly<{
+  resource: string;
+  /** Absent where the schema does not say, which is `restrict`. */
+  onDelete?: OnDelete;
+}>;
+
 export type FieldNode = Readonly<{
   /**
    * Path as segments, never a joined string. `address.street` vs
@@ -186,6 +210,13 @@ export type FieldNode = Readonly<{
    * its own cannot know whether it is editing an input or showing a record.
    */
   readOnly?: boolean;
+  /**
+   * The value names a record of another resource (`x-formation-references`
+   * in JSON Schema and OpenAPI, and the same key in a Zod `.meta()`). A form
+   * generated straight from the schema draws the control its shape asks for:
+   * what there is to pick from is a resource's to know.
+   */
+  references?: FieldReference;
   shape: FieldShape;
 }>;
 
