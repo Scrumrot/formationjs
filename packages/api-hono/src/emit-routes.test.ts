@@ -111,13 +111,13 @@ describe("the operations decide what is emitted", () => {
       'app.get("/:orderKey", async (c) => send(c, await handlers.read(c.req.param("orderKey"))));',
     );
     expect(source).toContain(
-      'send(c, await handlers.update(c.req.param("orderKey"), () => bodyOf(c), arrival(c))),',
+      'send(c, await handlers.update(c.req.param("orderKey"), () => bodyOf(c), c.req.header("If-Match"), arrival(c))),',
     );
     expect(source).toContain('app.delete("/:orderKey", ');
     expect(source).not.toContain('"/:id"');
     expect(source).not.toContain('param("id")');
     // And says so where a person mounting the routes will read it.
-    expect(source).toContain(" *   GET    /:orderKey  one record, or 404");
+    expect(source).toContain(" *   GET    /:orderKey  one record, with its version as its ETag, or 404");
     expect(source).toContain(" *   GET    /           a page of records");
   });
 
@@ -213,7 +213,10 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     expect(source).toContain("const HEADER_LINES = 100;");
     // Hono's own reading, which has already joined two values into one, is
     // the fallback and nothing else, and goes through the same reader.
-    expect(source.split("c.req.header(").length).toBe(2);
+    // The one header read as Hono has it is the version a write is held to
+    // (`If-Match`): a list, which two lines make one of, and nothing about who
+    // is calling.
+    expect(source.replaceAll('c.req.header("If-Match")', "").split("c.req.header(").length).toBe(2);
     expect(source).not.toContain("c.req.header(name)");
   });
 
@@ -254,7 +257,7 @@ describe("a revise", () => {
 
     expect(source).toContain('app.patch("/:orderKey", async (c) =>');
     expect(source).toContain(
-      'send(c, await handlers.revise(c.req.param("orderKey"), () => bodyOf(c), arrival(c))),',
+      'send(c, await handlers.revise(c.req.param("orderKey"), () => bodyOf(c), c.req.header("If-Match"), arrival(c))),',
     );
     expect(source).toContain("PATCH  /:orderKey  replace the fields a JSON body names");
     expect(without).not.toContain("patch");
@@ -401,7 +404,7 @@ describe("how a request arrived, as the routes find it out", () => {
 
   it("comes after the caller and everything else a handler takes", () => {
     expect(written({}, SIGNED_IN)).toContain(
-      'app.delete("/:orderKey", async (c) => send(c, await handlers.remove(await caller(c), c.req.param("orderKey"), arrival(c))));',
+      'send(c, await handlers.remove(await caller(c), c.req.param("orderKey"), c.req.header("If-Match"), arrival(c))),',
     );
   });
 
