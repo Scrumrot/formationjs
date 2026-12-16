@@ -37,19 +37,19 @@ refuses `formation resource`, because the command reads no access rules.
 
 ## The files
 
-| File                     | What it is                                                                    | Written with |
-| ------------------------ | ----------------------------------------------------------------------------- | ------------ |
-| `schema.ts`              | the Zod validator                                                             | `--api`      |
-| `model.ts`               | the validator for what a client may send, and the record, input and key types | `--api`      |
-| `repository.ts`          | the repository type the handlers call, and an in-memory implementation        | `--api`      |
-| `handlers.ts`            | what each operation answers (status and body), with no web framework in it    | `--api`      |
-| `routes.ts`              | the chosen framework, bound to those handlers                                 | `--api`      |
-| `example.ts`             | two bodies the validator accepts, one to create and one to replace            | `--api`      |
-| `table.sql`              | the Postgres table                                                            | `--db`       |
-| `repository.postgres.ts` | the same repository type, on that table                                       | `--api --db` |
-| `client.ts`              | a typed client for the routes                                                 | `--client`   |
-| `openapi.ts`             | the routes described, as part of an OpenAPI 3.1 document                      | `--openapi`  |
-| `index.ts`               | what the folder exports                                                       | `--api`      |
+| File                     | What it is                                                                       | Written with |
+| ------------------------ | -------------------------------------------------------------------------------- | ------------ |
+| `schema.ts`              | the Zod validator                                                                | `--api`      |
+| `model.ts`               | the validator for what a client may send, and the record, input and key types    | `--api`      |
+| `repository.ts`          | the repository type the handlers call, and an in-memory implementation           | `--api`      |
+| `handlers.ts`            | what each operation answers (status and body), with no web framework in it       | `--api`      |
+| `routes.ts`              | the chosen framework, bound to those handlers                                    | `--api`      |
+| `example.ts`             | two bodies the validator accepts, and a list of changes that each break one rule | `--api`      |
+| `table.sql`              | the Postgres table                                                               | `--db`       |
+| `repository.postgres.ts` | the same repository type, on that table                                          | `--api --db` |
+| `client.ts`              | a typed client for the routes                                                    | `--client`   |
+| `openapi.ts`             | the routes described, as part of an OpenAPI 3.1 document                         | `--openapi`  |
+| `index.ts`               | what the folder exports                                                          | `--api`      |
 
 `--api` is `hono`, `express`, `fastify`, or `axum` for Rust. `--db` is `postgres`. Pass
 `--api`, `--db` or both: with `--db` alone the run writes the table and nothing else. The

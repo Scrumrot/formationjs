@@ -85,6 +85,9 @@ const NOT_OURS = [
   /^(docker|kubectl|terraform|aws) /,
   /^cd deploy\//,
   /^cp terraform\.tfvars/,
+  // `upgrade` wants a project under git, made by an older release than the
+  // one that runs it. packages/cli/src/upgrade.test.ts makes both.
+  /^npx @formationjs\/cli@latest upgrade\b/,
 ];
 
 /**
@@ -222,6 +225,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     );
     write(folder, { ...printedAnywhere, ...filesOf(blocks[page] ?? []) });
   };
+  // A page about an app that exists is read by somebody who has one. These
+  // start in it (site/shown-app: a package.json and a tsconfig, as `adopt`
+  // reads them), and no other page does, since `create` wants an empty folder
+  // and a project's own package.json is not to be written over.
+  const IN_AN_APP = ["guides/existing-app.md"];
   const run = (/** @type {string} */ cwd, /** @type {readonly string[]} */ words) =>
     spawnSync(process.execPath, [cli, ...words], {
       cwd,
@@ -235,6 +243,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
     mkdirSync(start);
     furnish(start, page);
+    if (IN_AN_APP.includes(page)) cpSync(join(site, "shown-app"), start, { recursive: true });
 
     const shown = blocks[page] ?? [];
     const end = shown.reduce(
