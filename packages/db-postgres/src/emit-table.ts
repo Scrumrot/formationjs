@@ -1,6 +1,6 @@
-import type { Bound, Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
+import type { Bound, Diagnostic, FieldNode, FieldShape, OnDelete } from "@formationjs/core";
 import { commentText, holdsUnseen, LINE_FEED, splitWords, unseenEscaped } from "@formationjs/core";
-import type { ManagedRole, Resource } from "@formationjs/resource";
+import type { ManagedRole, Resource, ResourceKey } from "@formationjs/resource";
 import { fieldName, isInstant, requiredInRecord, statedDefault } from "@formationjs/resource";
 
 /**
@@ -62,10 +62,45 @@ export type ColumnDefinition = Readonly<{
   checks: readonly Check[];
 }>;
 
+/**
+ * A column held to another table's key: what makes a record that points at
+ * another one point at something. By name, as a check is, since a migration
+ * has to say which one it drops.
+ */
+export type ForeignKey = Readonly<{
+  name: string;
+  column: string;
+  /** The table pointed at, which may be this one. */
+  table: string;
+  /** Its key's column. */
+  key: string;
+  onDelete: OnDelete;
+}>;
+
+/**
+ * An index on one column. Only the ones a foreign key asks for so far:
+ * Postgres indexes the key that is pointed at and not the column that points,
+ * and without one every delete of a customer reads every order to learn that
+ * none names it.
+ */
+export type Index = Readonly<{ name: string; column: string }>;
+
 export type TableDefinition = Readonly<{
   name: string;
   columns: readonly ColumnDefinition[];
+  /**
+   * Left out where there are none, and so absent from every snapshot written
+   * before a column could be held to another table: read with `foreignKeysOf`.
+   */
+  foreignKeys?: readonly ForeignKey[];
+  /** The same: read with `indexesOf`. */
+  indexes?: readonly Index[];
 }>;
+
+export const foreignKeysOf = (table: TableDefinition): readonly ForeignKey[] =>
+  table.foreignKeys ?? [];
+
+export const indexesOf = (table: TableDefinition): readonly Index[] => table.indexes ?? [];
 
 type Scalar = Extract<FieldShape, { kind: "string" | "number" | "boolean" | "date" | "enum" }>;
 
@@ -848,11 +883,20 @@ const SYSTEM_COLUMNS: readonly string[] = ["tableoid", "xmin", "cmin", "xmax", "
  * way. That holds for the key as well, which otherwise keeps its plain name:
  * here there is no plain name for it to keep.
  */
+/**
+ * The column a key is held in. From the key alone, so that a table that
+ * points at another one names that one's key column as that one's own table
+ * does, without being shown the rest of it.
+ */
+const keyColumnName = (key: ResourceKey): string => {
+  const base = snake(key.name) || "id";
+
+  return SYSTEM_COLUMNS.includes(base) ? fingerprinted(base, key.name) : fitted(base);
+};
+
 const naming = (resource: Resource): Naming => {
   const keyBase = snake(resource.key.name) || "id";
-  const key = SYSTEM_COLUMNS.includes(keyBase)
-    ? fingerprinted(keyBase, resource.key.name)
-    : fitted(keyBase);
+  const key = keyColumnName(resource.key);
   const fields = resource.fields.map(fieldName).filter((name) => name !== resource.key.name);
   const bases = fields.map(snake);
   const sharing = (base: string): readonly string[] =>
@@ -910,7 +954,7 @@ const naming = (resource: Resource): Naming => {
  * cannot see another's table, so two plurals that fold together are for
  * whatever puts the resources side by side to notice.
  */
-export const tableName = (resource: Resource): string =>
+export const tableName = (resource: Pick<Resource, "plural">): string =>
   fitted(snake(resource.plural) || "records");
 
 const draft = (resource: Resource): readonly Drafted[] => {
@@ -976,11 +1020,72 @@ export const mappedColumns = (resource: Resource): readonly MappedColumn[] =>
 export const columnsOf = (resource: Resource): readonly Column[] =>
   draft(resource).map((entry) => entry.column);
 
+/**
+ * What holds each field that points at another record to that record: a
+ * foreign key on the field's column, and an index on it.
+ *
+ * A field that points at a record holds that record's key, by the resource's
+ * own rule, so its column is one column of a type the key's column compares
+ * with: a `uuid` with a `uuid`, text with text, and an `integer` with the
+ * `bigint` a whole-number key is always held in.
+ */
+const heldTo = (
+  resource: Resource,
+): Readonly<{ foreignKeys: readonly ForeignKey[]; indexes: readonly Index[] }> => {
+  const table = tableName(resource);
+  const columns = draft(resource).map((entry) => entry.column);
+  const pointing = resource.references.flatMap((reference) => {
+    const column = columns.find((candidate) => candidate.field === reference.field);
+
+    return column === undefined ? [] : [{ reference, column: column.name }];
+  });
+
+  return {
+    foreignKeys: pointing.map(({ reference, column }) => ({
+      name: constraintName(table, column, "fkey"),
+      column,
+      table: tableName(reference.to),
+      key: keyColumnName(reference.to.key),
+      onDelete: reference.onDelete,
+    })),
+    indexes: pointing.map(({ column }) => ({
+      name: constraintName(table, column, "idx"),
+      column,
+    })),
+  };
+};
+
 /** The table as a database would hold it: what a migration compares. */
-export const tableDefinition = (resource: Resource): TableDefinition => ({
-  name: tableName(resource),
-  columns: draft(resource).map((entry) => entry.definition),
-});
+export const tableDefinition = (resource: Resource): TableDefinition => {
+  const held = heldTo(resource);
+
+  return {
+    name: tableName(resource),
+    columns: draft(resource).map((entry) => entry.definition),
+    // Left out where there are none, so that a table that points at nothing
+    // is written into a snapshot as it always was.
+    ...(held.foreignKeys.length === 0 ? {} : held),
+  };
+};
+
+/** SQL's words for what becomes of a row when the one it points at is deleted. */
+const ON_DELETE_SQL: Readonly<Record<OnDelete, string>> = {
+  restrict: "restrict",
+  cascade: "cascade",
+  "set-null": "set null",
+};
+
+/**
+ * A foreign key, added to a table that exists. Never written inside `create
+ * table`: two tables may point at each other, and then neither can be created
+ * first with its key in it. Added afterwards, the order tables are created in
+ * does not matter.
+ */
+export const foreignKeySql = (table: string, key: ForeignKey): string =>
+  `alter table ${ident(table)} add constraint ${ident(key.name)} foreign key (${ident(key.column)}) references ${ident(key.table)} (${ident(key.key)}) on delete ${ON_DELETE_SQL[key.onDelete]};`;
+
+export const indexSql = (table: string, index: Index): string =>
+  `create index ${ident(index.name)} on ${ident(table)} (${ident(index.column)});`;
 
 /**
  * A column as DDL, after its name. One order, always: type, how it is
@@ -1040,14 +1145,27 @@ export const emitTable = (resource: Resource): EmittedTable => {
     .map((word) => word.toLowerCase())
     .join(" ");
 
+  const table = tableDefinition(resource);
+  const pointed = foreignKeysOf(table);
+
   return {
     content: [
       `-- One row per ${noun}.${resource.description === undefined ? "" : ` ${commentSafe(resource.description)}`}`,
       createTableSql(
-        tableDefinition(resource),
+        table,
         (column) => drafted.find((entry) => entry.definition.name === column.name)?.comments ?? [],
       ),
       "",
+      ...(pointed.length === 0
+        ? []
+        : [
+            "-- What it points at, and an index for each, since Postgres makes none for the",
+            "-- column that points. Added once the table pointed at exists: in a database",
+            "-- set up from the migrations they come after every table is created.",
+            ...pointed.map((key) => foreignKeySql(table.name, key)),
+            ...indexesOf(table).map((index) => indexSql(table.name, index)),
+            "",
+          ]),
     ].join("\n"),
     diagnostics: [
       ...naming(resource).diagnostics,
