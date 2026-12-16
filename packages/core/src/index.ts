@@ -49,7 +49,6 @@ export type {
   FieldReference,
   FieldShape,
   FormIR,
-  OnDelete,
   ValidatorIssue,
   Message,
   StringFormat,
@@ -57,7 +56,6 @@ export type {
 export {
   INDEX_SEGMENT,
   INHERITED_NAMES,
-  ON_DELETE,
   flattenFields,
   hasUnsupportedFields,
   isAddressable,

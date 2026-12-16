@@ -14,7 +14,6 @@ import type {
 import {
   INDEX_SEGMENT,
   INHERITED_NAMES,
-  ON_DELETE,
   failed,
   flattenFields,
   hasErrors,
@@ -31,7 +30,7 @@ import {
 } from "@formationjs/core";
 
 import type { JsonRecord } from "./select.js";
-import { ON_DELETE_KEYWORD, REFERENCES, keywordNames } from "./keyword-names.js";
+import { REFERENCES, keywordNames } from "./keyword-names.js";
 import { isRecord, own, resolvePointer, selectSchema } from "./select.js";
 
 /**
@@ -2600,48 +2599,28 @@ const shapeOf = (schema: unknown, context: Context): Shaped & Readonly<{ nullabl
  * away, so a key type defined once (`$defs/CustomerId`) can say it for every
  * field that is one. Which resources there are is not known here, so the name
  * is carried as written and checked where they are known. What is checked
- * here is what one schema can be wrong about alone: a value that is no name,
- * and a rule for a delete with no record named for it to be about.
+ * here is what one schema can be wrong about alone: a value that is no name.
  */
 const referenceOf = (
   record: JsonRecord,
   context: Context,
 ): Readonly<{ reference?: FieldReference; diagnostics: readonly Diagnostic[] }> => {
   const named = own(record, REFERENCES);
-  const kept = own(record, ON_DELETE_KEYWORD);
   const resource = stringOf(named);
-  const onDelete = ON_DELETE.find((way) => way === kept);
-  const unusable = (message: string): Diagnostic =>
-    diagnose(context, "schema/keyword-unusable", message, "error");
-  const diagnostics = [
-    ...(named !== undefined && resource === undefined
-      ? [
-          unusable(
-            `"${REFERENCES}" names the resource a field's value is the key of, as text ("Customer"), and here it is ${JSON.stringify(named)}.`,
-          ),
-        ]
-      : []),
-    ...(kept !== undefined && onDelete === undefined
-      ? [
-          unusable(
-            `"${ON_DELETE_KEYWORD}" is one of ${ON_DELETE.map((way) => `"${way}"`).join(", ")}, and here it is ${JSON.stringify(kept)}.`,
-          ),
-        ]
-      : []),
-    ...(kept !== undefined && named === undefined
-      ? [
-          unusable(
-            `"${ON_DELETE_KEYWORD}" says what becomes of a record when the one it points at is deleted, and this field points at none: there is no "${REFERENCES}" beside it.`,
-          ),
-        ]
-      : []),
-  ];
 
   return {
-    ...(resource === undefined
-      ? {}
-      : { reference: { resource, ...(onDelete === undefined ? {} : { onDelete }) } }),
-    diagnostics,
+    ...(resource === undefined ? {} : { reference: { resource } }),
+    diagnostics:
+      named !== undefined && resource === undefined
+        ? [
+            diagnose(
+              context,
+              "schema/keyword-unusable",
+              `"${REFERENCES}" names the resource a field's value is the key of, as text ("Customer"), and here it is ${JSON.stringify(named)}.`,
+              "error",
+            ),
+          ]
+        : [],
   };
 };
 

@@ -683,12 +683,9 @@ describe("a column that points at another table's key", () => {
   const slot = referenceTarget(resourceOf([field("ctid", whole)], { key: "ctid" }, "Slot"));
   const order = resourceOf(
     [
-      field("sku", text, { references: { resource: "Product", onDelete: "cascade" } }),
+      field("sku", text, { references: { resource: "Product" } }),
       field("slot", whole, { nullable: true, references: { resource: "Slot" } }),
-      field("previousId", uuid, {
-        nullable: true,
-        references: { resource: "Order", onDelete: "set-null" },
-      }),
+      field("previousId", uuid, { nullable: true, references: { resource: "Order" } }),
       field("note", text),
     ],
     { others: [product, slot] },
@@ -698,13 +695,7 @@ describe("a column that points at another table's key", () => {
     expect(tableDefinition(order)).toMatchObject({
       name: "orders",
       foreignKeys: [
-        {
-          name: "orders_sku_fkey",
-          column: "sku",
-          table: "products",
-          key: "sku",
-          onDelete: "cascade",
-        },
+        { name: "orders_sku_fkey", column: "sku", table: "products", key: "sku" },
         // The other table's key column, named as that table names it: `ctid`
         // is a column Postgres keeps, so the key's is fingerprinted there.
         {
@@ -713,15 +704,8 @@ describe("a column that points at another table's key", () => {
           table: "slots",
           key: tableDefinition(resourceOf([field("ctid", whole)], { key: "ctid" }, "Slot"))
             .columns[0]?.name,
-          onDelete: "restrict",
         },
-        {
-          name: "orders_previous_id_fkey",
-          column: "previous_id",
-          table: "orders",
-          key: "id",
-          onDelete: "set-null",
-        },
+        { name: "orders_previous_id_fkey", column: "previous_id", table: "orders", key: "id" },
       ],
       indexes: [
         { name: "orders_sku_idx", column: "sku" },
@@ -739,11 +723,11 @@ describe("a column that points at another table's key", () => {
       "-- What it points at, and an index for each, since Postgres makes none for the",
       "-- column that points. Added once the table pointed at exists: in a database",
       "-- set up from the migrations they come after every table is created.",
-      'alter table "orders" add constraint "orders_sku_fkey" foreign key ("sku") references "products" ("sku") on delete cascade;',
+      'alter table "orders" add constraint "orders_sku_fkey" foreign key ("sku") references "products" ("sku") on delete restrict;',
       expect.stringMatching(
         /^alter table "orders" add constraint "orders_slot_fkey" foreign key \("slot"\) references "slots" \("ctid_[0-9a-f]+"\) on delete restrict;$/,
       ),
-      'alter table "orders" add constraint "orders_previous_id_fkey" foreign key ("previous_id") references "orders" ("id") on delete set null;',
+      'alter table "orders" add constraint "orders_previous_id_fkey" foreign key ("previous_id") references "orders" ("id") on delete restrict;',
       'create index "orders_sku_idx" on "orders" ("sku");',
       'create index "orders_slot_idx" on "orders" ("slot");',
       'create index "orders_previous_id_idx" on "orders" ("previous_id");',

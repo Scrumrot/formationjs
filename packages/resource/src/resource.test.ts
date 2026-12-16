@@ -1251,24 +1251,21 @@ describe("one record that points at another", () => {
   const refusals = (fields: readonly FieldNode[], options: ResourceOptions = { others }) =>
     derive(fields, options).diagnostics.map((entry) => `${entry.code}: ${entry.message}`);
 
-  it("is the field, the resource it names and the rule for a delete, which is restrict unless said", () => {
+  it("is the field and the resource it names", () => {
     const order = resource(
       [
         field("customerId", uuid, { references: { resource: "customer" } }),
-        field("sku", text, { references: { resource: "Product", onDelete: "cascade" } }),
-        field("slot", whole, {
-          nullable: true,
-          references: { resource: "slot", onDelete: "set-null" },
-        }),
+        field("sku", text, { references: { resource: "Product" } }),
+        field("slot", whole, { nullable: true, references: { resource: "slot" } }),
         field("note", text),
       ],
       { others },
     );
 
     expect(order.references).toEqual([
-      { field: "customerId", to: customer, onDelete: "restrict" },
-      { field: "sku", to: product, onDelete: "cascade" },
-      { field: "slot", to: slot, onDelete: "set-null" },
+      { field: "customerId", to: customer },
+      { field: "sku", to: product },
+      { field: "slot", to: slot },
     ]);
     expect(customer).toEqual({
       name: "Customer",
@@ -1301,9 +1298,7 @@ describe("one record that points at another", () => {
       "Employee",
     );
 
-    expect(employee.references).toEqual([
-      { field: "managerId", to: referenceTarget(employee), onDelete: "restrict" },
-    ]);
+    expect(employee.references).toEqual([{ field: "managerId", to: referenceTarget(employee) }]);
   });
 
   it("refuses a name no resource of the project has, and says which there are", () => {
@@ -1344,22 +1339,6 @@ describe("one record that points at another", () => {
     ).toEqual([
       "resource/reference-unusable: \"id\" is the key of a Order and cannot also be the key of a Customer: a record's own key is not another record's to delete or change. Give the Order a field of its own for the Customer it points at.",
     ]);
-  });
-
-  it("refuses to blank a field every record has to have, and blanks one that may be null or left out", () => {
-    const blanked = (extra: Partial<Pick<FieldNode, "optional" | "nullable">>) =>
-      refusals([
-        field("customerId", uuid, {
-          ...extra,
-          references: { resource: "Customer", onDelete: "set-null" },
-        }),
-      ]);
-
-    expect(blanked({})).toEqual([
-      'resource/reference-unusable: "customerId" is to be blanked when the Customer it points at is deleted ("set-null"), and every Order has to have one. Let the field be null or left out, or choose "restrict" or "cascade".',
-    ]);
-    expect(blanked({ nullable: true })).toEqual([]);
-    expect(blanked({ optional: true })).toEqual([]);
   });
 
   it("refuses one inside a nested value, which no column of its own holds", () => {

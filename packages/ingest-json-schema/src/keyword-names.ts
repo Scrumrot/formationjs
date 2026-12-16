@@ -143,12 +143,11 @@ const DISCRIMINATOR_KEYWORDS: ReadonlySet<string> = new Set(["propertyName", "ma
 /** What every keyword of this generator's own begins with. */
 const OURS = "x-formation-";
 
-/** The record a field's value is the key of, and what becomes of this one when that one is deleted. */
+/** The record a field's value is the key of. */
 export const REFERENCES = "x-formation-references";
-export const ON_DELETE_KEYWORD = "x-formation-on-delete";
 
 /** The keywords a schema's author writes, which are the ones a message lists. */
-const WRITTEN: readonly string[] = [REFERENCES, ON_DELETE_KEYWORD];
+const WRITTEN: readonly string[] = [REFERENCES];
 
 /**
  * Every keyword of this generator's own that something reads: a closed set.
@@ -270,7 +269,7 @@ const ownKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
     .map((keyword) =>
       stops(
         "schema/keyword-unknown",
-        `"${legible(keyword)}" of ${ofField(where.path)} is not a keyword formation has. Those it has are ${WRITTEN.map((known) => `"${known}"`).join(" and ")}. One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.`,
+        `"${legible(keyword)}" of ${ofField(where.path)} is not a keyword formation has. It has ${WRITTEN.map((known) => `"${known}"`).join(", ")}. One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.`,
         where,
       ),
     ),

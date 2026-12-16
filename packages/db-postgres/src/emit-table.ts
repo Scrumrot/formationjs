@@ -1,4 +1,4 @@
-import type { Bound, Diagnostic, FieldNode, FieldShape, OnDelete } from "@formationjs/core";
+import type { Bound, Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
 import { commentText, holdsUnseen, LINE_FEED, splitWords, unseenEscaped } from "@formationjs/core";
 import type { ManagedRole, Resource, ResourceKey } from "@formationjs/resource";
 import { fieldName, isInstant, requiredInRecord, statedDefault } from "@formationjs/resource";
@@ -74,7 +74,6 @@ export type ForeignKey = Readonly<{
   table: string;
   /** Its key's column. */
   key: string;
-  onDelete: OnDelete;
 }>;
 
 /**
@@ -1046,7 +1045,6 @@ const heldTo = (
       column,
       table: tableName(reference.to),
       key: keyColumnName(reference.to.key),
-      onDelete: reference.onDelete,
     })),
     indexes: pointing.map(({ column }) => ({
       name: constraintName(table, column, "idx"),
@@ -1068,21 +1066,18 @@ export const tableDefinition = (resource: Resource): TableDefinition => {
   };
 };
 
-/** SQL's words for what becomes of a row when the one it points at is deleted. */
-const ON_DELETE_SQL: Readonly<Record<OnDelete, string>> = {
-  restrict: "restrict",
-  cascade: "cascade",
-  "set-null": "set null",
-};
-
 /**
  * A foreign key, added to a table that exists. Never written inside `create
  * table`: two tables may point at each other, and then neither can be created
  * first with its key in it. Added afterwards, the order tables are created in
  * does not matter.
+ *
+ * `on delete restrict`, said and not left to be the default: a row that is
+ * pointed at is not deleted, and the repository answers that as a refusal
+ * (`REFERENCED` in `emit-repository.ts`). It is the one rule there is.
  */
 export const foreignKeySql = (table: string, key: ForeignKey): string =>
-  `alter table ${ident(table)} add constraint ${ident(key.name)} foreign key (${ident(key.column)}) references ${ident(key.table)} (${ident(key.key)}) on delete ${ON_DELETE_SQL[key.onDelete]};`;
+  `alter table ${ident(table)} add constraint ${ident(key.name)} foreign key (${ident(key.column)}) references ${ident(key.table)} (${ident(key.key)}) on delete restrict;`;
 
 export const indexSql = (table: string, index: Index): string =>
   `create index ${ident(index.name)} on ${ident(table)} (${ident(index.column)});`;

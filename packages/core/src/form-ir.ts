@@ -129,28 +129,17 @@ export type FieldShape =
 export const INDEX_SEGMENT = "*";
 
 /**
- * What becomes of a record when the one it points at is deleted. The words
- * are SQL's, since the rule is kept by a foreign key and whoever reads the
- * schema is likeliest to know them from there: `restrict` refuses the
- * delete, `cascade` deletes this record with it, `set-null` blanks the
- * field, which then has to be one that can be blank.
- */
-export type OnDelete = "restrict" | "cascade" | "set-null";
-
-export const ON_DELETE: readonly OnDelete[] = ["restrict", "cascade", "set-null"];
-
-/**
  * A field whose value is the key of a record of another resource.
  *
  * `resource` is the name as the schema wrote it, unchecked: an ingest reads
  * one schema, and which resources there are is only known where several are
  * read together (`@formationjs/resource`, given a project's others).
+ *
+ * An object and not the name alone, because there is more a schema will come
+ * to say here: what becomes of this record when that one is deleted, which
+ * today is one thing only (the delete is refused).
  */
-export type FieldReference = Readonly<{
-  resource: string;
-  /** Absent where the schema does not say, which is `restrict`. */
-  onDelete?: OnDelete;
-}>;
+export type FieldReference = Readonly<{ resource: string }>;
 
 export type FieldNode = Readonly<{
   /**

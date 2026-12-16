@@ -288,22 +288,16 @@ describe("the keywords of formation's own", () => {
       : read.diagnostics.map((entry) => entry.code);
   };
 
-  it("reads the record a field points at, and what becomes of this one when that one is deleted", () => {
+  it("reads the record a field points at", () => {
     expect(
       fieldsOf(
         object({
           customerId: { ...key, "x-formation-references": "Customer" },
-          agentId: {
-            ...key,
-            "x-formation-references": "Agent",
-            "x-formation-on-delete": "cascade",
-          },
           note: { type: "string" },
         }),
       ),
     ).toEqual([
       ["customerId", false, { resource: "Customer" }],
-      ["agentId", false, { resource: "Agent", onDelete: "cascade" }],
       ["note", false, undefined],
     ]);
   });
@@ -316,11 +310,7 @@ describe("the keywords of formation's own", () => {
         object(
           {
             byReference: { $ref: "#/$defs/CustomerId" },
-            // Said beside the reference, of a type that names the record.
-            joined: {
-              allOf: [{ $ref: "#/$defs/CustomerId" }],
-              "x-formation-on-delete": "set-null",
-            },
+            joined: { allOf: [{ $ref: "#/$defs/CustomerId" }], description: "Who pays." },
             // How a Zod `.nullable()` is written out.
             orNull: { anyOf: [named, { type: "null" }] },
             typedNull: { type: ["string", "null"], "x-formation-references": "Customer" },
@@ -330,16 +320,25 @@ describe("the keywords of formation's own", () => {
       ),
     ).toEqual([
       ["byReference", false, { resource: "Customer" }],
-      ["joined", false, { resource: "Customer", onDelete: "set-null" }],
+      ["joined", false, { resource: "Customer" }],
       ["orNull", true, { resource: "Customer" }],
       ["typedNull", true, { resource: "Customer" }],
     ]);
   });
 
   it("refuses one nothing reads, where a document's own extension is passed over", () => {
-    refusedAs(object({ customerId: { ...key, "x-formation-refrences": "Customer" } }), [
-      'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. Those it has are "x-formation-references" and "x-formation-on-delete". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
-    ]);
+    refusedAs(
+      object({
+        customerId: { ...key, "x-formation-refrences": "Customer" },
+        // What becomes of a record when the one it points at is deleted is
+        // not a schema's to say yet, and is not passed over either.
+        agentId: { ...key, "x-formation-references": "Agent", "x-formation-on-delete": "cascade" },
+      }),
+      [
+        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
+        'schema/keyword-unknown: "x-formation-on-delete" of "agentId" is not a keyword formation has.',
+      ],
+    );
     expect(
       fromJsonSchema(object({ customerId: { ...key, "x-internal-owner": "billing" } })).kind,
     ).toBe("ok");
@@ -359,19 +358,10 @@ describe("the keywords of formation's own", () => {
     ]);
   });
 
-  it("refuses a value the keyword cannot have, and a rule for a delete with nothing pointed at", () => {
-    refusedAs(
-      object({
-        a: { ...key, "x-formation-references": 3 },
-        b: { ...key, "x-formation-references": "Customer", "x-formation-on-delete": "drop" },
-        c: { ...key, "x-formation-on-delete": "cascade" },
-      }),
-      [
-        'schema/keyword-unusable: "x-formation-references" names the resource a field\'s value is the key of, as text ("Customer"), and here it is 3.',
-        'schema/keyword-unusable: "x-formation-on-delete" is one of "restrict", "cascade", "set-null", and here it is "drop".',
-        'schema/keyword-unusable: "x-formation-on-delete" says what becomes of a record when the one it points at is deleted, and this field points at none',
-      ],
-    );
+  it("refuses a value that is no name", () => {
+    refusedAs(object({ a: { ...key, "x-formation-references": 3 } }), [
+      'schema/keyword-unusable: "x-formation-references" names the resource a field\'s value is the key of, as text ("Customer"), and here it is 3.',
+    ]);
   });
 
   it("reads one on a field of a group, which is a resource's to refuse or not", () => {

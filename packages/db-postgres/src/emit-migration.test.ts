@@ -1220,12 +1220,14 @@ describe("one table held to another", () => {
     ).rejects.toThrow(/orders_customer_id_fkey/);
   });
 
-  it("is dropped and added again when what becomes of a row on a delete changes", async () => {
+  it("is dropped and added again when the field comes to point at another table", async () => {
+    const agent: Version = { name: "Agent", fields: [field("name", text)] };
+    const known = [...others, referenceTarget(resourceOf(agent))];
     const steps = [
-      [customer, pointing],
-      [customer, order({ resource: "Customer", onDelete: "set-null" }, { nullable: true })],
+      [agent, customer, { ...pointing, options: { others: known } }],
+      [agent, customer, { ...order({ resource: "Agent" }), options: { others: known } }],
     ];
-    const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
+    const { migrated, fresh } = await evolve(steps);
 
     expect(migrated).toEqual(fresh);
     expect(
@@ -1234,7 +1236,7 @@ describe("one table held to another", () => {
         .filter((line) => line.includes("fkey")),
     ).toEqual([
       'alter table "orders" drop constraint "orders_customer_id_fkey";',
-      'alter table "orders" add constraint "orders_customer_id_fkey" foreign key ("customer_id") references "customers" ("id") on delete set null;',
+      'alter table "orders" add constraint "orders_customer_id_fkey" foreign key ("customer_id") references "agents" ("id") on delete restrict;',
     ]);
   });
 
@@ -1276,11 +1278,8 @@ describe("one table held to another", () => {
       {
         ...employee([
           field("name", text),
-          field("teamId", uuid, { references: { resource: "Team", onDelete: "cascade" } }),
-          field("managerId", uuid, {
-            nullable: true,
-            references: { resource: "Employee", onDelete: "set-null" },
-          }),
+          field("teamId", uuid, { references: { resource: "Team" } }),
+          field("managerId", uuid, { nullable: true, references: { resource: "Employee" } }),
         ]),
         options: { others: known },
       },
@@ -1302,12 +1301,12 @@ describe("one table held to another", () => {
           {
             on_table: "employees",
             conname: "employees_manager_id_fkey",
-            definition: "FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE SET NULL",
+            definition: "FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE RESTRICT",
           },
           {
             on_table: "employees",
             conname: "employees_team_id_fkey",
-            definition: "FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE",
+            definition: "FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE RESTRICT",
           },
           {
             on_table: "teams",
@@ -1337,7 +1336,7 @@ describe("one table held to another", () => {
 
   it("refuses a snapshot whose foreign keys are not foreign keys", () => {
     const [first] = plan([[customer, pointing]]);
-    const spoiled = (first?.snapshot?.content ?? "").replace('"restrict"', '"sometimes"');
+    const spoiled = (first?.snapshot?.content ?? "").replace('"table": "customers"', '"table": 3');
 
     expect(
       planMigration({ previous: spoiled, existing: ["0001_create_tables.sql"], tables: [] })

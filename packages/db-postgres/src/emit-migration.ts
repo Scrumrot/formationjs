@@ -1,5 +1,5 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import { ON_DELETE, jsonText } from "@formationjs/core";
+import { jsonText } from "@formationjs/core";
 import type { MigrationInput, MigrationOutput } from "@formationjs/server-kit";
 import { MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
 
@@ -92,8 +92,7 @@ const isForeignKey = (value: unknown): value is ForeignKey =>
   typeof value["name"] === "string" &&
   typeof value["column"] === "string" &&
   typeof value["table"] === "string" &&
-  typeof value["key"] === "string" &&
-  ON_DELETE.some((way) => way === value["onDelete"]);
+  typeof value["key"] === "string";
 
 const isIndex = (value: unknown): value is Index =>
   isRecord(value) && typeof value["name"] === "string" && typeof value["column"] === "string";
@@ -899,8 +898,7 @@ const sameForeignKey = (left: ForeignKey, right: ForeignKey): boolean =>
   left.name === right.name &&
   left.column === right.column &&
   left.table === right.table &&
-  left.key === right.key &&
-  left.onDelete === right.onDelete;
+  left.key === right.key;
 
 const sameIndex = (left: Index, right: Index): boolean =>
   left.name === right.name && left.column === right.column;

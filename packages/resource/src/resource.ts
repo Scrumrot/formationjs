@@ -3,7 +3,6 @@ import type {
   FieldNode,
   FieldShape,
   FormIR,
-  OnDelete,
   Outcome,
   StringFormat,
 } from "@formationjs/core";
@@ -92,13 +91,18 @@ export type ReferenceTarget = Readonly<{
   key: ResourceKey;
 }>;
 
-/** A field of a record whose value is the key of another record. */
+/**
+ * A field of a record whose value is the key of another record.
+ *
+ * While a record is pointed at it cannot be deleted: the delete is refused,
+ * and whoever asked is told what still points at it. Deleting the records
+ * that point with it, or blanking their field, is not built, and a schema has
+ * no way to ask for either.
+ */
 export type Reference = Readonly<{
   /** The top-level field that holds the key. */
   field: string;
   to: ReferenceTarget;
-  /** What becomes of this record when that one is deleted. `restrict` where the schema does not say. */
-  onDelete: OnDelete;
 }>;
 
 export type Resource = Readonly<{
@@ -899,9 +903,8 @@ const pluralForm = (plural: string | undefined): readonly Diagnostic[] =>
 //
 // A schema says of a field that its value is another record's key
 // (`FieldNode.references`). What that takes to be true is decided here, where
-// the other resource is known: that there is such a resource, that its key is
-// what this field holds, and that the rule for a delete is one the field can
-// keep. Each is refused and not passed over. A reference that was dropped
+// the other resource is known: that there is such a resource, and that its key
+// is what this field holds. Each is refused and not passed over. A reference that was dropped
 // would be a foreign key its author believes is there.
 
 const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
@@ -970,16 +973,7 @@ const referenceOf = (
     );
   }
 
-  if (stated.onDelete === "set-null" && requiredInRecord(field) && !field.nullable) {
-    return refuse(
-      `"${legible(name)}" is to be blanked when the ${to.name} it points at is deleted ("set-null"), and every ${self.name} has to have one. Let the field be null or left out, or choose "restrict" or "cascade".`,
-    );
-  }
-
-  return {
-    reference: { field: name, to, onDelete: stated.onDelete ?? "restrict" },
-    diagnostics: [],
-  };
+  return { reference: { field: name, to }, diagnostics: [] };
 };
 
 /**
