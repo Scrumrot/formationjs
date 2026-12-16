@@ -1,5 +1,27 @@
 # @formationjs/client-fetch
 
+## 0.2.0
+
+### Minor Changes
+
+- 05ea831: A web side for an API that is somebody else's. A `client` asked for with no `api` calls the
+  routes the schema's own OpenAPI document describes, and the run writes the client, the forms
+  and the pages, and no server. It finds a record's routes by what they answer with, pages by
+  the API's own parameters, and says which operations it cannot call and why
+  (`schema/no-routes`, `schema/route-passed-over`).
+
+### Patch Changes
+
+- Updated dependencies [e526a69]
+- Updated dependencies [607dc6f]
+- Updated dependencies [dc3f418]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+- Updated dependencies [47bd65e]
+  - @formationjs/core@0.3.0
+  - @formationjs/server-kit@0.2.0
+  - @formationjs/resource@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

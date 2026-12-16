@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/ingest-zod",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Reads a Zod schema module into FormIR, through the project's own copy of zod.",
   "keywords": [
     "code-generation",

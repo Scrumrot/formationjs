@@ -1,5 +1,17 @@
 # @formationjs/state-zustand
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [e526a69]
+- Updated dependencies [607dc6f]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+- Updated dependencies [47bd65e]
+  - @formationjs/core@0.3.0
+  - @formationjs/state-kit@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,58 @@
 # @formationjs/project
 
+## 0.3.0
+
+### Minor Changes
+
+- 607dc6f: `formation adopt` brings formation into an app it did not create. It reads what the app is
+  built with, writes a config to match and generates into one folder of its own, changing no
+  file that was there. Who may call the routes is asked for (`--auth`) and never assumed.
+
+  `"imports": "js"` (or `"ts"`) under `server` ends relative imports in generated files, for a
+  project checked with `"module": "NodeNext"` or run by Node unbuilt.
+
+  The app module of a Fastify project exports `appRoutes`, its routes as a plugin, for an app of
+  your own to register.
+
+- dc3f418: A case per rule. Beside a resource's example is now a list of changes to it, each of which
+  breaks one rule the schema states, and a created project's tests send every one and want a
+  422 that names the field. In TypeScript and in Rust. A project made before this gains the
+  list on its next `formation sync`, and its own test file is left as it is.
+
+### Patch Changes
+
+- a5d1f3f: Schemas at the edges of what a schema can say come out right, or are refused by name:
+
+  - A pattern that names characters (`\p{L}`, `\u{…}`) is asked with the `u` flag it needs. Text
+    held to several patterns is held to all of them, and Zod's `startsWith`, `endsWith` and
+    other text checks reach what is generated in Rust.
+  - Names that fold to one no longer meet: two emoji columns, `ID` beside an added `id` in Rust,
+    a tenth list in one form, a resource beside the page of another's record, and two resources
+    in one table.
+  - An optional section with a default inside it can be left blank. Its defaults are no longer
+    filled in before anybody has touched it.
+  - A section that one branch of a union requires and another does not is asked of the branch
+    that is chosen.
+  - What a server said of a field stays until that field is edited (TanStack Form), and what was
+    said of no choice goes once there is one (formstand).
+  - A date that cannot be read is shown as it is stored, where it took the page with it. One a
+    `z.coerce.date()` makes outside the years 1 to 9999 is a 422.
+  - A union is told apart only by a property its branches really pin, options keep their own
+    `x-enumNames` beside a null, `const: true` says that nothing checks it, and YAML that holds
+    itself is refused with where.
+  - An authored schema whose export is named as something generated is (`z`, `ProfileForm`) is
+    known by another name in the generated folder.
+  - A template cannot put a project's web side outside the project.
+  - A Rust project's test of a database without pgAudit no longer fails now and then, when
+    another test is migrating at the same moment.
+
+- Updated dependencies [e526a69]
+- Updated dependencies [607dc6f]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+- Updated dependencies [47bd65e]
+  - @formationjs/core@0.3.0
+
 ## 0.2.1
 
 ### Patch Changes
