@@ -218,6 +218,40 @@ export const send = async (
   };
 };
 
+/**
+ * An answer with the version it says its record is. Apart from `Answer`,
+ * which is compared between the two services whole: a version is each
+ * server's own tag, handed back to the server that gave it, and the two are
+ * not the same text for the same record.
+ */
+export type Versioned = Answer & Readonly<{ etag: string | null }>;
+
+/** `send`, for a write held to a version: `ifMatch` goes as `If-Match`, and the answer's `ETag` comes back. */
+export const sendHeld = async (
+  ask: Ask,
+  method: string,
+  path: string,
+  body?: string,
+  ifMatch?: string,
+): Promise<Versioned> => {
+  const response = await ask(path, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(ifMatch === undefined ? {} : { "if-match": ifMatch }),
+    },
+    ...(body === undefined ? {} : { body }),
+  });
+  const text = await response.text();
+
+  return {
+    status: response.status,
+    location: response.headers.get("location"),
+    etag: response.headers.get("etag"),
+    body: text === "" ? undefined : readAsJson(text),
+  };
+};
+
 /** A reply's body as JSON, or as the text it is when a framework answered in words of its own. */
 const readAsJson = (text: string): unknown => {
   try {

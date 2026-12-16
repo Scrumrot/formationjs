@@ -152,6 +152,12 @@ const COLLECTION: &str = r##"{
             "schema": {
               "type": "string"
             }
+          },
+          "ETag": {
+            "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+            "schema": {
+              "type": "string"
+            }
           }
         },
         "content": {
@@ -267,6 +273,14 @@ const ONE: &str = r##"{
     "responses": {
       "200": {
         "description": "The tag.",
+        "headers": {
+          "ETag": {
+            "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -302,6 +316,17 @@ const ONE: &str = r##"{
     "tags": [
       "tags"
     ],
+    "parameters": [
+      {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ],
     "requestBody": {
       "required": true,
       "content": {
@@ -315,6 +340,14 @@ const ONE: &str = r##"{
     "responses": {
       "200": {
         "description": "The tag, as stored.",
+        "headers": {
+          "ETag": {
+            "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -350,6 +383,24 @@ const ONE: &str = r##"{
               "properties": {
                 "error": {
                   "const": "not_found"
+                }
+              },
+              "required": [
+                "error"
+              ]
+            }
+          }
+        }
+      },
+      "412": {
+        "description": "The tag is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "const": "changed"
                 }
               },
               "required": [
@@ -411,6 +462,17 @@ const ONE: &str = r##"{
     "tags": [
       "tags"
     ],
+    "parameters": [
+      {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ],
     "requestBody": {
       "required": true,
       "content": {
@@ -424,6 +486,14 @@ const ONE: &str = r##"{
     "responses": {
       "200": {
         "description": "The tag, as stored.",
+        "headers": {
+          "ETag": {
+            "description": "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
         "content": {
           "application/json": {
             "schema": {
@@ -459,6 +529,24 @@ const ONE: &str = r##"{
               "properties": {
                 "error": {
                   "const": "not_found"
+                }
+              },
+              "required": [
+                "error"
+              ]
+            }
+          }
+        }
+      },
+      "412": {
+        "description": "The tag is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "const": "changed"
                 }
               },
               "required": [
@@ -519,6 +607,17 @@ const ONE: &str = r##"{
     "tags": [
       "tags"
     ],
+    "parameters": [
+      {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "description": "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    ],
     "responses": {
       "204": {
         "description": "Deleted."
@@ -532,6 +631,24 @@ const ONE: &str = r##"{
               "properties": {
                 "error": {
                   "const": "not_found"
+                }
+              },
+              "required": [
+                "error"
+              ]
+            }
+          }
+        }
+      },
+      "412": {
+        "description": "The tag is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "const": "changed"
                 }
               },
               "required": [

@@ -75,7 +75,9 @@ const outcome =
 
 /**
  * A life with what each server made up for itself taken out, so that two of
- * them can be compared: the moments it stamped, which are its own clock's.
+ * them can be compared: the moments it stamped, which are its own clock's,
+ * and the version it says a record is, which is its own tag. That each said
+ * one is still compared: a reply with no version has nothing here to replace.
  * Through JSON, which is also how every one of these values arrived.
  */
 const without = (made: readonly string[], steps: readonly Step[]): unknown =>
@@ -312,7 +314,7 @@ describe("the generated web client, in front of the Rust service", () => {
     });
 
     it("lives that life as it does in front of the TypeScript routes for the same schema", async () => {
-      const made = ["createdAt", "updatedAt"];
+      const made = ["createdAt", "updatedAt", "version"];
       const rust = await productLife(await storage.service());
       const typescript = await productLife(
         inHono("/products", createProductRoutes(createMemoryProductRepository())),
@@ -365,9 +367,10 @@ describe("the generated web client, in front of the Rust service", () => {
         inHono("/orders", createOrderRoutes(createMemoryOrderRepository())),
       );
 
-      // Nothing to take out: the keys are named by the order they were made
-      // in, and an order holds nothing else of the server's.
-      expect(rust).toEqual(typescript);
+      // The keys are named by the order they were made in, and an order holds
+      // nothing else of the server's. Which version each says a record is, is
+      // its own to say.
+      expect(without(["version"], rust)).toEqual(without(["version"], typescript));
     });
   });
 });

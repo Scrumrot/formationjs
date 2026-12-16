@@ -3,7 +3,13 @@ import type { z } from "zod";
 
 import { oddityInputSchema } from "./model";
 import type { Oddity, OddityKey } from "./model";
-import type { OddityFilter, OddityPage, OdditySort, OddityRepository } from "./repository";
+import type {
+  OddityFilter,
+  OddityPage,
+  OdditySort,
+  OddityRepository,
+  OddityRevision,
+} from "./repository";
 
 /**
  * One thing wrong with a request: a value in its body, at the dotted path a
@@ -18,17 +24,26 @@ export type OddityProblem =
   | Readonly<{ error: "too_large" }>
   | Readonly<{ error: "invalid"; issues: readonly OddityIssue[] }>
   | Readonly<{ error: "not_found" }>
-  | Readonly<{ error: "conflict" }>;
+  | Readonly<{ error: "conflict" }>
+  | Readonly<{ error: "changed" }>;
 
 /**
  * An HTTP answer, as data. A binding for a web framework turns this into that
  * framework's response and decides nothing: not the status, not the body.
  */
 export type OddityAnswer =
-  | Readonly<{ status: 200; body: Oddity | OddityPage }>
-  /** Created. `location` is the new record's key, as the last segment of its address. */
-  | Readonly<{ status: 201; body: Oddity; location: string }>
-  | Readonly<{ status: 400 | 404 | 408 | 409 | 413 | 422; body: OddityProblem }>
+  /**
+   * A record. `etag` is its version, and goes out as the `ETag` header: what a
+   * caller sends back as `If-Match` to write over this record and no other.
+   */
+  | Readonly<{ status: 200; body: Oddity; etag: string }>
+  | Readonly<{ status: 200; body: OddityPage }>
+  /**
+   * Created. `location` is the new record's key, as the last segment of its
+   * address, and `etag` its version.
+   */
+  | Readonly<{ status: 201; body: Oddity; location: string; etag: string }>
+  | Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: OddityProblem }>
   /** Done, with nothing to say. */
   | Readonly<{ status: 204 }>;
 
@@ -142,11 +157,11 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * What each operation on an oddity answers, with no web framework in it:
  *
  *   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for; 422 for a parameter it does not have
- *   read     200 with the record, or 404
+ *   read     200 with the record and its version, or 404
  *   create   201 with the record and its location, or 422 with issues
- *   update   replaces: 200 with the record, 422 with issues, or 404
- *   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 409
- *   remove   204, or 404
+ *   update   replaces: 200 with the record, 422 with issues, 404, 409, or 412
+ *   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, 409, or 412
+ *   remove   204, 404, 409, or 412
  *
  * Each takes a request's parts as plain values (a key as the text in the URL)
  * and resolves an answer. A body is taken as a function that reads it and
@@ -157,6 +172,13 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * which request it was and where it came from, as whatever binds these to a
  * web framework found out. It decides nothing about the answer, and is here
  * to go on record.
+ *
+ * Each that writes over a record takes what the request's `If-Match` header
+ * held, or nothing where none was sent. Nothing: it writes over whatever is
+ * there. A version (the `etag` a record was answered with): it writes only
+ * over that record as it was, and answers 412 where someone has written to
+ * it since, with nothing written. A 409 is a record written to every time
+ * this was about to write: the request can be sent again as it is.
  *
  * A list takes the request's URL, or its path and query, as the framework has
  * it, and reads the query itself: every framework parses one differently, and
@@ -184,9 +206,19 @@ export type OddityHandlers = Readonly<{
   list: (url: string) => Promise<OddityAnswer>;
   read: (id: string) => Promise<OddityAnswer>;
   create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<OddityAnswer>;
-  update: (id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OddityAnswer>;
-  revise: (id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OddityAnswer>;
-  remove: (id: string, arrived: Arrived) => Promise<OddityAnswer>;
+  update: (
+    id: string,
+    sent: () => Promise<unknown>,
+    ifMatch: string | undefined,
+    arrived: Arrived,
+  ) => Promise<OddityAnswer>;
+  revise: (
+    id: string,
+    sent: () => Promise<unknown>,
+    ifMatch: string | undefined,
+    arrived: Arrived,
+  ) => Promise<OddityAnswer>;
+  remove: (id: string, ifMatch: string | undefined, arrived: Arrived) => Promise<OddityAnswer>;
 }>;
 
 const DEFAULT_LIMIT = 50;
@@ -531,6 +563,44 @@ const keyOf = (raw: string): OddityKey | undefined =>
 const NOT_FOUND: OddityAnswer = { status: 404, body: { error: "not_found" } };
 
 /**
+ * A record's version: a tag made from the record as it is answered, which goes
+ * out as its `ETag`. Two answers carry one tag exactly when they carry one
+ * record, so a caller that sends a tag back is saying which record it read.
+ * It is made from the record and held nowhere, so it is the same whichever
+ * repository the record came from. (FNV-1a over the record's JSON, 64 bits:
+ * enough to tell a record from what it was, and not a secret.)
+ */
+const versionOf = (record: Oddity): string =>
+  `"${new TextEncoder()
+    .encode(JSON.stringify(record))
+    .reduce(
+      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
+      0xcbf29ce484222325n,
+    )
+    .toString(16)
+    .padStart(16, "0")}"`;
+
+/**
+ * Whether what a request's `If-Match` held names the record as it is held now.
+ * `*` names any record there is. A tag is compared without the `W/` that a
+ * proxy which compresses an answer puts before it: that changes how the
+ * record was written out, and not the record.
+ */
+const matches = (ifMatch: string, record: Oddity): boolean =>
+  ifMatch
+    .split(",")
+    .map((tag) => tag.trim().replace(/^W\//, ""))
+    .some((tag) => tag === "*" || tag === versionOf(record));
+
+// The record is not the one the caller says it read: someone has written to it
+// since. Nothing was written, and what is held now is a read away.
+const CHANGED: OddityAnswer = { status: 412, body: { error: "changed" } };
+
+// A record written to, by someone else, every time a write was about to go over
+// it. Nothing was written, and the request can be sent again as it is.
+const CONTENDED: OddityAnswer = { status: 409, body: { error: "conflict" } };
+
+/**
  * What a binding passes in place of a body that was not JSON. A value to test
  * for, so that a bad request is an ordinary answer and never an exception.
  */
@@ -669,9 +739,20 @@ const revisedBy = (
     ).filter(([name, value]) => value !== null || name === "maybe"),
   );
 
-// A record written to, by someone else, every time this revise was about to
-// write. Nothing was written, and the request can be sent again as it is.
-const CONTENDED: OddityAnswer = { status: 409, body: { error: "conflict" } };
+/** What a revise came to, as an answer. */
+const revisedAs = (revision: OddityRevision<OddityAnswer>): OddityAnswer => {
+  // No `default`: a new way for a revise to end has to be answered here.
+  switch (revision.kind) {
+    case "revised":
+      return { status: 200, body: revision.record, etag: versionOf(revision.record) };
+    case "refused":
+      return revision.refusal;
+    case "missing":
+      return NOT_FOUND;
+    case "contended":
+      return CONTENDED;
+  }
+};
 
 /** What each operation answers, with nothing put on record of it. */
 const answering = (repository: OddityRepository): OddityHandlers => ({
@@ -703,7 +784,9 @@ const answering = (repository: OddityRepository): OddityHandlers => ({
 
     const record = await repository.read(id);
 
-    return record === undefined ? NOT_FOUND : { status: 200, body: record };
+    return record === undefined
+      ? NOT_FOUND
+      : { status: 200, body: record, etag: versionOf(record) };
   },
   create: async (sent) => {
     const body = await sent();
@@ -727,10 +810,11 @@ const answering = (repository: OddityRepository): OddityHandlers => ({
       : {
           status: 201,
           body: result.record,
+          etag: versionOf(result.record),
           location: encodeURIComponent(String(result.record.id)),
         };
   },
-  update: async (raw, sent) => {
+  update: async (raw, sent, ifMatch) => {
     const id = keyOf(raw);
 
     if (id === undefined) return NOT_FOUND;
@@ -749,11 +833,25 @@ const answering = (repository: OddityRepository): OddityHandlers => ({
 
     if (refused.length > 0) return rejected(refused);
 
+    // Told which record it may write over, a replace is a revise of every field:
+    // the repository shows it the record as it is held, and writes over that one
+    // and no other.
+    if (ifMatch !== undefined)
+      return revisedAs(
+        await repository.revise(id, async (current) =>
+          matches(ifMatch, current)
+            ? { kind: "write", input: parsed.data }
+            : { kind: "refuse", refusal: CHANGED },
+        ),
+      );
+
     const record = await repository.update(id, parsed.data);
 
-    return record === undefined ? NOT_FOUND : { status: 200, body: record };
+    return record === undefined
+      ? NOT_FOUND
+      : { status: 200, body: record, etag: versionOf(record) };
   },
-  revise: async (raw, sent) => {
+  revise: async (raw, sent, ifMatch) => {
     const id = keyOf(raw);
 
     if (id === undefined) return NOT_FOUND;
@@ -766,38 +864,53 @@ const answering = (repository: OddityRepository): OddityHandlers => ({
 
     // The repository shows this the record as it is held, and writes what it
     // makes over that record and no other. It may be asked more than once.
-    const revision = await repository.revise(id, async (current) => {
-      const parsed = await oddityInputSchema.safeParseAsync(
-        isRecord(body) ? revisedBy(current, body) : body,
-      );
+    return revisedAs(
+      await repository.revise(id, async (current) => {
+        // The version first: a body that would be refused for what it holds is not
+        // looked at when it was written for a record that has since changed.
+        if (ifMatch !== undefined && !matches(ifMatch, current))
+          return { kind: "refuse", refusal: CHANGED };
 
-      if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };
+        const parsed = await oddityInputSchema.safeParseAsync(
+          isRecord(body) ? revisedBy(current, body) : body,
+        );
 
-      const refused = unstorable(parsed.data);
+        if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };
 
-      return refused.length > 0
-        ? { kind: "refuse", refusal: rejected(refused) }
-        : { kind: "write", input: parsed.data };
-    });
+        const refused = unstorable(parsed.data);
 
-    // No `default`: a new way for a revise to end has to be answered here.
-    switch (revision.kind) {
-      case "revised":
-        return { status: 200, body: revision.record };
+        return refused.length > 0
+          ? { kind: "refuse", refusal: rejected(refused) }
+          : { kind: "write", input: parsed.data };
+      }),
+    );
+  },
+  remove: async (raw, ifMatch) => {
+    const id = keyOf(raw);
+
+    if (id === undefined) return NOT_FOUND;
+
+    // Told which record it may remove, the repository shows this the record as it
+    // is held, and removes that one and no other.
+    const removal = await repository.remove(
+      id,
+      ifMatch === undefined
+        ? undefined
+        : async (current) =>
+            matches(ifMatch, current) ? { kind: "remove" } : { kind: "refuse", refusal: CHANGED },
+    );
+
+    // No `default`: a new way for a remove to end has to be answered here.
+    switch (removal.kind) {
+      case "removed":
+        return { status: 204 };
       case "refused":
-        return revision.refusal;
+        return removal.refusal;
       case "missing":
         return NOT_FOUND;
       case "contended":
         return CONTENDED;
     }
-  },
-  remove: async (raw) => {
-    const id = keyOf(raw);
-
-    if (id === undefined) return NOT_FOUND;
-
-    return (await repository.remove(id)) ? { status: 204 } : NOT_FOUND;
   },
 });
 
@@ -860,10 +973,11 @@ export const createOddityHandlers = (
     ...handlers,
     create: (sent, arrived) =>
       recorded("create", undefined, arrived, handlers.create(sent, arrived)),
-    update: (raw, sent, arrived) =>
-      recorded("update", raw, arrived, handlers.update(raw, sent, arrived)),
-    revise: (raw, sent, arrived) =>
-      recorded("revise", raw, arrived, handlers.revise(raw, sent, arrived)),
-    remove: (raw, arrived) => recorded("remove", raw, arrived, handlers.remove(raw, arrived)),
+    update: (raw, sent, ifMatch, arrived) =>
+      recorded("update", raw, arrived, handlers.update(raw, sent, ifMatch, arrived)),
+    revise: (raw, sent, ifMatch, arrived) =>
+      recorded("revise", raw, arrived, handlers.revise(raw, sent, ifMatch, arrived)),
+    remove: (raw, ifMatch, arrived) =>
+      recorded("remove", raw, arrived, handlers.remove(raw, ifMatch, arrived)),
   };
 };

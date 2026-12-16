@@ -11,6 +11,8 @@ export type {
   VisitCreateResult,
   VisitChange,
   VisitRevision,
+  VisitParting,
+  VisitRemoval,
   VisitRepository,
 } from "./repository";
 export { createVisitHandlers } from "./handlers";

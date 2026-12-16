@@ -185,6 +185,15 @@ pub enum OddityRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OddityRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type OddityStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -195,7 +204,9 @@ pub type OddityStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole oddity and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was an oddity to remove.
+/// `remove` resolves whether there was an oddity to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait OddityRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -223,6 +234,11 @@ pub trait OddityRepository: Send + Sync + 'static {
         &self,
         key: OddityKey,
     ) -> impl Future<Output = Result<bool, OddityStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Oddity) -> Result<(), E> + Send>(
+        &self,
+        key: OddityKey,
+        parting: F,
+    ) -> impl Future<Output = Result<OddityRemoved<E>, OddityStorageError>> + Send;
 }
 
 /// This moment as ISO text in UTC, to the millisecond: the spelling every
@@ -666,5 +682,25 @@ impl OddityRepository for MemoryOddityRepository {
 
     async fn remove(&self, key: OddityKey) -> Result<bool, OddityStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Oddity) -> Result<(), E> + Send>(
+        &self,
+        key: OddityKey,
+        parting: F,
+    ) -> Result<OddityRemoved<E>, OddityStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(OddityRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(OddityRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(OddityRemoved::Removed)
     }
 }

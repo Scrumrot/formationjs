@@ -526,9 +526,36 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
       "Ok(removed.is_some())",
       "}",
       "",
+      `async fn remove_if<E: Send, F: Fn(&${names.record}) -> Result<(), E> + Send>(&self, key: ${names.key}, parting: F) -> Result<${names.removed}<E>, ${error}> {`,
+      "// One transaction, and the row locked in it from the read to the delete: what",
+      "// `parting` is shown is what is removed. A write to the same record that",
+      "// arrives meanwhile waits here, and finds it gone.",
+      "let mut transaction = self.pool.begin().await?;",
+      `let row: Option<${record}> = sqlx::query_scalar(HELD)`,
+      `.bind(${key})`,
+      ".fetch_optional(&mut *transaction)",
+      ".await?;",
+      "let Some(Json(current)) = row else {",
+      `return Ok(${names.removed}::Missing);`,
+      "};",
+      "",
+      "if let Err(refusal) = parting(&current) {",
+      `return Ok(${names.removed}::Refused(refusal));`,
+      "}",
+      "",
+      "let _removed: Option<i32> = sqlx::query_scalar(REMOVE)",
+      `.bind(${key})`,
+      ".fetch_optional(&mut *transaction)",
+      ".await?;",
+      "",
+      "transaction.commit().await?;",
+      `Ok(${names.removed}::Removed)`,
+      "}",
+      "",
     ],
   };
-  const returnsRecord = resource.operations.some((operation) => operation !== "delete");
+  // A delete answers with no record, and reads one to ask about it first.
+  const returnsRecord = resource.operations.length > 0;
 
   return [
     "use sqlx::PgPool;",
@@ -543,6 +570,7 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     `use super::repository::{${[
       ...(supports(resource, "create") ? [names.created] : []),
       ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
+      ...(supports(resource, "delete") ? [names.removed] : []),
       names.repository,
       ...(supports(resource, "update") ? [names.revised] : []),
       ...(supports(resource, "list") ? [names.sort, names.sortBy] : []),
@@ -558,11 +586,13 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     ...(reads ? constant("READ", statements.read) : []),
     ...(supports(resource, "create") ? constant("CREATE", statements.create) : []),
     ...(supports(resource, "update") && statements.update !== undefined
-      ? [
-          ...constant("UPDATE", statements.update),
-          // The row as a revise reads it: locked until its transaction ends.
-          ...constant("HELD", `${statements.read}\nfor update`),
-        ]
+      ? constant("UPDATE", statements.update)
+      : []),
+    // The row as a revise reads it, and a remove that is asked about first:
+    // locked until its transaction ends.
+    ...((supports(resource, "update") && statements.update !== undefined) ||
+    supports(resource, "delete")
+      ? constant("HELD", `${statements.read}\nfor update`)
       : []),
     ...(supports(resource, "delete") ? constant("REMOVE", statements.remove) : []),
     // The plural is whatever `--plural` was given: somebody else's prose,

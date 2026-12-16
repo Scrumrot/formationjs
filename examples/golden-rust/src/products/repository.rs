@@ -137,6 +137,15 @@ pub enum ProductRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProductRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type ProductStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -147,7 +156,9 @@ pub type ProductStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole product and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was a product to remove.
+/// `remove` resolves whether there was a product to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait ProductRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -175,6 +186,11 @@ pub trait ProductRepository: Send + Sync + 'static {
         &self,
         key: ProductKey,
     ) -> impl Future<Output = Result<bool, ProductStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Product) -> Result<(), E> + Send>(
+        &self,
+        key: ProductKey,
+        parting: F,
+    ) -> impl Future<Output = Result<ProductRemoved<E>, ProductStorageError>> + Send;
 }
 
 /// This moment as ISO text in UTC, to the millisecond: the spelling every
@@ -492,5 +508,25 @@ impl ProductRepository for MemoryProductRepository {
 
     async fn remove(&self, key: ProductKey) -> Result<bool, ProductStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Product) -> Result<(), E> + Send>(
+        &self,
+        key: ProductKey,
+        parting: F,
+    ) -> Result<ProductRemoved<E>, ProductStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(ProductRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(ProductRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(ProductRemoved::Removed)
     }
 }

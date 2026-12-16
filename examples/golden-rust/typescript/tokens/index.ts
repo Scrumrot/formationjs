@@ -10,6 +10,8 @@ export type {
   TokenCreateResult,
   TokenChange,
   TokenRevision,
+  TokenParting,
+  TokenRemoval,
   TokenRepository,
 } from "./repository";
 export { createTokenHandlers } from "./handlers";

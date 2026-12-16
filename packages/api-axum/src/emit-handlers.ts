@@ -101,9 +101,76 @@ const problem = (resource: Resource, names: RustNames, guarded: boolean): readon
         ...(refusesRequests(resource) ? [`Invalid { issues: Vec<${names.issue}> },`] : []),
         ...(addressesOne(resource) ? ["NotFound,"] : []),
         ...(conflicts(resource) ? ["Conflict,"] : []),
+        ...(conditional(resource) ? ["Changed,"] : []),
         "}",
         "",
       ];
+
+/**
+ * Whether a write can be held to a version of the record it writes over: a
+ * replace, a revise and a delete can, and a create writes over nothing.
+ */
+export const conditional = (resource: Resource): boolean =>
+  supports(resource, "update") || supports(resource, "delete");
+
+/** Whether any answer carries one record, which is what has a version to say. */
+export const answersRecord = (resource: Resource): boolean =>
+  supports(resource, "read") || supports(resource, "update") || supports(resource, "create");
+
+/**
+ * A record's version, and the reading of `If-Match` against it.
+ *
+ * The version is a tag made of the record as it is answered, and held
+ * nowhere: no column, nothing a repository has to keep, and a record written
+ * by anything else (a migration, another service, somebody at a prompt) has
+ * one all the same. It is FNV-1a over the record's JSON, which is a dozen
+ * characters of arithmetic and no crate. It is not a secret and does not
+ * have to resist anybody: a caller who makes one up has named a version the
+ * record is not, and is told so.
+ *
+ * The tag is not the one a TypeScript server gives the same record, and need
+ * not be. A version is handed back to the server that gave it.
+ */
+const versioning = (resource: Resource, names: RustNames): readonly string[] => [
+  ...(answersRecord(resource) || conditional(resource)
+    ? [
+        `/// Which version ${article(names.noun)} ${names.noun} is: a tag that is the same exactly when the record is,`,
+        "/// as an `ETag` writes one. A binding sends it with every record, and a caller",
+        "/// sends it back as `If-Match` to write over that record and no other.",
+        `pub fn version_of(record: &${names.record}) -> String {`,
+        "// FNV-1a, 64 bits. A record that could not be written as JSON could not be",
+        "// answered either, so the empty text it would be tagged as is never sent.",
+        "let hash = serde_json::to_vec(record)",
+        ".unwrap_or_default()",
+        ".iter()",
+        ".fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {",
+        "(hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)",
+        "});",
+        "",
+        `format!("\\"{hash:016x}\\"")`,
+        "}",
+        "",
+      ]
+    : []),
+  ...(conditional(resource)
+    ? [
+        "/// Whether a record is a version `If-Match` names. The header is a list, `*`",
+        "/// is any record there is, and a tag marked weak (`W/`) is read as the tag it",
+        "/// marks: something between a client and here may mark one, and it is still",
+        "/// the version that was read.",
+        `fn matches(if_match: &str, record: &${names.record}) -> bool {`,
+        "let version = version_of(record);",
+        "",
+        "if_match",
+        ".split(',')",
+        ".map(str::trim)",
+        `.map(|tag| tag.strip_prefix("W/").unwrap_or(tag))`,
+        `.any(|tag| tag == "*" || tag == version)`,
+        "}",
+        "",
+      ]
+    : []),
+];
 
 const answer = (resource: Resource, names: RustNames, guarded: boolean): readonly string[] => {
   const found = supports(resource, "read") || supports(resource, "update");
@@ -164,6 +231,9 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
       : []),
     ...(conflicts(resource)
       ? [`${names.answer}::Refused(${names.problem}::Conflict) => 409,`]
+      : []),
+    ...(conditional(resource)
+      ? [`${names.answer}::Refused(${names.problem}::Changed) => 412,`]
       : []),
     ...(readsBody(resource)
       ? [`${names.answer}::Refused(${names.problem}::TooLarge) => 413,`]
@@ -1185,7 +1255,7 @@ const operations = (
       "",
     ],
     update: [
-      `pub async fn update${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>) -> ${result} {`,
+      `pub async fn update${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>, if_match: Option<&str>) -> ${result} {`,
       ...readKey,
       ...(resource.key.mintedBy === "client"
         ? [
@@ -1207,10 +1277,26 @@ const operations = (
       `Err(problem) => return Ok(${names.answer}::Refused(problem)),`,
       "};",
       "",
-      `Ok(repository.update(key, input).await?.map_or(NOT_FOUND, ${names.answer}::Found))`,
+      "// A replace that names no version writes over whatever is there.",
+      "let Some(if_match) = if_match else {",
+      `return Ok(repository.update(key, input).await?.map_or(NOT_FOUND, ${names.answer}::Found));`,
+      "};",
+      "// One that names a version is shown the record as it is held, and writes",
+      "// over it only where it is that version.",
+      "let revised = repository",
+      ".revise(key, |current| {",
+      "if matches(if_match, current) {",
+      "Ok(input.clone())",
+      "} else {",
+      `Err(${names.problem}::Changed)`,
+      "}",
+      "})",
+      ".await?;",
+      "",
+      "Ok(revised_as(revised))",
       "}",
       "",
-      `pub async fn revise${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>) -> ${result} {`,
+      `pub async fn revise${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>, if_match: Option<&str>) -> ${result} {`,
       ...readKey,
       "// What can be said of the request alone is said before the record is asked",
       "// for, as on a replace.",
@@ -1223,25 +1309,48 @@ const operations = (
       "// The repository shows this the record as it is held, and writes what it",
       "// makes over that record and no other.",
       "let revised = repository",
-      `.revise(key, |current| accepted(${names.body}::Json(revised_by(current, &body))${keyed ? ", false" : ""}))`,
+      ".revise(key, |current| {",
+      "// Which version it is comes first: what the body would make of a record",
+      "// is not said of a record the caller has not seen.",
+      "if if_match.is_some_and(|named| !matches(named, current)) {",
+      `return Err(${names.problem}::Changed);`,
+      "}",
+      "",
+      `accepted(${names.body}::Json(revised_by(current, &body))${keyed ? ", false" : ""})`,
+      "})",
       ".await?;",
       "",
-      "Ok(match revised {",
-      `${names.revised}::Revised(record) => ${names.answer}::Found(record),`,
-      `${names.revised}::Refused(problem) => ${names.answer}::Refused(problem),`,
-      `${names.revised}::Missing => NOT_FOUND,`,
-      "})",
+      "Ok(revised_as(revised))",
       "}",
       "",
     ],
     delete: [
-      `pub async fn remove${generic}(repository: &R, raw: &str) -> ${result} {`,
+      `pub async fn remove${generic}(repository: &R, raw: &str, if_match: Option<&str>) -> ${result} {`,
       ...readKey,
-      "",
-      "Ok(if repository.remove(key).await? {",
+      "// A delete that names no version removes whatever is there.",
+      "let Some(if_match) = if_match else {",
+      "return Ok(if repository.remove(key).await? {",
       `${names.answer}::Removed`,
       "} else {",
       "NOT_FOUND",
+      "});",
+      "};",
+      "// One that names a version is shown the record as it is held, and removes",
+      "// it only where it is that version.",
+      "let removed = repository",
+      ".remove_if(key, |current| {",
+      "if matches(if_match, current) {",
+      "Ok(())",
+      "} else {",
+      `Err(${names.problem}::Changed)`,
+      "}",
+      "})",
+      ".await?;",
+      "",
+      "Ok(match removed {",
+      `${names.removed}::Removed => ${names.answer}::Removed,`,
+      `${names.removed}::Refused(problem) => ${names.answer}::Refused(problem),`,
+      `${names.removed}::Missing => NOT_FOUND,`,
       "})",
       "}",
       "",
@@ -1297,11 +1406,31 @@ const summary = (resource: Resource): Readonly<Record<Operation, string>> => ({
     ? "create   201 with the record and its location, 422 with issues, or 409"
     : "create   201 with the record and its location, or 422 with issues",
   update: [
-    "update   replaces: 200 with the record, 422 with issues, or 404",
-    "//   revise   replaces the fields a body names: 200 with the record, 422 with issues, or 404",
+    "update   replaces: 200 with the record, 422 with issues, 404, or 412",
+    "//   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 412",
   ].join("\n"),
-  delete: "remove   204, or 404",
+  delete: "remove   204, 404, or 412",
 });
+
+/**
+ * What the comment over the operations says of a version: that a record is
+ * answered with one, and what a write that names one is held to.
+ */
+const versionSummary = (resource: Resource): readonly string[] => [
+  ...(answersRecord(resource)
+    ? [
+        "// A record is answered with its version (`version_of`), for a binding to send as its `ETag`.",
+      ]
+    : []),
+  ...(conditional(resource)
+    ? [
+        "// A write over a record takes the `If-Match` it was sent with, or `None`. With",
+        "// one, it writes only over a version the header names, and answers 412 where",
+        "// the record is another. With none, it writes over whatever is there.",
+      ]
+    : []),
+  ...(answersRecord(resource) || conditional(resource) ? ["//"] : []),
+];
 
 /**
  * What puts an attempt on record. It is handed the attempt already made, as
@@ -1476,7 +1605,10 @@ export const emitHandlers = (
       }
     : plain;
   const modelImports = [
-    ...(found || supports(resource, "create") ? [names.record] : []),
+    // A delete answers with no record, and is held to a version of one.
+    ...(found || supports(resource, "create") || supports(resource, "delete")
+      ? [names.record]
+      : []),
     ...(reads ? [names.input] : []),
     ...(refusesRequests(resource) ? [names.issue] : []),
     ...(addressesOne(resource) ? [names.key] : []),
@@ -1487,6 +1619,7 @@ export const emitHandlers = (
     ...(filterFields(resource).length > 0 ? [names.filter] : []),
     ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
     ...(rangeFields(resource).length > 0 ? [names.ranges] : []),
+    ...(supports(resource, "delete") ? [names.removed] : []),
     names.repository,
     ...(supports(resource, "update") ? [names.revised] : []),
     ...(supports(resource, "list") ? [names.sort, names.sortBy] : []),
@@ -1539,6 +1672,21 @@ export const emitHandlers = (
           "",
         ]
       : []),
+    ...versioning(resource, names),
+    ...(supports(resource, "update")
+      ? [
+          "/// What a revise came to, as an answer. A replace that was held to a version",
+          "/// is a revise to the repository, and is answered the same way.",
+          `fn revised_as(revised: ${names.revised}<${names.problem}>) -> ${names.answer} {`,
+          "match revised {",
+          `${names.revised}::Revised(record) => ${names.answer}::Found(record),`,
+          `${names.revised}::Refused(problem) => ${names.answer}::Refused(problem),`,
+          `${names.revised}::Missing => NOT_FOUND,`,
+          "}",
+          "}",
+          "",
+        ]
+      : []),
     ...(supports(resource, "create") ? encoded : []),
     ...(reads
       ? [
@@ -1553,6 +1701,7 @@ export const emitHandlers = (
     "//",
     ...resource.operations.map((operation) => `//   ${summary(resource)[operation]}`),
     "//",
+    ...versionSummary(resource),
     ...(reads
       ? [
           "// Each takes a request's parts as plain values (a key as the text in the URL,",

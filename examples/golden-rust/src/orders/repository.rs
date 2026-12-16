@@ -138,6 +138,15 @@ pub enum OrderRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OrderRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type OrderStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -148,7 +157,9 @@ pub type OrderStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole order and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was an order to remove.
+/// `remove` resolves whether there was an order to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait OrderRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -174,6 +185,11 @@ pub trait OrderRepository: Send + Sync + 'static {
     ) -> impl Future<Output = Result<OrderRevised<E>, OrderStorageError>> + Send;
     fn remove(&self, key: OrderKey)
     -> impl Future<Output = Result<bool, OrderStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Order) -> Result<(), E> + Send>(
+        &self,
+        key: OrderKey,
+        parting: F,
+    ) -> impl Future<Output = Result<OrderRemoved<E>, OrderStorageError>> + Send;
 }
 
 fn spelled(instant: OffsetDateTime) -> String {
@@ -512,5 +528,25 @@ impl OrderRepository for MemoryOrderRepository {
 
     async fn remove(&self, key: OrderKey) -> Result<bool, OrderStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Order) -> Result<(), E> + Send>(
+        &self,
+        key: OrderKey,
+        parting: F,
+    ) -> Result<OrderRemoved<E>, OrderStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(OrderRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(OrderRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(OrderRemoved::Removed)
     }
 }

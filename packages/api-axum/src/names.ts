@@ -33,6 +33,8 @@ export type RustNames = Readonly<{
   page: string;
   created: string;
   revised: string;
+  /** What a remove that was asked about first came to: `OrderRemoved`. */
+  removed: string;
   storageError: string;
   repository: string;
   memoryRepository: string;
@@ -109,6 +111,7 @@ export const namesFor = (resource: Resource): RustNames => {
     page: `${name}Page`,
     created: `${name}Created`,
     revised: `${name}Revised`,
+    removed: `${name}Removed`,
     storageError: `${name}StorageError`,
     repository: `${name}Repository`,
     memoryRepository: `Memory${inside}Repository`,
@@ -145,6 +148,7 @@ export const fixedTypeNames = (names: RustNames): readonly string[] => [
   names.page,
   names.created,
   names.revised,
+  names.removed,
   names.storageError,
   names.repository,
   names.memoryRepository,

@@ -96,6 +96,15 @@ pub enum TagRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type TagStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -106,7 +115,9 @@ pub type TagStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole tag and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was a tag to remove.
+/// `remove` resolves whether there was a tag to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait TagRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -131,6 +142,11 @@ pub trait TagRepository: Send + Sync + 'static {
         change: F,
     ) -> impl Future<Output = Result<TagRevised<E>, TagStorageError>> + Send;
     fn remove(&self, key: TagKey) -> impl Future<Output = Result<bool, TagStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Tag) -> Result<(), E> + Send>(
+        &self,
+        key: TagKey,
+        parting: F,
+    ) -> impl Future<Output = Result<TagRemoved<E>, TagStorageError>> + Send;
 }
 
 /// What the repository below holds. Kept in key order, which is the order a
@@ -340,5 +356,25 @@ impl TagRepository for MemoryTagRepository {
 
     async fn remove(&self, key: TagKey) -> Result<bool, TagStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Tag) -> Result<(), E> + Send>(
+        &self,
+        key: TagKey,
+        parting: F,
+    ) -> Result<TagRemoved<E>, TagStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(TagRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(TagRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(TagRemoved::Removed)
     }
 }
