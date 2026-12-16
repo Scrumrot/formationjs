@@ -697,13 +697,15 @@ describe("the front, asked over HTTP", () => {
   });
 
   it("hands the service what was asked under /api, and hands back what it said", async () => {
-    const { at, service: behind } = await staged({ sendsOn: naming("authorization", "if-match") });
+    const { at, service: behind } = await staged({
+      sendsOn: naming("authorization", "if-none-match"),
+    });
     const answer = await fetch(`${at}/api/tasks?limit=2&after=a%2Fb`, {
       method: "POST",
       headers: {
         authorization: "Bearer a-token",
         "content-type": "application/json",
-        "if-match": '"3"',
+        "if-none-match": '"3"',
       },
       body: JSON.stringify({ title: "Through the front" }),
     });
@@ -716,7 +718,7 @@ describe("the front, asked over HTTP", () => {
     expect(reached.url).toBe("/tasks?limit=2&after=a%2Fb");
     expect(reached.body).toBe('{"title":"Through the front"}');
     expect(reached.headers.authorization).toBe("Bearer a-token");
-    expect(reached.headers["if-match"]).toBe('"3"');
+    expect(reached.headers["if-none-match"]).toBe('"3"');
     expect(reached.headers["content-type"]).toBe("application/json");
     // And nothing of what `fetch` says of itself, which nobody named.
     expect(reached.headers["user-agent"]).toBeUndefined();
@@ -1410,15 +1412,33 @@ describe("which headers the service is sent", () => {
   const named = (...names: readonly string[]) =>
     sendingOn(names.map((name) => ({ name, by: A_TEST })));
 
-  it("is what says what a request's body is, and nothing else, until something is named", () => {
-    expect(SENT_ON).toEqual(["content-type", "content-encoding"]);
+  it("is what says what a request's body is and which version a write may go over, and nothing else, until something is named", () => {
+    expect(SENT_ON).toEqual(["content-type", "content-encoding", "if-match"]);
     expect(named()).toEqual({ kind: "valid", names: SENT_ON });
   });
 
+  it("hands on the version a save names with nothing named: stopped here, the save would go over anything", async () => {
+    const { at } = await staged({ sendsOn: SENT_ON });
+    const answer = await fetch(`${at}/api/tasks/41`, {
+      method: "PUT",
+      // Twice over, as a header that is a list may be sent.
+      headers: [
+        ["content-type", "application/json"],
+        ["if-match", '"b894c9e978966eae"'],
+        ["if-match", 'W/"0000000000000000"'],
+      ],
+      body: "{}",
+    });
+    const reached = (await answer.json()) as Reached;
+
+    // Every line of it, as one list: half of it would be another question.
+    expect(reached.headers["if-match"]).toBe('"b894c9e978966eae", W/"0000000000000000"');
+  });
+
   it("is also each header that was named, in lower case, once", () => {
-    expect(named("If-Match", "X-Request-Id", "if-match", "Content-Type")).toEqual({
+    expect(named("If-None-Match", "X-Request-Id", "if-none-match", "Content-Type")).toEqual({
       kind: "valid",
-      names: [...SENT_ON, "if-match", "x-request-id"],
+      names: [...SENT_ON, "if-none-match", "x-request-id"],
     });
   });
 
@@ -1446,7 +1466,7 @@ describe("which headers the service is sent", () => {
     ["sujet-du-certificat-é", "not a header's name"],
     ["", "not a header's name"],
   ])("refuses to send on %j, which is %s", (name, why) => {
-    const refused = named("if-match", name);
+    const refused = named("if-none-match", name);
 
     expect(refused.kind).toBe("invalid");
     expect(refused.kind === "invalid" ? refused.problems : []).toEqual([
@@ -1461,7 +1481,7 @@ describe("which headers the service is sent", () => {
     expect(
       sendingOn([
         { name: "host", by: "ONE_SETTING" },
-        { name: "if-match", by: "ONE_SETTING" },
+        { name: "if-none-match", by: "ONE_SETTING" },
         { name: "upgrade", by: "ANOTHER_SETTING" },
       ]),
     ).toEqual({
@@ -1483,16 +1503,14 @@ describe("which headers the service is sent", () => {
   it("is, from the settings, those few and what the deployment adds with commas between", () => {
     expect(from({})).toEqual(expect.arrayContaining([...SENT_ON]));
     // Nothing a deployment did not name, and nothing a browser sends of itself.
-    ["cookie", "accept", "origin", "user-agent", "x-anything", "if-match"].forEach((name) => {
+    ["cookie", "accept", "origin", "user-agent", "x-anything", "if-none-match"].forEach((name) => {
       expect(from({})).not.toContain(name);
     });
     // There and empty is unset, as for every other setting.
     expect(from({ API_FORWARD_HEADERS: " \t" })).toEqual(from({}));
-    expect(from({ API_FORWARD_HEADERS: " If-Match ,x-request-id,\tIF-MATCH,, " })).toEqual([
-      ...from({}),
-      "if-match",
-      "x-request-id",
-    ]);
+    expect(
+      from({ API_FORWARD_HEADERS: " If-None-Match ,x-request-id,\tIF-NONE-MATCH,, " }),
+    ).toEqual([...from({}), "if-none-match", "x-request-id"]);
   });
 
   it("is refused, from the settings, for a name the deployment adds that could never be sent on", () => {
@@ -1502,7 +1520,9 @@ describe("which headers the service is sent", () => {
         'API_FORWARD_HEADERS names "Expect" as a header to hand on to the service. It is a question a caller asks before sending a body, which is answered here before the request is handed on.',
       ],
     });
-    expect(sentOnFrom({ API_FORWARD_HEADERS: "if-match, Host, x-forwarded-for,upgrade" })).toEqual({
+    expect(
+      sentOnFrom({ API_FORWARD_HEADERS: "if-none-match, Host, x-forwarded-for,upgrade" }),
+    ).toEqual({
       kind: "invalid",
       problems: [
         'API_FORWARD_HEADERS names "Host" as a header to hand on to the service. It is a header written here, over whatever arrived under its name, and is never sent on as it came.',
@@ -1511,10 +1531,10 @@ describe("which headers the service is sent", () => {
       ],
     });
     // Spaces between, where commas go, is one name that is no header's.
-    expect(sentOnFrom({ API_FORWARD_HEADERS: "if-match x-request-id" })).toEqual({
+    expect(sentOnFrom({ API_FORWARD_HEADERS: "if-none-match x-request-id" })).toEqual({
       kind: "invalid",
       problems: [
-        'API_FORWARD_HEADERS names "if-match x-request-id" as a header to hand on to the service. It is not a header\'s name.',
+        'API_FORWARD_HEADERS names "if-none-match x-request-id" as a header to hand on to the service. It is not a header\'s name.',
       ],
     });
   });
@@ -1524,17 +1544,17 @@ describe("which headers the service is sent", () => {
       const { at } = await staged({ sendsOn });
       const answer = await fetch(`${at}/api/tasks/41`, {
         method: "PUT",
-        headers: { "content-type": "application/json", "if-match": '"3"' },
+        headers: { "content-type": "application/json", "if-none-match": '"3"' },
         body: "{}",
       });
 
       return (await answer.json()) as Reached;
     };
 
-    expect((await asking(from({}))).headers["if-match"]).toBeUndefined();
-    expect((await asking(from({ API_FORWARD_HEADERS: "If-Match" }))).headers["if-match"]).toBe(
-      '"3"',
-    );
+    expect((await asking(from({}))).headers["if-none-match"]).toBeUndefined();
+    expect(
+      (await asking(from({ API_FORWARD_HEADERS: "If-None-Match" }))).headers["if-none-match"],
+    ).toBe('"3"');
   });
 });
 
