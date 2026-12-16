@@ -1,5 +1,28 @@
 # @formationjs/api-fastify
 
+## 0.2.0
+
+### Minor Changes
+
+- 607dc6f: `formation adopt` brings formation into an app it did not create. It reads what the app is
+  built with, writes a config to match and generates into one folder of its own, changing no
+  file that was there. Who may call the routes is asked for (`--auth`) and never assumed.
+
+  `"imports": "js"` (or `"ts"`) under `server` ends relative imports in generated files, for a
+  project checked with `"module": "NodeNext"` or run by Node unbuilt.
+
+  The app module of a Fastify project exports `appRoutes`, its routes as a plugin, for an app of
+  your own to register.
+
+### Patch Changes
+
+- Updated dependencies [607dc6f]
+- Updated dependencies [dc3f418]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+  - @formationjs/server-kit@0.2.0
+  - @formationjs/resource@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

@@ -1,5 +1,17 @@
 # @formationjs/ui-mui
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [e526a69]
+- Updated dependencies [607dc6f]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+- Updated dependencies [47bd65e]
+  - @formationjs/core@0.3.0
+  - @formationjs/ui-kit@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes

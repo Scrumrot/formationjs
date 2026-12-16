@@ -1,5 +1,16 @@
 # @formationjs/api-express
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [607dc6f]
+- Updated dependencies [dc3f418]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+  - @formationjs/server-kit@0.2.0
+  - @formationjs/resource@0.2.0
+
 ## 0.1.1
 
 ### Patch Changes

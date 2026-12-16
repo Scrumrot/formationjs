@@ -1,5 +1,31 @@
 # @formationjs/mcp
 
+## 0.2.0
+
+### Minor Changes
+
+- e526a69: `formation add <document> --all` adds one resource for every schema in a JSON Schema or
+  OpenAPI document that can be one, and says what it passed over and why
+  (`project/schema-passed-over`). `--except <names>` leaves schemas out. Entries that are in
+  the config already are left as they are, so running it again adds what the document has
+  gained. The MCP server's `add_resource` takes the same as `all` and `except`.
+
+  `@formationjs/ingest-json-schema` exports `everySchema` and `readsAsObject`.
+
+### Patch Changes
+
+- 47bd65e: `formation upgrade` carries what has changed in a project's template into the project, then
+  syncs. A file nobody edited is replaced, one changed on both sides is merged, and one that
+  cannot be merged is left as it is with the template's version beside it. A project created
+  before this says once which template it came from (`--template`).
+- Updated dependencies [e526a69]
+- Updated dependencies [607dc6f]
+- Updated dependencies [dc3f418]
+- Updated dependencies [a5d1f3f]
+- Updated dependencies [05ea831]
+- Updated dependencies [47bd65e]
+  - @formationjs/cli@0.4.0
+
 ## 0.1.2
 
 ### Patch Changes
