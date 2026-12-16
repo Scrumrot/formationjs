@@ -1,6 +1,6 @@
 ---
 title: In an app you already have
-description: Use formation for one form or one resource inside an existing codebase, without moving the rest of it, and know what it asks of the app and how to back out.
+description: Use formation for one form, one resource or every resource inside an existing codebase, without moving the rest of it, and know what it asks of the app and how to back out.
 sidebar:
   order: 9
 ---
@@ -8,8 +8,8 @@ sidebar:
 formation does not have to own an app to be useful in it. Each command writes ordinary
 files into a folder you name, and those files import your libraries, not formation's. So
 it can write one form, or one resource, in a codebase that is years old, and the rest stays
-as it is. After this page you know the two ways in, what each asks of the app, how to back
-out, and how far formation has been proved.
+as it is. After this page you know the three ways in, what each asks of the app, how to
+back out, and how far formation has been proved.
 
 Nothing here is a migration. There is no step where the app is converted.
 
@@ -64,8 +64,57 @@ written for Hono and Fastify, and in Rust for axum.
 
 `formation resource` writes routes that are open. It reads no access rules, so put it
 behind whatever the app already checks callers with. Rules per operation are a
-[project's](/formationjs/guides/projects/), which is a whole service made by
-`formation create`, and can sit beside an old one as a new service does.
+[project's](/formationjs/guides/projects/), and the next section makes this app one.
+
+## The app as a project
+
+A second resource written that way is a second command to remember, and a second line to
+mount. `formation adopt` gives the app what a created project has: a config that lists its
+resources, one line that mounts all of them, and `add` and `sync` to keep them in step.
+
+```bash
+npx formation adopt --dry-run --auth none    # what it found, and what it would write
+npx formation adopt --auth oidc
+```
+
+It reads what the app says of itself (`package.json` or `Cargo.toml`, the tsconfig, the
+versions installed) and writes `formation.config.json` to match. Everything it generates
+goes into one new folder, `src/formation`, or the one `--out` names. **It changes no file
+that was there.** What is left to you, it prints:
+
+- **The packages to install,** as a command for the package manager the app uses.
+- **The line that mounts the routes.** In a Hono app it is
+  `app.route("/api", createApp(postgresRepositories(pool)))`, and it stays that one line
+  as resources are added. Express, Fastify and axum get theirs.
+- **Where the SQL is.** Migrations are written into `src/formation/migrations` and never
+  run. Run them with whatever runs yours.
+
+Then add resources as in any project:
+
+```bash
+npx formation add schemas/customer.json
+```
+
+- **Who may call the routes is always asked.** `--auth` is required and has no default,
+  because the app may be live with records behind it. `none` is for routes that
+  middleware of your own stands in front of. With `oidc` or `client-certificate` each
+  operation says who it is open to
+  ([Signing in](/formationjs/guides/signing-in/)), and you hand in the function that finds
+  out who is calling, whatever the app signs people in with.
+- **What it looks for.** Hono 4, Express 5, Fastify 5 or axum 0.8; a Postgres client; React
+  with MUI 7 or 9 or shadcn/ui, and a form library. `--api`, `--db`, `--ui` and `--state`
+  name one that is not installed yet, or turn one down (`none`).
+- **It stops and asks.** With two frameworks installed it asks which. With a version its
+  output is not tested against (Express 4, Zod 3), it says so and writes nothing.
+- **Imports end as yours do.** Where the tsconfig says `"module": "NodeNext"`, generated
+  imports end in `.js`
+  ([Configuration](/formationjs/reference/configuration/#server)).
+- **A front end with no API** gets a client and pages for the API it calls, from that
+  API's OpenAPI document
+  ([Projects](/formationjs/guides/projects/#pages-for-an-api-that-is-not-yours)).
+
+A Rust crate needs the 2021 edition or later. It gets its routes. A front end beside it is
+adopted in its own package.
 
 ## What stays out of your app
 
@@ -83,14 +132,14 @@ behind whatever the app already checks callers with. Rules per operation are a
 Stop running formation. The files it wrote keep working, because they never depended on
 it, and from then on they are code you maintain by hand. Delete `.formation/` when you are
 sure. To remove a form or a resource altogether, delete its folder and the line that mounts
-it.
+it. To undo `adopt`, delete its folder, `formation.config.json` and the line that mounts
+the routes.
 
-That is the whole cost of having tried it: the files of the one form or resource you
-generated.
+That is the whole cost of having tried it: the files formation generated.
 
 ## How far it has been proved
 
-formation is new: version 0.1, and its record so far is its own tests. It is fair to weigh
+formation is new: version 0.4, and its record so far is its own tests. It is fair to weigh
 that.
 
 - **What is checked on every change.** The forms and resources generated into the
@@ -111,5 +160,6 @@ while the project is this young.
 ## Not here yet
 
 Reading an existing database into schemas, frameworks other than React, and JavaScript
-output. [Stacks](/formationjs/reference/stacks/) lists what is available and what is
+output. `adopt` does not write the front end of a Rust project, and does not write for the
+`postgres` npm client, which has no `query`. [Stacks](/formationjs/reference/stacks/) lists what is available and what is
 planned.

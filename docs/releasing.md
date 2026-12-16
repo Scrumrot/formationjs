@@ -167,6 +167,30 @@ What was different from the second:
    file is the repository's byte for byte, and the `service` template's README is the new
    one.
 
+## The fourth release
+
+Published on 16 December 2026: all 26 packages again. The new diagnostics of `adopt` and
+`upgrade` were a minor of `@formationjs/core` (0.3.0), so every package that depends on the
+core was sent: twelve by a minor (`@formationjs/cli` is 0.4.0) and fourteen by a patch.
+
+What was different from the third:
+
+1. `pnpm changeset version` had a pull request of its own, since the work it versions had
+   merged before it.
+2. The registry had none of the 26 when the terminal said they were sent. Asked every 40
+   seconds, it listed four more to six more each time, and all of them five minutes after the
+   first, at 19:34 UTC.
+3. A change was held back for it. Raising the formstand the generated forms are checked
+   against changes the CLI's source, and `main` has to be what is published until it is. Its
+   pull request was green before the publish and merged after the tags, and goes out with the
+   next release.
+4. The 26 tags were made at the commit published from before `main` moved on.
+5. What was published was read where the docs site's install put it: the CLI's dependencies
+   are versions, its schema file is the repository's byte for byte, and `adopt` is in it.
+6. The site shows commands for an app that is already there, and the check that runs every
+   command a page shows had no such app. It has one now (`site/shown-app`), for the pages
+   that say they start in one.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).

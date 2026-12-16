@@ -4,7 +4,7 @@ description: Every command of the formation command-line tool, as the tool itsel
 ---
 
 What follows is what `npx formation --help` and each command's own `--help` print, for
-version 0.3.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
+version 0.4.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
 tool, and the site's checks fail when the two differ.
 
 ## `formation`
@@ -44,6 +44,22 @@ Commands:
                                        where they are Rust in a folder of its
                                        own under the directory that section's
                                        "out" names
+  adopt [options]                      bring formation into an app it did not
+                                       create: reads package.json or Cargo.toml
+                                       for what the app is built with, writes
+                                       formation.config.json to match, and
+                                       generates into a folder of its own.
+                                       Changes no file that is there. What
+                                       cannot be told from them is asked for
+                                       with a flag, and who may call the routes
+                                       always is (--auth)
+  upgrade [options]                    carry what has changed in the template a
+                                       project was created from into the
+                                       project, then sync. A file nobody edited
+                                       is replaced, one edited here and changed
+                                       there is merged, and one that cannot be
+                                       merged is left as it is with the
+                                       template's version put beside it
   add [options] <schema>               add a resource to formation.config.json,
                                        then sync: its folder, its place in the
                                        app and, with a "web" section, its web
@@ -120,14 +136,17 @@ Options:
   --api <id>                 API framework the routes are written for (hono,
                              express, fastify, or axum for Rust)
   --db <id>                  database the table is written for (postgres)
-  --client <id>              a typed client for the routes (fetch); needs --api,
-                             and beside --api axum --web-out as well
+  --client <id>              a typed client for the routes (fetch): the ones
+                             --api writes (beside --api axum it needs --web-out
+                             as well), or without --api the ones the schema's
+                             own OpenAPI document describes
   --openapi                  also describe the routes, as part of an OpenAPI
                              document; needs --api
   --state <id>               also write the form for what a client may send:
                              what holds its values (zustand, formstand,
-                             react-hook-form, tanstack-form); needs --ui and
-                             --api, and beside --api axum --web-out as well
+                             react-hook-form, tanstack-form); needs --ui, and
+                             --api or --client, and beside --api axum --web-out
+                             as well
   --ui <id>                  what draws that form, and the table; MUI may be
                              pinned to a major (mui, mui@7, mui@9, shadcn);
                              needs --state or --list
@@ -262,6 +281,63 @@ Options:
   -h, --help  display help for command
 ```
 
+## `formation adopt`
+
+```text
+Usage: formation adopt [options]
+
+bring formation into an app it did not create: reads package.json or Cargo.toml
+for what the app is built with, writes formation.config.json to match, and
+generates into a folder of its own. Changes no file that is there. What cannot
+be told from them is asked for with a flag, and who may call the routes always
+is (--auth)
+
+Options:
+  --auth <id>        who may call the generated routes: none (no route asks),
+                     oidc or client-certificate. Required where routes are
+                     written: it is never assumed for an app that may already
+                     have records behind it
+  --api <id>         what answers HTTP, where it is not plain or not installed
+                     yet, or none
+  --db <id>          what stores records (postgres), or none
+  --ui <id>          what draws pages (mui, mui@7, shadcn), or none
+  --state <id>       what holds a form's values, or none for no forms
+  --out <directory>  the folder to generate into, default src/formation
+  --dry-run          run the whole pipeline and report, but write nothing
+                     (default: false)
+  --json             print one JSON document describing the run (files included)
+                     and nothing else (default: false)
+  -h, --help         display help for command
+```
+
+## `formation upgrade`
+
+```text
+Usage: formation upgrade [options]
+
+carry what has changed in the template a project was created from into the
+project, then sync. A file nobody edited is replaced, one edited here and
+changed there is merged, and one that cannot be merged is left as it is with the
+template's version put beside it
+
+Options:
+  --template <id>     the template the project was created from, where its
+                      record does not say: one created before version 0.4, or
+                      from the directory of a template of your own
+  --from <directory>  a fresh project made with the version that created this
+                      one, to merge from where an edited file's first text is
+                      not in the project's git history
+  --cli <range>       the version range of @formationjs/cli the project is to
+                      depend on
+  --force             overwrite generated files that were edited, as sync does.
+                      Never a file of the template's (default: false)
+  --dry-run           run the whole pipeline and report, but write nothing
+                      (default: false)
+  --json              print one JSON document describing the run (files
+                      included) and nothing else (default: false)
+  -h, --help          display help for command
+```
+
 ## `formation add`
 
 ```text
@@ -287,6 +363,11 @@ Options:
                              People)
   --operations <list>        comma-separated subset of
                              list,read,create,update,delete (default: [])
+  --all                      document inputs: add every schema in the document
+                             that can be a resource, and say which were passed
+                             over (default: false)
+  --except <list>            with --all: comma-separated names of schemas to
+                             leave out (default: [])
   --force                    overwrite files that were edited after formation
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write

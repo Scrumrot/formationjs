@@ -104,6 +104,25 @@ That adds the resource to `formation.config.json`, generates `src/resources/cust
 mounts it in `src/app.ts`, lists its page in `src/web/pages.tsx`, and writes a migration
 that creates its table. `npm run migrate` applies it.
 
+### Every schema in a document
+
+`--all` adds one resource for each schema in an OpenAPI or JSON Schema document:
+
+```bash
+npx formation add api/openapi.yaml --all --dry-run
+npx formation add api/openapi.yaml --all --except NewPet
+```
+
+Only an object can be a record, so an enum or a list is passed over, and so is a schema
+whose name is taken (`Error`). The run says which and why. It cannot tell a record from a
+request body: `NewPet` beside `Pet` would be a second table. That is what the dry run is
+for, and `--except`.
+
+Run again, it adds what the document has gained and leaves the entries that are there as
+they are. It does not remember `--except`, so give it again.
+
+### Changing a resource
+
 To change a resource, change its schema and run:
 
 ```bash
@@ -138,6 +157,63 @@ const managed = { documents: () => ({ owner: "someone" }) };
 
 createApp(postgresRepositories(database.client, managed), INFO);
 ```
+
+## Taking a newer template
+
+The files a template wrote (`src/server.ts`, the `Dockerfile`, the tests) are written
+once. When a later formation fixes one, `upgrade` carries the fix into the project:
+
+```bash
+npx @formationjs/cli@latest upgrade --dry-run    # what would change, and what would not
+npx @formationjs/cli@latest upgrade
+```
+
+- **A file nobody edited is replaced.**
+- **A file edited on both sides is merged:** `package.json` by name, any other by line.
+- **Where one line changed on both sides, yours is kept.** The template's version is put
+  beside it in `.formation/upgrade/`, and the run names the file.
+- **What you deleted stays deleted.**
+
+Commit your work first. A file that would be merged has to be committed, so that
+`git diff` shows what the run did and `git restore` undoes it. Nothing is fetched, and
+nothing is run but git. Afterwards run `npm install` and the tests.
+
+A project created before 0.4 has no record of its template. Say it once:
+`upgrade --template fullstack`.
+
+## Pages for an API that is not yours
+
+A project does not need a server of its own. Leave `api` out of the config and keep
+`client`, and the client calls the routes the schema's own OpenAPI document describes.
+What is written is the client, the forms and the pages:
+
+```json
+{
+  "server": { "client": "fetch", "out": "src/resources" },
+  "web": { "state": "zustand", "ui": "mui", "list": "page", "app": "src/web/pages.tsx" },
+  "resources": []
+}
+```
+
+Then add the API's document with `--all`, as
+[above](#every-schema-in-a-document).
+
+- **A record's routes are found by what they answer with,** not by their paths. Contacts
+  served at `/people` are found there.
+- **Paging uses the API's own parameters:** a limit and an offset, or a page's number and
+  size. Where the API answers with everything, paging is done in the browser.
+- **A form asks for what the API's bodies take.** A field none of them takes is shown and
+  not asked for.
+- **What cannot be called is left out,** and the run says why: a route that needs a
+  parameter no page could give, or a collection under another record
+  (`/teams/{team}/contacts`).
+- **There is no filtering or sorting.** A document does not say which parameter compares
+  what.
+
+You give the client the API's address (`url`, or `api.url` for the pages). Whatever signs
+a request goes in its `headers` or its `fetch`. The browser calls the API directly, so the
+API has to allow the page's origin, and a secret has no place in a page: put a service of
+yours between.
 
 ## `formation.config.json`
 

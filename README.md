@@ -33,7 +33,7 @@ generates a form for one form library, and formation is the same idea with the s
 parameter: what holds the form's state and what draws it are independent choices, each
 served by its own adapter.
 
-> **Status: pre-alpha, on npm as 0.3.0.** Zod, JSON Schema and OpenAPI in. Forms out for
+> **Status: pre-alpha, on npm as 0.4.0.** Zod, JSON Schema and OpenAPI in. Forms out for
 > React + TypeScript: a raw **zustand** store or a **formstand**, **react-hook-form** or
 > **TanStack Form** form, with **MUI 7 or 9** or **shadcn/ui** controls. Other stacks are
 > listed in the registry as planned and refused by name.
