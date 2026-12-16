@@ -806,6 +806,68 @@ const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] 
     : [];
 
 /**
+ * The two types a remove is written in, which are a revise's over again: a
+ * remove that is asked whether it may (the record has not changed since it was
+ * read, say) has to be asked about the record that is then removed, and only
+ * the repository can make those one step.
+ */
+const removeTypes = (resource: Resource, names: ServerNames): readonly string[] =>
+  supports(resource, "delete")
+    ? [
+        "/**",
+        " * What a remove may be handed to decide with: a function from the record as it",
+        " * is held to whether it goes, or to why it stays. It can be asked more than",
+        " * once, so it must decide from what it is shown and nothing it remembers.",
+        " */",
+        `export type ${names.partingType}<Refusal> = (`,
+        `  current: ${names.recordType},`,
+        ") => Promise<",
+        `  Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>`,
+        ">;",
+        "",
+        "/**",
+        " * What a remove came to. `contended` is a record that was written to, by",
+        " * someone else, every time this one was about to go: it is still there.",
+        " */",
+        `export type ${names.removalType}<Refusal> =`,
+        `  | Readonly<{ kind: "removed" }>`,
+        `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
+        `  | Readonly<{ kind: "missing" }>`,
+        `  | Readonly<{ kind: "contended" }>;`,
+        "",
+      ]
+    : [];
+
+/**
+ * The in-memory remove. With nothing to ask, it removes. Asked, it is the
+ * revise below over again: the record goes only if the map still holds the
+ * very one `parting` was shown.
+ */
+const removeMethod = (names: ServerNames): readonly string[] => [
+  `remove: async <Refusal>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => {`,
+  `const attempt = async (left: number): Promise<${names.removalType}<Refusal>> => {`,
+  "const current = records.get(id);",
+  "",
+  `if (current === undefined) return { kind: "missing" };`,
+  "",
+  "if (parting !== undefined) {",
+  "const parted = await parting(current);",
+  "",
+  `if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };`,
+  "// Removed only if it is still the record `parting` was shown. Another write",
+  "// while it was deciding put a different object here: it is asked again.",
+  `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+  "}",
+  "",
+  "records.delete(id);",
+  `return { kind: "removed" };`,
+  "};",
+  "",
+  "return attempt(ATTEMPTS);",
+  "},",
+];
+
+/**
  * The in-memory revise. Between showing `change` a record and writing what it
  * made, `change` is awaited, and another request can be served meanwhile. So
  * the write happens only if the map still holds the very record that was
@@ -831,7 +893,7 @@ const reviseMethod = (names: ServerNames): readonly string[] => [
   `return record === undefined ? { kind: "missing" } : { kind: "revised", record };`,
   "};",
   "",
-  `return attempt(${"REVISE_ATTEMPTS"});`,
+  "return attempt(ATTEMPTS);",
   "},",
 ];
 
@@ -846,7 +908,7 @@ const typeMembers = (
     `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.recordType} | undefined>;`,
     `revise: <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
   ].join("\n"),
-  delete: `remove: (id: ${names.keyType}) => Promise<boolean>;`,
+  delete: `remove: <Refusal = never>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => Promise<${names.removalType}<Refusal>>;`,
 });
 
 const createMethod = (resource: Resource, names: ServerNames): readonly string[] => {
@@ -937,7 +999,7 @@ const methods = (
   read: ["read: async (id) => records.get(id),"],
   create: createMethod(resource, names),
   update: [...updateMethod(resource, names), ...reviseMethod(names)],
-  delete: ["remove: async (id) => records.delete(id),"],
+  delete: removeMethod(names),
 });
 
 const modelImports = (resource: Resource, names: ServerNames): readonly string[] => [
@@ -1025,6 +1087,7 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
         ]
       : []),
     ...reviseTypes(resource, names),
+    ...removeTypes(resource, names),
     ...instantFunctions(resource),
     ...uuidFunctions(resource),
     ...settledFunction(resource, names),
@@ -1046,7 +1109,8 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
     ...(supports(resource, "delete")
       ? [
           " *",
-          ` * \`remove\` resolves whether there was ${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun} to remove.`,
+          " * `remove` removes the record with that key. Handed `parting`, it asks it first,",
+          " * about the record as it is held, and removes that record and no other.",
         ]
       : []),
     " */",
@@ -1080,10 +1144,15 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           "",
         ]
       : []),
+    ...(supports(resource, "update") || supports(resource, "delete")
+      ? [
+          "// How many times a revise or a remove asks before it gives up.",
+          `const ATTEMPTS = ${REVISE_ATTEMPTS};`,
+          "",
+        ]
+      : []),
     ...(supports(resource, "update")
       ? [
-          `const REVISE_ATTEMPTS = ${REVISE_ATTEMPTS};`,
-          "",
           "// Named, where it would otherwise be returned as it is written, because a",
           "// revise ends in a replace and asks this repository for it.",
           `const repository: ${names.repositoryType} = {`,

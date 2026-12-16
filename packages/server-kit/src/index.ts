@@ -60,6 +60,8 @@ export {
   putsOnRecord,
   writes,
   refusesRequests,
+  answersRecord,
+  conditional,
 } from "./emit-handlers.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";
 export { SECURITY_SCHEME, describeResource, emitOpenApi, pathItems } from "./emit-openapi.js";

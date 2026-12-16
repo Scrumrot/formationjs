@@ -32,6 +32,7 @@ const repositoryTypes = (resource: Resource, names: ServerNames): readonly strin
   ...(supports(resource, "list") ? [names.sortType, names.listQueryType, names.pageType] : []),
   ...(supports(resource, "create") ? [names.createResultType] : []),
   ...(supports(resource, "update") ? [names.changeType, names.revisionType] : []),
+  ...(supports(resource, "delete") ? [names.partingType, names.removalType] : []),
   ...(needsManaged(resource) ? [names.managedType] : []),
   names.repositoryType,
 ];

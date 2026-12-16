@@ -142,18 +142,32 @@ export const refusesRequests = (resource: Resource): boolean =>
 
 /**
  * Whether any operation can answer 409: a create, whose key may be taken, and
- * a revise, which may find its record written to every time it was about to
- * write.
+ * a revise or a remove, which may find its record written to every time it
+ * was about to write.
  */
 export const conflicts = (resource: Resource): boolean =>
-  supports(resource, "create") || supports(resource, "update");
+  supports(resource, "create") || supports(resource, "update") || supports(resource, "delete");
+
+/**
+ * Whether any operation can be told which version of a record it may write
+ * over (`If-Match`), and so can answer 412: a replace, a revise and a remove.
+ */
+export const conditional = (resource: Resource): boolean =>
+  supports(resource, "update") || supports(resource, "delete");
+
+/**
+ * Whether anything here makes a record's version: to answer with, or to hold a
+ * write to. Only a resource that can be listed and nothing else does not.
+ */
+export const versions = (resource: Resource): boolean =>
+  answersRecord(resource) || conditional(resource);
 
 /** Whether any operation addresses one record, and so reads a key out of the URL. */
 const addressesOne = (resource: Resource): boolean =>
   supports(resource, "read") || supports(resource, "update") || supports(resource, "delete");
 
 /** Whether any operation answers with a record. */
-const answersRecord = (resource: Resource): boolean =>
+export const answersRecord = (resource: Resource): boolean =>
   supports(resource, "read") || supports(resource, "create") || supports(resource, "update");
 
 /**
@@ -232,6 +246,7 @@ const problemType = (
       : []),
     ...(addressesOne(resource) ? [`Readonly<{ error: "not_found" }>`] : []),
     ...(conflicts(resource) ? [`Readonly<{ error: "conflict" }>`] : []),
+    ...(conditional(resource) ? [`Readonly<{ error: "changed" }>`] : []),
   ].map((variant) => `  | ${variant}`),
   // No operation is the one case with no failure to report, and no resource
   // has none; the arm keeps the type well-formed if that ever changes.
@@ -253,15 +268,14 @@ const problemStatuses = (resource: Resource, guard: Guard | undefined): readonly
   ...(addressesOne(resource) ? [404] : []),
   ...(readsBody(resource) ? [408] : []),
   ...(conflicts(resource) ? [409] : []),
+  ...(conditional(resource) ? [412] : []),
   ...(readsBody(resource) ? [413] : []),
   ...(refusesRequests(resource) ? [422] : []),
 ];
 
-/** What a 200 carries: a record from a read or an update, a page from a list. */
-const okBodies = (resource: Resource, names: ServerNames): readonly string[] => [
-  ...(supports(resource, "read") || supports(resource, "update") ? [names.recordType] : []),
-  ...(supports(resource, "list") ? [names.pageType] : []),
-];
+/** Whether a 200 can carry a record: from a read or an update. */
+const answersOne = (resource: Resource): boolean =>
+  supports(resource, "read") || supports(resource, "update");
 
 /**
  * The answer type: one variant per kind of status, so a binding can tell a
@@ -290,13 +304,25 @@ const answerType = (
         "   */",
         `  | Readonly<{ status: 401; body: ${names.problemType}; challenge: string }>`,
       ]),
-  ...(okBodies(resource, names).length > 0
-    ? [`  | Readonly<{ status: 200; body: ${okBodies(resource, names).join(" | ")} }>`]
+  // A record and a page are two variants, though both are a 200: a record has
+  // a version to send with it, and a binding tells them apart by that.
+  ...(answersOne(resource)
+    ? [
+        "  /**",
+        "   * A record. `etag` is its version, and goes out as the `ETag` header: what a",
+        "   * caller sends back as `If-Match` to write over this record and no other.",
+        "   */",
+        `  | Readonly<{ status: 200; body: ${names.recordType}; etag: string }>`,
+      ]
     : []),
+  ...(supports(resource, "list") ? [`  | Readonly<{ status: 200; body: ${names.pageType} }>`] : []),
   ...(supports(resource, "create")
     ? [
-        "  /** Created. `location` is the new record's key, as the last segment of its address. */",
-        `  | Readonly<{ status: 201; body: ${names.recordType}; location: string }>`,
+        "  /**",
+        "   * Created. `location` is the new record's key, as the last segment of its",
+        "   * address, and `etag` its version.",
+        "   */",
+        `  | Readonly<{ status: 201; body: ${names.recordType}; location: string; etag: string }>`,
       ]
     : []),
   ...(problemStatuses(resource, guard).length > 0
@@ -945,12 +971,86 @@ const revising = (resource: Resource, names: ServerNames): readonly string[] => 
     `).filter(${blank}),`,
     ");",
     "",
-    "// A record written to, by someone else, every time this revise was about to",
-    "// write. Nothing was written, and the request can be sent again as it is.",
-    `const CONTENDED: ${names.answerType} = { status: 409, body: { error: "conflict" } };`,
+    "/** What a revise came to, as an answer. */",
+    `const revisedAs = (revision: ${names.revisionType}<${names.answerType}>): ${names.answerType} => {`,
+    "// No `default`: a new way for a revise to end has to be answered here.",
+    "switch (revision.kind) {",
+    `case "revised":`,
+    "return { status: 200, body: revision.record, etag: versionOf(revision.record) };",
+    `case "refused":`,
+    "return revision.refusal;",
+    `case "missing":`,
+    "return NOT_FOUND;",
+    `case "contended":`,
+    "return CONTENDED;",
+    "}",
+    "};",
     "",
   ];
 };
+
+/**
+ * A record's version, and what holds a write to one.
+ *
+ * The version is made from the record as it is answered and is kept nowhere.
+ * A row's own version (`xmin`) would do for one repository; this does for any,
+ * a hand-written one included, and the repository type says nothing about
+ * versions at all. Writing back the very record that was read is also no lost
+ * save, which a row's version would refuse.
+ *
+ * FNV-1a, because it is a dozen characters of arithmetic in any language and
+ * needs no library: the Rust output makes the same tag from the same bytes. It
+ * tells a record from what it was. It is not a secret, and a caller who wants
+ * to write over a record regardless only has to leave the header out.
+ */
+const versioning = (resource: Resource, names: ServerNames): readonly string[] => [
+  ...(versions(resource)
+    ? [
+        "/**",
+        " * A record's version: a tag made from the record as it is answered, which goes",
+        " * out as its `ETag`. Two answers carry one tag exactly when they carry one",
+        " * record, so a caller that sends a tag back is saying which record it read.",
+        " * It is made from the record and held nowhere, so it is the same whichever",
+        " * repository the record came from. (FNV-1a over the record's JSON, 64 bits:",
+        " * enough to tell a record from what it was, and not a secret.)",
+        " */",
+        `const versionOf = (record: ${names.recordType}): string =>`,
+        '  `"${new TextEncoder()',
+        "    .encode(JSON.stringify(record))",
+        "    .reduce(",
+        "      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),",
+        "      0xcbf29ce484222325n,",
+        "    )",
+        "    .toString(16)",
+        '    .padStart(16, "0")}"`;',
+        "",
+      ]
+    : []),
+  ...(conditional(resource)
+    ? [
+        "/**",
+        " * Whether what a request's `If-Match` held names the record as it is held now.",
+        " * `*` names any record there is. A tag is compared without the `W/` that a",
+        " * proxy which compresses an answer puts before it: that changes how the",
+        " * record was written out, and not the record.",
+        " */",
+        `const matches = (ifMatch: string, record: ${names.recordType}): boolean =>`,
+        "  ifMatch",
+        '    .split(",")',
+        '    .map((tag) => tag.trim().replace(/^W\\//, ""))',
+        '    .some((tag) => tag === "*" || tag === versionOf(record));',
+        "",
+        "// The record is not the one the caller says it read: someone has written to it",
+        "// since. Nothing was written, and what is held now is a read away.",
+        `const CHANGED: ${names.answerType} = { status: 412, body: { error: "changed" } };`,
+        "",
+        "// A record written to, by someone else, every time a write was about to go over",
+        "// it. Nothing was written, and the request can be sent again as it is.",
+        `const CONTENDED: ${names.answerType} = { status: 409, body: { error: "conflict" } };`,
+        "",
+      ]
+    : []),
+];
 
 /** What refuses a validated body storage could not hold, as one expression: see `refuse`. */
 const unheld = (resource: Resource): string => {
@@ -996,6 +1096,7 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         "",
       ]
     : []),
+  ...versioning(resource, names),
   ...(readsBody(resource)
     ? [
         "/**",
@@ -1419,9 +1520,9 @@ const auditing = (
     read: one("read", "raw", ["raw"]),
     // A create names no record: the one it made is read off its answer below.
     create: one("create", "undefined", ["sent"]),
-    update: one("update", "raw", ["raw", "sent"]),
-    revise: one("revise", "raw", ["raw", "sent"]),
-    remove: one("remove", "raw", ["raw"]),
+    update: one("update", "raw", ["raw", "sent", "ifMatch"]),
+    revise: one("revise", "raw", ["raw", "sent", "ifMatch"]),
+    remove: one("remove", "raw", ["raw", "ifMatch"]),
   };
 
   return [
@@ -1607,6 +1708,15 @@ const parameters = (guarded: boolean, own: readonly string[]): string =>
 const SENT = "() => Promise<unknown>";
 
 /**
+ * How a handler that writes over a record takes what the request's `If-Match`
+ * header held: as the text, or nothing where none was sent. After the
+ * handler's own parts and before how the request arrived, which stays last.
+ * It is not optional: a binding that forgot it would write over whatever is
+ * there, and nothing would say so.
+ */
+const IF_MATCH = "ifMatch: string | undefined";
+
+/**
  * `recorded` is whether an operation is put on record (`onRecord`): its
  * handlers then take how the request arrived, after everything else. Last,
  * and only where there is an entry to write it into: a handler written by
@@ -1626,10 +1736,10 @@ const signatures = (
     read: one("read", "read", ["id: string"]),
     create: one("create", "create", [`sent: ${SENT}`]),
     update: [
-      one("update", "update", ["id: string", `sent: ${SENT}`]),
-      one("update", "revise", ["id: string", `sent: ${SENT}`]),
+      one("update", "update", ["id: string", `sent: ${SENT}`, IF_MATCH]),
+      one("update", "revise", ["id: string", `sent: ${SENT}`, IF_MATCH]),
     ].join("\n"),
-    delete: one("delete", "remove", ["id: string"]),
+    delete: one("delete", "remove", ["id: string", IF_MATCH]),
   };
 };
 
@@ -1688,7 +1798,9 @@ const bodies = (
     ...readKey,
     "const record = await repository.read(id);",
     "",
-    "return record === undefined ? NOT_FOUND : { status: 200, body: record };",
+    "return record === undefined",
+    "  ? NOT_FOUND",
+    "  : { status: 200, body: record, etag: versionOf(record) };",
     "},",
   ],
   create: [
@@ -1707,6 +1819,7 @@ const bodies = (
     "  : {",
     "      status: 201,",
     "      body: result.record,",
+    "      etag: versionOf(result.record),",
     // `encodeURIComponent` throws on half a surrogate pair. It cannot meet
     // one here: a key the client minted was checked for exactly that before
     // the record was stored, and one the server minted is a uuid or a number.
@@ -1715,7 +1828,7 @@ const bodies = (
     "},",
   ],
   update: [
-    `update: async (${taking(guarded, ["raw", "sent"])}) => {`,
+    `update: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
     ...mayOrRefuse(guarded, "update"),
     // The key first: text that cannot be a key names no record, whatever was
     // sent to it, and is answered with the body unread. A key that can be one
@@ -1738,11 +1851,25 @@ const bodies = (
     // The key came from the URL, so it addressed something: only the body's
     // values are left to check.
     ...refuse(resource, false),
+    "// Told which record it may write over, a replace is a revise of every field:",
+    "// the repository shows it the record as it is held, and writes over that one",
+    "// and no other.",
+    "if (ifMatch !== undefined)",
+    "return revisedAs(",
+    "await repository.revise(id, async (current) =>",
+    "matches(ifMatch, current)",
+    `? { kind: "write", input: parsed.data }`,
+    `: { kind: "refuse", refusal: CHANGED },`,
+    "),",
+    ");",
+    "",
     "const record = await repository.update(id, parsed.data);",
     "",
-    "return record === undefined ? NOT_FOUND : { status: 200, body: record };",
+    "return record === undefined",
+    "  ? NOT_FOUND",
+    "  : { status: 200, body: record, etag: versionOf(record) };",
     "},",
-    `revise: async (${taking(guarded, ["raw", "sent"])}) => {`,
+    `revise: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
     // A revise is an update, to whoever wrote the rules: one rule covers both.
     ...mayOrRefuse(guarded, "update"),
     // The same order as a replace, and for the same reason: what can be said
@@ -1751,7 +1878,12 @@ const bodies = (
     ...readBody,
     "// The repository shows this the record as it is held, and writes what it",
     "// makes over that record and no other. It may be asked more than once.",
-    "const revision = await repository.revise(id, async (current) => {",
+    "return revisedAs(",
+    "await repository.revise(id, async (current) => {",
+    "// The version first: a body that would be refused for what it holds is not",
+    "// looked at when it was written for a record that has since changed.",
+    `if (ifMatch !== undefined && !matches(ifMatch, current)) return { kind: "refuse", refusal: CHANGED };`,
+    "",
     `const parsed = await ${names.inputSchema}.safeParseAsync(`,
     // A body that is not an object is handed over as it is, and the validator
     // says what a replace would have been told.
@@ -1767,26 +1899,35 @@ const bodies = (
     "return refused.length > 0",
     `? { kind: "refuse", refusal: rejected(refused) }`,
     `: { kind: "write", input: parsed.data };`,
-    "});",
+    "}),",
+    ");",
+    "},",
+  ],
+  delete: [
+    `remove: async (${taking(guarded, ["raw", "ifMatch"])}) => {`,
+    ...mayOrRefuse(guarded, "delete"),
+    ...readKey,
+    "// Told which record it may remove, the repository shows this the record as it",
+    "// is held, and removes that one and no other.",
+    "const removal = await repository.remove(",
+    "id,",
+    "ifMatch === undefined",
+    "? undefined",
+    ": async (current) =>",
+    `matches(ifMatch, current) ? { kind: "remove" } : { kind: "refuse", refusal: CHANGED },`,
+    ");",
     "",
-    "// No `default`: a new way for a revise to end has to be answered here.",
-    "switch (revision.kind) {",
-    `case "revised":`,
-    "return { status: 200, body: revision.record };",
+    "// No `default`: a new way for a remove to end has to be answered here.",
+    "switch (removal.kind) {",
+    `case "removed":`,
+    "return { status: 204 };",
     `case "refused":`,
-    "return revision.refusal;",
+    "return removal.refusal;",
     `case "missing":`,
     "return NOT_FOUND;",
     `case "contended":`,
     "return CONTENDED;",
     "}",
-    "},",
-  ],
-  delete: [
-    `remove: async (${taking(guarded, ["raw"])}) => {`,
-    ...mayOrRefuse(guarded, "delete"),
-    ...readKey,
-    "return (await repository.remove(id)) ? { status: 204 } : NOT_FOUND;",
     "},",
   ],
 });
@@ -1832,7 +1973,7 @@ const summaries = (resource: Resource): Readonly<Record<Operation, string>> => (
   list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}) and offset${
     narrowsList(resource) ? ", narrowed by its filters" : ""
   }, in the order \`${SORT_PARAMETER}\` asks for; 422 for a parameter it does not have`,
-  read: "read     200 with the record, or 404",
+  read: "read     200 with the record and its version, or 404",
   // A 409 is said of a create only where one can be answered: where the
   // client mints the key and may send one that is taken. A revise can come to
   // one whoever mints it, which is what `conflicts` is about.
@@ -1841,10 +1982,10 @@ const summaries = (resource: Resource): Readonly<Record<Operation, string>> => (
       ? "create   201 with the record and its location, 422 with issues, or 409"
       : "create   201 with the record and its location, or 422 with issues",
   update: [
-    "update   replaces: 200 with the record, 422 with issues, or 404",
-    " *   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 409",
+    "update   replaces: 200 with the record, 422 with issues, 404, 409, or 412",
+    " *   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, 409, or 412",
   ].join("\n"),
-  delete: "remove   204, or 404",
+  delete: "remove   204, 404, 409, or 412",
 });
 
 const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
@@ -1869,7 +2010,7 @@ export const emitHandlers = (
   const signature = signatures(names, guarded, (operation) => onRecord(operation, audited));
   const body = bodies(resource, names, guarded);
   const modelTypes = [
-    ...(answersRecord(resource) ? [names.recordType] : []),
+    ...(versions(resource) ? [names.recordType] : []),
     // Only the year check is written in terms of the input's own type.
     ...(readsBody(resource) && storedDates(resource).length > 0 ? [names.inputType] : []),
     ...(addressesOne(resource) ? [names.keyType] : []),
@@ -1879,6 +2020,7 @@ export const emitHandlers = (
     ...(supports(resource, "list") ? [names.pageType] : []),
     ...(supports(resource, "list") ? [names.sortType] : []),
     names.repositoryType,
+    ...(supports(resource, "update") ? [names.revisionType] : []),
   ];
 
   return [
@@ -1936,6 +2078,17 @@ export const emitHandlers = (
             " * web framework found out. It decides nothing about the answer, and is here",
             " * to go on record.",
           ]),
+    ...(conditional(resource)
+      ? [
+          " *",
+          " * Each that writes over a record takes what the request's `If-Match` header",
+          " * held, or nothing where none was sent. Nothing: it writes over whatever is",
+          " * there. A version (the `etag` a record was answered with): it writes only",
+          " * over that record as it was, and answers 412 where someone has written to",
+          " * it since, with nothing written. A 409 is a record written to every time",
+          " * this was about to write: the request can be sent again as it is.",
+        ]
+      : []),
     ...(supports(resource, "list")
       ? [
           " *",

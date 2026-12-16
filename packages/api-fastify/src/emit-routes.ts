@@ -1,6 +1,7 @@
 import type { Operation, Resource } from "@formationjs/resource";
 import { supports } from "@formationjs/resource";
 import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
+import { answersRecord } from "@formationjs/server-kit";
 import {
   ARRIVAL_OF,
   ARRIVED_TYPE,
@@ -149,6 +150,12 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
         "",
         `void reply.header("location", \`\${path.replace(/\\/$/, "")}/\${answer.location}\`);`,
         "}",
+      ]
+    : []),
+  ...(answersRecord(resource)
+    ? [
+        "// A record's version, for a caller to send back as `If-Match`.",
+        `if ("etag" in answer) void reply.header("etag", answer.etag);`,
       ]
     : []),
   ...(server.guard === undefined
@@ -313,15 +320,15 @@ const routes = (
     ],
     update: [
       `app.put<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.update(${who}${own}, () => bodyOf(request.raw)${how("update")})),`,
+      `send(request, reply, await handlers.update(${who}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
       ");",
       `app.patch<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.revise(${who}${own}, () => bodyOf(request.raw)${how("update")})),`,
+      `send(request, reply, await handlers.revise(${who}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
       ");",
     ],
     delete: [
       `app.delete<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.remove(${who}${own}${how("delete")})),`,
+      `send(request, reply, await handlers.remove(${who}${own}, request.headers["if-match"]${how("delete")})),`,
       ");",
     ],
   };
@@ -337,7 +344,7 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
 
   return {
     list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
-    read: `GET    ${one}  one record, or 404`,
+    read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken. It is what the API's
     // description says, too.
@@ -346,10 +353,10 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
         ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
         : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
     update: [
-      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, or 404`,
-      ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, or 409`,
+      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
+      ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
     ].join("\n"),
-    delete: `DELETE ${one}  204, or 404`,
+    delete: `DELETE ${one}  204, 404, 409, or 412`,
   };
 };
 

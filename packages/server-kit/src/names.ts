@@ -27,6 +27,9 @@ export type ServerNames = Readonly<{
   /** What a revise is handed to decide with, and what it comes to; only declared with an update. */
   changeType: string;
   revisionType: string;
+  /** What a remove is handed to decide with, and what it comes to; only declared with a delete. */
+  partingType: string;
+  removalType: string;
   repositoryType: string;
   /** The values a `managed` function supplies; only declared when one is needed. */
   managedType: string;
@@ -127,6 +130,8 @@ export const serverNames = (resource: Resource): ServerNames => {
     createResultType: `${name}CreateResult`,
     changeType: `${name}Change`,
     revisionType: `${name}Revision`,
+    partingType: `${name}Parting`,
+    removalType: `${name}Removal`,
     repositoryType: `${name}Repository`,
     managedType: `${name}Managed`,
     memoryRepository: `createMemory${name}Repository`,
