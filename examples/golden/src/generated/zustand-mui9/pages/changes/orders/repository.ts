@@ -283,7 +283,8 @@ export const createMemoryOrderRepository = (
       .map((record) => [record.id, record]),
   );
 
-  const REVISE_ATTEMPTS = 5;
+  // How many times a revise or a remove asks before it gives up.
+  const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
   // revise ends in a replace and asks this repository for it.
@@ -329,7 +330,7 @@ export const createMemoryOrderRepository = (
         return record === undefined ? { kind: "missing" } : { kind: "revised", record };
       };
 
-      return attempt(REVISE_ATTEMPTS);
+      return attempt(ATTEMPTS);
     },
   };
 

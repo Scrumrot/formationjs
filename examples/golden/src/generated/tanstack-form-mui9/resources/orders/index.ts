@@ -11,6 +11,8 @@ export type {
   OrderCreateResult,
   OrderChange,
   OrderRevision,
+  OrderParting,
+  OrderRemoval,
   OrderRepository,
 } from "./repository";
 export { createOrderHandlers } from "./handlers";

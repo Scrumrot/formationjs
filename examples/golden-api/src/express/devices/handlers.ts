@@ -34,7 +34,7 @@ export type DeviceProblem =
 export type DeviceAnswer =
   /**
    * A record. `etag` is its version, and goes out as the `ETag` header: what a
-   * caller sends back as `If-Match` to write over this record and no other.
+   * client sends back as `If-Match` to write over this record and no other.
    */
   | Readonly<{ status: 200; body: Device; etag: string }>
   | Readonly<{ status: 200; body: DevicePage }>
@@ -432,7 +432,7 @@ const NOT_FOUND: DeviceAnswer = { status: 404, body: { error: "not_found" } };
 /**
  * A record's version: a tag made from the record as it is answered, which goes
  * out as its `ETag`. Two answers carry one tag exactly when they carry one
- * record, so a caller that sends a tag back is saying which record it read.
+ * record, so a client that sends a tag back is saying which record it read.
  * It is made from the record and held nowhere, so it is the same whichever
  * repository the record came from. (FNV-1a over the record's JSON, 64 bits:
  * enough to tell a record from what it was, and not a secret.)
@@ -459,7 +459,7 @@ const matches = (ifMatch: string, record: Device): boolean =>
     .map((tag) => tag.trim().replace(/^W\//, ""))
     .some((tag) => tag === "*" || tag === versionOf(record));
 
-// The record is not the one the caller says it read: someone has written to it
+// The record is not the one the request says was read: someone has written to it
 // since. Nothing was written, and what is held now is a read away.
 const CHANGED: DeviceAnswer = { status: 412, body: { error: "changed" } };
 

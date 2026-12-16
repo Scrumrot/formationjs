@@ -10,6 +10,9 @@ import type { OrderRepository } from "./repository";
 
 /** Hono's response for an answer. Everything it says was decided in `./handlers`. */
 const send = (c: Context, answer: OrderAnswer): Response => {
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) c.header("ETag", answer.etag);
+
   return c.json(answer.body, answer.status);
 };
 
@@ -371,9 +374,9 @@ const arrival = (c: Context): Arrived => {
  *     app.route("/orders", createOrderRoutes(repository, audit));
  *
  *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:orderKey  one record, or 404
- *   PUT    /:orderKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:orderKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
+ *   GET    /:orderKey  one record, with its version as its ETag, or 404
+ *   PUT    /:orderKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:orderKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.
  * This module hands it a request's parts and sends back what it says.
@@ -389,10 +392,26 @@ export const createOrderRoutes = (repository: OrderRepository, audit?: Audit): H
   app.get("/", async (c) => send(c, await handlers.list(c.req.url)));
   app.get("/:orderKey", async (c) => send(c, await handlers.read(c.req.param("orderKey"))));
   app.put("/:orderKey", async (c) =>
-    send(c, await handlers.update(c.req.param("orderKey"), () => bodyOf(c), arrival(c))),
+    send(
+      c,
+      await handlers.update(
+        c.req.param("orderKey"),
+        () => bodyOf(c),
+        c.req.header("If-Match"),
+        arrival(c),
+      ),
+    ),
   );
   app.patch("/:orderKey", async (c) =>
-    send(c, await handlers.revise(c.req.param("orderKey"), () => bodyOf(c), arrival(c))),
+    send(
+      c,
+      await handlers.revise(
+        c.req.param("orderKey"),
+        () => bodyOf(c),
+        c.req.header("If-Match"),
+        arrival(c),
+      ),
+    ),
   );
 
   return app;

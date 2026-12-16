@@ -132,6 +132,8 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
     address: () => string,
     method: string,
     body?: unknown,
+    // The version a write may go over, as the record was read with it.
+    version?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -142,6 +144,7 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
         headers: {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(version === undefined ? {} : { "if-match": version }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });

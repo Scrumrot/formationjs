@@ -32,7 +32,8 @@ export type OrderListPageOptions = Readonly<{
 }>;
 
 /** Every way a call made here can end other than with what it was made for. */
-type Refused = "invalid" | "not_found" | "too_large" | "unreachable" | "unexpected";
+type Refused =
+  "invalid" | "not_found" | "conflict" | "changed" | "too_large" | "unreachable" | "unexpected";
 
 /**
  * What is said for each. In one place, so that the same refusal reads the
@@ -43,6 +44,9 @@ type Refused = "invalid" | "not_found" | "too_large" | "unreachable" | "unexpect
 const SAID: Readonly<Record<Refused, string>> = {
   invalid: "The server did not take what this page asked it for.",
   not_found: "That order is not there any more. Someone else may have removed it.",
+  conflict: "That order was changed while this was on its way, so nothing was done. Try again.",
+  changed:
+    "Someone else has changed that order since this was opened, so nothing was saved. Close this and open it again to see it as it is now.",
   too_large: "That is more than the server takes in one request.",
   unreachable: "The server could not be reached. Check your connection and try again.",
   unexpected: "The server answered with something this page does not know what to do with.",
@@ -340,8 +344,13 @@ type View = Readonly<{
   /**
    * The form's dialog. `record` outlives `open`, so that a dialog on its way
    * shut still says what it was opened on.
+   *
+   * `version` is which version of the record the form was filled from, once
+   * the record's own answer has said: a save names it, and is refused where
+   * the record is no longer that one. Until then, and where the answer never
+   * comes, a save names none and writes over whatever is there.
    */
-  editing: Readonly<{ open: boolean; record: OrderWire | undefined }>;
+  editing: Readonly<{ open: boolean; record: OrderWire | undefined; version: string | undefined }>;
 }>;
 
 const START: View = {
@@ -354,7 +363,7 @@ const START: View = {
   problem: undefined,
   narrowing: UNNARROWED,
   viewing: { open: false, record: undefined },
-  editing: { open: false, record: undefined },
+  editing: { open: false, record: undefined, version: undefined },
 };
 
 /** Where the last page starts. */
@@ -431,6 +440,39 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
     return () => question.abort();
   }, [client, pageSize, asked]);
 
+  // The record an edit is open on. A new one has no version to learn, and a
+  // dialog that is shut asks nothing.
+  const opened = view.editing.open ? view.editing.record : undefined;
+
+  useEffect(() => {
+    if (opened === undefined) return undefined;
+
+    const question = new AbortController();
+
+    // The list does not say which version a row is. The record's own answer
+    // does, so it is asked for as the form opens, and the form does not wait
+    // for it: a save made first names no version, as does one where this was
+    // refused or never arrived.
+    void client.read(opened.id).then((reply) => {
+      if (question.signal.aborted || reply.kind !== "found") return;
+
+      // The row was behind: the record was written to after the list was
+      // fetched. The form is put on what is there now, because a version
+      // beside values somebody has since replaced would let the save undo
+      // their work, which is the thing a version is there to stop. Compared
+      // as text: both are what one server wrote, a moment apart.
+      if (JSON.stringify(reply.record) !== JSON.stringify(opened)) {
+        form.reset(orderValuesFrom(reply.record));
+      }
+
+      setView((held) => ({ ...held, editing: { ...held.editing, version: reply.version } }));
+    });
+
+    return () => question.abort();
+    // Not `form`: it is asked once for each record the dialog opens on, and
+    // not again each time the form is drawn.
+  }, [client, opened]);
+
   const hold = (name: Narrowed, value: string): void =>
     setView((held) => ({ ...held, narrowing: { ...held.narrowing, [name]: value } }));
 
@@ -499,7 +541,7 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
     // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record },
+      editing: { open: true, record, version: undefined },
       viewing: { ...held.viewing, open: false },
     }));
   };
@@ -516,13 +558,13 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
    * to be said: the list's banner is behind the dialog.
    */
   const save = async (data: OrderData) => {
-    const { record } = view.editing;
+    const { record, version } = view.editing;
 
     // Opened by `edit` and by nothing else, so there is one. Said for the
     // compiler, which sees a dialog that starts shut.
     if (record === undefined) return undefined;
 
-    const reply = await client.update(record.id, data);
+    const reply = await client.update(record.id, data, version);
 
     if (reply.kind === "replaced") {
       // Shut, and the page in view fetched again: the record may be on it.

@@ -54,13 +54,17 @@ export type OrderListReply =
   | OrderFailure;
 
 export type OrderCreateReply =
-  | Readonly<{ kind: "created"; record: OrderWire }>
+  | Readonly<{ kind: "created"; record: OrderWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly OrderIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | OrderFailure;
 
 export type OrderRemoveReply =
-  Readonly<{ kind: "removed" }> | Readonly<{ kind: "not_found" }> | OrderFailure;
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | OrderFailure;
 
 /**
  * The order routes, called. Every method resolves to a reply to switch on;
@@ -71,7 +75,7 @@ export type OrderClient = Readonly<{
     query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter; sort?: OrderSort }>,
   ) => Promise<OrderListReply>;
   create: (body: OrderBody) => Promise<OrderCreateReply>;
-  remove: (id: OrderKey) => Promise<OrderRemoveReply>;
+  remove: (id: OrderKey, version?: string) => Promise<OrderRemoveReply>;
 }>;
 
 // A body that is not JSON is not something these routes send, so it is a
@@ -104,6 +108,19 @@ const recordIn = async (response: Response): Promise<OrderWire | typeof UNDECODE
   const value = await decode(response);
 
   return isObject(value) ? typed<OrderWire>(value) : UNDECODED;
+};
+
+/**
+ * The version a record was answered with, to be spread into its reply: its
+ * `ETag`, as it stands. Nothing where the answer had none, which is what a
+ * proxy that takes the header away leaves, or a page on another origin whose
+ * server does not let it be read. A write then names no version, and goes
+ * over whatever is there, as it did before there were versions.
+ */
+const versionIn = (response: Response): { version?: string } => {
+  const version = response.headers.get("etag");
+
+  return version === null ? {} : { version };
 };
 
 /**
@@ -174,6 +191,8 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
     address: () => string,
     method: string,
     body?: unknown,
+    // The version a write may go over, as the record was read with it.
+    version?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -184,6 +203,7 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
         headers: {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(version === undefined ? {} : { "if-match": version }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -245,15 +265,19 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "created", record, ...versionIn(reply.response) };
     },
-    remove: async (id) => {
+    remove: async (id, version) => {
       if (unaddressable(id)) return { kind: "not_found" };
 
-      const reply = await call(() => one(id), "DELETE");
+      const reply = await call(() => one(id), "DELETE", undefined, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
 
       return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);
     },

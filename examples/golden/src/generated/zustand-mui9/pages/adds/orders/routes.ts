@@ -13,6 +13,8 @@ const send = (c: Context, answer: OrderAnswer): Response => {
   if (answer.status === 201) {
     c.header("Location", `${c.req.path.replace(/\/$/, "")}/${answer.location}`);
   }
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) c.header("ETag", answer.etag);
 
   return c.json(answer.body, answer.status);
 };

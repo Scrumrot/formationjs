@@ -65,6 +65,25 @@ export type OrderPage = Readonly<{ items: readonly Order[]; total: number }>;
 export type OrderCreateResult =
   Readonly<{ kind: "created"; record: Order }> | Readonly<{ kind: "conflict" }>;
 
+/**
+ * What a remove may be handed to decide with: a function from the record as it
+ * is held to whether it goes, or to why it stays. It can be asked more than
+ * once, so it must decide from what it is shown and nothing it remembers.
+ */
+export type OrderParting<Refusal> = (
+  current: Order,
+) => Promise<Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>>;
+
+/**
+ * What a remove came to. `contended` is a record that was written to, by
+ * someone else, every time this one was about to go: it is still there.
+ */
+export type OrderRemoval<Refusal> =
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "refused"; refusal: Refusal }>
+  | Readonly<{ kind: "missing" }>
+  | Readonly<{ kind: "contended" }>;
+
 const SUB_SECOND = /\.\d+/;
 
 /**
@@ -240,12 +259,16 @@ const holds =
  * Everything the routes ask of storage. A database adapter implements this
  * type; the routes never learn which one they were given.
  *
- * `remove` resolves whether there was an order to remove.
+ * `remove` removes the record with that key. Handed `parting`, it asks it first,
+ * about the record as it is held, and removes that record and no other.
  */
 export type OrderRepository = Readonly<{
   list: (query: OrderListQuery) => Promise<OrderPage>;
   create: (input: OrderInput) => Promise<OrderCreateResult>;
-  remove: (id: OrderKey) => Promise<boolean>;
+  remove: <Refusal = never>(
+    id: OrderKey,
+    parting?: OrderParting<Refusal>,
+  ) => Promise<OrderRemoval<Refusal>>;
 }>;
 
 /**
@@ -262,6 +285,9 @@ export const createMemoryOrderRepository = (
       .map((record) => ({ ...record, id: record.id.toLowerCase() }))
       .map((record) => [record.id, record]),
   );
+
+  // How many times a revise or a remove asks before it gives up.
+  const ATTEMPTS = 5;
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
@@ -280,6 +306,27 @@ export const createMemoryOrderRepository = (
       records.set(record.id, record);
       return { kind: "created", record };
     },
-    remove: async (id) => records.delete(id),
+    remove: async <Refusal>(id: OrderKey, parting?: OrderParting<Refusal>) => {
+      const attempt = async (left: number): Promise<OrderRemoval<Refusal>> => {
+        const current = records.get(id);
+
+        if (current === undefined) return { kind: "missing" };
+
+        if (parting !== undefined) {
+          const parted = await parting(current);
+
+          if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };
+          // Removed only if it is still the record `parting` was shown. Another write
+          // while it was deciding put a different object here: it is asked again.
+          if (records.get(id) !== current)
+            return left > 1 ? attempt(left - 1) : { kind: "contended" };
+        }
+
+        records.delete(id);
+        return { kind: "removed" };
+      };
+
+      return attempt(ATTEMPTS);
+    },
   };
 };

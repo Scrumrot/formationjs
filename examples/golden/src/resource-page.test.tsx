@@ -1392,6 +1392,83 @@ describe("a resource's page, adding and changing a record", () => {
     });
   });
 
+  it("does not save over what somebody else saved since the form was opened, and says so in the form", async () => {
+    const user = userEvent.setup();
+    // Every request the routes have answered, so that a step waits for the
+    // one it follows: the page asks which version it opened on as the form
+    // opens, and shows nothing when the answer comes.
+    const answered: string[] = [];
+    const client = serving(async (url, init, routes) => {
+      const answer = await routes(url, init);
+
+      answered.push(`${init?.method ?? "GET"} ${url}`);
+
+      return answer;
+    });
+    const [ada] = await storedAll(client, ["Ada Lovelace", "Grace Hopper"]);
+    const one = `GET /orders/${ada?.id ?? ""}`;
+
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(namesShown()).toHaveLength(2));
+    await user.click(screen.getByRole("button", { name: `Edit ${ada?.id ?? ""}` }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Edit order" });
+
+    await waitFor(() => expect(answered).toContain(one));
+
+    // Somebody else, at another screen, saves first.
+    const theirs = await client.update(ada?.id ?? "", {
+      ...orderFor("Ada Lovelace"),
+      notes: "Ring twice.",
+    });
+
+    expect(theirs.kind).toBe("replaced");
+
+    await user.clear(screen.getByLabelText(/Full name/));
+    await user.type(screen.getByLabelText(/Full name/), "Ada King");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    // Said in the dialog, which stays open on what was typed.
+    expect(
+      await within(dialog).findByText(/Someone else has changed that order since this was opened/),
+    ).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>(/Full name/).value).toBe("Ada King");
+    // And nothing was saved: what is held is what they saved.
+    expect((await everything(client)).find((order) => order.id === ada?.id)).toEqual(
+      theirs.kind === "replaced" ? theirs.record : undefined,
+    );
+  });
+
+  it("opens on the record as it is now where the row was behind, and then saves over that", async () => {
+    const user = userEvent.setup();
+    const client = serving();
+    const [ada] = await storedAll(client, ["Ada Lovelace", "Grace Hopper"]);
+
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(namesShown()).toHaveLength(2));
+    // Saved by somebody else after the list was fetched: the row is behind.
+    await client.update(ada?.id ?? "", { ...orderFor("Ada Byron"), notes: "Ring twice." });
+    await user.click(screen.getByRole("button", { name: `Edit ${ada?.id ?? ""}` }));
+    await screen.findByRole("dialog", { name: "Edit order" });
+
+    // The form is put on what is there now, so that what is saved is a change
+    // to their record and not the row's stale one written back over it.
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>(/Full name/).value).toBe("Ada Byron"),
+    );
+
+    await user.clear(screen.getByLabelText(/Full name/));
+    await user.type(screen.getByLabelText(/Full name/), "Ada King");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await shut();
+
+    const held = (await everything(client)).find((order) => order.id === ada?.id);
+
+    // Their note is still there, under the name this save gave.
+    expect(held?.customer.name).toBe("Ada King");
+    expect(held?.notes).toBe("Ring twice.");
+  });
+
   it("opens blank for a new record after it was open on an old one", async () => {
     const user = userEvent.setup();
     const client = serving();
