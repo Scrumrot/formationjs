@@ -765,7 +765,9 @@ list read once at start, so nothing a request names is looked up on the disk; ha
 `/api` to the service, which then needs no address a browser can reach; and sends the
 page with a Content-Security-Policy that has no `unsafe-inline` in it (MUI's styles are
 let in by a number made for each answer). What it hands the service is a short list of
-headers and no other: what says what a body is, what says who is calling in that project
+headers and no other: what says what a body is, the version a save names (`If-Match`,
+without which a save through the app would go over whatever is there), what says who is
+calling in that project
 (a token's header, or the headers the service is told a proxy writes of a certificate,
 read from the service's own settings), and what a deployment adds in
 `API_FORWARD_HEADERS`. Each of those goes on as it arrived, a header sent twice as two,

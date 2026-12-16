@@ -240,9 +240,9 @@ Node dropped.
 
 Which headers is a list of names, and a header that is not on it stops at the Node
 program, which is the first thing a request from outside meets and must not be a way
-through for whatever a caller writes. The list is what says what a body is
-(`content-type`, `content-encoding`: `SENT_ON`, in `src/front.ts`),
-what a deployment adds (`API_FORWARD_HEADERS`, with commas between), and what says who is
+through for whatever a caller writes. The list is what says what a body is and which
+version of a record a write may go over (`content-type`, `content-encoding`, `if-match`:
+`SENT_ON`, in `src/front.ts`), what a deployment adds (`API_FORWARD_HEADERS`, with commas between), and what says who is
 calling, which is each `auth` layer's to say in `src/front-settings.ts`: nothing with
 `none`, `authorization` with `oidc`, and with `client-certificate` the headers the
 service's own settings name (`CLIENT_CERT_SUBJECT_HEADER`, `CLIENT_CERT_ISSUER_HEADER`,
