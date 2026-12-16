@@ -48,8 +48,8 @@ importers:
         specifier: ^0.5.2
         version: 0.5.2
       formstand:
-        specifier: ^0.26.1
-        version: 0.26.1(react@19.3.1)(zod@4.6.7)(zustand@5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1)))
+        specifier: ^0.26.4
+        version: 0.26.4(react@19.3.1)(zod@4.6.7)(zustand@5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1)))
       lucide-react:
         specifier: ^1.81.0
         version: 1.84.0(@types/react@19.3.3)(react@19.3.1)
@@ -3393,8 +3393,8 @@ packages:
     resolution: {integrity: sha512-PpOwAdQ/YlXQ2vj8a3h8IipDuYRi3wceVQQGYWxNINccq40Anw7BlsEXCMbt1Zt+OLA6Fq9suIpIWD0OsnISlw==}
     engines: {node: '>=8'}
 
-  formstand@0.26.1:
-    resolution: {integrity: sha512-+AIK0R72diFpmCMDbesbR5iirli18xRiQDx8+SR1z5WG9uvdBJILsC8rSE45ldSujwIflEFXqTO9QSqQPEvUuQ==}
+  formstand@0.26.4:
+    resolution: {integrity: sha512-6bjYNJsZ2u3fMaa4IAYIDCwsLC+yiHenuhlhgXJBAnkDWKCBTOVsUKRa6e0HqwFA+1gH4kr/kAaeCtE6+el4xg==}
     engines: {node: '>=18'}
     peerDependencies:
       react: ^19.0.0
@@ -6663,7 +6663,7 @@ snapshots:
       locate-path: 5.0.0
       path-exists: 4.0.0
 
-  formstand@0.26.1(react@19.3.1)(zod@4.6.7)(zustand@5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))):
+  formstand@0.26.4(react@19.3.1)(zod@4.6.7)(zustand@5.1.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))):
     dependencies:
       react: 19.3.1
       zod: 4.6.7
