@@ -61,33 +61,40 @@ export type MeetingListReply =
   | MeetingFailure;
 
 export type MeetingReadReply =
-  | Readonly<{ kind: "found"; record: MeetingWire }>
+  | Readonly<{ kind: "found"; record: MeetingWire; version?: string }>
   | Readonly<{ kind: "not_found" }>
   | MeetingFailure;
 
 export type MeetingCreateReply =
-  | Readonly<{ kind: "created"; record: MeetingWire }>
+  | Readonly<{ kind: "created"; record: MeetingWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly MeetingIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | MeetingFailure;
 
 export type MeetingUpdateReply =
-  | Readonly<{ kind: "replaced"; record: MeetingWire }>
-  | Readonly<{ kind: "invalid"; issues: readonly MeetingIssue[] }>
-  | Readonly<{ kind: "too_large" }>
-  | Readonly<{ kind: "not_found" }>
-  | MeetingFailure;
-
-export type MeetingReviseReply =
-  | Readonly<{ kind: "revised"; record: MeetingWire }>
+  | Readonly<{ kind: "replaced"; record: MeetingWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly MeetingIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | Readonly<{ kind: "not_found" }>
   | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | MeetingFailure;
+
+export type MeetingReviseReply =
+  | Readonly<{ kind: "revised"; record: MeetingWire; version?: string }>
+  | Readonly<{ kind: "invalid"; issues: readonly MeetingIssue[] }>
+  | Readonly<{ kind: "too_large" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
   | MeetingFailure;
 
 export type MeetingRemoveReply =
-  Readonly<{ kind: "removed" }> | Readonly<{ kind: "not_found" }> | MeetingFailure;
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | MeetingFailure;
 
 /**
  * The meeting routes, called. Every method resolves to a reply to switch on;
@@ -104,9 +111,9 @@ export type MeetingClient = Readonly<{
   ) => Promise<MeetingListReply>;
   read: (id: MeetingKey) => Promise<MeetingReadReply>;
   create: (body: MeetingBody) => Promise<MeetingCreateReply>;
-  update: (id: MeetingKey, body: MeetingBody) => Promise<MeetingUpdateReply>;
-  revise: (id: MeetingKey, changes: MeetingPatch) => Promise<MeetingReviseReply>;
-  remove: (id: MeetingKey) => Promise<MeetingRemoveReply>;
+  update: (id: MeetingKey, body: MeetingBody, version?: string) => Promise<MeetingUpdateReply>;
+  revise: (id: MeetingKey, changes: MeetingPatch, version?: string) => Promise<MeetingReviseReply>;
+  remove: (id: MeetingKey, version?: string) => Promise<MeetingRemoveReply>;
 }>;
 
 // A body that is not JSON is not something these routes send, so it is a
@@ -139,6 +146,19 @@ const recordIn = async (response: Response): Promise<MeetingWire | typeof UNDECO
   const value = await decode(response);
 
   return isObject(value) ? typed<MeetingWire>(value) : UNDECODED;
+};
+
+/**
+ * The version a record was answered with, to be spread into its reply: its
+ * `ETag`, as it stands. Nothing where the answer had none, which is what a
+ * proxy that takes the header away leaves, or a page on another origin whose
+ * server does not let it be read. A write then names no version, and goes
+ * over whatever is there, as it did before there were versions.
+ */
+const versionIn = (response: Response): { version?: string } => {
+  const version = response.headers.get("etag");
+
+  return version === null ? {} : { version };
 };
 
 /**
@@ -211,6 +231,8 @@ export const createMeetingClient = (options: MeetingClientOptions): MeetingClien
     address: () => string,
     method: string,
     body?: unknown,
+    // The version a write may go over, as the record was read with it.
+    version?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -221,6 +243,7 @@ export const createMeetingClient = (options: MeetingClientOptions): MeetingClien
         headers: {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(version === undefined ? {} : { "if-match": version }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -279,7 +302,9 @@ export const createMeetingClient = (options: MeetingClientOptions): MeetingClien
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "found", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "found", record, ...versionIn(reply.response) };
     },
     create: async (body) => {
       const reply = await call(() => collection, "POST", body);
@@ -295,31 +320,14 @@ export const createMeetingClient = (options: MeetingClientOptions): MeetingClien
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "created", record, ...versionIn(reply.response) };
     },
-    update: async (id, body) => {
+    update: async (id, body, version) => {
       if (unaddressable(id)) return { kind: "not_found" };
 
-      const reply = await call(() => one(id), "PUT", body);
-
-      if (reply.kind === "unreachable") return reply;
-      if (reply.response.status === 413) return { kind: "too_large" };
-      if (reply.response.status === 422) {
-        const issues = await issuesIn(reply.response);
-
-        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
-      }
-      if (reply.response.status === 404) return { kind: "not_found" };
-      if (reply.response.status !== 200) return unexpected(reply.response);
-
-      const record = await recordIn(reply.response);
-
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "replaced", record };
-    },
-    revise: async (id, changes) => {
-      if (unaddressable(id)) return { kind: "not_found" };
-
-      const reply = await call(() => one(id), "PATCH", changes);
+      const reply = await call(() => one(id), "PUT", body, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 413) return { kind: "too_large" };
@@ -330,19 +338,47 @@ export const createMeetingClient = (options: MeetingClientOptions): MeetingClien
       }
       if (reply.response.status === 404) return { kind: "not_found" };
       if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
       if (reply.response.status !== 200) return unexpected(reply.response);
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "revised", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "replaced", record, ...versionIn(reply.response) };
     },
-    remove: async (id) => {
+    revise: async (id, changes, version) => {
       if (unaddressable(id)) return { kind: "not_found" };
 
-      const reply = await call(() => one(id), "DELETE");
+      const reply = await call(() => one(id), "PATCH", changes, version);
+
+      if (reply.kind === "unreachable") return reply;
+      if (reply.response.status === 413) return { kind: "too_large" };
+      if (reply.response.status === 422) {
+        const issues = await issuesIn(reply.response);
+
+        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
+      }
+      if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
+      if (reply.response.status !== 200) return unexpected(reply.response);
+
+      const record = await recordIn(reply.response);
+
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "revised", record, ...versionIn(reply.response) };
+    },
+    remove: async (id, version) => {
+      if (unaddressable(id)) return { kind: "not_found" };
+
+      const reply = await call(() => one(id), "DELETE", undefined, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
 
       return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);
     },

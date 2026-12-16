@@ -16,6 +16,8 @@ const send = (response: Response, answer: OrderAnswer): void => {
   }
   // `baseUrl` is the path these routes were mounted under.
   if (answer.status === 201) response.location(`${response.req.baseUrl}/${answer.location}`);
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) response.set("ETag", answer.etag);
 
   response.status(answer.status).json(answer.body);
 };
@@ -392,11 +394,11 @@ const arrival = (request: Request, response: Response): Arrived => {
  *     app.use("/orders", createOrderRoutes(repository, audit));
  *
  *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:orderKey  one record, or 404
+ *   GET    /:orderKey  one record, with its version as its ETag, or 404
  *   POST   /           create from a JSON body: 201 with a Location, or 422 with issues
- *   PUT    /:orderKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:orderKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
- *   DELETE /:orderKey  204, or 404
+ *   PUT    /:orderKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:orderKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
+ *   DELETE /:orderKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Express in it.
  * This module hands it a request's parts and sends back what it says. A
@@ -438,6 +440,7 @@ export const createOrderRoutes = (repository: OrderRepository, audit?: Audit): R
       await handlers.update(
         request.params.orderKey,
         () => bodyOf(request, response),
+        request.get("If-Match"),
         arrival(request, response),
       ),
     );
@@ -448,12 +451,20 @@ export const createOrderRoutes = (repository: OrderRepository, audit?: Audit): R
       await handlers.revise(
         request.params.orderKey,
         () => bodyOf(request, response),
+        request.get("If-Match"),
         arrival(request, response),
       ),
     );
   });
   router.delete("/:orderKey", async (request, response) => {
-    send(response, await handlers.remove(request.params.orderKey, arrival(request, response)));
+    send(
+      response,
+      await handlers.remove(
+        request.params.orderKey,
+        request.get("If-Match"),
+        arrival(request, response),
+      ),
+    );
   });
 
   return router;

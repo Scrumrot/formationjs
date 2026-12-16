@@ -11,6 +11,8 @@ export type {
   ProductCreateResult,
   ProductChange,
   ProductRevision,
+  ProductParting,
+  ProductRemoval,
   ProductRepository,
 } from "./repository";
 export { createProductHandlers } from "./handlers";

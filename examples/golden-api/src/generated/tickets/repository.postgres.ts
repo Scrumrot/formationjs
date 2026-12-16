@@ -3,6 +3,8 @@ import type { Ticket, TicketInput, TicketKey } from "./model";
 import type {
   TicketChange,
   TicketManaged,
+  TicketParting,
+  TicketRemoval,
   TicketRepository,
   TicketRevision,
   TicketSort,
@@ -77,10 +79,11 @@ set "subject" = $2, "body" = $3, "priority" = $4, "email" = $5
 where "id" = $1 and xmin::text = $6
 returning ${COLUMNS}`;
 const REMOVE = `delete from "tickets" where "id" = $1 returning "id"`;
+const REMOVE_HELD = `delete from "tickets" where "id" = $1 and xmin::text = $2 returning "id"`;
 const READ = `select ${COLUMNS} from "tickets" where "id" = $1`;
 
-// How many times a revise asks `change` before it gives up: see the repository type.
-const REVISE_ATTEMPTS = 5;
+// How many times a revise or a remove asks before it gives up: see the repository type.
+const ATTEMPTS = 5;
 
 const toRecord = (row: Row): Ticket => ({
   id: typed<Ticket["id"]>(row["id"]),
@@ -185,8 +188,34 @@ export const createPostgresTicketRepository = (
         return left > 1 ? attempt(left - 1) : { kind: "contended" };
       };
 
-      return attempt(REVISE_ATTEMPTS);
+      return attempt(ATTEMPTS);
     },
-    remove: async (id) => (await rows(REMOVE, [id])).length > 0,
+    remove: async <Refusal>(id: TicketKey, parting?: TicketParting<Refusal>) => {
+      // With nothing to ask, one statement: it finds the row or it does not.
+      if (parting === undefined)
+        return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };
+
+      const attempt = async (left: number): Promise<TicketRemoval<Refusal>> => {
+        const [held] = await rows(HELD, [id]);
+
+        if (held === undefined) return { kind: "missing" };
+
+        const parted = await parting(toRecord(held));
+
+        if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };
+
+        // Removed only if it is still the row `parting` was shown: the delete asks for
+        // the version that was read, and finds no row when another write came between.
+        const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]]);
+
+        if (gone !== undefined) return { kind: "removed" };
+
+        // The row changed or went while `parting` was deciding. It is asked again,
+        // about what is held now; a row that went is then missing.
+        return left > 1 ? attempt(left - 1) : { kind: "contended" };
+      };
+
+      return attempt(ATTEMPTS);
+    },
   };
 };

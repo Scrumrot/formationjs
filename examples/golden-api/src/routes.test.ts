@@ -266,26 +266,39 @@ beforeAll(async () => {
   }, Promise.resolve());
 });
 
-type Sent = Readonly<{ status: number; location: string | null; body: unknown }>;
+type Sent = Readonly<{
+  status: number;
+  location: string | null;
+  /** The version the answer says its record is, where it says one. */
+  etag: string | null;
+  body: unknown;
+}>;
 
 /** An id as a generated service makes one for a request: a random UUID, in lower case. */
 const MADE_HERE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const send = async (ask: Ask, method: string, path: string, body?: unknown): Promise<Sent> => {
+const send = async (
+  ask: Ask,
+  method: string,
+  path: string,
+  body?: unknown,
+  // The version a write may go over, as `If-Match`.
+  ifMatch?: string,
+): Promise<Sent> => {
   const response = await ask(path, {
     method,
-    ...(body === undefined
-      ? {}
-      : {
-          headers: { "content-type": "application/json" },
-          body: typeof body === "string" ? body : JSON.stringify(body),
-        }),
+    headers: {
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(ifMatch === undefined ? {} : { "if-match": ifMatch }),
+    },
+    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
   const text = await response.text();
 
   return {
     status: response.status,
     location: response.headers.get("location"),
+    etag: response.headers.get("etag"),
     body: text === "" ? undefined : (JSON.parse(text) as unknown),
   };
 };
@@ -448,6 +461,128 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         expect((await send(app, "DELETE", `/orders/${created.id}`)).status).toBe(204);
         expect((await send(app, "DELETE", `/orders/${created.id}`)).status).toBe(404);
         expect((await send(app, "GET", `/orders/${created.id}`)).status).toBe(404);
+      });
+
+      it("says which version a record is, the same wherever that record is answered", async () => {
+        const app = await orders();
+        const created = await send(app, "POST", "/orders", validOrder);
+        const order = created.body as Order;
+        const read = await send(app, "GET", `/orders/${order.id}`);
+        const other = await send(app, "POST", "/orders", { ...validOrder, notes: "Ring twice." });
+
+        // A strong tag, as HTTP writes one: quoted.
+        expect(created.etag).toMatch(/^"[0-9a-f]{16}"$/);
+        expect(read.etag).toBe(created.etag);
+        // Another record is another version, and a page of them is none.
+        expect(other.etag).not.toBe(created.etag);
+        // Express tags any body it sends by its bytes, weakly, where nothing
+        // else has. That is not a version of a record, and is not taken for one.
+        expect(
+          await Promise.all(
+            ["/orders", `/orders/${NOWHERE}`].map(async (path) =>
+              /^"[0-9a-f]{16}"$/.test((await send(app, "GET", path)).etag ?? ""),
+            ),
+          ),
+        ).toEqual([false, false]);
+      });
+
+      it("writes over the version a save names, and over no other", async () => {
+        const app = await orders();
+        const created = await send(app, "POST", "/orders", validOrder);
+        const at = `/orders/${(created.body as Order).id}`;
+        const mine = { ...validOrder, notes: "Mine." };
+        // Somebody else saves first, from the same version.
+        const theirs = await send(
+          app,
+          "PUT",
+          at,
+          { ...validOrder, notes: "Theirs." },
+          created.etag ?? "",
+        );
+        const stale = await send(app, "PUT", at, mine, created.etag ?? "");
+
+        expect(theirs.status).toBe(200);
+        expect(theirs.etag).not.toBe(created.etag);
+        expect(stale.status).toBe(412);
+        expect(stale.body).toEqual({ error: "changed" });
+        // Nothing was written: their save stands, as the version it was.
+        expect(await send(app, "GET", at)).toMatchObject({ body: theirs.body, etag: theirs.etag });
+        // And a save from what is there now goes through.
+        expect((await send(app, "PUT", at, mine, theirs.etag ?? "")).status).toBe(200);
+      });
+
+      it("holds a revise and a delete to a version as it holds a replace", async () => {
+        const app = await orders();
+        const created = await send(app, "POST", "/orders", validOrder);
+        const at = `/orders/${(created.body as Order).id}`;
+        const revised = await send(app, "PATCH", at, { notes: "Theirs." }, created.etag ?? "");
+
+        expect(revised.status).toBe(200);
+        expect(revised.etag).not.toBe(created.etag);
+        expect(await send(app, "PATCH", at, { notes: "Mine." }, created.etag ?? "")).toMatchObject({
+          status: 412,
+          body: { error: "changed" },
+        });
+        expect(await send(app, "DELETE", at, undefined, created.etag ?? "")).toMatchObject({
+          status: 412,
+          body: { error: "changed" },
+        });
+        // Still there, and as they left it.
+        expect((await send(app, "GET", at)).body).toEqual(revised.body);
+        expect((await send(app, "DELETE", at, undefined, revised.etag ?? "")).status).toBe(204);
+        expect((await send(app, "GET", at)).status).toBe(404);
+      });
+
+      it("writes over whatever is there for a save that names no version, as every save once did", async () => {
+        const app = await orders();
+        const created = await send(app, "POST", "/orders", validOrder);
+        const at = `/orders/${(created.body as Order).id}`;
+
+        await send(app, "PUT", at, { ...validOrder, notes: "Theirs." });
+
+        expect((await send(app, "PUT", at, { ...validOrder, notes: "Mine." })).status).toBe(200);
+        expect((await send(app, "PATCH", at, { express: true })).status).toBe(200);
+        expect((await send(app, "DELETE", at)).status).toBe(204);
+      });
+
+      it("reads If-Match as HTTP writes it: any version, a weak tag, or one of several", async () => {
+        const app = await orders();
+        const created = await send(app, "POST", "/orders", validOrder);
+        const at = `/orders/${(created.body as Order).id}`;
+        const any = await send(app, "PUT", at, { ...validOrder, notes: "Any." }, "*");
+        // Something between here and there may mark a tag weak. It is still the
+        // version that was read.
+        const weak = await send(app, "PATCH", at, { express: true }, `W/${any.etag ?? ""}`);
+        const several = await send(
+          app,
+          "PATCH",
+          at,
+          { express: false },
+          `"0000000000000000", ${weak.etag ?? ""}`,
+        );
+
+        expect([any.status, weak.status, several.status]).toEqual([200, 200, 200]);
+        expect((await send(app, "PATCH", at, { express: true }, '"0000000000000000"')).status).toBe(
+          412,
+        );
+        // `*` is any record there is, and there has to be one.
+        expect((await send(app, "PUT", `/orders/${NOWHERE}`, validOrder, "*")).status).toBe(404);
+        expect((await send(app, "DELETE", `/orders/${NOWHERE}`, undefined, "*")).status).toBe(404);
+      });
+
+      it("lets one of two saves from the same version through, sent at the same moment", async () => {
+        const app = await orders();
+        const created = await send(app, "POST", "/orders", validOrder);
+        const at = `/orders/${(created.body as Order).id}`;
+        const answers = await Promise.all(
+          ["One.", "Two."].map((notes) =>
+            send(app, "PUT", at, { ...validOrder, notes }, created.etag ?? ""),
+          ),
+        );
+        const kept = answers.find((answer) => answer.status === 200);
+
+        expect(answers.map((answer) => answer.status).sort()).toEqual([200, 412]);
+        expect((await send(app, "GET", at)).body).toEqual(kept?.body);
       });
 
       it("pages a list without repeating or skipping a record", async () => {

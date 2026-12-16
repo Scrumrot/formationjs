@@ -11,6 +11,8 @@ export type {
   TicketCreateResult,
   TicketChange,
   TicketRevision,
+  TicketParting,
+  TicketRemoval,
   TicketManaged,
   TicketRepository,
 } from "./repository";

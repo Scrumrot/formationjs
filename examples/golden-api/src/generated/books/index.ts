@@ -11,6 +11,8 @@ export type {
   BookCreateResult,
   BookChange,
   BookRevision,
+  BookParting,
+  BookRemoval,
   BookRepository,
 } from "./repository";
 export { createBookHandlers } from "./handlers";

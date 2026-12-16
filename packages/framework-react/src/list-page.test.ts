@@ -1340,3 +1340,110 @@ describe("a list page for a resource that cannot do everything", () => {
     expect(shapes.map(syntaxErrors)).toEqual(shapes.map(() => []));
   });
 });
+
+describe("a save that would undo somebody else's", () => {
+  // What the client of formation's own routes can do: a record is answered
+  // with its version, and a write that names one can be told the record is no
+  // longer that one.
+  const kept: ListPageStateInput["client"]["calls"] = {
+    ...everything,
+    read: call("read", "found", ["not_found"]),
+    update: call("update", "replaced", [
+      "invalid",
+      "too_large",
+      "not_found",
+      "conflict",
+      "changed",
+    ]),
+    delete: call("remove", "removed", ["not_found", "conflict", "changed"]),
+  };
+
+  it("asks for the record's own answer as an edit opens, and sends its version with the save", () => {
+    const source = written(kept);
+
+    expect(source).toContain("const opened = view.editing.open ? view.editing.record : undefined;");
+    expect(source).toContain("void client.read(opened.id).then((reply) => {");
+    expect(source).toContain('if (question.signal.aborted || reply.kind !== "found") return;');
+    expect(source).toContain(
+      "setView((held) => ({ ...held, editing: { ...held.editing, version: reply.version } }));",
+    );
+    // Once for each record the dialog opens on.
+    expect(source).toContain("}, [client, opened]);");
+    expect(source).toContain("const { record, version } = view.editing;");
+    expect(source).toContain(": await client.update(record.id, data, version);");
+    // A create writes over nothing.
+    expect(source).toContain("? await client.create(data)");
+  });
+
+  it("starts each edit with no version, so that one record's is never sent for another", () => {
+    const source = written(kept);
+
+    expect(source).toContain(
+      "editing: Readonly<{ open: boolean; record: VisitWire | undefined; version: string | undefined }>;",
+    );
+    expect(source).toContain("editing: { open: false, record: undefined, version: undefined },");
+    expect(source).toContain(
+      "change({ editing: { open: true, record: undefined, version: undefined } });",
+    );
+    expect(source).toContain("change({ editing: { open: true, record, version: undefined } });");
+  });
+
+  it("puts the form on what is there now, where the row it opened on was behind", () => {
+    const source = written(kept);
+
+    expect(source).toContain(
+      [
+        "      if (JSON.stringify(reply.record) !== JSON.stringify(opened)) {",
+        "        form.reset(visitValuesFrom(reply.record));",
+        "      }",
+      ].join("\n"),
+    );
+  });
+
+  it("says so in the form where the record is no longer the one that was opened", () => {
+    const source = written(kept);
+
+    expect(source).toContain(
+      'changed: "Someone else has changed that visit since this was opened, so nothing was saved. Close this and open it again to see it as it is now.",',
+    );
+    expect(source).toContain('[{ path: "", message: SAID[reply.kind] }];');
+  });
+
+  it("writes over whatever is there, as every edit once did, with no version to learn", () => {
+    // No way to ask for one record, and then an update that is held to nothing.
+    const unread = written({ ...kept, read: undefined } as ListPageStateInput["client"]["calls"]);
+    const unheld = written({ ...everything, read: call("read", "found", ["not_found"]) });
+
+    expect([unread, unheld].map((source) => /\bversion\b/.test(source))).toEqual([false, false]);
+    expect([unread, unheld].map((source) => source.includes("const opened"))).toEqual([
+      false,
+      false,
+    ]);
+    expect(unheld).toBe(written(everything));
+  });
+
+  it("has one sentence for a record written to meanwhile and another for a key that is taken", () => {
+    const meanwhile =
+      "That visit was changed while this was on its way, so nothing was done. Try again.";
+    const taken = "That visit is already there: another one has its key.";
+    const minted = written(kept);
+    const chosen = written({
+      ...kept,
+      create: call("create", "created", ["invalid", "too_large", "conflict"]),
+    });
+
+    // Where the server mints the key, nothing here can find one taken.
+    expect(minted).toContain(`conflict: "${meanwhile}",`);
+    expect(minted).not.toContain("CONTENDED");
+    expect(minted).not.toContain(taken);
+    // Where the client does, a create can, and the page says which it was.
+    expect(chosen).toContain(`conflict: "${taken}",`);
+    expect(chosen).toContain(`const CONTENDED = "${meanwhile}";`);
+    expect(chosen).toContain(
+      'message: record !== undefined && reply.kind === "conflict" ? CONTENDED : SAID[reply.kind] }];',
+    );
+    expect(chosen).toContain(
+      'problem: reply.kind === "removed" ? undefined : reply.kind === "conflict" ? CONTENDED : SAID[reply.kind],',
+    );
+  });
+});

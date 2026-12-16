@@ -11,6 +11,8 @@ export type {
   CustomerCreateResult,
   CustomerChange,
   CustomerRevision,
+  CustomerParting,
+  CustomerRemoval,
   CustomerRepository,
 } from "./repository";
 export { createCustomerHandlers } from "./handlers";

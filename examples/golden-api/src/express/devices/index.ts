@@ -11,6 +11,8 @@ export type {
   DeviceCreateResult,
   DeviceChange,
   DeviceRevision,
+  DeviceParting,
+  DeviceRemoval,
   DeviceRepository,
 } from "./repository";
 export { createDeviceHandlers } from "./handlers";

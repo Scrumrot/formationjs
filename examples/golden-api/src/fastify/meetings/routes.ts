@@ -22,6 +22,8 @@ const send = (
 
     void reply.header("location", `${path.replace(/\/$/, "")}/${answer.location}`);
   }
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) void reply.header("etag", answer.etag);
 
   return reply.code(answer.status).send(answer.body);
 };
@@ -356,11 +358,11 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *     app.register(createMeetingRoutes(repository, audit), { prefix: "/meetings" });
  *
  *   GET    /             a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:meetingKey  one record, or 404
+ *   GET    /:meetingKey  one record, with its version as its ETag, or 404
  *   POST   /             create from a JSON body: 201 with a Location, or 422 with issues
- *   PUT    /:meetingKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:meetingKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
- *   DELETE /:meetingKey  204, or 404
+ *   PUT    /:meetingKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:meetingKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
+ *   DELETE /:meetingKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Fastify in it.
  * This module hands it a request's parts and sends back what it says. A
@@ -414,6 +416,7 @@ export const createMeetingRoutes =
         await handlers.update(
           request.params.meetingKey,
           () => bodyOf(request.raw),
+          request.headers["if-match"],
           arrival(request, reply),
         ),
       ),
@@ -427,6 +430,7 @@ export const createMeetingRoutes =
           await handlers.revise(
             request.params.meetingKey,
             () => bodyOf(request.raw),
+            request.headers["if-match"],
             arrival(request, reply),
           ),
         ),
@@ -437,7 +441,11 @@ export const createMeetingRoutes =
         send(
           request,
           reply,
-          await handlers.remove(request.params.meetingKey, arrival(request, reply)),
+          await handlers.remove(
+            request.params.meetingKey,
+            request.headers["if-match"],
+            arrival(request, reply),
+          ),
         ),
     );
   };

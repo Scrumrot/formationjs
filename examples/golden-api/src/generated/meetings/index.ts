@@ -11,6 +11,8 @@ export type {
   MeetingCreateResult,
   MeetingChange,
   MeetingRevision,
+  MeetingParting,
+  MeetingRemoval,
   MeetingRepository,
 } from "./repository";
 export { createMeetingHandlers } from "./handlers";

@@ -25,10 +25,28 @@ const SAYINGS: Readonly<Record<string, (noun: string) => string>> = {
   invalid: () => "The server did not take what this page asked it for.",
   not_found: (noun) => `That ${noun} is not there any more. Someone else may have removed it.`,
   conflict: (noun) => `That ${noun} is already there: another one has its key.`,
+  changed: (noun) =>
+    `Someone else has changed that ${noun} since this was opened, so nothing was saved. Close this and open it again to see it as it is now.`,
   too_large: () => "That is more than the server takes in one request.",
   unreachable: () => "The server could not be reached. Check your connection and try again.",
   unexpected: () => "The server answered with something this page does not know what to do with.",
 };
+
+/**
+ * What is said differently of a write over a record that is already there.
+ * `conflict` is one word for two things: to a create, that its key is taken,
+ * and to anything that writes over a record, that the record was written to
+ * while the write was on its way. Whoever is told the second has not picked
+ * a key, and is not told about one.
+ */
+const OF_A_WRITE: Readonly<Record<string, (noun: string) => string>> = {
+  conflict: (noun) =>
+    `That ${noun} was changed while this was on its way, so nothing was done. Try again.`,
+};
+
+/** What a reply to a write over a record is said as: its own sentence where it has one. */
+export const sayingForWrite = (kind: string, noun: string): string =>
+  OF_A_WRITE[kind]?.(noun) ?? sayingFor(kind, noun);
 
 /** For a kind no saying was written for: still said, in the client's own word for it. */
 export const sayingFor = (kind: string, noun: string): string =>

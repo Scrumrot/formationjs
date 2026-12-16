@@ -6,7 +6,7 @@ import type {
 } from "@formationjs/core";
 import { LIST_RANGE_DAYS, ZOD_DATE } from "@formationjs/core";
 
-import { inOrder, quoted, sayingFor } from "./sayings.js";
+import { inOrder, quoted, sayingFor, sayingForWrite } from "./sayings.js";
 
 /**
  * What a list page *does*, written as a React hook: loading a page of the
@@ -91,6 +91,12 @@ export type ListPageStateInput = Readonly<{
      */
     calls: Readonly<{
       list: ListPageCall;
+      /**
+       * One record by its key. The page shows nothing with it: it is how an
+       * edit learns which version of the record it is an edit of, where the
+       * update can be held to one. A list does not say.
+       */
+      read?: ListPageCall;
       create?: ListPageCall;
       update?: ListPageCall;
       delete?: ListPageCall;
@@ -182,6 +188,16 @@ export type ListPageState = Readonly<{
 }>;
 
 const INVALID = "invalid";
+
+/** What a write is told when the record is not the version it named. */
+const CHANGED = "changed";
+
+/**
+ * What a create is told when its key is taken, and what a write over a
+ * record is told when it could not be made as things stood. One kind and two
+ * things to say (`sayingForWrite`).
+ */
+const CONFLICT = "conflict";
 
 /** `record.id`, or `record["order-id"]` where the key is not a name. */
 const at = (object: string, key: string): string =>
@@ -289,6 +305,26 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     ...saves.flatMap((call) => call.others.filter((kind) => kind !== INVALID)),
     ...(remove?.others ?? []),
   ]);
+  // A save is kept from undoing somebody else's where the update can be held
+  // to a version and there is a way to learn which version a row is. Without
+  // either, an edit writes over whatever is there, as every edit once did.
+  const read = update?.others.includes(CHANGED) === true ? calls.read : undefined;
+  const kept = read !== undefined;
+  const version = when(kept, ", version");
+  // `conflict` from a create is a key that is taken. From anything that
+  // writes over a record it is a write that could not be made as things
+  // stood. Where a page can be told both, the second has a sentence of its
+  // own and the lines that say it choose between them.
+  const taken = create?.others.includes(CONFLICT) === true;
+  const contends = (call: ListPageCall | undefined): boolean =>
+    call?.others.includes(CONFLICT) === true;
+  const twoConflicts = taken && (contends(update) || contends(remove));
+  const said = (kind: string): string =>
+    kind === CONFLICT && !taken ? sayingForWrite(kind, noun) : sayingFor(kind, noun);
+  const saidOf = (call: ListPageCall | undefined, reply: string): string =>
+    twoConflicts && contends(call)
+      ? `${reply}.kind === ${quoted(CONFLICT)} ? CONTENDED : SAID[${reply}.kind]`
+      : `SAID[${reply}.kind]`;
   const saved = saves.map((call) => `reply.kind === ${quoted(call.done)}`).join(" || ");
   const id = at("record", input.key);
   const rangedBy = input.filter?.ranges ?? [];
@@ -349,20 +385,27 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
 
   const save =
     create !== undefined && update !== undefined
-      ? `const { record } = view.editing;
+      ? `const { record${version} } = view.editing;
     const reply =
       record === undefined
         ? await client.${create.name}(data)
-        : await client.${update.name}(${id}, data);`
+        : await client.${update.name}(${id}, data${version});`
       : create !== undefined
         ? `const reply = await client.${create.name}(data);`
-        : `const { record } = view.editing;
+        : `const { record${version} } = view.editing;
 
     // Opened by \`edit\` and by nothing else, so there is one. Said for the
     // compiler, which sees a dialog that starts shut.
     if (record === undefined) return undefined;
 
-    const reply = await client.${update?.name ?? "update"}(${id}, data);`;
+    const reply = await client.${update?.name ?? "update"}(${id}, data${version});`;
+  // What a save that did not go through says. Only an edit can be told the
+  // second kind of conflict, and with a create beside it \`record\` is what
+  // says which of the two this save was.
+  const saidOfSave =
+    twoConflicts && contends(update)
+      ? `${when(create !== undefined, "record !== undefined && ")}reply.kind === ${quoted(CONFLICT)} ? CONTENDED : SAID[reply.kind]`
+      : "SAID[reply.kind]";
 
   // What the effect says of a question that is called off, which lists what
   // can replace one. The first is the text as it was before a list could be
@@ -673,9 +716,18 @@ type Refused = ${refused.map(quoted).join(" | ")};
  * it up stops compiling until it is given something to say.
  */
 const SAID: Readonly<Record<Refused, string>> = {
-${refused.map((kind) => `  ${kind}: ${quoted(sayingFor(kind, noun))},`).join("\n")}
+${refused.map((kind) => `  ${kind}: ${quoted(said(kind))},`).join("\n")}
 };
-
+${when(
+  twoConflicts,
+  `
+/**
+ * What \`conflict\` means from anything but a create, which is told by it that
+ * its key is taken: the record was written to while this was on its way.
+ */
+const CONTENDED = ${quoted(sayingForWrite(CONFLICT, noun))};
+`,
+)}
 ${when(
   narrows,
   `${narrowedDoc}
@@ -784,9 +836,9 @@ ${when(
     edits,
     `  /**
    * The form's dialog. \`record\` outlives \`open\`, so that a dialog on its way
-   * shut still says what it was opened on.
+   * shut still says what it was opened on.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.")}
    */
-  editing: Readonly<{ open: boolean; record: ${record} | undefined }>;
+  editing: Readonly<{ open: boolean; record: ${record} | undefined${when(kept, "; version: string | undefined")} }>;
 `,
   )}${when(
     can.remove,
@@ -803,7 +855,7 @@ const START: View = {
   total: 0,
   answered: undefined,
   problem: undefined,
-${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, "  editing: { open: false, record: undefined },\n")}${when(can.remove, "  removing: undefined,\n")}};
+${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${when(kept, ", version: undefined")} },\n`)}${when(can.remove, "  removing: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -871,8 +923,44 @@ ${calledOff}
     return () => question.abort();
   }, [client, pageSize, asked]);
 ${when(
-  narrows,
+  kept,
   `
+  // The record an edit is open on. A new one has no version to learn, and a
+  // dialog that is shut asks nothing.
+  const opened = view.editing.open ? view.editing.record : undefined;
+
+  useEffect(() => {
+    if (opened === undefined) return undefined;
+
+    const question = new AbortController();
+
+    // The list does not say which version a row is. The record's own answer
+    // does, so it is asked for as the form opens, and the form does not wait
+    // for it: a save made first names no version, as does one where this was
+    // refused or never arrived.
+    void client.${read?.name ?? "read"}(${at("opened", input.key)}).then((reply) => {
+      if (question.signal.aborted || reply.kind !== ${quoted(read?.done ?? "")}) return;
+
+      // The row was behind: the record was written to after the list was
+      // fetched. The form is put on what is there now, because a version
+      // beside values somebody has since replaced would let the save undo
+      // their work, which is the thing a version is there to stop. Compared
+      // as text: both are what one server wrote, a moment apart.
+      if (JSON.stringify(reply.record) !== JSON.stringify(opened)) {
+        form.reset(${form?.valuesFrom ?? ""}(reply.record));
+      }
+
+      setView((held) => ({ ...held, editing: { ...held.editing, version: reply.version } }));
+    });
+
+    return () => question.abort();
+    // Not \`form\`: it is asked once for each record the dialog opens on, and
+    // not again each time the form is drawn.
+  }, [client, opened]);
+`,
+)}${when(
+    narrows,
+    `
   const hold = (name: Narrowed, value: string): void =>
     setView((held) => ({ ...held, narrowing: { ...held.narrowing, [name]: value } }));
 
@@ -918,7 +1006,7 @@ ${
     });`
 }
 `,
-)}${when(
+  )}${when(
     sorts,
     `
   /**
@@ -954,7 +1042,7 @@ ${
   const create = (): void => {
     // Blank, whatever the form was last open on.
     form.reset();
-    change({ editing: { open: true, record: undefined } });
+    change({ editing: { open: true, record: undefined${when(kept, ", version: undefined")} } });
   };
 `,
   )}${when(
@@ -967,10 +1055,10 @@ ${
     ? `    // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record },
+      editing: { open: true, record${when(kept, ", version: undefined")} },
       viewing: { ...held.viewing, open: false },
     }));`
-    : "    change({ editing: { open: true, record } });"
+    : `    change({ editing: { open: true, record${when(kept, ", version: undefined")} } });`
 }
   };
 `,
@@ -1002,7 +1090,7 @@ ${
       return undefined;
     }
 
-    return ${when(told, `reply.kind === ${quoted(INVALID)} ? reply.issues : `)}[{ path: "", message: SAID[reply.kind] }];
+    return ${when(told, `reply.kind === ${quoted(INVALID)} ? reply.issues : `)}[{ path: "", message: ${saidOfSave} }];
   };
 `,
   )}${when(
@@ -1025,7 +1113,7 @@ ${
         ...held,
         asked: { ...held.asked },
         loading: true,
-        problem: reply.kind === ${quoted(remove?.done ?? "")} ? undefined : SAID[reply.kind],
+        problem: reply.kind === ${quoted(remove?.done ?? "")} ? undefined : ${saidOf(remove, "reply")},
       })),
     );
   };
