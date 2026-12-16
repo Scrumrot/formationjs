@@ -76,14 +76,21 @@ describe("the paths", () => {
 
     expect(statuses(described(fields, {}, AS_TYPESCRIPT).one, "patch")).toContain("409");
     expect(statuses(described(fields).one, "patch")).not.toContain("409");
-    // Nothing else about the revise goes with it, and nothing of a replace.
-    expect(statuses(described(fields).one, "patch")).toEqual(
-      statuses(described(fields, {}, AS_TYPESCRIPT).one, "patch").filter(
-        (status) => status !== "409",
-      ),
-    );
-    expect(statuses(described(fields).one, "put")).toEqual(
-      statuses(described(fields, {}, AS_TYPESCRIPT).one, "put"),
+    // A replace and a delete that are held to a version are the same race,
+    // and lose it or wait as a revise does. Nothing else goes with it: what
+    // the version did not match (412) is answered by either server.
+    expect(
+      (["patch", "put", "delete"] as const).map((method) => [
+        statuses(described(fields).one, method),
+        statuses(described(fields).one, method).includes("412"),
+      ]),
+    ).toEqual(
+      (["patch", "put", "delete"] as const).map((method) => [
+        statuses(described(fields, {}, AS_TYPESCRIPT).one, method).filter(
+          (status) => status !== "409",
+        ),
+        true,
+      ]),
     );
   });
 
