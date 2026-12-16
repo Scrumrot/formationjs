@@ -51,12 +51,22 @@ export const TaskDetails = ({ record }: TaskDetailsProps) => {
         <dd>
           {record.dueOn === undefined
             ? "Not set"
-            : writtenDayFormat.format(Date.parse(record.dueOn))}
+            : Number.isNaN(Date.parse(record.dueOn))
+              ? record.dueOn
+              : writtenDayFormat.format(Date.parse(record.dueOn))}
         </dd>
         <dt>Created At</dt>
-        <dd>{momentFormat.format(Date.parse(record.createdAt))}</dd>
+        <dd>
+          {Number.isNaN(Date.parse(record.createdAt))
+            ? record.createdAt
+            : momentFormat.format(Date.parse(record.createdAt))}
+        </dd>
         <dt>Updated At</dt>
-        <dd>{momentFormat.format(Date.parse(record.updatedAt))}</dd>
+        <dd>
+          {Number.isNaN(Date.parse(record.updatedAt))
+            ? record.updatedAt
+            : momentFormat.format(Date.parse(record.updatedAt))}
+        </dd>
       </Box>
     </Stack>
   );

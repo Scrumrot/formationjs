@@ -49,6 +49,28 @@ export type Manifest = Readonly<{
    * clear. Absent in a manifest written before this was recorded.
    */
   named?: Readonly<Record<string, string>>;
+  /**
+   * The template the project was created from, for `upgrade`. Absent in a
+   * project created before this was recorded, until an upgrade is told it.
+   */
+  template?: TemplateRecord;
+}>;
+
+export type TemplateRecord = Readonly<{
+  /** One of formation's own, by id. Absent for a template of somebody's own, whose directory only they know. */
+  id?: string;
+  /**
+   * The version of formation that wrote the template's files last, exactly.
+   * It is what makes them again, for an upgrade that has to merge (`--from`).
+   */
+  version?: string;
+  /** The name the template's files were written with, which the project's package may have changed since. */
+  name: string;
+  /**
+   * The template's files, as paths like the ones above, so that one a later
+   * version no longer has is told from every other file on record.
+   */
+  files: readonly string[];
 }>;
 
 export const emptyManifest: Manifest = { version: 1, files: {} };
@@ -71,6 +93,23 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
       )
     : undefined;
 
+const templateIn = (value: unknown): TemplateRecord | undefined => {
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const { id, version, name, files } = value as Readonly<
+    Partial<Record<"id" | "version" | "name" | "files", unknown>>
+  >;
+
+  return typeof name === "string"
+    ? {
+        ...(typeof id === "string" ? { id } : {}),
+        ...(typeof version === "string" ? { version } : {}),
+        name,
+        files: strings(files) ?? [],
+      }
+    : undefined;
+};
+
 /** A manifest read from disk is untrusted input: anything malformed reads as "no record". */
 export const parseManifest = (text: string | undefined): Manifest => {
   if (text === undefined) return emptyManifest;
@@ -84,12 +123,14 @@ export const parseManifest = (text: string | undefined): Manifest => {
             fromConfig?: unknown;
             folders?: unknown;
             named?: unknown;
+            template?: unknown;
           }>)
         : undefined;
     const files = record?.files;
     const fromConfig = strings(record?.fromConfig);
     const folders = strings(record?.folders);
     const named = paths(record?.named);
+    const template = templateIn(record?.template);
 
     return typeof files === "object" && files !== null
       ? {
@@ -99,6 +140,7 @@ export const parseManifest = (text: string | undefined): Manifest => {
           ...(fromConfig === undefined ? {} : { fromConfig }),
           ...(folders === undefined ? {} : { folders }),
           ...(named === undefined ? {} : { named }),
+          ...(template === undefined ? {} : { template }),
         }
       : emptyManifest;
   } catch {
@@ -149,7 +191,7 @@ export const fingerprintOf = (key: string, content: string): string =>
   hashOf(valueOf(key, content) ?? normalize(content));
 
 /** Whether what is on disk is what formation recorded writing there. */
-const untouched = (key: string, existing: string, manifest: Manifest): boolean => {
+export const isUntouched = (key: string, existing: string, manifest: Manifest): boolean => {
   const recorded = manifest.files[key];
 
   return (
@@ -205,7 +247,7 @@ const dispositionOf = (file: PendingFile, manifest: Manifest): Disposition =>
       // every run.
       file.existing === file.content || sameValue(file, file.existing)
       ? "unchanged"
-      : untouched(file.key, file.existing, manifest)
+      : isUntouched(file.key, file.existing, manifest)
         ? "regenerate"
         : "edited";
 
@@ -572,10 +614,10 @@ export const planRemovals = (
 
   return {
     remove: present
-      .filter((orphan) => untouched(orphan.key, orphan.existing, manifest))
+      .filter((orphan) => isUntouched(orphan.key, orphan.existing, manifest))
       .map((orphan) => orphan.key),
     edited: present
-      .filter((orphan) => !untouched(orphan.key, orphan.existing, manifest))
+      .filter((orphan) => !isUntouched(orphan.key, orphan.existing, manifest))
       .map((orphan) => orphan.key),
     gone: orphans.filter((orphan) => orphan.existing === undefined).map((orphan) => orphan.key),
   };
@@ -618,5 +660,6 @@ export const settleManifest = (
     // Kept when a project run has none to name: that it named none is what
     // tells the next run this manifest knows which file an `app` was.
     ...(modules === undefined ? {} : { named: modules }),
+    ...(planned.template === undefined ? {} : { template: planned.template }),
   };
 };

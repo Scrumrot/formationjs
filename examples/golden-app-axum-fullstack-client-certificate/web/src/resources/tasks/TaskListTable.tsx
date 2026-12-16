@@ -217,10 +217,22 @@ export const TaskListTable = ({
                         : String(row.priority)}
               </TableCell>
               <TableCell>
-                {row.dueOn === undefined ? "" : writtenDayFormat.format(Date.parse(row.dueOn))}
+                {row.dueOn === undefined
+                  ? ""
+                  : Number.isNaN(Date.parse(row.dueOn))
+                    ? row.dueOn
+                    : writtenDayFormat.format(Date.parse(row.dueOn))}
               </TableCell>
-              <TableCell>{momentFormat.format(Date.parse(row.createdAt))}</TableCell>
-              <TableCell>{momentFormat.format(Date.parse(row.updatedAt))}</TableCell>
+              <TableCell>
+                {Number.isNaN(Date.parse(row.createdAt))
+                  ? row.createdAt
+                  : momentFormat.format(Date.parse(row.createdAt))}
+              </TableCell>
+              <TableCell>
+                {Number.isNaN(Date.parse(row.updatedAt))
+                  ? row.updatedAt
+                  : momentFormat.format(Date.parse(row.updatedAt))}
+              </TableCell>
               {onView !== undefined || onEdit !== undefined || onRemove !== undefined ? (
                 <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                   {onView !== undefined ? (

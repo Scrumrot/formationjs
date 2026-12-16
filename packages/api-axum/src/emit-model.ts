@@ -1,4 +1,5 @@
 import type { Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
+import { patternFlags } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
 import { fieldName, inputFields, statedDefault, supports } from "@formationjs/resource";
 import {
@@ -485,12 +486,18 @@ export const fieldPlans = (
   place: Place,
   context: Context,
   top: boolean,
+  /** Names the struct has already: a key the schema does not have, where one is added. */
+  taken: readonly string[] = [],
 ): readonly FieldPlan[] => {
   // Told apart first and made into identifiers after, so that `self` beside
   // `Self` is `self_` and `self_2`, not an underscore on an underscore.
+  // And told apart once more: `_` is made into `__`, which another may be.
   const idents = uniquely(
-    fields.map((field, index) => snakeWords(fieldName(field), `field_${index + 1}`)),
-  ).map(asIdentifier);
+    uniquely(
+      fields.map((field, index) => snakeWords(fieldName(field), `field_${index + 1}`)),
+      taken,
+    ).map(asIdentifier),
+  );
   const locals = localsFor(idents, context.places.functions);
 
   return fields.map((field, index): FieldPlan => {
@@ -603,7 +610,15 @@ export type ModelPlan = Readonly<{
  */
 export const planModel = (resource: Resource, names: RustNames): ModelPlan => {
   const context: Context = { names, places: placeNames(resource, names) };
-  const planned = fieldPlans(resource.fields, [], context, true);
+  // `ID` in a schema whose key is an `id` formation adds is a second `id` in
+  // snake case, and a struct holds one field of a name.
+  const planned = fieldPlans(
+    resource.fields,
+    [],
+    context,
+    true,
+    resource.key.origin === "added" ? [snakeWords(resource.key.name, "key")] : [],
+  );
   const keyType = keyTypeOf(resource);
   // A record always has its key, whatever the schema says of the field: a key
   // the server mints may be declared optional, and one the schema lacks is added.
@@ -872,7 +887,8 @@ export const emitModel = (resource: Resource, names: RustNames, plan: ModelPlan)
             }
           }),
           ...patterns.flatMap((declaration) => [
-            `static ${declaration.name}: Pattern = LazyLock::new(|| Regex::new(${quoted(declaration.source)}).ok());`,
+            // `regress` reads a pattern as JavaScript does, flags and all.
+            `static ${declaration.name}: Pattern = LazyLock::new(|| ${patternFlags(declaration.source) === "" ? `Regex::new(${quoted(declaration.source)})` : `Regex::with_flags(${quoted(declaration.source)}, ${quoted(patternFlags(declaration.source))})`}.ok());`,
             "",
           ]),
           "// ---- What the readers above are written in ------------------------------------",

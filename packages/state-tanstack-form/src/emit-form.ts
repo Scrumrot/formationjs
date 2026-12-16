@@ -204,7 +204,11 @@ const useBinding = (path: ${names.pathType}) => {
     name: path,
     value,
     error: useError(path),
-    change: (next: unknown) => field.handleChange(next),
+    change: (next: unknown) => {
+      field.handleChange(next);
+      // It was said of the value that was sent, and this is another.
+      release((about) => about === nameOf(path));
+    },
     blur: () => {
       field.handleBlur();
       // The schema is registered under "change" only (see the form above), so
@@ -348,6 +352,7 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
     append: () => {
       setKeyed({ ids: [...ids, \`row-\${keyed.next}\`], next: keyed.next + 1 });
       rows.pushFieldValue(name, blankRows[patternOf(path)]);
+      release((about) => about === name);
     },
     remove: (index) => {
       setKeyed({ ids: ids.filter((_, position) => position !== index), next: keyed.next });
@@ -355,6 +360,7 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
       // moves each later row's state (left, errors) up with the row, so one
       // row's error never lands on its neighbour.
       void rows.removeFieldValue(name, index);
+      release((about) => about === name);
     },
   };
 };
@@ -387,13 +393,16 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
     // Choosing a branch replaces the whole union with that branch's blank.
     // Keeping the old branch's fields would send them along on submit, where a
     // strict schema rejects them and a loose one silently accepts stale data.
-    setValue: (text) =>
+    setValue: (text) => {
       untyped.setFieldValue(
         name,
         union !== undefined && Object.keys(union.blanks).includes(text)
           ? union.blanks[text]
           : emptyOf(path, undefined),
-      ),
+      );
+      // Of the branch that was, its fields included.
+      release((about) => about === name || about.startsWith(\`\${name}.\`) || about.startsWith(\`\${name}[\`));
+    },
     onBlur: () => {
       // No \`useField\` stands behind the picker (it would subscribe to the
       // whole union), so leaving it is recorded by hand, the way
@@ -407,6 +416,17 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
 )}
 /** As much of a field's record as says whether a server has spoken about it. */
 type ServerJudged = Readonly<{ errorMap?: Readonly<{ onServer?: unknown }> }>;
+
+/** Lets go of what a server said about some fields, which TanStack Form leaves to whoever set it. */
+const release = (about: (name: string) => boolean): void =>
+  Object.entries(untyped.state.fieldMeta as Readonly<Record<string, ServerJudged | undefined>>)
+    .filter(([name, meta]) => meta?.errorMap?.onServer !== undefined && about(name))
+    .forEach(([name]) =>
+      untyped.setFieldMeta(name, (meta) => ({
+        ...meta,
+        errorMap: { ...meta?.errorMap, onServer: undefined },
+      })),
+    );
 
 export const ${names.form} = (): FormHandle => {
   // What \`useForm()\` does for a form it owns: announces it to the devtools
@@ -436,14 +456,7 @@ export const ${names.form} = (): FormHandle => {
       // counts against the form, and TanStack Form will not submit a form it
       // counts invalid: nothing could be sent again until something was
       // edited, though the server may no longer say what it said.
-      Object.entries(untyped.state.fieldMeta as Readonly<Record<string, ServerJudged | undefined>>)
-        .filter(([, meta]) => meta?.errorMap?.onServer !== undefined)
-        .forEach(([name]) =>
-          untyped.setFieldMeta(name, (meta) => ({
-            ...meta,
-            errorMap: { ...meta?.errorMap, onServer: undefined },
-          })),
-        );
+      release(() => true);
       untyped.setErrorMap({ onServer: undefined });
       void ${names.instance}.handleSubmit({
         onValid: async (data) => {
@@ -453,16 +466,16 @@ export const ${names.form} = (): FormHandle => {
           // goes under TanStack Form's "server" cause. Written to each path's
           // own record and not through \`setErrorMap\`, which files errors only
           // for fields that have registered with the form: a list and a union's
-          // picker have not, and theirs would be dropped. Marked as the form's, the
-          // way \`setErrorMap\` marks them, because that mark is what has
-          // TanStack Form release them on the next change.
+          // picker have not, and theirs would be dropped. Marked as the field's, and
+          // not as the form's, the way \`setErrorMap\` marks them: TanStack Form
+          // releases all the form's at once, whichever field was edited.
           Object.entries(placed)
             .filter(([path]) => path !== "")
             .forEach(([path, message]) =>
               untyped.setFieldMeta(nameOf(path), (meta) => ({
                 ...meta,
                 errorMap: { ...meta?.errorMap, onServer: message },
-                errorSourceMap: { ...meta?.errorSourceMap, onServer: "form" },
+                errorSourceMap: { ...meta?.errorSourceMap, onServer: "field" },
               })),
             );
           if (placed[""] !== undefined) untyped.setErrorMap({ onServer: placed[""] });

@@ -35,7 +35,13 @@ export type BlankPolicy = "prefer-null" | "prefer-undefined";
 
 const lastSegment = (field: FieldNode): string => field.path[field.path.length - 1] ?? "";
 
-const key = (name: string): string => (isIdentifier(name) ? name : tsString(name));
+/**
+ * A property's name where an object or a type is written. `__proto__` in
+ * brackets: written bare it sets an object's prototype and makes no property,
+ * and the form's values then lacked one their own type has.
+ */
+const key = (name: string): string =>
+  name === "__proto__" ? `[${tsString(name)}]` : isIdentifier(name) ? name : tsString(name);
 
 /** `null` or `undefined`: what "no value" is for a field, where it is not `""`. */
 export const emptyOf = (field: FieldNode, policy: BlankPolicy): null | undefined =>
@@ -47,7 +53,21 @@ export const emptyOf = (field: FieldNode, policy: BlankPolicy): null | undefined
  * stays `""` because that is a value the schema can judge, where `undefined`
  * would trade it for a type error the user cannot act on.
  */
-export const blankOf = (field: FieldNode, policy: BlankPolicy): unknown => {
+export const blankOf = (field: FieldNode, policy: BlankPolicy): unknown =>
+  blankFrom(field, policy, true);
+
+/**
+ * `seeds` is whether the defaults the schema states inside a section are in
+ * it from the start, and they are not in one that may be left out. Such a
+ * section is sent once something in it is filled in (`./sent`), and a country
+ * that began as "US" was something: the address nobody typed was an address,
+ * and its street was required of everybody. Nor can the form ask instead
+ * whether the section is still as it began, since a record's own may say just
+ * what the defaults say, and would be dropped from it on the next save.
+ */
+const blankFrom = (field: FieldNode, policy: BlankPolicy, seeds: boolean): unknown => {
+  const seeded = seeds && !field.optional && !field.nullable;
+
   switch (field.shape.kind) {
     case "string":
       return field.nullable || field.optional ? emptyOf(field, policy) : "";
@@ -64,7 +84,10 @@ export const blankOf = (field: FieldNode, policy: BlankPolicy): unknown => {
       return [];
     case "object":
       return Object.fromEntries(
-        field.shape.fields.map((child) => [lastSegment(child), initialOf(child, policy)]),
+        field.shape.fields.map((child) => [
+          lastSegment(child),
+          seeded ? initialOf(child, policy) : blankFrom(child, policy, false),
+        ]),
       );
   }
 };

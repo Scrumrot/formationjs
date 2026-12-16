@@ -742,6 +742,30 @@ describe("what a server found wrong with a submit", () => {
     expect(screen.queryByText("Already has an open order")).toBeNull();
   });
 
+  it("keeps a message while other fields are left and edited", async () => {
+    const user = userEvent.setup();
+
+    render(
+      <OrderForm
+        onSubmit={() => [
+          { path: "customer.email", message: "Already has an open order" },
+          { path: "lines.0.sku", message: "No such product" },
+        ]}
+      />,
+    );
+    await fillOrder(user);
+    await submit(user);
+    await screen.findByText("Already has an open order");
+
+    // One field left as it is, and one edited: neither is the one spoken of.
+    await user.click(screen.getByLabelText(/Full name/));
+    await user.tab();
+    await user.type(screen.getByLabelText(/SKU/), "2");
+
+    expect(screen.queryByText("Already has an open order")).toBeTruthy();
+    expect(screen.queryByText("No such product")).toBeNull();
+  });
+
   it("shows as the form's own what is said about the form, or about nothing it draws", async () => {
     const user = userEvent.setup();
     const onSubmit = vi
@@ -848,6 +872,19 @@ describe("SharingForm (a value that is one of some words, or a list)", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     // And nothing of who may write, which was left unset.
     expect(onSubmit.mock.calls[0]?.[0]).toEqual({ document: "Minutes", read: "signed-in" });
+  });
+
+  it("lets go of what it said of no choice once there is one", async () => {
+    const user = userEvent.setup();
+
+    render(<SharingForm onSubmit={vi.fn()} />);
+    await user.type(screen.getByLabelText(/Document/), "Minutes");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    await screen.findByText("Select an option");
+
+    await pick(user, /^Who may read/, "Anyone");
+
+    await waitFor(() => expect(screen.queryByText("Select an option")).toBeNull());
   });
 
   it("sends the list as a list, row by row", async () => {

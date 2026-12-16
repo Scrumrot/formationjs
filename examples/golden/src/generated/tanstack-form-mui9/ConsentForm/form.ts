@@ -233,7 +233,11 @@ const useBinding = (path: ConsentPath) => {
     name: path,
     value,
     error: useError(path),
-    change: (next: unknown) => field.handleChange(next),
+    change: (next: unknown) => {
+      field.handleChange(next);
+      // It was said of the value that was sent, and this is another.
+      release((about) => about === nameOf(path));
+    },
     blur: () => {
       field.handleBlur();
       // The schema is registered under "change" only (see the form above), so
@@ -251,6 +255,17 @@ export const useConsentBoolean = (path: ConsentBooleanPath): FieldHandle<boolean
 
 /** As much of a field's record as says whether a server has spoken about it. */
 type ServerJudged = Readonly<{ errorMap?: Readonly<{ onServer?: unknown }> }>;
+
+/** Lets go of what a server said about some fields, which TanStack Form leaves to whoever set it. */
+const release = (about: (name: string) => boolean): void =>
+  Object.entries(untyped.state.fieldMeta as Readonly<Record<string, ServerJudged | undefined>>)
+    .filter(([name, meta]) => meta?.errorMap?.onServer !== undefined && about(name))
+    .forEach(([name]) =>
+      untyped.setFieldMeta(name, (meta) => ({
+        ...meta,
+        errorMap: { ...meta?.errorMap, onServer: undefined },
+      })),
+    );
 
 export const useConsentForm = (): FormHandle => {
   // What `useForm()` does for a form it owns: announces it to the devtools
@@ -282,14 +297,7 @@ export const useConsentForm = (): FormHandle => {
       // counts against the form, and TanStack Form will not submit a form it
       // counts invalid: nothing could be sent again until something was
       // edited, though the server may no longer say what it said.
-      Object.entries(untyped.state.fieldMeta as Readonly<Record<string, ServerJudged | undefined>>)
-        .filter(([, meta]) => meta?.errorMap?.onServer !== undefined)
-        .forEach(([name]) =>
-          untyped.setFieldMeta(name, (meta) => ({
-            ...meta,
-            errorMap: { ...meta?.errorMap, onServer: undefined },
-          })),
-        );
+      release(() => true);
       untyped.setErrorMap({ onServer: undefined });
       void consentForm.handleSubmit({
         onValid: async (data) => {
@@ -299,16 +307,16 @@ export const useConsentForm = (): FormHandle => {
           // goes under TanStack Form's "server" cause. Written to each path's
           // own record and not through `setErrorMap`, which files errors only
           // for fields that have registered with the form: a list and a union's
-          // picker have not, and theirs would be dropped. Marked as the form's, the
-          // way `setErrorMap` marks them, because that mark is what has
-          // TanStack Form release them on the next change.
+          // picker have not, and theirs would be dropped. Marked as the field's, and
+          // not as the form's, the way `setErrorMap` marks them: TanStack Form
+          // releases all the form's at once, whichever field was edited.
           Object.entries(placed)
             .filter(([path]) => path !== "")
             .forEach(([path, message]) =>
               untyped.setFieldMeta(nameOf(path), (meta) => ({
                 ...meta,
                 errorMap: { ...meta?.errorMap, onServer: message },
-                errorSourceMap: { ...meta?.errorSourceMap, onServer: "form" },
+                errorSourceMap: { ...meta?.errorSourceMap, onServer: "field" },
               })),
             );
           if (placed[""] !== undefined) untyped.setErrorMap({ onServer: placed[""] });

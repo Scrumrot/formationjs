@@ -144,6 +144,17 @@ type OverrideContext = Readonly<{
   jsonSchema: Record<string, unknown>;
 }>;
 
+const CHECKED_FORMATS: readonly unknown[] = ["email", "uri", "uuid", "date", "date-time"];
+
+const CHECK_NAMES: readonly unknown[] = [
+  "starts_with",
+  "ends_with",
+  "includes",
+  "lowercase",
+  "uppercase",
+  "regex",
+];
+
 const override = (context: OverrideContext): void => {
   const target = context.jsonSchema;
   const def = context.zodSchema._zod?.def;
@@ -167,9 +178,13 @@ const override = (context: OverrideContext): void => {
     // first keeps meaning exactly what it meant.
     if (def.coerce === true) target["x-formation-coerce"] = true;
   }
-  // Zod restates each built-in format as a regex beside `format`. The form
-  // validates with the real schema, so the copy is noise in the IR.
-  if (typeof target["format"] === "string") delete target["pattern"];
+  // Zod restates each built-in format as a regex beside `format`. Of the ones
+  // formation checks itself, the copy is noise in the IR. Of any other it is
+  // the only statement of the rule there is for whatever is not checked with
+  // the real schema: a service in Rust, an example.
+  if (CHECKED_FORMATS.includes(target["format"])) delete target["pattern"];
+  // And these are no formats, but Zod's names for its own checks.
+  if (CHECK_NAMES.includes(target["format"])) delete target["format"];
   // `z.int()` documents the float-safe range as bounds; they are not limits
   // anyone chose.
   if (target["maximum"] === Number.MAX_SAFE_INTEGER) delete target["maximum"];

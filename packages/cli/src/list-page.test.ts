@@ -757,7 +757,10 @@ describe("one record, read on its own", () => {
     expect(record).toContain(
       'const writtenDayFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });',
     );
-    expect(record).toContain("{writtenDayFormat.format(Date.parse(record.discharge.on))}");
+    // And text that is no date as it is: `format` throws at one.
+    expect(record).toContain(
+      "{Number.isNaN(Date.parse(record.discharge.on)) ? record.discharge.on : writtenDayFormat.format(Date.parse(record.discharge.on))}",
+    );
   });
 
   it("draws a list item by item, and one that is absent as one that is empty", () => {

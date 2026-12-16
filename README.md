@@ -979,6 +979,24 @@ of their own, and a CI workflow for GitHub. `docker compose up --build` is the w
 it. CI builds that image from a created project, brings it up with its compose file, and
 writes every resource through it on a Postgres server.
 
+A project is created once, and a fix to its template reaches it afterwards all the same:
+
+```bash
+npx @formationjs/cli@latest upgrade --dry-run    # what would change, and what would not
+npx @formationjs/cli@latest upgrade
+```
+
+`upgrade` carries the template as that version has it into the project, and then syncs. A
+file nobody edited is replaced. One edited here and changed there is merged, a
+`package.json` by name and any other by line. Where one line changed on both sides the file
+is left as it was, with the template's version in `.formation/upgrade/` beside it. What
+the project deleted stays deleted, and a file it would merge has to be committed first, so
+that what it did can be read (`git diff`) and undone. Merging needs the text formation
+first wrote. It is looked for in the project's own git history, and where it was never
+committed the run says how to make it again with the version that wrote it
+(`--from`). Nothing is fetched and nothing is run but git. A project created before 0.4 has
+no record of its template: say it once, `--template fullstack`.
+
 What a created project is made of is fetched from three places, and each is named once,
 where a build can say otherwise: the image it starts from (`--build-arg NODE_IMAGE=...`,
 or the two a Rust service has), its packages (a `.npmrc`, which the image's build reads)

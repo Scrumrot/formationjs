@@ -17,7 +17,7 @@ import {
   surveyOf,
   verdictOn,
 } from "./reach.js";
-import type { Manifest, PendingFile, PruneScope } from "./write.js";
+import type { Manifest, PendingFile, PruneScope, TemplateRecord } from "./write.js";
 import {
   emptiedBy,
   fingerprintOf,
@@ -188,6 +188,14 @@ export type DeliverRequest = Readonly<{
    * at all.
    */
   alongside?: readonly GeneratedFile[];
+  /**
+   * Set by a run that writes a template's files (`create`, `upgrade`): what
+   * the manifest is to hold of it. `recorded` are fingerprints for files of
+   * the template this delivery does not itself write, or writes as
+   * `alongside`: a merged file is recorded as what the template had, which is
+   * what the next upgrade starts from, and so still counts as edited.
+   */
+  template?: TemplateRecord & Readonly<{ recorded?: Readonly<Record<string, string>> }>;
   /** Set by a project run (`create`, `sync`, `add`). */
   project?: Readonly<{
     /**
@@ -712,10 +720,22 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
       Promise.resolve(),
     );
 
+  const origin = request.template;
   const generated = request.project?.generated;
   const folders = request.project?.folders ?? asked?.under;
   const settled = settleManifest(
-    plan.manifest,
+    origin === undefined
+      ? plan.manifest
+      : {
+          ...plan.manifest,
+          files: { ...plan.manifest.files, ...origin.recorded },
+          template: {
+            ...(origin.id === undefined ? {} : { id: origin.id }),
+            ...(origin.version === undefined ? {} : { version: origin.version }),
+            name: origin.name,
+            files: origin.files,
+          },
+        },
     // No longer formation's: removed, already gone, or edited and so the
     // project's own from here on. One that could not be removed stays on
     // record, which is what makes the next run try again.

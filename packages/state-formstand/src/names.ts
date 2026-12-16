@@ -1,6 +1,5 @@
-import { camelCase } from "@formationjs/core";
 import type { BlankPolicy, StateNames } from "@formationjs/state-kit";
-import { stateNames } from "@formationjs/state-kit";
+import { instanceName, stateNames } from "@formationjs/state-kit";
 
 /**
  * formstand's own answer to what a cleared optional-and-nullable field holds.
@@ -21,5 +20,5 @@ export const formNames = (formName: string): FormNames => ({
   // `profileForm`, beside the component `ProfileForm`. The near-collision is
   // accepted: this is the name a formstand user would give it by hand, and it
   // is what they will pass to `useIsDirty`, the devtools, and `setError`.
-  instance: `${camelCase(formName)}Form`,
+  instance: instanceName(formName),
 });

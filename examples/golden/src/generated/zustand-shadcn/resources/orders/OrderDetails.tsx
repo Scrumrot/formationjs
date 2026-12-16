@@ -51,13 +51,17 @@ export const OrderDetails = ({ record }: OrderDetailsProps) => {
         </dd>
         <dt className="text-muted-foreground">Placed At</dt>
         <dd className="whitespace-pre-wrap break-words">
-          {momentFormat.format(Date.parse(record.placedAt))}
+          {Number.isNaN(Date.parse(record.placedAt))
+            ? record.placedAt
+            : momentFormat.format(Date.parse(record.placedAt))}
         </dd>
         <dt className="text-muted-foreground">Deliver By</dt>
         <dd className="whitespace-pre-wrap break-words">
           {record.deliverBy === undefined || record.deliverBy === null
             ? "Not set"
-            : writtenDayFormat.format(Date.parse(record.deliverBy))}
+            : Number.isNaN(Date.parse(record.deliverBy))
+              ? record.deliverBy
+              : writtenDayFormat.format(Date.parse(record.deliverBy))}
         </dd>
         <dt className="text-muted-foreground">Express</dt>
         <dd className="whitespace-pre-wrap break-words">{record.express ? "Yes" : "No"}</dd>

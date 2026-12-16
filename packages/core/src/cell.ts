@@ -144,16 +144,18 @@ export const cellOf = (
           : "day";
       // Text has to be read before it can be written out again; a `Date` is
       // taken as it is.
-      const moment =
-        wire || shape.encoding === "iso-string"
-          ? call(member(ref("Date"), "parse"), [access])
-          : access;
+      const written = wire || shape.encoding === "iso-string";
+      const moment = written ? call(member(ref("Date"), "parse"), [access]) : access;
+      const shown = call(member(ref(DATE_FORMATS[format].name), "format"), [moment]);
 
       return {
         cell: blankWhenAbsent(
           field,
           access,
-          call(member(ref(DATE_FORMATS[format].name), "format"), [moment]),
+          // Text that is no date is shown as it is. A record may be older than
+          // the rule that refuses it, and `format` throws at one: a single
+          // such row took the whole page with it.
+          written ? cond(call(ref("Number.isNaN"), [moment]), access, shown) : shown,
           blank,
         ),
         numeric: false,

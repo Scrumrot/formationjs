@@ -1,5 +1,5 @@
 import type { Bound, EnumOption, FieldNode, FieldShape, StringFormat } from "@formationjs/core";
-import { wordsOrListOf } from "@formationjs/core";
+import { patternRegExp, wordsOrListOf } from "@formationjs/core";
 import { z } from "zod";
 
 import { isInheritedName } from "./emit-zod-schema.js";
@@ -82,13 +82,7 @@ const textBase = (shape: Extract<FieldShape, { kind: "string" }>): Text => {
  * some other way, and a Rust reader given one finds it in nothing and so
  * refuses every value, which no description could say either.
  */
-const compiled = (pattern: string): RegExp | undefined => {
-  try {
-    return new RegExp(pattern);
-  } catch {
-    return undefined;
-  }
-};
+const compiled = patternRegExp;
 
 const textSchema = (shape: Extract<FieldShape, { kind: "string" }>): Text => {
   const { min, max, pattern } = shape;

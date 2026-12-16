@@ -2,7 +2,7 @@
 import type { z } from "zod";
 
 import { meetingInputSchema } from "./model";
-import type { Meeting, MeetingKey } from "./model";
+import type { Meeting, MeetingInput, MeetingKey } from "./model";
 import type { MeetingFilter, MeetingPage, MeetingSort, MeetingRepository } from "./repository";
 
 /**
@@ -552,6 +552,22 @@ const unstorable = (input: unknown): readonly MeetingIssue[] => {
   ];
 };
 
+/**
+ * No calendar a database keeps has a year 0000, though ISO text can spell one
+ * and the validator lets it through.
+ * A `Date` made of what was sent can be in any year at all, and one outside
+ * four digits has no spelling every driver and database reads alike.
+ */
+const undatable = (input: MeetingInput): readonly MeetingIssue[] =>
+  [
+    { path: "startsAt", value: input.startsAt },
+    { path: "endsAt", value: input.endsAt },
+  ].flatMap(({ path, value }) =>
+    value instanceof Date && (value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999)
+      ? [{ path, message: "Must be in a year from 1 to 9999" }]
+      : [],
+  );
+
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -627,7 +643,7 @@ const answering = (repository: MeetingRepository): MeetingHandlers => ({
 
     if (!parsed.success) return invalid(parsed.error);
 
-    const refused = unstorable(parsed.data);
+    const refused = [...unstorable(parsed.data), ...undatable(parsed.data)];
 
     if (refused.length > 0) return rejected(refused);
 
@@ -656,7 +672,7 @@ const answering = (repository: MeetingRepository): MeetingHandlers => ({
 
     if (!parsed.success) return invalid(parsed.error);
 
-    const refused = unstorable(parsed.data);
+    const refused = [...unstorable(parsed.data), ...undatable(parsed.data)];
 
     if (refused.length > 0) return rejected(refused);
 
@@ -684,7 +700,7 @@ const answering = (repository: MeetingRepository): MeetingHandlers => ({
 
       if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };
 
-      const refused = unstorable(parsed.data);
+      const refused = [...unstorable(parsed.data), ...undatable(parsed.data)];
 
       return refused.length > 0
         ? { kind: "refuse", refusal: rejected(refused) }

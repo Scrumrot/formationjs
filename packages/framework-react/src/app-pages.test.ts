@@ -40,6 +40,20 @@ const record: NonNullable<AppPageInput["record"]> = {
   key: "id",
 };
 
+describe("a page for one record beside a resource of that name", () => {
+  it("is two components and not one declared twice", () => {
+    const named = (name: string, slug: string, extra: Partial<AppPageInput> = {}): AppPageInput =>
+      page({ name, slug, ...extra });
+    const source = emitAppPages({
+      pages: [named("Order", "orders", { record }), named("OrderRecord", "order-records")],
+    } as Parameters<typeof emitAppPages>[0]);
+    const declared = source.match(/const \w+Page = /g) ?? [];
+
+    expect(new Set(declared).size).toBe(declared.length);
+    expect(declared).toContain("const OrderOneRecordPage = ");
+  });
+});
+
 /** Everything on one line with single spaces, so a pinned phrase does not depend on where a line breaks. */
 const flat = (source: string): string => source.replace(/\s+/g, " ");
 

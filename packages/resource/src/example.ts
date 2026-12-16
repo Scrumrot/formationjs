@@ -191,7 +191,13 @@ const textOf = (shape: TextShape, variant: Variant, place: Place): Made => {
 
 // ---- Numbers ------------------------------------------------------------------
 
-const decimalsOf = (step: number): number => (String(step).split(".")[1] ?? "").length;
+const decimalsOf = (step: number): number => {
+  // A small step is written `1e-7`, where the exponent moves the point. And no
+  // more than `toFixed` takes.
+  const [digits = "", exponent = "0"] = String(step).split("e");
+
+  return Math.min(100, Math.max(0, (digits.split(".")[1] ?? "").length - Number(exponent)));
+};
 
 /** Whether a number is a multiple of a step, as near as floating point can say. */
 const onStep = (candidate: number, step: number): boolean => {
@@ -303,7 +309,9 @@ const dateOf = (shape: DateShape, variant: Variant, place: Place): Made => {
     ...(latest === undefined ? [] : [latest - days, latest - (variant + 1) * DAY, latest]),
   ].find(
     (time) =>
-      (earliest === undefined || time >= earliest) && (latest === undefined || time <= latest),
+      inFourDigits(time) &&
+      (earliest === undefined || time >= earliest) &&
+      (latest === undefined || time <= latest),
   );
 
   return chosen === undefined
@@ -392,6 +400,12 @@ const offTheCalendar = (text: string): boolean => {
   return day !== undefined && !isCalendarDay(day);
 };
 
+const inFourDigits = (time: number): boolean => {
+  const year = new Date(time).getUTCFullYear();
+
+  return year >= 1 && year <= 9999;
+};
+
 const statedDate = (shape: DateShape, stated: unknown): Made => {
   const time = typeof stated === "string" ? timeOf(stated) : undefined;
 
@@ -403,6 +417,9 @@ const statedDate = (shape: DateShape, stated: unknown): Made => {
     return none("it is not a date the field can be sent");
   }
   if (offTheCalendar(stated)) return none("it names a day no calendar has");
+  // ISO text can spell the year 0000 and years of five digits, and the routes
+  // refuse both: no database keeps the one, or reads the other.
+  if (!inFourDigits(time)) return none("its year is not one from 1 to 9999");
   // A day stays as it was written, once it is a day. A date-time is respelled:
   // see `spelled`.
   if (!isMoment(shape)) {
@@ -673,7 +690,11 @@ type Whole = Readonly<{
 const wholeExamples = (resource: Resource, fields: readonly FieldNode[]): Whole => {
   const read = (resource.examples ?? []).map((example) => ({
     example,
-    made: isObject(example) ? statedRecord(fields, example) : none("it is not an object"),
+    made: !isObject(example)
+      ? none("it is not an object")
+      : offTheUrl(resource, example[resource.key.name])
+        ? none(`of its ${JSON.stringify(resource.key.name)}, ${OFF_THE_URL}`)
+        : statedRecord(fields, example),
   }));
 
   return {
@@ -689,6 +710,37 @@ const wholeExamples = (resource: Resource, fields: readonly FieldNode[]): Whole 
           ]
         : [],
     ),
+  };
+};
+
+const OFF_THE_URL = "it cannot be the last part of a URL, which is where the key of a record is";
+
+/**
+ * Whether a key the client mints is one the routes refuse, since no URL could
+ * lead to its record: the handlers' `unaddressable`, asked of an example.
+ */
+const offTheUrl = (resource: Resource, key: unknown): boolean =>
+  resource.key.mintedBy === "client" &&
+  (key === "" || key === "." || key === ".." || (typeof key === "number" && key < 0));
+
+/**
+ * The key's field without the examples no record could be found under, and a
+ * number's without the negative half. Every other field is as it was.
+ */
+const addressed = (resource: Resource, field: FieldNode): FieldNode => {
+  if (resource.key.mintedBy !== "client" || fieldName(field) !== resource.key.name) return field;
+
+  const { examples, shape } = field;
+
+  return {
+    ...field,
+    ...(examples === undefined
+      ? {}
+      : { examples: examples.filter((example) => !offTheUrl(resource, example)) }),
+    shape:
+      shape.kind === "number" && (shape.min === undefined || shape.min.value < 0)
+        ? { ...shape, min: { value: 0 } }
+        : shape,
   };
 };
 
@@ -780,7 +832,21 @@ const chosenFor = (resource: Resource): Exampled => {
 
   const fields = inputFields(resource);
   const whole = wholeExamples(resource, fields);
-  const passedOver = [...whole.diagnostics, ...ignoredFieldExamples(fields)];
+  const passedOver = [
+    ...whole.diagnostics,
+    ...ignoredFieldExamples(fields),
+    ...fields.flatMap((field) =>
+      (fieldName(field) === resource.key.name ? (field.examples ?? []) : [])
+        .filter((example) => offTheUrl(resource, example))
+        .map((example) =>
+          ignored(
+            `The schema gives ${quoted(field.path)} the example ${JSON.stringify(example)}, which is not used: ${OFF_THE_URL}.`,
+            field.path,
+          ),
+        ),
+    ),
+  ];
+  const addressable = fields.map((field) => addressed(resource, field));
   const first = whole.bodies[0];
 
   if (first !== undefined) {
@@ -791,8 +857,8 @@ const chosenFor = (resource: Resource): Exampled => {
     };
   }
 
-  const create = objectOf(fields, 0);
-  const replace = objectOf(fields, 1);
+  const create = objectOf(addressable, 0);
+  const replace = objectOf(addressable, 1);
 
   return create.kind === "value" &&
     replace.kind === "value" &&

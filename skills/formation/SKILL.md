@@ -66,6 +66,8 @@ npx formation add schemas/customer.json     # new entity: saved in the config, g
 npx formation sync                          # after changing a schema or the config
 ```
 
+To bring a project up to the template a newer formation has (`upgrade`, from 0.4.0), run `npx @formationjs/cli@latest upgrade --dry-run`, then without `--dry-run`, in a project whose work is committed. Read the diagnostics: `project/upgrade-left` (`warning`) names each file it did not change or where the project's own value was kept, with the template's version in `.formation/upgrade/<path>.new`; carry over what is wanted and delete that copy. `project/upgrade-refused` says what has to be settled first (no template on record: pass `--template <id>`; uncommitted edits: commit them). Then `npm install` and the project's own tests.
+
 `npm run sync` is `formation sync`. Both commands act on the directory they are run in, which has to hold `formation.config.json` (otherwise `project/config-missing`, `usage`).
 
 - `add` takes the flags that describe one entity: `--schema`, `--select`, `--export`, `--name`, `--key`, `--plural`, `--operations`. The stack is the config's, not a flag.

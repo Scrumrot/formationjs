@@ -7,6 +7,7 @@ import {
   composeAxumApp,
   composeResourcesModule,
   isAxumLogs,
+  isRustWord,
 } from "@formationjs/api-axum";
 import { composeApp as composeExpressApp } from "@formationjs/api-express";
 import { composeApp as composeFastifyApp } from "@formationjs/api-fastify";
@@ -137,22 +138,26 @@ const cratePath = (path: string): string =>
 
 const RUST_MODULE = /^src(\/[a-z_][a-z0-9_]*)+$/;
 
+/** Whether a path is one of a crate's modules, each part of it a name Rust leaves to others: `src/gen` is not. */
+const isRustModule = (path: string): boolean =>
+  RUST_MODULE.test(path) && !path.split("/").some(isRustWord);
+
 /**
  * Where a Rust project's generated modules may not go. A crate's modules are
  * its files under `src`, each folder and file a module named for it, so a
  * path that is not one of those is a file the compiler never reads.
  */
 const rustLayoutProblems = (config: ProjectConfig): readonly Diagnostic[] => [
-  ...(RUST_MODULE.test(posixPath(config.server.out))
+  ...(isRustModule(posixPath(config.server.out))
     ? []
     : [
         invalidConfig(
-          `"out" is where a Rust project's resources go, each a module of the crate: a path under src whose every part is a module name (lower case, digits and underscores), such as "src/resources". ${JSON.stringify(config.server.out)} is not one.`,
+          `"out" is where a Rust project's resources go, each a module of the crate: a path under src whose every part is a module name (lower case, digits and underscores, and no word Rust keeps for itself), such as "src/resources". ${JSON.stringify(config.server.out)} is not one.`,
           ["server", "out"],
         ),
       ]),
   ...(config.server.app === undefined ||
-  RUST_MODULE.test(posixPath(config.server.app).replace(/\.rs$/, ""))
+  isRustModule(posixPath(config.server.app).replace(/\.rs$/, ""))
     ? []
     : [
         invalidConfig(
@@ -653,7 +658,9 @@ const importedBy = (mount: Omit<Mounted, "from">): readonly string[] => [
   mount.memoryRepository,
   mount.routes,
   ...(mount.openapi === undefined ? [] : [mount.openapi]),
-  ...(mount.example === undefined ? [] : [mount.example.bodies, mount.example.inputSchema]),
+  ...(mount.example === undefined
+    ? []
+    : [mount.example.bodies, mount.example.refused, mount.example.inputSchema]),
   // Not the client type beside it: that one is the same type whichever
   // resource it comes from, and the app imports it once.
   ...(mount.database === undefined ? [] : [mount.database.factory]),
@@ -672,6 +679,19 @@ const REPOSITORIES: SharedSpace = {
   key: "plural",
   clash: (name, first, second) =>
     `"${first}" and "${second}" would both be "${name}" among the repositories the app is handed, though their folders differ.`,
+};
+
+/** The name of a table, as its database's adapter describes it. The project reads no more of it than that. */
+const tableNames = (table: unknown): readonly string[] =>
+  typeof table === "object" && table !== null && "name" in table && typeof table.name === "string"
+    ? [table.name]
+    : [];
+
+const TABLES: SharedSpace = {
+  names: (resource) => tableNames(resource.table),
+  key: "plural",
+  clash: (name, first, second) =>
+    `"${first}" and "${second}" would both be kept in the table "${name}", though their folders differ: the migration would create it twice, and every run after would change one into the other.`,
 };
 
 const IMPORTS: SharedSpace = {
@@ -1553,6 +1573,7 @@ export const generateProject = async (
   // only when that app serves one.
   const clashes = clashesAmong(entries, [
     FOLDERS,
+    TABLES,
     ...(config.server.app === undefined ? [] : [REPOSITORIES, IMPORTS]),
     ...(config.server.app === undefined || config.server.openapi === undefined ? [] : [COMPONENTS]),
   ]);
@@ -1764,7 +1785,7 @@ export const generateProject = async (
 
 // ---- Commands ----------------------------------------------------------------
 
-const readConfig = async (root: string): Promise<Outcome<ProjectConfig> | undefined> => {
+export const readConfig = async (root: string): Promise<Outcome<ProjectConfig> | undefined> => {
   const read = await readText(join(root, CONFIG_FILE));
 
   return configRead(read)?.parsed;
@@ -1800,7 +1821,7 @@ const configRead = (
   }
 };
 
-const missingConfig = (command: RunResult["command"]): RunResult =>
+export const missingConfig = (command: RunResult["command"]): RunResult =>
   failedRun({ command }, "usage", [
     {
       severity: "error",
@@ -2032,7 +2053,8 @@ const recordOf = (
   },
 });
 
-const syncProject = async (
+/** What `sync` does once it holds the lock, for a run that already does (`upgrade`). */
+export const syncProject = async (
   options: ProjectRunOptions,
   cwd: string,
   within: string | undefined,
@@ -2377,6 +2399,8 @@ export type CreateOptions = ProjectRunOptions &
     name?: string;
     /** The version range of @formationjs/cli the project depends on. */
     cli: string;
+    /** This version of formation, exactly, for the project's record of what made it. */
+    version?: string;
     /** What answers HTTP, where the template leaves that open. Default: the template's first. */
     api?: string;
     /** How callers are identified, where the template leaves that open. Default: the template's first. */
@@ -2447,7 +2471,9 @@ const languageOf = (config: ProjectConfig): "typescript" | "rust" => {
  */
 const crateNameProblem = (name: string): string | undefined =>
   /^[a-z][a-z0-9_-]*$/.test(name)
-    ? undefined
+    ? isRustWord(name)
+      ? "that is a word Rust keeps for itself, and its code has to name the crate"
+      : undefined
     : "a crate's name starts with a lower-case letter and holds only lower-case letters, digits, hyphens and underscores";
 
 const refusedCrateName = (name: string | undefined): readonly Diagnostic[] => {
@@ -2831,6 +2857,13 @@ export const executeCreate = async (
       cwd: root,
       force: options.force,
       dryRun: options.dryRun,
+      // And which template it was, so that `upgrade` need not be told.
+      template: {
+        ...(ours ? { id: options.template } : {}),
+        ...(options.version === undefined ? {} : { version: options.version }),
+        name,
+        files: skeleton.map((file) => file.path),
+      },
       // Recorded, so that the project's first `sync` already knows which files
       // came from the config, which directories it named for them, and
       // which file each `app` was. Nothing is removed by a create.

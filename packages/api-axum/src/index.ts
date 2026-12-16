@@ -42,7 +42,7 @@ export type { AuditSource } from "./emit-audit.js";
 export { composeAxumApp, composeResourcesModule } from "./emit-app.js";
 export { ZOD_DATE, ZOD_DATE_TIME, ZOD_EMAIL, ZOD_UUID } from "./helpers.js";
 export { TAKEN_TYPE_NAMES } from "./names.js";
-export { rustString } from "./rust.js";
+export { isRustWord, rustString } from "./rust.js";
 
 /**
  * A resource as a Rust module for axum:

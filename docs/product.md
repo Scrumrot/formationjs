@@ -932,13 +932,17 @@ The form lane continues beside these and is not reordered by them: generated tes
 What the owner has asked for after those. What is built says so, the rest is not begun,
 and each ends, as a milestone does, with something a golden project or a test checks.
 
-- **Bring a created project up to the template it came from.** A project is created from a
-  template once and never hears of it again: a fix to how a caller is identified reaches
-  the next project and none of the ones already made. `formation upgrade` would compare
-  the template a project was created from with the one the CLI holds now and carry the
-  difference into the project, leaving alone what its authors changed and saying where the
-  two meet. It will likely need the manifest to record which template files a project was
-  given, as it records the generated ones.
+- **Bring a created project up to the template it came from. Built.** A project is created
+  from a template once, and a fix to how a caller is identified reached the next project and
+  none of the ones already made. `formation upgrade` carries the template the CLI holds now
+  into the project: a file nobody edited is taken, one changed on both sides is merged, and
+  one that cannot be is left with the template's beside it (`upgrade-plan.ts` in `cli`).
+  The manifest always held a hash of each file a project was given, so projects made before
+  the command can use it. The text behind a hash comes from the project's git history, or
+  from a project made again with the old version (`--from`): two real projects were tried,
+  and one had been edited before its first commit. Not built: a list of what each version
+  changed and why, which is what somebody deciding whether to upgrade wants to read, and
+  the lines themselves on a dry run ("what a run would change, shown", below).
 - **Adopt a project formation did not create.** `add` and `sync` need a config and a
   manifest. `formation adopt` would write both into an app that exists (which framework
   answers HTTP, where generated folders go) and generate beside what is there, touching no

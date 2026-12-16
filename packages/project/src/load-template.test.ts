@@ -163,6 +163,15 @@ describe("a template's manifest", () => {
       expect(places(withServer({ out: path }))).toEqual(["config.server.out"]);
       expect(places(withServer({ app: path }))).toEqual(["config.server.app"]);
       expect(places(withServer({ migrations: path }))).toEqual(["config.server.migrations"]);
+      // And where a Rust project's web side goes, which was not asked after.
+      ["out", "app"].forEach((key) => {
+        expect(
+          places({
+            ...manifest,
+            config: { ...manifest.config, web: { ui: "mui", out: "web/src", [key]: path } },
+          }),
+        ).toContain(`config.web.${key}`);
+      });
       expect(
         places({
           ...manifest,

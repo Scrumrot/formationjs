@@ -449,11 +449,15 @@ const rulesOf = (shape: FieldShape, column: string): readonly Rule[] => {
 /** Postgres keeps 63 bytes of an identifier and silently drops the rest. */
 const IDENTIFIER_LIMIT = 63;
 
-/** A short, stable fingerprint (FNV-1a), for telling apart names that share their first 63 bytes. */
+/**
+ * A short, stable fingerprint (FNV-1a), for telling apart names that share
+ * their first 63 bytes. Of whole characters: by its first half alone, one
+ * emoji is another, and a table had two columns of one name.
+ */
 const fingerprint = (value: string): string =>
   [...value]
     .reduce(
-      (hash, character) => Math.imul(hash ^ character.charCodeAt(0), 16777619) >>> 0,
+      (hash, character) => Math.imul(hash ^ (character.codePointAt(0) ?? 0), 16777619) >>> 0,
       2166136261,
     )
     .toString(16)

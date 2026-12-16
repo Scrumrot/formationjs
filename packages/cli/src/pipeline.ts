@@ -27,7 +27,9 @@ import {
   ok,
   tsString,
 } from "@formationjs/core";
+import { parseDocument } from "./parse-document.js";
 import { notText, readText } from "./read-text.js";
+import { reexport, schemaExportFor } from "./schema-export.js";
 import type {
   DetailsPageStateInput,
   ListPageCall,
@@ -51,7 +53,6 @@ import { tanstackFormAdapter } from "@formationjs/state-tanstack-form";
 import { zustandAdapter } from "@formationjs/state-zustand";
 import { muiAdapter, muiMajors } from "@formationjs/ui-mui";
 import { componentsUsed, DEFAULT_UI_ALIAS, shadcnAdapter } from "@formationjs/ui-shadcn";
-import { parse as parseYaml } from "yaml";
 
 import { importSpecifier } from "./import-specifier.js";
 
@@ -315,43 +316,18 @@ const ingestZod = async (request: GenerateRequest, formDir: (name: string) => st
   if (outcome.kind === "failed") return outcome;
 
   const { form, exportName } = outcome.value;
-  const schemaExport = exportName === "default" ? `${camelCase(form.name)}Schema` : exportName;
+  const schemaExport = schemaExportFor(exportName, form.name);
   const from = importSpecifier(formDir(form.name), request.schemaPath);
 
   // The original schema is re-exported, never re-emitted: refinements,
   // transforms and custom messages have no JSON Schema form, so a regenerated
   // copy would validate less than the schema the user wrote.
-  const content =
-    exportName === "default"
-      ? `export { default as ${schemaExport} } from ${tsString(from)};\n`
-      : `export { ${schemaExport} } from ${tsString(from)};\n`;
+  const content = reexport(exportName, schemaExport, tsString(from));
 
   return ok<Ingested>(
     { form, schemaExport, schemaFile: { path: `${SCHEMA_MODULE}.ts`, content } },
     outcome.diagnostics,
   );
-};
-
-const parseDocument = (
-  text: string,
-  path: string,
-):
-  | Readonly<{ kind: "parsed"; document: unknown }>
-  | Readonly<{ kind: "invalid"; message: string }> => {
-  // The text has no byte-order mark by now, and is UTF-8: `readText` took
-  // the one an editor writes and refused what it could not read as text.
-  try {
-    // YAML is a superset of JSON, but JSON.parse gives the better error message
-    // for a `.json` file, so each extension gets its own parser.
-    return {
-      kind: "parsed",
-      document: /\.ya?ml$/i.test(path)
-        ? (parseYaml(text) as unknown)
-        : (JSON.parse(text) as unknown),
-    };
-  } catch (cause) {
-    return { kind: "invalid", message: cause instanceof Error ? cause.message : String(cause) };
-  }
 };
 
 const ingestDocument = async (request: GenerateRequest): Promise<Outcome<Ingested>> => {
@@ -362,7 +338,7 @@ const ingestDocument = async (request: GenerateRequest): Promise<Outcome<Ingeste
     return failed([unreadable(refused ?? "", request.schemaPath)]);
   }
 
-  const parsed = parseDocument(read.text, request.schemaPath);
+  const parsed = parseDocument(request.schemaPath, read.text);
 
   if (parsed.kind === "invalid") {
     return failed([

@@ -172,6 +172,51 @@ const sentBy = (fields: readonly FieldNode[]): ((values: unknown) => unknown) =>
   return new Function("z", "orderSchema", compiled)(zod, undefined) as (values: unknown) => unknown;
 };
 
+describe("a section one branch of a union may leave out and another requires", () => {
+  const branch = (
+    tag: string,
+    extra: Partial<Pick<FieldNode, "optional" | "nullable">>,
+  ): Shape => ({
+    kind: "object",
+    fields: [
+      at(["way", "kind"], { kind: "enum", options: [{ value: tag, label: tag }] }),
+      address(["way", "address"], extra),
+    ],
+  });
+  const sent = sentBy([
+    at(["way"], {
+      kind: "union",
+      discriminator: "kind",
+      variants: [
+        branch("pickup", optional),
+        branch("ship", {}),
+        branch("post", { nullable: true }),
+      ],
+    }),
+  ]);
+  const blank = { street: "", floor: undefined };
+
+  it("is left out in the one, as that branch has it, and stays in the other", () => {
+    expect(sent({ way: { kind: "pickup", address: blank } })).toEqual({
+      way: { kind: "pickup", address: undefined },
+    });
+    expect(sent({ way: { kind: "post", address: blank } })).toEqual({
+      way: { kind: "post", address: null },
+    });
+    expect(sent({ way: { kind: "ship", address: blank } })).toEqual({
+      way: { kind: "ship", address: blank },
+    });
+  });
+
+  it("is sent in either once something is in it", () => {
+    const filled = { street: "High Street", floor: undefined };
+
+    expect(sent({ way: { kind: "pickup", address: filled } })).toEqual({
+      way: { kind: "pickup", address: filled },
+    });
+  });
+});
+
 describe("what the written source does with a form's values", () => {
   const fields = [
     at(["name"], text),

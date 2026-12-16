@@ -522,13 +522,18 @@ export const useNewPetVariant = (path: NewPetVariantPath): FieldHandle<string> =
     // Choosing a branch replaces the whole union with that branch's blank.
     // Keeping the old branch's fields would send them along on submit, where a
     // strict schema rejects them and a loose one silently accepts stale data.
-    setValue: (text) =>
+    setValue: (text) => {
       untyped.setValue(
         path,
         union !== undefined && Object.keys(union.blanks).includes(text)
           ? union.blanks[text]
           : union?.empty,
-      ),
+      );
+      // And what was said of the branch before goes with it, under the union
+      // as well as at it. formstand keeps a verdict until the field is judged
+      // again, and nothing judges the picker of a branch already chosen.
+      untyped.clearErrors(path);
+    },
     onBlur: () => {
       untyped.setTouched(path, true);
       // Leaving the picker with nothing chosen is the one case judged here.

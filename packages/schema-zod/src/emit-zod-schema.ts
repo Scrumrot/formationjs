@@ -11,6 +11,7 @@ import {
   commentText,
   INHERITED_NAMES,
   isIdentifier,
+  patternFlags,
   tsString,
   wordsOrListOf,
 } from "@formationjs/core";
@@ -118,7 +119,7 @@ const stringSchema = (shape: Extract<FieldShape, { kind: "string" }>): string =>
     // hold an unescaped `/`, which a literal would end early.
     pattern === undefined
       ? ""
-      : `.regex(new RegExp(${quote(pattern.value)}), ${quote(patternMessage(pattern))})`,
+      : `.regex(new RegExp(${quote(pattern.value)}${patternFlags(pattern.value) === "" ? "" : `, ${quote(patternFlags(pattern.value))}`}), ${quote(patternMessage(pattern))})`,
   ].join("");
 };
 

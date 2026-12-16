@@ -75,12 +75,18 @@ export const OrderDetails = ({ record }: OrderDetailsProps) => {
                   : String(record.priority)}
         </dd>
         <dt>Placed At</dt>
-        <dd>{momentFormat.format(Date.parse(record.placedAt))}</dd>
+        <dd>
+          {Number.isNaN(Date.parse(record.placedAt))
+            ? record.placedAt
+            : momentFormat.format(Date.parse(record.placedAt))}
+        </dd>
         <dt>Deliver By</dt>
         <dd>
           {record.deliverBy === undefined || record.deliverBy === null
             ? "Not set"
-            : writtenDayFormat.format(Date.parse(record.deliverBy))}
+            : Number.isNaN(Date.parse(record.deliverBy))
+              ? record.deliverBy
+              : writtenDayFormat.format(Date.parse(record.deliverBy))}
         </dd>
         <dt>Express</dt>
         <dd>{record.express ? "Yes" : "No"}</dd>

@@ -2579,7 +2579,15 @@ async fn a_database_with_no_pgaudit_is_left_alone_and_still_migrated() {
                 .expect("migrations that apply"),
             pending
         );
-        assert!(said.lock().expect("what was said").is_empty());
+        // But for the wait: the lock a run takes is the database's, whatever
+        // schema it is for, and another test's run may hold it just now.
+        assert!(
+            said.lock()
+                .expect("what was said")
+                .iter()
+                .all(|line| line == database::WAITING_TO_MIGRATE
+                    || line == database::STILL_WAITING_TO_MIGRATE)
+        );
 
         let made: bool = sqlx::query_scalar(
             "select exists (select 1 from pg_extension where extname = 'pgaudit')",

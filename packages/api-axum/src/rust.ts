@@ -333,6 +333,9 @@ export const snakeWords = (name: string, fallback: string): string => {
   return joined === "" ? fallback : /^[0-9]/.test(joined) ? `_${joined}` : joined;
 };
 
+/** Whether a name is a word Rust keeps for itself, and so not one for a module or a crate. */
+export const isRustWord = (name: string): boolean => KEYWORDS.has(name) || UNRAWABLE.has(name);
+
 /**
  * Snake case as a name Rust takes: `type` is written `r#type`, which is still
  * the field `type`, and the four words that cannot be written that way get an
@@ -431,6 +434,9 @@ export const pascalName = (name: string): string | undefined => {
   return joined === "" ||
     /^[0-9]/.test(joined) ||
     UNRAWABLE.has(joined) ||
+    // Underscores and nothing else are a name, and not one in camel case: a
+    // project that denies warnings does not build with it.
+    /^_+$/.test(joined) ||
     !isRustIdentifier(joined)
     ? undefined
     : joined;

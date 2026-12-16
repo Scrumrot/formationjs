@@ -163,8 +163,13 @@ const answersRecord = (resource: Resource): boolean =>
  */
 const storedDates = (resource: Resource): readonly FieldNode[] =>
   inputFields(resource).filter(
-    (field) => field.shape.kind === "date" && field.shape.encoding === "iso-string",
+    (field) =>
+      field.shape.kind === "date" && (field.shape.encoding === "iso-string" || isCoerced(field)),
   );
+
+/** Whether the validator makes the `Date` it holds of what is sent (`z.coerce.date()`). */
+const isCoerced = ({ shape }: FieldNode): boolean =>
+  shape.kind === "date" && shape.encoding === "date-object" && shape.coerce === true;
 
 /**
  * Whether a create has to look at the key before storing under it. A key the
@@ -445,6 +450,7 @@ const storableCheck = (names: ServerNames): readonly string[] => [
  */
 const datesCheck = (resource: Resource, names: ServerNames): readonly string[] => {
   const dates = storedDates(resource);
+  const coerced = dates.some(isCoerced);
 
   return dates.length === 0
     ? []
@@ -452,6 +458,12 @@ const datesCheck = (resource: Resource, names: ServerNames): readonly string[] =
         "/**",
         " * No calendar a database keeps has a year 0000, though ISO text can spell one",
         " * and the validator lets it through.",
+        ...(coerced
+          ? [
+              " * A `Date` made of what was sent can be in any year at all, and one outside",
+              " * four digits has no spelling every driver and database reads alike.",
+            ]
+          : []),
         " */",
         `const undatable = (input: ${names.inputType}): readonly ${names.issueType}[] =>`,
         "[",
@@ -460,9 +472,23 @@ const datesCheck = (resource: Resource, names: ServerNames): readonly string[] =
             `{ path: ${tsString(fieldName(field))}, value: ${access("input", fieldName(field))} },`,
         ),
         "].flatMap(({ path, value }) =>",
-        `typeof value === "string" && value.startsWith("0000-")`,
-        `? [{ path, message: "Must not be in the year 0000" }]`,
-        ": [],",
+        // Each asked only where a field may be it: of a value that is never text,
+        // the compiler takes no question about text.
+        ...(dates.every(isCoerced)
+          ? []
+          : [
+              `typeof value === "string" && value.startsWith("0000-")`,
+              `? [{ path, message: "Must not be in the year 0000" }]`,
+              ":",
+            ]),
+        ...(coerced
+          ? [
+              "value instanceof Date && (value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999)",
+              `? [{ path, message: "Must be in a year from 1 to 9999" }]`,
+              ":",
+            ]
+          : []),
+        "[],",
         ");",
         "",
       ];
