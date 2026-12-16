@@ -23,6 +23,7 @@ import {
   uiLibraryIds,
 } from "@formationjs/registry";
 import { accessRules, readAccess } from "@formationjs/resource";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
 import type { ConfigSchema } from "./config-schema.js";
@@ -40,105 +41,35 @@ const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`,
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const typeOf = (value: unknown): string =>
-  Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
-
 /**
- * Every keyword the checker below acts on, and the ones that say something to
- * a reader and nothing about a value. A schema that used one not listed here
- * would be checked as though it had not: the first test refuses that.
- */
-const CHECKED = [
-  "type",
-  "enum",
-  "minLength",
-  "pattern",
-  "minItems",
-  "uniqueItems",
-  "items",
-  "required",
-  "additionalProperties",
-  "properties",
-  "anyOf",
-  "not",
-] as const;
-const SAID = ["$schema", "title", "description", "default", "examples"] as const;
-
-/**
- * What is wrong with a value, by a schema: as much of JSON Schema as
- * `ConfigSchema` can say, and no more.
+ * What is wrong with a value, by a schema, as a validator nobody here wrote
+ * says it: Ajv, by the 2020-12 rules the schema names.
  *
- * Written here and not taken from a library because there is none among this
- * package's dependencies, and one is not added for a test. It is small
- * because the schema's own type is closed: there are twelve keywords to act
- * on, each a line.
+ * The schema is this project's second statement of what a config is, and a
+ * checker written beside it would be a third by the same hand, with the same
+ * misreadings. An editor that completes the file uses a validator of its own,
+ * and this is nearer to that one than anything written here could be.
+ *
+ * `strict` makes a keyword Ajv does not know a failure to compile, so a rule
+ * that no validator acts on cannot be written into the schema unnoticed.
+ * `allErrors` is for the messages: a config with two faults says both.
+ *
+ * The one `new` here is the only way in that Ajv has.
  */
-const faults = (schema: ConfigSchema, value: unknown, at = "$"): readonly string[] => [
-  ...(schema.type === undefined || typeOf(value) === schema.type
-    ? []
-    : [`${at} is not ${schema.type}`]),
-  ...(schema.enum === undefined || schema.enum.some((choice) => choice === value)
-    ? []
-    : [`${at} is none of ${schema.enum.join(", ")}`]),
-  ...(typeof value === "string"
-    ? [
-        ...(schema.minLength !== undefined && [...value].length < schema.minLength
-          ? [`${at} is shorter than ${schema.minLength}`]
-          : []),
-        ...(schema.pattern !== undefined && !new RegExp(schema.pattern, "u").test(value)
-          ? [`${at} does not match ${schema.pattern}`]
-          : []),
-      ]
-    : []),
-  ...(Array.isArray(value)
-    ? [
-        ...(schema.minItems !== undefined && value.length < schema.minItems
-          ? [`${at} has fewer than ${schema.minItems}`]
-          : []),
-        ...(schema.uniqueItems === true &&
-        (value as readonly unknown[]).some((entry, index) => value.indexOf(entry) !== index)
-          ? [`${at} has an entry twice`]
-          : []),
-        ...(value as readonly unknown[]).flatMap((entry, index) =>
-          schema.items === undefined ? [] : faults(schema.items, entry, `${at}[${index}]`),
-        ),
-      ]
-    : []),
-  ...(isRecord(value)
-    ? [
-        ...(schema.required ?? [])
-          .filter((key) => value[key] === undefined)
-          .map((key) => `${at} has no ${key}`),
-        ...Object.entries(value).flatMap(([key, held]) => {
-          const known = schema.properties?.[key];
+const ajv = new Ajv2020({ strict: true, allErrors: true });
 
-          return known === undefined
-            ? schema.additionalProperties === false
-              ? [`${at}.${key} is not a key`]
-              : []
-            : faults(known, held, `${at}.${key}`);
-        }),
-      ]
-    : []),
-  ...(schema.anyOf === undefined ||
-  schema.anyOf.some((choice) => faults(choice, value, at).length === 0)
-    ? []
-    : [`${at} is none of what it may be`]),
-  ...(schema.not === undefined || faults(schema.not, value, at).length > 0
-    ? []
-    : [`${at} is what it may not be`]),
-];
+const faults = (held: ConfigSchema, value: unknown): readonly string[] => {
+  // Compiled once for each schema object: Ajv keeps what it compiled by the
+  // object it was given.
+  const check = ajv.compile(held);
 
-/** Every schema in a schema, itself first. */
-const within = (schema: ConfigSchema): readonly ConfigSchema[] => [
-  schema,
-  ...[
-    ...Object.values(schema.properties ?? {}),
-    ...(schema.items === undefined ? [] : [schema.items]),
-    ...(schema.anyOf ?? []),
-    ...(schema.not === undefined ? [] : [schema.not]),
-  ].flatMap(within),
-];
+  return check(value)
+    ? []
+    : (check.errors ?? []).map(
+        (fault) =>
+          `${fault.instancePath === "" ? "$" : fault.instancePath} ${fault.message ?? fault.keyword}`,
+      );
+};
 
 const schema = configSchema();
 const section = (name: string): ConfigSchema => schema.properties?.[name] ?? {};
@@ -152,14 +83,11 @@ const takenByFormation = (config: unknown): boolean =>
 const takenBySchema = (config: unknown): boolean => faults(schema, config).length === 0;
 
 describe("the config's schema: what it is written in", () => {
-  it("uses no keyword the tests here do not act on", () => {
-    const known: readonly string[] = [...CHECKED, ...SAID];
-
-    expect(
-      within(schema)
-        .flatMap((held) => Object.keys(held))
-        .filter((keyword) => !known.includes(keyword)),
-    ).toEqual([]);
+  it("is a schema by the rules it names, with no keyword a validator passes over", () => {
+    // The first asks the 2020-12 meta-schema. The second compiles it, which in
+    // strict mode throws on a keyword Ajv does not act on.
+    expect(ajv.validateSchema(schema)).toBe(true);
+    expect(() => ajv.compile(schema)).not.toThrow();
   });
 
   it("says what every key is for", () => {
