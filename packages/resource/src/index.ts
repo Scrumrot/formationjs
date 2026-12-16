@@ -64,6 +64,7 @@ export {
   statedDefault,
   suppliedFields,
   supports,
+  targetFromForm,
 } from "./resource.js";
 export type { ExampleBodies, Exampled, JsonValue } from "./example.js";
 export { exampleOf } from "./example.js";

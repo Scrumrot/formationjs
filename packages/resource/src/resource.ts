@@ -996,6 +996,24 @@ const nestedReferences = (fields: readonly FieldNode[]): readonly Diagnostic[] =
       ),
     );
 
+/**
+ * What a schema is to another resource's field that points at it, where it
+ * reads as a resource at all: none where it has no key that can be used, and
+ * then reading it as a resource says why. Asked of every schema of a project
+ * before any is read as one, since two may point at each other.
+ */
+export const targetFromForm = (
+  form: FormIR,
+  options: Pick<ResourceOptions, "key" | "plural" | "heldElsewhere"> = {},
+): readonly ReferenceTarget[] => {
+  const lookup = resolveKey(form.fields, options.key, options.heldElsewhere === true);
+  const plural = options.plural ?? pluralName(form.name);
+
+  return lookup.kind === "problem"
+    ? []
+    : [{ name: form.name, plural, slug: slugOf(plural), key: lookup.key }];
+};
+
 export const resourceFromForm = (
   form: FormIR,
   options: ResourceOptions = {},

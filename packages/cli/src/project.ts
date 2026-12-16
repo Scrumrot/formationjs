@@ -63,7 +63,13 @@ import {
   schemaLibraries,
   schemaLibraryIds,
 } from "@formationjs/registry";
-import type { Access, AccessRules, Audited, Operation } from "@formationjs/resource";
+import type {
+  Access,
+  AccessRules,
+  Audited,
+  Operation,
+  ReferenceTarget,
+} from "@formationjs/resource";
 import { AUDITED, operations as allOperations, isAudited, readAccess } from "@formationjs/resource";
 import type { AppComposer, MigrationPlanner, Mounted } from "@formationjs/server-kit";
 import { CALLER_PATH, HEALTH_PATH, MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
@@ -79,7 +85,8 @@ import {
   copyInCommand,
   inferSchemaLibrary,
 } from "./generate.js";
-import { schemasInDocument } from "./ingest.js";
+import type { IngestedSchema } from "./ingest.js";
+import { ingestSchema, schemasInDocument } from "./ingest.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { ViewTarget } from "./pipeline.js";
 import type { ImportEnding } from "./relative-imports.js";
@@ -88,6 +95,7 @@ import type { GeneratedResource, ListKind, ResourceRequest } from "./resource.js
 import {
   LIST_PAGE,
   generateResource,
+  knownAs,
   holds,
   listKindOf,
   listKinds,
@@ -1396,7 +1404,35 @@ type SettledProject = Readonly<{
   imports: ImportEnding | undefined;
   web: Web | undefined;
   webOut: string | undefined;
-  resource: (entry: ResourceEntry, index: number) => Promise<Outcome<GeneratedResource>>;
+  /**
+   * Every one of a list of entries, generated as the resources of one
+   * project. Each schema is read once, and each resource is told what the
+   * others are, so that a field of one can point at a record of another.
+   */
+  resources: (entries: readonly ResourceEntry[]) => Promise<readonly Outcome<GeneratedResource>[]>;
+  /**
+   * What each of a list of entries is to a field that points at it. One that
+   * reads as no resource is left out, and generating it says why.
+   */
+  known: (entries: readonly ResourceEntry[]) => Promise<readonly ReferenceTarget[]>;
+  /** One entry, generated as a resource beside the ones it is told of. */
+  resource: (
+    entry: ResourceEntry,
+    index: number,
+    others: readonly ReferenceTarget[],
+  ) => Promise<Outcome<GeneratedResource>>;
+}>;
+
+/**
+ * One entry of a config on its way to being a resource: what will be asked
+ * for it, and its schema as read. Held between the two, because what a
+ * resource is to the others is known from the first reading and is needed by
+ * every one of them before the second step.
+ */
+type Asked = Readonly<{
+  request: Outcome<ResourceRequest>;
+  /** Absent where the request was refused: a schema nothing will be asked of is not read. */
+  ingested?: Outcome<IngestedSchema>;
 }>;
 
 /**
@@ -1502,6 +1538,73 @@ const settleProject = async (
   const webOut = web.value?.out === undefined ? undefined : posixPath(web.value.out);
   // Set only when callers are identified: `none` and nothing resolve alike.
   const auth = resolution.server.auth;
+  const requested = async (
+    entry: ResourceEntry,
+    index: number,
+  ): Promise<Outcome<ResourceRequest>> => {
+    const path = ["resources", String(index)];
+    const schemaPath = resolve(schemaRoot, entry.schema);
+    const library = await schemaLibraryOf(entry, schemaPath, path);
+    const operations = operationsOf(entry, path);
+    const rules = rulesOf(entry, auth, path);
+
+    if (library.kind === "problem") return failed<never>([library.problem]);
+    if (operations.kind === "problem") return failed<never>([operations.problem]);
+    if (rules.kind === "problem") return failed<never>([rules.problem]);
+
+    const forBrowser = webRequest(web.value, operations.value, library.value, path);
+
+    if (forBrowser.kind === "failed") return failed<never>(forBrowser.diagnostics);
+
+    return ok({
+      ...forBrowser.value,
+      schemaPath,
+      schemaLibrary: library.value,
+      server: resolution.server,
+      outDir,
+      ...(webOut === undefined ? {} : { webOutDir: resolve(root, webOut) }),
+      ...(entry.select === undefined ? {} : { select: entry.select }),
+      ...(entry.export === undefined ? {} : { exportName: entry.export }),
+      ...(entry.name === undefined ? {} : { name: entry.name }),
+      ...(entry.key === undefined ? {} : { key: entry.key }),
+      ...(entry.plural === undefined ? {} : { plural: entry.plural }),
+      ...(operations.value === undefined ? {} : { operations: operations.value }),
+      ...(config.server.openapi === undefined ? {} : { openapi: true }),
+      ...(logs.value === undefined ? {} : { logs: logs.value }),
+      ...(audited.value === undefined ? {} : { audited: audited.value }),
+      ...(rules.value === undefined || auth === undefined
+        ? {}
+        : { guard: { rules: rules.value, challenge: auths[auth].challenge ?? "" } }),
+      project: true,
+      // A Rust project's app module declares what its resources share. One
+      // with no app module has nowhere that does, and each declares its own.
+      ...(language === "rust" && config.server.app !== undefined
+        ? { appModule: cratePath(config.server.app) }
+        : {}),
+    });
+  };
+  const asked = async (entry: ResourceEntry, index: number): Promise<Asked> => {
+    const request = await requested(entry, index);
+
+    return request.kind === "failed"
+      ? { request }
+      : { request, ingested: await ingestSchema(request.value) };
+  };
+  const targetOf = (read: Asked): readonly ReferenceTarget[] =>
+    read.request.kind === "failed" || read.ingested === undefined
+      ? []
+      : knownAs(read.request.value, read.ingested);
+  const generated = (
+    read: Asked,
+    others: readonly ReferenceTarget[],
+  ): Promise<Outcome<GeneratedResource>> =>
+    read.request.kind === "failed"
+      ? Promise.resolve(failed<never>(read.request.diagnostics))
+      : generateResource({
+          ...read.request.value,
+          ...(read.ingested === undefined ? {} : { ingested: read.ingested }),
+          others,
+        });
 
   return ok({
     server: resolution.server,
@@ -1511,48 +1614,14 @@ const settleProject = async (
     imports: imports.value,
     web: web.value,
     webOut,
-    resource: async (entry, index) => {
-      const path = ["resources", String(index)];
-      const schemaPath = resolve(schemaRoot, entry.schema);
-      const library = await schemaLibraryOf(entry, schemaPath, path);
-      const operations = operationsOf(entry, path);
-      const rules = rulesOf(entry, auth, path);
+    resources: async (entries) => {
+      const read = await Promise.all(entries.map(asked));
+      const others = read.flatMap(targetOf);
 
-      if (library.kind === "problem") return failed<never>([library.problem]);
-      if (operations.kind === "problem") return failed<never>([operations.problem]);
-      if (rules.kind === "problem") return failed<never>([rules.problem]);
-
-      const forBrowser = webRequest(web.value, operations.value, library.value, path);
-
-      if (forBrowser.kind === "failed") return failed<never>(forBrowser.diagnostics);
-
-      return generateResource({
-        ...forBrowser.value,
-        schemaPath,
-        schemaLibrary: library.value,
-        server: resolution.server,
-        outDir,
-        ...(webOut === undefined ? {} : { webOutDir: resolve(root, webOut) }),
-        ...(entry.select === undefined ? {} : { select: entry.select }),
-        ...(entry.export === undefined ? {} : { exportName: entry.export }),
-        ...(entry.name === undefined ? {} : { name: entry.name }),
-        ...(entry.key === undefined ? {} : { key: entry.key }),
-        ...(entry.plural === undefined ? {} : { plural: entry.plural }),
-        ...(operations.value === undefined ? {} : { operations: operations.value }),
-        ...(config.server.openapi === undefined ? {} : { openapi: true }),
-        ...(logs.value === undefined ? {} : { logs: logs.value }),
-        ...(audited.value === undefined ? {} : { audited: audited.value }),
-        ...(rules.value === undefined || auth === undefined
-          ? {}
-          : { guard: { rules: rules.value, challenge: auths[auth].challenge ?? "" } }),
-        project: true,
-        // A Rust project's app module declares what its resources share. One
-        // with no app module has nowhere that does, and each declares its own.
-        ...(language === "rust" && config.server.app !== undefined
-          ? { appModule: cratePath(config.server.app) }
-          : {}),
-      });
+      return Promise.all(read.map((one) => generated(one, others)));
     },
+    known: async (entries) => (await Promise.all(entries.map(asked))).flatMap(targetOf),
+    resource: async (entry, index, others) => generated(await asked(entry, index), others),
   });
 };
 
@@ -1583,7 +1652,7 @@ export const generateProject = async (
   const { server, language, logs, audited, imports, web, webOut } = settled.value;
   // Set only when callers are identified: `none` and nothing resolve alike.
   const auth = server.auth;
-  const generated = await Promise.all(config.resources.map(settled.value.resource));
+  const generated = await settled.value.resources(config.resources);
   const diagnostics = generated.flatMap((outcome) => outcome.diagnostics);
   const resources = generated.flatMap((outcome) => (outcome.kind === "ok" ? [outcome.value] : []));
   const entries: readonly Entry[] = generated.flatMap((outcome, index) =>
@@ -2293,6 +2362,19 @@ const entriesToAdd = async (
 
   if (read.kind === "failed") return read;
 
+  // What a field of one of them may point at: the project's resources, and
+  // every schema of the document, since two of those may point at each other
+  // and each is tried alone. Asked once, and not once for each one tried.
+  const others = await settled.value.known([
+    ...config.resources,
+    ...read.value.schemas
+      .filter((schema) => schema.object)
+      .map((schema) => ({
+        ...stated,
+        ...(schema.select === undefined ? {} : { select: schema.select }),
+      })),
+  ]);
+
   return everyEntry({
     path: stated.schema,
     read: read.value,
@@ -2305,6 +2387,7 @@ const entriesToAdd = async (
       settled.value.resource(
         withStarterAccess({ ...config, resources: [entry] }).resources[0] ?? entry,
         0,
+        others,
       ),
   });
 };
