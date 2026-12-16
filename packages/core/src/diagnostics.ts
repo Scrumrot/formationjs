@@ -74,6 +74,8 @@ export type DiagnosticCode =
   | "project/template-invalid"
   | "project/access-started"
   | "project/schema-passed-over"
+  | "project/adopt-refused"
+  | "project/adopted"
   | "project/upgrade-refused"
   | "project/upgraded"
   | "project/upgrade-left"

@@ -19,6 +19,7 @@ import {
 } from "@formationjs/registry";
 import { AUDITED, accessRules, operations } from "@formationjs/resource";
 
+import { IMPORT_ENDINGS } from "./relative-imports.js";
 import { listKinds } from "./resource.js";
 
 /**
@@ -160,6 +161,10 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   audit: oneOf(
     'What the routes put on record: every attempt to change a record, or every read as well. Left out, it is "writes". It needs "api".',
     AUDITED,
+  ),
+  imports: oneOf(
+    'What a relative import in a generated TypeScript file ends in: "js" for a project TypeScript checks with "module": "NodeNext", "ts" for one Node runs unbuilt. Left out, nothing, as a bundler\'s project writes them.',
+    IMPORT_ENDINGS,
   ),
 };
 

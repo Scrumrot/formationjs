@@ -228,7 +228,24 @@ describe("the app module", () => {
     expect(app).not.toMatch(/^maxParamLength/m);
     // In the one call that makes the instance, after the path is rewritten.
     expect(app.indexOf("routerOptions: {")).toBeGreaterThan(app.indexOf("rewriteUrl: (request)"));
-    expect(app.indexOf("routerOptions: {")).toBeLessThan(app.indexOf('app.get("/health"'));
+    expect(app.indexOf("routerOptions: {")).toBeLessThan(
+      app.indexOf("void app.register(appRoutes("),
+    );
+  });
+
+  it("writes its routes as a plugin of their own, which an app that was there before can register", () => {
+    const app = composeApp([tasks]);
+    const plugin = app.slice(
+      app.indexOf("export const appRoutes"),
+      app.indexOf("/**\n * The app:"),
+    );
+
+    expect(plugin).toContain("): FastifyPluginCallback => (app, _options, done) => {");
+    expect(plugin).toContain('app.get("/health"');
+    expect(plugin).toContain('{ prefix: "/tasks" }');
+    expect(plugin).toContain("done();");
+    // And the app made here is that plugin on an instance, so the two answer alike.
+    expect(app).toContain("void app.register(appRoutes(repositories, info, identify, audit));");
   });
 
   it("serves the description at the path it is given", () => {

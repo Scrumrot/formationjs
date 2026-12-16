@@ -88,6 +88,14 @@
             "writes",
             "reads-and-writes"
           ]
+        },
+        "imports": {
+          "description": "What a relative import in a generated TypeScript file ends in: \"js\" for a project TypeScript checks with \"module\": \"NodeNext\", \"ts\" for one Node runs unbuilt. Left out, nothing, as a bundler's project writes them.",
+          "type": "string",
+          "enum": [
+            "js",
+            "ts"
+          ]
         }
       }
     },

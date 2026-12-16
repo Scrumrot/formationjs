@@ -75,5 +75,7 @@ export {
   isTemplatePath,
   migrationPlanners,
 } from "./project.js";
+export type { AdoptOptions } from "./adopt.js";
+export { executeAdopt } from "./adopt.js";
 export type { UpgradeOptions } from "./upgrade.js";
 export { executeUpgrade } from "./upgrade.js";

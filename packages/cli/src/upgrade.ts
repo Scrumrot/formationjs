@@ -285,7 +285,7 @@ const sourceFor = (
   return named === undefined
     ? Promise.resolve(
         refused(
-          `Nothing here says which template this project was created from: it is recorded since version 0.4. Say it once and it is recorded: --template ${templateIds.join(", ")}, or the directory of a template of your own.`,
+          `Nothing here says which template this project was created from: it is recorded since version 0.4. Say it once and it is recorded: --template ${templateIds.join(", ")}, or the directory of a template of your own. An app brought in with "formation adopt" came from none, and "formation sync" is all it needs.`,
         ),
       )
     : templateFor(named, cwd);

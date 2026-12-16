@@ -85,6 +85,7 @@ export type RunResult = Readonly<{
     | "add"
     | "create"
     | "upgrade"
+    | "adopt"
     | "check-template"
     | "suggest"
     | "formation";
@@ -342,15 +343,16 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
       ? "Would generate"
       : "Generated";
 
-  // An upgrade generates too, and that is not what it was run for.
+  // An upgrade generates too, and so does adopting an app, and that is not
+  // what either was run for.
+  const asked =
+    result.command === "upgrade"
+      ? { would: "Would upgrade", did: "Upgraded" }
+      : result.command === "adopt"
+        ? { would: "Would adopt", did: "Adopted" }
+        : undefined;
   const done =
-    result.command !== "upgrade"
-      ? verb
-      : dry
-        ? "Would upgrade"
-        : verb === "Generated"
-          ? "Upgraded"
-          : verb;
+    asked === undefined ? verb : dry ? asked.would : verb === "Generated" ? asked.did : verb;
 
   say(
     `${pc.green(done)} ${pc.bold(seen(result.name ?? ""))}${result.stack === undefined ? "" : ` ${pc.dim(`(${result.stack})`)}`}`,

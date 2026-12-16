@@ -115,6 +115,27 @@ export type AppBinding = Readonly<{
   callerImports?: readonly string[];
   /** The statement that mounts one resource's routes under a path. */
   mount: (path: string, routes: string) => string;
+  /**
+   * For a framework whose app cannot be mounted in another app: what can be.
+   * The routes are then written as a function of their own, `appRoutes`, which
+   * `createApp` mounts in the app it makes and a project with an app of its own
+   * mounts in that one. Left out where `createApp`'s answer can be handed to
+   * another app as it is (Hono's `route`, Express's `use`).
+   */
+  apart?: AppRoutes;
+}>;
+
+/** A framework's own word for "some routes, to be added to an app". */
+export type AppRoutes = Readonly<{
+  /** The type `appRoutes` returns. */
+  type: string;
+  /** What opens the function that adds routes to `app`, and what ends it. */
+  open: string;
+  close: readonly string[];
+  /** The statement that adds what `appRoutes` returned to `app`. */
+  add: (routes: string) => string;
+  /** How a project's own app adds them, as the sentences above `appRoutes` say it. */
+  said: readonly string[];
 }>;
 
 const key = (name: string): string => (isIdentifier(name) ? name : tsString(name));
@@ -569,6 +590,29 @@ export const composeAppWith =
     // Whether anything mounted has something to put on record: it changes a
     // record, or it is read in a project that keeps its reads.
     const records = mounted.some((entry) => takesAudit(entry, options.audited));
+    /** What an app is handed, as the function that reads it declares it. */
+    const takes = [
+      // An underscore is how a parameter says it is not read, which is what
+      // `noUnusedParameters` asks of one that is not: the storage of an app
+      // that mounts nothing, the name of an app that describes nothing.
+      `${mounted.length === 0 ? "_repositories" : "repositories"}: Repositories`,
+      described === undefined
+        ? "_info?: ApiInfo"
+        : `info: ApiInfo = { title: "API", version: "0.0.0" }`,
+      identifies ? `identify: ${IDENTIFY_TYPE} = nobody` : `_identify?: ${IDENTIFY_TYPE}`,
+      records ? `audit: ${AUDIT_TYPE} = toOutput` : `_audit?: ${AUDIT_TYPE}`,
+    ].join(", ");
+    const routes = [
+      ...binding.json(HEALTH_PATH, "{ ok: true }"),
+      ...(asks ? binding.caller(CALLER_PATH) : []),
+      ...(described === undefined ? [] : binding.json(described, "openApi(info)")),
+      ...mounted.map((entry) =>
+        binding.mount(
+          `/${entry.slug}`,
+          `${entry.routes}(${dot("repositories", entry.name)}${guarded(entry) ? ", identify" : ""}${takesAudit(entry, options.audited) ? ", audit" : ""})`,
+        ),
+      ),
+    ];
     const keepsReads = options.audited === "reads-and-writes";
 
     return [
@@ -657,6 +701,17 @@ export const composeAppWith =
       ...(binding.declarations ?? []),
       // Only where `/whoami` is: it is the one route here that reads a header.
       ...(asks ? [...sentOnce, ...(binding.callerDeclarations ?? [])] : []),
+      ...(binding.apart === undefined
+        ? []
+        : [
+            "/**",
+            ...binding.apart.said.map((line) => (line === "" ? " *" : ` * ${line}`)),
+            " */",
+            `export const appRoutes = (${takes}): ${binding.apart.type} => ${binding.apart.open}`,
+            ...routes,
+            ...binding.apart.close,
+            "",
+          ]),
       "/**",
       " * The app: a health check, and every resource under its own path. It is handed",
       " * its storage, so the same app runs on Postgres in production and in memory",
@@ -713,31 +768,28 @@ export const composeAppWith =
             " * version it is given here.",
           ]),
       " */",
-      `export const createApp = (${[
-        // An underscore is how a parameter says it is not read, which is what
-        // `noUnusedParameters` asks of one that is not: the storage of an app
-        // that mounts nothing, the name of an app that describes nothing.
-        `${mounted.length === 0 ? "_repositories" : "repositories"}: Repositories`,
-        described === undefined
-          ? "_info?: ApiInfo"
-          : `info: ApiInfo = { title: "API", version: "0.0.0" }`,
-        identifies ? `identify: ${IDENTIFY_TYPE} = nobody` : `_identify?: ${IDENTIFY_TYPE}`,
-        records ? `audit: ${AUDIT_TYPE} = toOutput` : `_audit?: ${AUDIT_TYPE}`,
-      ].join(", ")}): ${binding.appType} => {`,
-      ...binding.create,
-      "",
-      ...binding.json(HEALTH_PATH, "{ ok: true }"),
-      ...(asks ? binding.caller(CALLER_PATH) : []),
-      ...(described === undefined ? [] : binding.json(described, "openApi(info)")),
-      ...mounted.map((entry) =>
-        binding.mount(
-          `/${entry.slug}`,
-          `${entry.routes}(${dot("repositories", entry.name)}${guarded(entry) ? ", identify" : ""}${takesAudit(entry, options.audited) ? ", audit" : ""})`,
-        ),
-      ),
-      "",
-      "return app;",
-      "};",
-      "",
+      ...(binding.apart === undefined
+        ? [
+            `export const createApp = (${takes}): ${binding.appType} => {`,
+            ...binding.create,
+            "",
+            ...routes,
+            "",
+            "return app;",
+            "};",
+            "",
+          ]
+        : [
+            // All four are read here, whatever the routes make of them, so none
+            // wears an underscore. What each is when left out is `appRoutes`'s to say.
+            `export const createApp = (repositories: Repositories, info?: ApiInfo, identify?: ${IDENTIFY_TYPE}, audit?: ${AUDIT_TYPE}): ${binding.appType} => {`,
+            ...binding.create,
+            "",
+            binding.apart.add("appRoutes(repositories, info, identify, audit)"),
+            "",
+            "return app;",
+            "};",
+            "",
+          ]),
     ].join("\n");
   };

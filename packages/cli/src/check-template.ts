@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
-import { withoutByteOrderMark } from "@formationjs/core";
 import type { TemplateChoices, TemplateOptions, TemplateSource } from "@formationjs/project";
 import { CONFIG_FILE, configFor, templateOptionNames } from "@formationjs/project";
 
+import { looseJson } from "./loose-json.js";
 import { draftProject, isTemplatePath, templateFor, variablesFor } from "./project.js";
 import type { CheckedChoices, RunResult } from "./run.js";
 import { failedRun } from "./run.js";
@@ -325,42 +325,6 @@ const packageOf = (specifier: string): string =>
     .slice(0, specifier.startsWith("@") ? 2 : 1)
     .join("/");
 
-const strictly = (content: string): unknown => {
-  try {
-    return JSON.parse(content) as unknown;
-  } catch {
-    return undefined;
-  }
-};
-
-/**
- * A JSON document with what a tsconfig is allowed and JSON is not taken out:
- * comments, and a comma before a closing bracket. Each pattern matches a
- * whole string first and puts it back, so that `"@/*"`, which is what an
- * alias looks like, is not read as a comment's beginning.
- */
-const relaxed = (content: string): string =>
-  content
-    .replace(/"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[^]*?\*\//g, (match) =>
-      match.startsWith('"') ? match : "",
-    )
-    .replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, (match) => (match === "," ? "" : match));
-
-/**
- * A manifest's document, or undefined where it cannot be read.
- *
- * Read as JSON, and failing that as a tsconfig may be written: the one Vite
- * writes opens with a comment. Read strictly alone, that file had no aliases,
- * and a generated page that imported through one was reported as importing a
- * package nobody listed, as an error, in a project that builds. The mark some
- * editors begin a file with is not part of the document either.
- */
-const parsed = (content: string): unknown => {
-  const text = withoutByteOrderMark(content);
-
-  return strictly(text) ?? strictly(relaxed(text));
-};
-
 const keysOf = (value: unknown): readonly string[] =>
   typeof value === "object" && value !== null ? Object.keys(value) : [];
 
@@ -373,7 +337,9 @@ const LISTS = ["dependencies", "devDependencies", "peerDependencies", "optionalD
 
 /** Every package the manifests beside a file and above it list, and each one's own name. */
 const listedFor = (drafted: Drafted, path: string): ReadonlySet<string> | undefined => {
-  const manifests = manifestsFor(drafted, path, "package.json").map((file) => parsed(file.content));
+  const manifests = manifestsFor(drafted, path, "package.json").map((file) =>
+    looseJson(file.content),
+  );
 
   return manifests.length === 0
     ? undefined
@@ -395,7 +361,7 @@ const aliasesOf = (drafted: Drafted): readonly string[] =>
   drafted.files.flatMap(({ file }) => {
     const name = posix.basename(file.path);
     const document = /^tsconfig(?:\.[a-z]+)?\.json$|^components\.json$/.test(name)
-      ? parsed(file.content)
+      ? looseJson(file.content)
       : undefined;
 
     return [

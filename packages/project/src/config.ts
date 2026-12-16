@@ -98,6 +98,15 @@ export type ServerConfig = Readonly<{
    * every name under `server` it is not judged here.
    */
   audit?: string;
+  /**
+   * What a relative import in a generated TypeScript file ends in: `js` for
+   * the file it is built to, as `"module": "NodeNext"` asks, or `ts` for the
+   * file it is, as a program Node runs unbuilt does. Left out, nothing, which
+   * is how a bundler's project writes them and how every template of
+   * formation's does. Under `server` although it is as true of a web side:
+   * that is where a project says what it is, and `web` is what is drawn.
+   */
+  imports?: string;
 }>;
 
 /**
@@ -217,7 +226,7 @@ export const ROOT_KEYS = ["$schema", "server", "web", "resources"] as const;
 // `out` before `app`, as under `server`: where each resource goes, then the
 // one module that is about all of them.
 export const WEB_KEYS = ["state", "ui", "list", "out", "app"] as const;
-// `logs` and then `audit` last, in the order they came: a key added at the
+// `logs`, then `audit`, then `imports` last, in the order they came: a key added at the
 // end is one line added to a config written back, where anywhere else it
 // would move others.
 export const SERVER_KEYS = [
@@ -231,6 +240,7 @@ export const SERVER_KEYS = [
   "openapi",
   "logs",
   "audit",
+  "imports",
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural"] as const;
 export const RESOURCE_KEYS = ["schema", ...RESOURCE_STRINGS, "operations", "access"] as const;

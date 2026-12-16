@@ -82,6 +82,8 @@ import {
 import { schemasInDocument } from "./ingest.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { ViewTarget } from "./pipeline.js";
+import type { ImportEnding } from "./relative-imports.js";
+import { IMPORT_ENDINGS, isImportEnding, withImportsEnded } from "./relative-imports.js";
 import type { GeneratedResource, ListKind, ResourceRequest } from "./resource.js";
 import {
   LIST_PAGE,
@@ -260,6 +262,21 @@ const auditedOf = (config: ProjectConfig): Checked<Audited | undefined> => {
         problem: invalidConfig(
           `"audit" is what this project's routes put on record: "writes" for an entry of every attempt to change a record, which is what leaving it out means, or "reads-and-writes" for an entry of every request to read one as well, which makes the record much larger. ${JSON.stringify(audit)} is not one of them (${AUDITED.join(", ")}).`,
           ["server", "audit"],
+        ),
+      };
+};
+
+/** How a project's relative imports end, where its config says ("imports" under "server"). */
+const importsOf = (config: ProjectConfig): Checked<ImportEnding | undefined> => {
+  const imports = config.server.imports;
+
+  return imports === undefined || isImportEnding(imports)
+    ? { kind: "ok", value: imports }
+    : {
+        kind: "problem",
+        problem: invalidConfig(
+          `"imports" is what a relative import in a generated TypeScript file ends in: "js" for a project TypeScript checks with "module": "NodeNext", or "ts" for one Node runs unbuilt. Left out, it is nothing. ${JSON.stringify(imports)} is not one of them (${IMPORT_ENDINGS.join(", ")}).`,
+          ["server", "imports"],
         ),
       };
 };
@@ -1376,6 +1393,7 @@ type SettledProject = Readonly<{
   language: "typescript" | "rust";
   logs: AxumLogs | undefined;
   audited: Audited | undefined;
+  imports: ImportEnding | undefined;
   web: Web | undefined;
   webOut: string | undefined;
   resource: (entry: ResourceEntry, index: number) => Promise<Outcome<GeneratedResource>>;
@@ -1426,6 +1444,10 @@ const settleProject = async (
   const audited = auditedOf(config);
 
   if (audited.kind === "problem") return failed([audited.problem]);
+
+  const imports = importsOf(config);
+
+  if (imports.kind === "problem") return failed([imports.problem]);
 
   // A client is TypeScript whatever the routes are written in, and beside
   // Rust routes it goes in a second folder, with the rest of what a browser
@@ -1486,6 +1508,7 @@ const settleProject = async (
     language,
     logs: logs.value,
     audited: audited.value,
+    imports: imports.value,
     web: web.value,
     webOut,
     resource: async (entry, index) => {
@@ -1557,7 +1580,7 @@ export const generateProject = async (
 
   if (settled.kind === "failed") return settled;
 
-  const { server, language, logs, audited, web, webOut } = settled.value;
+  const { server, language, logs, audited, imports, web, webOut } = settled.value;
   // Set only when callers are identified: `none` and nothing resolve alike.
   const auth = server.auth;
   const generated = await Promise.all(config.resources.map(settled.value.resource));
@@ -1764,9 +1787,18 @@ export const generateProject = async (
 
   if (collisions.length > 0) return failed([...everything, ...collisions]);
 
+  const files = placed.map((entry) => entry.file);
+
   return ok(
     {
-      files: placed.map((entry) => entry.file),
+      files:
+        imports === undefined
+          ? files
+          : withImportsEnded(
+              files,
+              config.resources.map((entry) => posixPath(entry.schema)),
+              imports,
+            ),
       resources: resources.map((resource) => resource.name),
       // One list for the project: every resource's form shares a button with
       // every other's, and a component named twice would be added twice.
@@ -1826,7 +1858,7 @@ export const missingConfig = (command: RunResult["command"]): RunResult =>
     {
       severity: "error",
       code: "project/config-missing",
-      message: `There is no ${CONFIG_FILE} in this directory. Run this from a project's root, or start one with "formation create <directory>".`,
+      message: `There is no ${CONFIG_FILE} in this directory. Run this from a project's root, start one with "formation create <directory>", or bring formation into an app that is already here with "formation adopt".`,
     },
   ]);
 
@@ -2118,6 +2150,44 @@ export const executeSync = (
   exclusively({ root: cwd, command: "sync", dryRun: options.dryRun }, () =>
     syncProject(options, cwd, within),
   );
+
+/**
+ * A project's first run, for one whose config was worked out a moment ago and
+ * is not on the disk (`adopt`): the config goes there with what is generated
+ * from it, or neither does, as `add` has it.
+ */
+export const startProject = async (
+  config: ProjectConfig,
+  options: Readonly<{ dryRun: boolean }>,
+  cwd: string,
+): Promise<RunResult> => {
+  const project = await generateProject(config, cwd);
+
+  if (project.kind === "failed") {
+    return failedRun({ command: "adopt" }, "usage", project.diagnostics);
+  }
+
+  const content = serializeConfig(config);
+  const run = deliveredRun(
+    { command: "adopt", name: basename(cwd), stack: label(config, 0) },
+    await deliver({
+      files: project.value.files,
+      folder: cwd,
+      cwd,
+      // Never: nothing here is formation's yet, so a file in the way is the
+      // project's, and there is no flag that hands one over.
+      force: false,
+      dryRun: options.dryRun,
+      alongside: [{ path: CONFIG_FILE, content }],
+      project: recordOf(config, cwd, project.value.files),
+    }),
+    project.diagnostics,
+  );
+
+  return run.ok
+    ? { ...run, files: [configFile(content, undefined, options.dryRun), ...run.files] }
+    : run;
+};
 
 export type AddOptions = ProjectRunOptions &
   Readonly<{

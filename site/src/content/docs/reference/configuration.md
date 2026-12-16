@@ -67,18 +67,19 @@ is not in it, and `formation sync` is still what says whether a config is right.
 
 ## `server`
 
-| Key          | What it is                                                                                                                         |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `api`        | what answers HTTP: `hono`, `express`, `fastify`, or `axum`, which makes the project a Rust crate                                   |
-| `db`         | what stores records: `postgres`                                                                                                    |
-| `client`     | a typed client for the routes: `fetch`. In a Rust project it needs a `web` section                                                 |
-| `auth`       | how a caller is identified: `none`, `oidc` or `client-certificate`. See [Signing in](/formationjs/guides/signing-in/)              |
-| `out`        | the folder resource folders go in. Default `src/resources`                                                                         |
-| `app`        | the module that mounts every resource (`src/app.ts`, or `src/app.rs`). Regenerated on every run                                    |
-| `migrations` | the folder migrations are written to (`migrations`)                                                                                |
-| `openapi`    | the path the app serves its OpenAPI description at (`/openapi.json`). Left out, no description is generated or served              |
-| `logs`       | a Rust project only: how a route says why it answered 500. `stderr` (the default) or `tracing`                                     |
-| `audit`      | what is put on record: `writes` (the default) or `reads-and-writes`. See [Who changed what](/formationjs/guides/who-changed-what/) |
+| Key          | What it is                                                                                                                                                                   |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api`        | what answers HTTP: `hono`, `express`, `fastify`, or `axum`, which makes the project a Rust crate                                                                             |
+| `db`         | what stores records: `postgres`                                                                                                                                              |
+| `client`     | a typed client for the routes: `fetch`. In a Rust project it needs a `web` section                                                                                           |
+| `auth`       | how a caller is identified: `none`, `oidc` or `client-certificate`. See [Signing in](/formationjs/guides/signing-in/)                                                        |
+| `out`        | the folder resource folders go in. Default `src/resources`                                                                                                                   |
+| `app`        | the module that mounts every resource (`src/app.ts`, or `src/app.rs`). Regenerated on every run                                                                              |
+| `migrations` | the folder migrations are written to (`migrations`)                                                                                                                          |
+| `openapi`    | the path the app serves its OpenAPI description at (`/openapi.json`). Left out, no description is generated or served                                                        |
+| `logs`       | a Rust project only: how a route says why it answered 500. `stderr` (the default) or `tracing`                                                                               |
+| `audit`      | what is put on record: `writes` (the default) or `reads-and-writes`. See [Who changed what](/formationjs/guides/who-changed-what/)                                           |
+| `imports`    | from 0.4.0: what relative imports in generated files end in. `js` where TypeScript runs with `"module": "NodeNext"`, `ts` for a program Node runs unbuilt. Left out, nothing |
 
 Values for `api`, `db` and `client` have to be ones the registry lists as available
 ([Stacks](/formationjs/reference/stacks/)).
