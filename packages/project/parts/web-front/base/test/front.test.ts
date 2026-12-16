@@ -698,14 +698,14 @@ describe("the front, asked over HTTP", () => {
 
   it("hands the service what was asked under /api, and hands back what it said", async () => {
     const { at, service: behind } = await staged({
-      sendsOn: naming("authorization", "accept-language"),
+      sendsOn: naming("authorization", "if-none-match"),
     });
     const answer = await fetch(`${at}/api/tasks?limit=2&after=a%2Fb`, {
       method: "POST",
       headers: {
         authorization: "Bearer a-token",
         "content-type": "application/json",
-        "accept-language": "cy",
+        "if-none-match": '"3"',
       },
       body: JSON.stringify({ title: "Through the front" }),
     });
@@ -718,7 +718,7 @@ describe("the front, asked over HTTP", () => {
     expect(reached.url).toBe("/tasks?limit=2&after=a%2Fb");
     expect(reached.body).toBe('{"title":"Through the front"}');
     expect(reached.headers.authorization).toBe("Bearer a-token");
-    expect(reached.headers["accept-language"]).toBe("cy");
+    expect(reached.headers["if-none-match"]).toBe('"3"');
     expect(reached.headers["content-type"]).toBe("application/json");
     // And nothing of what `fetch` says of itself, which nobody named.
     expect(reached.headers["user-agent"]).toBeUndefined();
@@ -1436,9 +1436,9 @@ describe("which headers the service is sent", () => {
   });
 
   it("is also each header that was named, in lower case, once", () => {
-    expect(named("Accept-Language", "X-Request-Id", "accept-language", "Content-Type")).toEqual({
+    expect(named("If-None-Match", "X-Request-Id", "if-none-match", "Content-Type")).toEqual({
       kind: "valid",
-      names: [...SENT_ON, "accept-language", "x-request-id"],
+      names: [...SENT_ON, "if-none-match", "x-request-id"],
     });
   });
 
@@ -1466,7 +1466,7 @@ describe("which headers the service is sent", () => {
     ["sujet-du-certificat-é", "not a header's name"],
     ["", "not a header's name"],
   ])("refuses to send on %j, which is %s", (name, why) => {
-    const refused = named("accept-language", name);
+    const refused = named("if-none-match", name);
 
     expect(refused.kind).toBe("invalid");
     expect(refused.kind === "invalid" ? refused.problems : []).toEqual([
@@ -1481,7 +1481,7 @@ describe("which headers the service is sent", () => {
     expect(
       sendingOn([
         { name: "host", by: "ONE_SETTING" },
-        { name: "accept-language", by: "ONE_SETTING" },
+        { name: "if-none-match", by: "ONE_SETTING" },
         { name: "upgrade", by: "ANOTHER_SETTING" },
       ]),
     ).toEqual({
@@ -1503,16 +1503,14 @@ describe("which headers the service is sent", () => {
   it("is, from the settings, those few and what the deployment adds with commas between", () => {
     expect(from({})).toEqual(expect.arrayContaining([...SENT_ON]));
     // Nothing a deployment did not name, and nothing a browser sends of itself.
-    ["cookie", "accept", "origin", "user-agent", "x-anything", "accept-language"].forEach(
-      (name) => {
-        expect(from({})).not.toContain(name);
-      },
-    );
+    ["cookie", "accept", "origin", "user-agent", "x-anything", "if-none-match"].forEach((name) => {
+      expect(from({})).not.toContain(name);
+    });
     // There and empty is unset, as for every other setting.
     expect(from({ API_FORWARD_HEADERS: " \t" })).toEqual(from({}));
     expect(
-      from({ API_FORWARD_HEADERS: " Accept-Language ,x-request-id,\tACCEPT-LANGUAGE,, " }),
-    ).toEqual([...from({}), "accept-language", "x-request-id"]);
+      from({ API_FORWARD_HEADERS: " If-None-Match ,x-request-id,\tIF-NONE-MATCH,, " }),
+    ).toEqual([...from({}), "if-none-match", "x-request-id"]);
   });
 
   it("is refused, from the settings, for a name the deployment adds that could never be sent on", () => {
@@ -1523,7 +1521,7 @@ describe("which headers the service is sent", () => {
       ],
     });
     expect(
-      sentOnFrom({ API_FORWARD_HEADERS: "accept-language, Host, x-forwarded-for,upgrade" }),
+      sentOnFrom({ API_FORWARD_HEADERS: "if-none-match, Host, x-forwarded-for,upgrade" }),
     ).toEqual({
       kind: "invalid",
       problems: [
@@ -1533,10 +1531,10 @@ describe("which headers the service is sent", () => {
       ],
     });
     // Spaces between, where commas go, is one name that is no header's.
-    expect(sentOnFrom({ API_FORWARD_HEADERS: "accept-language x-request-id" })).toEqual({
+    expect(sentOnFrom({ API_FORWARD_HEADERS: "if-none-match x-request-id" })).toEqual({
       kind: "invalid",
       problems: [
-        'API_FORWARD_HEADERS names "accept-language x-request-id" as a header to hand on to the service. It is not a header\'s name.',
+        'API_FORWARD_HEADERS names "if-none-match x-request-id" as a header to hand on to the service. It is not a header\'s name.',
       ],
     });
   });
@@ -1546,17 +1544,17 @@ describe("which headers the service is sent", () => {
       const { at } = await staged({ sendsOn });
       const answer = await fetch(`${at}/api/tasks/41`, {
         method: "PUT",
-        headers: { "content-type": "application/json", "accept-language": "cy" },
+        headers: { "content-type": "application/json", "if-none-match": '"3"' },
         body: "{}",
       });
 
       return (await answer.json()) as Reached;
     };
 
-    expect((await asking(from({}))).headers["accept-language"]).toBeUndefined();
+    expect((await asking(from({}))).headers["if-none-match"]).toBeUndefined();
     expect(
-      (await asking(from({ API_FORWARD_HEADERS: "Accept-Language" }))).headers["accept-language"],
-    ).toBe("cy");
+      (await asking(from({ API_FORWARD_HEADERS: "If-None-Match" }))).headers["if-none-match"],
+    ).toBe('"3"');
   });
 });
 

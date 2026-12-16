@@ -1225,7 +1225,7 @@ named stops here. Four things make the list.
   for the two to disagree: a header the service was told of and this was not is a header
   the service is never sent.
 - **What the deployment adds**: `API_FORWARD_HEADERS`, with commas between
-  (`API_FORWARD_HEADERS=accept-language,x-request-id`), for routes of your own that come to
+  (`API_FORWARD_HEADERS=if-none-match,x-request-id`), for routes of your own that come to
   read a header. To add one for every deployment, write it in `src/front-settings.ts`.
 
 The process says what it hands on, in a line of its own, each time it starts. A name

@@ -303,7 +303,7 @@ a second request that nothing here read (`framed`, in `web/src/front.ts`, says w
 tried). And an answer that begins before a request's body has arrived closes the connection it was asked on, so that what is left of the body is never taken for the next caller's request (`closesEarly`, in the same file).
 
 `API_FORWARD_HEADERS` adds to the list where the app is deployed, with commas between
-(`API_FORWARD_HEADERS=accept-language,x-request-id`), for routes of your own that come to read
+(`API_FORWARD_HEADERS=if-none-match,x-request-id`), for routes of your own that come to read
 a header. To add one for every deployment, write it in `sentOnFrom`, in
 `web/src/front-settings.ts`. The process says what it hands on, in a line of its own,
 each time it starts. A name that could never be handed on stops it instead, with a line

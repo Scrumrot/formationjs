@@ -176,7 +176,7 @@ const TOKEN: Named = { name: "authorization", by: "src/front-settings.ts" };
  * In this project that is the few every project's service is sent (`SENT_ON`
  * there says which, and why each), `Authorization`, and whatever
  * `API_FORWARD_HEADERS` adds where the app is deployed:
- * `API_FORWARD_HEADERS=if-match,x-request-id`, for routes of your own that
+ * `API_FORWARD_HEADERS=if-none-match,x-request-id`, for routes of your own that
  * have come to read those.
  *
  * `Authorization` is on it by what the project is and not by a setting: a

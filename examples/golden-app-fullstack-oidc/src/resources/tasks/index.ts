@@ -11,6 +11,8 @@ export type {
   TaskCreateResult,
   TaskChange,
   TaskRevision,
+  TaskParting,
+  TaskRemoval,
   TaskRepository,
 } from "./repository";
 export { createTaskHandlers } from "./handlers";
