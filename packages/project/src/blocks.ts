@@ -177,8 +177,27 @@ const linesOf = (segments: readonly Segment[]): readonly string[] =>
     isBlock(segment) ? [segment.opens, ...segment.lines, segment.closes] : segment.lines,
   );
 
-/** Whether a text begins with the line that says it is blocks, whatever follows. */
-const saysBlocks = (text: string): boolean => bare(text.split("\n", 1)[0] ?? "") === BLOCKS;
+/**
+ * The mark some editors begin a file with (a byte order mark, which Notepad
+ * writes and which reading a file as text keeps). It is not a character of
+ * the first line to anybody who wrote the file.
+ */
+const BOM = "\uFEFF";
+
+/**
+ * Whether a text begins with the line that says it is blocks, whatever follows.
+ *
+ * With that mark before it or not. A layer's file saved with one did not
+ * begin with the line, so it was a document: it replaced the base's whole,
+ * and the project's README was the layer's few paragraphs under a comment
+ * that says "blocks", with nothing said. `finished` asks this too, which is
+ * what would have said so.
+ */
+const saysBlocks = (text: string): boolean => {
+  const first = bare(text.split("\n", 1)[0] ?? "");
+
+  return (first.startsWith(BOM) ? first.slice(BOM.length) : first) === BLOCKS;
+};
 
 /**
  * The blocks of a text that is blocks and nothing else, or nothing where it
