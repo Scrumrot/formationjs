@@ -147,6 +147,20 @@ const text = (value: string): string =>
  */
 const PIECE = /"(?:[^"]|"")*"|E'(?:[^'\\]|''|\\[\s\S])*'|'(?:[^']|'')*'|["'$]|--|\/\*/g;
 
+/**
+ * An expression with a column renamed in it, as Postgres leaves a check when
+ * its column is renamed: the name where it is a name, and not the same
+ * characters inside the text a check compares with.
+ *
+ * `from` and `to` are quoted names (`ident`). Every place of `from` used
+ * to be replaced, wherever it stood, so for a column `x` whose one value is
+ * the text `"x"`, `"x" in ('"x"')` was foretold as `"y" in ('"y"')`: the
+ * check the new column has, which the old one is not. The recipe for the
+ * rename then left the old rule in force under the new rule's name.
+ */
+export const renamedIn = (expression: string, from: string, to: string): string =>
+  expression.replace(PIECE, (piece) => (piece === from ? to : piece));
+
 /** One thing inside an escape string as `sqlEscape` and `text` write it, and nothing else an escape string can hold. */
 const WRITTEN = /''|\\\\|\\r|\\u[0-9A-F]{4}|\\U[0-9A-F]{8}|[^'\\]/g;
 
