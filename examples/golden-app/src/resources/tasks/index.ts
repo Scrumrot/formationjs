@@ -9,6 +9,7 @@ export type {
   TaskListQuery,
   TaskPage,
   TaskCreateResult,
+  TaskUpdateResult,
   TaskChange,
   TaskRevision,
   TaskParting,
