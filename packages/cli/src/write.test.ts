@@ -48,6 +48,28 @@ describe("planWrites", () => {
     expect(plan).toEqual({ kind: "blocked", edited: ["a.ts"] });
   });
 
+  it("leaves a file that differs only in how its lines end, on record or not", () => {
+    // A checkout on Windows, where git writes line endings its own way. The
+    // fingerprint has always read the two as one file. This did not: with a
+    // record every run rewrote the file and said it had, and with none the
+    // file was somebody's edit and nothing was written at all.
+    const theirs = "export const a = 1;\r\nexport const b = 2;\r\n";
+    const ours = "export const a = 1;\nexport const b = 2;\n";
+
+    for (const manifest of [wrote("a.ts", ours), emptyManifest]) {
+      const plan = planWrites([file("a.ts", ours, theirs)], manifest, false);
+
+      expect(plan.kind === "ready" && plan.writes).toEqual([]);
+      expect(plan.kind === "ready" && plan.unchanged.map((entry) => entry.key)).toEqual(["a.ts"]);
+    }
+
+    // A line that changed is still a change, whatever the lines end in.
+    expect(
+      planWrites([file("a.ts", ours, theirs.replace("b = 2", "b = 3"))], wrote("a.ts", ours), false)
+        .kind,
+    ).toBe("blocked");
+  });
+
   it("refuses to overwrite a file it has no record of writing", () => {
     // A hand-written file that happens to sit at the destination is somebody's
     // work, exactly like an edited one.

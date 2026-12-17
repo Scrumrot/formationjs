@@ -277,6 +277,37 @@ export const listed = (keys: readonly string[]): string =>
     ? `${keys.slice(0, LISTED).join(", ")} and ${keys.length - LISTED} more`
     : keys.join(", ");
 
+/**
+ * Takes files off the record, for a run that removed them itself or handed
+ * them to the project after its delivery was made (`upgrade`, for what a
+ * template no longer has). Says nothing where there is no record, or none
+ * that can be read or written: the files are gone either way, and the worst
+ * that is left is what was there before this.
+ *
+ * Without it a file an upgrade removed stayed on record with what it had
+ * held. When a later version of the template had the file again, a record
+ * and no file read as "somebody deleted this", and it was never put back.
+ */
+export const forget = async (
+  cwd: string,
+  keys: readonly string[],
+  disk: Disk = fs,
+): Promise<void> => {
+  const path = join(cwd, MANIFEST);
+  const recorded = keys.length === 0 ? undefined : await readText(path);
+
+  if (recorded?.kind !== "read" || recorded.text === undefined) return;
+
+  const manifest = parseManifest(recorded.text);
+  const kept = Object.fromEntries(
+    Object.entries(manifest.files).filter(([key]) => !keys.includes(key)),
+  );
+
+  if (Object.keys(kept).length === Object.keys(manifest.files).length) return;
+
+  await commit([{ destination: path, content: serialized({ ...manifest, files: kept }) }], disk);
+};
+
 export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise<Delivery> => {
   const beside = request.beside;
   const formatted = await formatFiles(

@@ -10,7 +10,7 @@ import { chooseOptions, readTemplate, templateIds } from "@formationjs/project";
 
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
-import { deliver } from "./deliver.js";
+import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
 import { exclusively } from "./lock.js";
 import type { ProjectRunOptions } from "./project.js";
@@ -588,6 +588,18 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         return { key, ok: inside && gone?.kind !== "threw" };
       }),
   );
+  // Off the record with them: the ones that are gone, and the ones the
+  // template no longer has that somebody edited, which are the project's own
+  // from here on. Not one that could not be removed, which the next upgrade
+  // has to find on record to try again. Before the sync, which reads the
+  // record this leaves.
+  if (!options.dryRun) {
+    await forget(cwd, [
+      ...dropped.filter((entry) => entry.ok).map(({ key }) => key),
+      ...steps.flatMap((step) => (step.kind === "release" ? [step.key] : [])),
+    ]);
+  }
+
   const synced = options.dryRun
     ? asked
     : await syncProject({ force: options.force, dryRun: false }, cwd, undefined);
