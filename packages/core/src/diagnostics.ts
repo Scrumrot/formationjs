@@ -97,7 +97,37 @@ export type DiagnosticCode =
   | "migration/snapshot-invalid"
   // Suggest: the one command that asks a service, and what stops it asking
   | "suggest/no-key"
-  | "suggest/unanswered";
+  | "suggest/unanswered"
+  // Dump: schemas read from what `pg_dump --schema-only` printed. The first
+  // three stop a run; every other one is said beside the schemas written, and
+  // is what the dump did not say or what could not be carried over. Those
+  // under `dump/question-` are what a column's type cannot say and its name
+  // suggests, each with what to write if the answer is yes.
+  | "dump/unreadable"
+  | "dump/table-unknown"
+  | "dump/schema-exists"
+  | "dump/statement-unread"
+  | "dump/too-many"
+  | "dump/table-left-out"
+  | "dump/table-reshaped"
+  | "dump/column-left-out"
+  | "dump/check-dropped"
+  | "dump/pattern-dialect"
+  | "dump/default-dropped"
+  | "dump/server-filled"
+  | "dump/type-changed"
+  | "dump/key-named"
+  | "dump/plural-named"
+  | "dump/name-kept"
+  | "dump/name-changed"
+  | "dump/reference-dropped"
+  | "dump/delete-rule"
+  | "dump/not-accepted"
+  | "dump/question-email"
+  | "dump/question-url"
+  | "dump/question-phone"
+  | "dump/question-secret"
+  | "dump/question-multiline";
 
 export type DiagnosticSeverity = "error" | "warning" | "info";
 

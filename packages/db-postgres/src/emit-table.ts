@@ -356,7 +356,12 @@ const words = (name: string): readonly string[] =>
     .split(/[^\p{L}\p{N}\p{M}]+/u)
     .filter((part) => part.length > 0);
 
-const snake = (name: string): string =>
+/**
+ * The name a field's column starts from: its words in lower case, joined by
+ * an underscore. Exported for what reads a table back into a schema (`formation
+ * schemas`), which has to know which property name gives a column's name back.
+ */
+export const snake = (name: string): string =>
   words(name)
     .map((word) => word.toLowerCase())
     .join("_");

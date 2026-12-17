@@ -358,13 +358,22 @@ export const PRODUCES: Readonly<Record<string, NonNullable<DescribedCommand["pro
       files: WEB_FILES,
     },
   },
+  schemas: {
+    folder: "<out>",
+    files: [
+      {
+        path: "<title>.json",
+        role: "one table's JSON Schema, for formation add: named for the table in the singular and in kebab-case (customers is customer.json). Written once and the person's from then on: none is replaced without --force, and none is recorded in the manifest",
+      },
+    ],
+  },
 };
 
 const RESULT: CliDescription["result"] = {
   ok: "true when the files were generated (and, without --dry-run, written); for check-template, true when no combination of the template's options has an error",
   command:
     'the command that ran; "formation" when the command line was refused before any command began',
-  name: "what was generated, such as ProfileForm or Order",
+  name: "what was generated, such as ProfileForm or Order; for schemas, the file name of the dump read",
   stack: "the stack it was generated for, as a label",
   files:
     'every generated file as { path, content, status }; status is "written", "unchanged", "planned" under --dry-run, or "removed": a file an earlier sync or add generated that the config no longer produces and nobody had edited, deleted (under --dry-run: it would be), with empty content. With --diff, a file that would change also has diff: the lines it would lose and gain, as a unified diff without its two file lines; a new SQL file has every line of it, and any other new file has none. Each path is relative to the working directory. A resource written with --web-out has two folders, and the files of both are here, those of the routes first. So has every resource of a project whose service is in Rust and whose config has a "web" section: sync and add list each resource\'s Rust module, then its web side under that section\'s "out"',

@@ -52,6 +52,7 @@ export {
   indexSql,
   indexesOf,
   mappedColumns,
+  snake,
   tableDefinition,
   tableName,
 } from "./emit-table.js";

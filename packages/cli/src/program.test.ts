@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -212,12 +212,54 @@ describe("a run asked to show what it would change", () => {
     }
   });
 
+  it("writes no schema from a dump, and shows what one it would replace loses", async () => {
+    const out = await mkdtemp(join(tmpdir(), "formation-diff-"));
+
+    try {
+      await writeFile(join(out, "tag.json"), '{ "title": "Tag", "description": "Mine." }\n');
+      const printed = await formation(
+        "schemas",
+        fileURLToPath(new URL("./dumps/golden.sql", import.meta.url)),
+        "--out",
+        out,
+        "--table",
+        "tags,seats",
+        "--force",
+        "--diff",
+        "--json",
+      );
+      const files = (printed[0]?.files ?? []) as readonly Readonly<{
+        status: string;
+        diff?: string;
+      }>[];
+
+      expect(printed).toHaveLength(1);
+      expect(printed[0]).toMatchObject({ ok: true, command: "schemas", name: "golden.sql" });
+      expect(files.map((file) => file.status)).toEqual(["planned", "planned"]);
+      // A new file is named and not printed, as for every command.
+      expect(
+        files.map((file) => file.diff?.includes('-{ "title": "Tag", "description": "Mine." }')),
+      ).toEqual([undefined, true]);
+      expect(await readdir(out)).toEqual(["tag.json"]);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  });
+
   it("is offered by every command that writes over files, and by no other", () => {
     const offering = buildProgram()
       .commands.filter((command) => command.options.some((option) => option.long === "--diff"))
       .map((command) => command.name());
 
-    expect(offering).toEqual(["generate", "resource", "sync", "adopt", "upgrade", "add"]);
+    expect(offering).toEqual([
+      "generate",
+      "resource",
+      "sync",
+      "adopt",
+      "schemas",
+      "upgrade",
+      "add",
+    ]);
   });
 });
 
