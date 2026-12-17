@@ -426,6 +426,19 @@ describe("a schema an example cannot be made from", () => {
       field("tags", { kind: "array", of: text, min: { value: 3 }, max: { value: 2 } }),
       "no list meets the rules",
     ],
+    // A schema is somebody's document, and a number in it is any number.
+    // The text was built all the same and the run ended out of memory; the
+    // list, with a RangeError.
+    [
+      "text that must be longer than an example is written out",
+      field("essay", { kind: "string", min: { value: 5_000_000_000 } }),
+      '"essay" has to be at least 5000000000 characters long, and an example is written out no longer than 10000',
+    ],
+    [
+      "a list that must hold more items than an example is written out with",
+      field("tags", { kind: "array", of: text, min: { value: 5_000_000_000 } }),
+      '"tags" has to have at least 5000000000 items, and an example is written out with no more than 1000',
+    ],
     [
       "a list that must hold what cannot be written",
       field("readings", { kind: "array", of: untyped, min: { value: 1 } }),
@@ -437,6 +450,14 @@ describe("a schema an example cannot be made from", () => {
     expect(outcome.kind).toBe("none");
     expect(outcome.said).toEqual([["warning", "resource/example-missing", stopping.path]]);
     expect(outcome.message).toContain(because);
+  });
+
+  it("still writes out the longest text and the longest list it has a limit for", () => {
+    const [essay] = valuesOf({ kind: "string", min: { value: 10_000 } });
+    const [tags] = valuesOf({ kind: "array", of: text, min: { value: 1_000 } });
+
+    expect(typeof essay === "string" && essay.length).toBeGreaterThanOrEqual(10_000);
+    expect(tags).toHaveLength(1_000);
   });
 
   it("is not stopped by such a field when it may be left out: the example leaves it out", () => {
@@ -487,6 +508,49 @@ describe("an example the schema states for a field", () => {
       create: { code: "abcdefg1", name: "Ada" },
       replace: { code: "hijklmn2", name: "Ada" },
     });
+  });
+
+  it("is not used where it is off the field's step by less than the validator allows", () => {
+    // To within a billionth of a step it used to be on it, and the routes'
+    // validator, made from the same schema, does not round.
+    const stepped: FieldShape = { kind: "number", integer: false, step: 1 };
+
+    expect(valuesOf(stepped, { examples: [1.0000000005] })).not.toContain(1.0000000005);
+    expect(valuesOf(stepped, { examples: [3, 7] })).toEqual([3, 7]);
+    // And a step that floating point cannot hold exactly is still met by
+    // its own multiples, written as anybody writes them.
+    expect(
+      valuesOf({ kind: "number", integer: false, step: 0.1 }, { examples: [0.3, 0.7] }),
+    ).toEqual([0.3, 0.7]);
+    expect(
+      valuesOf({ kind: "number", integer: false, step: 1e-7 }, { examples: [0.0000003] }),
+    ).toEqual([0.0000003, 0.0000003]);
+  });
+
+  it("is not used for a field with no type where it holds what no table can", () => {
+    // Every route refuses text with U+0000 in it, wherever in a body it is.
+    // As given, it was an example of a 422.
+    const outcome = exampleOf(
+      resource([
+        field("name", text),
+        field("reading", untyped, {
+          optional: true,
+          examples: ["hello\u0000world", { note: ["fine", "not\u0000fine"] }],
+        }),
+      ]),
+    );
+
+    expect(outcome.kind === "made" && outcome.bodies).toEqual({
+      create: { name: "first name" },
+      replace: { name: "second name" },
+    });
+    expect(outcome.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+      "resource/example-ignored",
+      "resource/example-ignored",
+    ]);
+    expect(outcome.diagnostics[0]?.message).toContain(
+      "which is not used: it has a character in it that no table can hold.",
+    );
   });
 
   it("is how a field with no type gets a value: any JSON, as given", () => {

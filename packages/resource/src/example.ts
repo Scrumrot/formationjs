@@ -9,6 +9,7 @@ import {
   numberRulesBrokenBy,
   supports,
   textRulesBrokenBy,
+  unstorable,
 } from "./resource.js";
 
 /**
@@ -120,6 +121,18 @@ const tagOf = (place: Place): string => {
 
 const WORDS = ["first", "second"] as const;
 
+/**
+ * The longest text, and the longest list, an example is written out to meet
+ * a minimum. A schema is somebody's document, and `minLength: 5000000000`
+ * is a number like any other in one: the text was built all the same, and
+ * the run ended when Node ran out of memory, and for a list of that many
+ * items with a `RangeError`. Past these an example is not made, which is
+ * said like any other field no example can be made for: a megabyte of the
+ * word "first" in a test file shows nobody anything.
+ */
+const MOST_CHARACTERS = 10_000;
+const MOST_ITEMS = 1_000;
+
 /** A phrase made as long as a minimum asks and no longer than a maximum allows. */
 const fitted = (phrase: string, shape: TextShape): string => {
   const least = shape.min?.value ?? 0;
@@ -174,6 +187,13 @@ const textCandidates = (shape: TextShape, variant: Variant, place: Place): reado
 };
 
 const textOf = (shape: TextShape, variant: Variant, place: Place): Made => {
+  if ((shape.min?.value ?? 0) > MOST_CHARACTERS) {
+    return none(
+      `${quoted(place.path)} has to be at least ${shape.min?.value} characters long, and an example is written out no longer than ${MOST_CHARACTERS}`,
+      place.path,
+    );
+  }
+
   // Tested and not assumed: against the real pattern, and the real lengths.
   const found = textCandidates(shape, variant, place).find(
     (candidate) => textRulesBrokenBy(shape, candidate).length === 0,
@@ -199,11 +219,21 @@ const decimalsOf = (step: number): number => {
   return Math.min(100, Math.max(0, (digits.split(".")[1] ?? "").length - Number(exponent)));
 };
 
-/** Whether a number is a multiple of a step, as near as floating point can say. */
+/**
+ * Whether a number is a multiple of a step, as the validator generated from
+ * the same schema finds out: both written to as many decimal places as the
+ * longer of them has, and the one divided by the other as whole numbers.
+ *
+ * It was "as near as floating point can say", to within a billionth of a
+ * step, which the validator does not allow: `1.0000000005` stated as an
+ * example of a whole number was written into a test that the routes then
+ * refused.
+ */
 const onStep = (candidate: number, step: number): boolean => {
-  const times = candidate / step;
+  const places = Math.max(decimalsOf(candidate), decimalsOf(step));
+  const whole = (part: number): number => Number(part.toFixed(places).replace(".", ""));
 
-  return Math.abs(times - Math.round(times)) < 1e-9;
+  return whole(step) !== 0 && whole(candidate) % whole(step) === 0;
 };
 
 /** How many numbers are tried from each end: enough that a dozen fields each get their own. */
@@ -359,6 +389,10 @@ const json = (candidate: unknown, depth = 0): Made => {
   const refused = none("it is not a value JSON can carry");
 
   if (depth > MAX_DEPTH) return refused;
+  // Text a database cannot hold is refused by every route when it arrives
+  // (`unstorable`), wherever in a body it is: an example with it in is an
+  // example of a 422.
+  if (unstorable(candidate)) return none("it has a character in it that no table can hold");
   if (candidate === null || typeof candidate === "string" || typeof candidate === "boolean") {
     return value(candidate);
   }
@@ -596,6 +630,13 @@ const shapeValue = (shape: FieldShape, variant: Variant, place: Place): Made => 
       // the same schema refused its own example.
       if (most !== undefined && least > most) {
         return none(`no list meets the rules of ${quoted(path)}`, path);
+      }
+
+      if (least > MOST_ITEMS) {
+        return none(
+          `${quoted(path)} has to have at least ${least} items, and an example is written out with no more than ${MOST_ITEMS}`,
+          path,
+        );
       }
 
       const item = shapeValue(shape.of, variant, place);
