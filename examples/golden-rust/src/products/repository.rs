@@ -127,6 +127,23 @@ pub enum ProductCreated {
     Conflict,
 }
 
+/// Why a record of a file of them was not stored, with its place in the
+/// file, from 0: its key held already, or by a record before it in the
+/// file, or a field naming a record there is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProductImportRefusal {
+    Taken(usize),
+    Repeated(usize),
+}
+
+/// What storing a file of records came to: all of them, or, for what was
+/// refused, none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProductImported {
+    Created(usize),
+    Refused(Vec<ProductImportRefusal>),
+}
+
 /// What a revise came to. `E` is whatever `change` refuses with: the repository
 /// hands it back and does not look at it.
 #[allow(clippy::large_enum_variant)]
@@ -172,6 +189,12 @@ pub trait ProductRepository: Send + Sync + 'static {
         &self,
         input: ProductInput,
     ) -> impl Future<Output = Result<ProductCreated, ProductStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<ProductInput>,
+    ) -> impl Future<Output = Result<ProductImported, ProductStorageError>> + Send;
     fn update(
         &self,
         key: ProductKey,
@@ -446,6 +469,51 @@ impl ProductRepository for MemoryProductRepository {
 
         held.records.insert(record.sku.clone(), record.clone());
         Ok(ProductCreated::Created(record))
+    }
+
+    async fn create_all(
+        &self,
+        inputs: Vec<ProductInput>,
+    ) -> Result<ProductImported, ProductStorageError> {
+        let mut held = self.held();
+        let mut seen = std::collections::HashSet::new();
+        let mut refused = Vec::new();
+
+        for (index, input) in inputs.iter().enumerate() {
+            let key = input.sku.clone();
+
+            if held.records.contains_key(&key) {
+                refused.push(ProductImportRefusal::Taken(index));
+            } else if !seen.insert(key.clone()) {
+                refused.push(ProductImportRefusal::Repeated(index));
+            }
+        }
+
+        if !refused.is_empty() {
+            return Ok(ProductImported::Refused(refused));
+        }
+
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = input.sku.clone();
+            let now = now();
+            let record = Product {
+                sku: key,
+                name: input.name,
+                price: input.price,
+                stock: input.stock,
+                status: input.status,
+                tags: input.tags,
+                released_on: input.released_on,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            };
+
+            held.records.insert(record.sku.clone(), record);
+        }
+
+        Ok(ProductImported::Created(count))
     }
 
     async fn update(

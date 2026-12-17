@@ -21,6 +21,7 @@ import {
   readsBody,
   refusesRequests,
 } from "./emit-handlers.js";
+import { CSV_ISSUES_SHOWN, MAX_CSV_BYTES } from "./emit-import.js";
 import { defaulted } from "./emit-model.js";
 import { pinned } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
@@ -333,6 +334,40 @@ const requestBody = (names: ServerNames): Json => ({
   content: { "application/json": { schema: ref(names.inputType) } },
 });
 
+/**
+ * A create's body: a record as JSON, or a file of records as CSV, told apart
+ * by `Content-Type` alone. OpenAPI ties no answer to the type of the request,
+ * so each status a create answers says what it is for either.
+ */
+const createBody = (resource: Resource, names: ServerNames): Json => ({
+  required: true,
+  description: `A ${nounOf(resource)} as JSON; or, sent as \`${CSV_MEDIA_TYPE}\`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the \`'\` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to ${MAX_CSV_BYTES} bytes, and ${CSV_LIMIT} records.`,
+  content: {
+    "application/json": { schema: ref(names.inputType) },
+    [CSV_MEDIA_TYPE]: { schema: { type: "string" } },
+  },
+});
+
+/** A file's issue: an issue and the row it is on, as a spreadsheet numbers rows. */
+const rowIssueSchema: Json = {
+  type: "object",
+  properties: {
+    row: {
+      type: "integer",
+      minimum: 1,
+      description:
+        "The row the issue is on, as a spreadsheet numbers it: the row naming the columns is 1, and an empty line counts.",
+    },
+    path: {
+      type: "string",
+      description:
+        "The column at fault, or the dotted path of the value inside it. Empty for the row as a whole.",
+    },
+    message: { type: "string" },
+  },
+  required: ["row", "path", "message"],
+};
+
 /** One operation as OpenAPI describes it. The statuses are the ones its handler answers with. */
 const operation = (
   resource: Resource,
@@ -435,16 +470,55 @@ const operation = (
     },
     create: {
       operationId: `create${resource.name}`,
-      summary: `Create ${article(noun)} ${noun}`,
+      summary: `Create ${article(noun)} ${noun}, or take in a file of them`,
       tags,
-      requestBody: requestBody(names),
+      requestBody: createBody(resource, names),
       ...secured(guard, "create"),
       responses: {
         ...refusals(guard, "create"),
-        "201": versioned(`The ${noun}, as stored.`, names, {
-          Location: { description: "Where it now lives.", schema: { type: "string" } },
-        }),
-        "400": malformed,
+        "201": {
+          description: `The ${noun}, as stored; or, for a file, how many were stored, with no Location and no ETag.`,
+          headers: {
+            Location: {
+              description: "Where it now lives. Not sent for a file.",
+              schema: { type: "string" },
+            },
+            ETag: {
+              description:
+                "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other. Not sent for a file.",
+              schema: { type: "string" },
+            },
+          },
+          content: {
+            "application/json": {
+              schema: {
+                oneOf: [
+                  ref(names.recordType),
+                  {
+                    type: "object",
+                    properties: { created: { type: "integer", minimum: 0 } },
+                    required: ["created"],
+                  },
+                ],
+              },
+            },
+          },
+        },
+        "400": body(
+          "The body was not JSON; or the file was not CSV, or not UTF-8, from `row` on. Nothing was stored.",
+          {
+            type: "object",
+            properties: {
+              error: { const: "malformed" },
+              row: {
+                type: "integer",
+                minimum: 1,
+                description: "For a file: the row where it stopped being one.",
+              },
+            },
+            required: ["error"],
+          },
+        ),
         ...(canConflict(resource)
           ? {
               "409": problem(
@@ -453,8 +527,34 @@ const operation = (
               ),
             }
           : {}),
-        "413": tooLarge,
-        "422": invalid(names),
+        "413": problem(
+          `The body was over ${MAX_BODY_BYTES} bytes, or the file over ${MAX_CSV_BYTES}, and was not read.`,
+          "too_large",
+        ),
+        "422": body(
+          `The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most ${CSV_ISSUES_SHOWN} of them, with how many in all in \`total\`.`,
+          {
+            oneOf: [
+              {
+                type: "object",
+                properties: {
+                  error: { const: "invalid" },
+                  issues: { type: "array", items: ref(names.issueType) },
+                },
+                required: ["error", "issues"],
+              },
+              {
+                type: "object",
+                properties: {
+                  error: { const: "invalid" },
+                  issues: { type: "array", items: ref(names.rowIssueType) },
+                  total: { type: "integer", minimum: 1 },
+                },
+                required: ["error", "issues", "total"],
+              },
+            ],
+          },
+        ),
       },
     },
     update: {
@@ -650,6 +750,7 @@ const fixedSchemas = (resource: Resource, names: ServerNames): PathItem => ({
         },
       }
     : {}),
+  ...(supports(resource, "create") ? { [names.rowIssueType]: rowIssueSchema } : {}),
 });
 
 /** Whether any operation answers with, or lists, a record. */

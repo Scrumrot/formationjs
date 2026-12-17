@@ -169,6 +169,12 @@ pub trait TaskRepository: Send + Sync + 'static {
         &self,
         input: TaskInput,
     ) -> impl Future<Output = Result<TaskCreated, TaskStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<TaskInput>,
+    ) -> impl Future<Output = Result<usize, TaskStorageError>> + Send;
     fn update(
         &self,
         key: TaskKey,
@@ -423,6 +429,30 @@ impl TaskRepository for MemoryTaskRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(TaskCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<TaskInput>) -> Result<usize, TaskStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = uuid::Uuid::new_v4().to_string();
+            let now = now();
+            let record = Task {
+                id: key,
+                title: input.title,
+                notes: input.notes,
+                done: input.done,
+                priority: input.priority,
+                due_on: input.due_on,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

@@ -74,6 +74,15 @@ export const pointingFields = (resource: Resource): Resource["references"] =>
     inputFields(resource).some((field) => fieldName(field) === reference.field),
   );
 
+/**
+ * Whether storing a file of records can refuse one of them: for a key the
+ * client mints, which may be taken or be in the file twice, or for a field
+ * that points at a record there is not. A file of records whose keys the
+ * server mints and that point at nothing is stored whole, or fails.
+ */
+export const refusesImport = (resource: Resource): boolean =>
+  supports(resource, "create") && (resource.key.mintedBy === "client" || dangles(resource));
+
 /** Whether a remove can be refused for what points at the record. */
 export const pinned = (resource: Resource): boolean =>
   supports(resource, "delete") && resource.referencedBy.length > 0;
@@ -176,6 +185,54 @@ const referenceTypes = (resource: Resource, names: ServerNames): readonly string
       ]
     : []),
 ];
+
+/**
+ * What storing a file of records comes to, and why one record of it was not
+ * stored, as the repository says it. Declared with a create.
+ */
+const importTypes = (resource: Resource, names: ServerNames): readonly string[] =>
+  refusesImport(resource)
+    ? [
+        "/**",
+        " * Why one record of a file was not stored, by its place among the records",
+        " * handed over (`index`, from 0).",
+        ...(resource.key.mintedBy === "client"
+          ? [
+              " * `taken`: a record is held under its key already.",
+              " * `repeated`: a record before it in the file has its key.",
+            ]
+          : []),
+        ...(dangles(resource)
+          ? [" * `dangling`: a field of it names a record there is not, and which field."]
+          : []),
+        " */",
+        `export type ${names.importRefusalType} =`,
+        ...closed([
+          ...(resource.key.mintedBy === "client"
+            ? [
+                `  | Readonly<{ index: number; kind: "taken" }>`,
+                `  | Readonly<{ index: number; kind: "repeated" }>`,
+              ]
+            : []),
+          ...(dangles(resource)
+            ? [`  | Readonly<{ index: number; kind: "dangling"; field: ${names.referenceType} }>`]
+            : []),
+        ]),
+        "",
+        "/**",
+        " * What storing a file's records came to: every one of them stored, and how",
+        " * many, or none of them, and why each that was refused was.",
+        " */",
+        `export type ${names.importResultType} =`,
+        `  | Readonly<{ kind: "created"; count: number }>`,
+        `  | Readonly<{ kind: "refused"; refusals: readonly ${names.importRefusalType}[] }>;`,
+        "",
+      ]
+    : [
+        "/** What storing a file's records came to: every one of them stored, and how many. */",
+        `export type ${names.importResultType} = Readonly<{ kind: "created"; count: number }>;`,
+        "",
+      ];
 
 const capitalised = (text: string): string => text.slice(0, 1).toUpperCase() + text.slice(1);
 
@@ -1212,7 +1269,10 @@ const typeMembers = (
 ): Readonly<Record<Operation, string>> => ({
   list: `list: (query: ${names.listQueryType}) => Promise<${names.pageType}>;`,
   read: `read: (id: ${names.keyType}) => Promise<${names.recordType} | undefined>;`,
-  create: `create: (input: ${names.inputType}) => Promise<${names.createResultType}>;`,
+  create: [
+    `create: (input: ${names.inputType}) => Promise<${names.createResultType}>;`,
+    `createAll: (inputs: readonly ${names.inputType}[]) => Promise<${names.importResultType}>;`,
+  ].join("\n"),
   update: [
     `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.updateResultType}>;`,
     `revise: <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
@@ -1274,6 +1334,71 @@ const createMethod = (resource: Resource, names: ServerNames): readonly string[]
   ];
 };
 
+/**
+ * The in-memory store of a file's records: every one of them, or none.
+ *
+ * Each is asked first what a create asks of it, and what only a file can be
+ * wrong in besides: a key an earlier record of the same file has. Nothing is
+ * stored until every one has passed, and nothing is awaited between the
+ * asking and the storing, so no other request is served in between: what was
+ * asked about is what is stored over. Each is then stored by `create`, which
+ * awaits nothing either, and so is the record a create would have made.
+ */
+const createAllMethod = (resource: Resource, names: ServerNames): readonly string[] => {
+  const key = resource.key;
+  const sent = access("input", key.name);
+  // The record's own key, where a record may point at itself: see `dangling`.
+  const own = pointsInward(resource) && key.mintedBy === "client";
+
+  return [
+    "createAll: async (inputs) => {",
+    ...(refusesImport(resource)
+      ? [
+          ...(key.mintedBy === "client"
+            ? [
+                mintsUuid(resource)
+                  ? "// Each key as the map holds it: a uuid in lower case, as a database holds one."
+                  : "// Each key as the map holds it.",
+                `const keyed = inputs.map((input) => ({ input, key: ${mintsUuid(resource) ? `${sent}.toLowerCase()` : sent} }));`,
+                "// Where in the file each key is first: one found anywhere else is a repeat.",
+                "// Reversed, so that of two entries for one key the first is put in last.",
+                "const first = new Map(keyed.map(({ key }, index) => [key, index] as const).reverse());",
+              ]
+            : ["const keyed = inputs.map((input) => ({ input }));"]),
+          `const refusals = keyed.flatMap((entry, index): readonly ${names.importRefusalType}[] => {`,
+          ...(dangles(resource)
+            ? [`const astray = dangling(entry.input${own ? ", entry.key" : ""});`, ""]
+            : []),
+          "return [",
+          ...(key.mintedBy === "client"
+            ? [
+                `...(records.has(entry.key) ? [{ index, kind: "taken" as const }] : []),`,
+                `...(!records.has(entry.key) && first.get(entry.key) !== index ? [{ index, kind: "repeated" as const }] : []),`,
+              ]
+            : []),
+          ...(dangles(resource)
+            ? [
+                key.mintedBy === "client"
+                  ? `...(!records.has(entry.key) && first.get(entry.key) === index && astray !== undefined ? [{ index, kind: "dangling" as const, field: astray }] : []),`
+                  : `...(astray !== undefined ? [{ index, kind: "dangling" as const, field: astray }] : []),`,
+              ]
+            : []),
+          "];",
+          "});",
+          "",
+          `if (refusals.length > 0) return { kind: "refused", refusals };`,
+          "",
+        ]
+      : []),
+    "// Every create is called before any is awaited: each stores its record as it",
+    "// is called, so they are all stored before another request is served.",
+    "await Promise.all(inputs.map((input) => repository.create(input)));",
+    "",
+    `return { kind: "created", count: inputs.length };`,
+    "},",
+  ];
+};
+
 const updateMethod = (resource: Resource, names: ServerNames): readonly string[] => {
   const touched = managedWith(resource, "updated-at");
   const kept = [...managedWith(resource, "created-at"), ...managedWith(resource, "other")];
@@ -1330,7 +1455,7 @@ const methods = (
         "},",
       ],
   read: ["read: async (id) => records.get(id),"],
-  create: createMethod(resource, names),
+  create: [...createMethod(resource, names), ...createAllMethod(resource, names)],
   update: [...updateMethod(resource, names), ...reviseMethod(names)],
   delete: removeMethod(resource, names),
 });
@@ -1413,6 +1538,7 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
             ...danglingVariant(resource, names),
           ]),
           "",
+          ...importTypes(resource, names),
         ]
       : []),
     ...(supports(resource, "update")
@@ -1525,10 +1651,11 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
       : []),
     ...danglingFunction(resource, names),
     ...referrerFunction(resource, names),
-    ...(supports(resource, "update")
+    ...(supports(resource, "update") || supports(resource, "create")
       ? [
-          "// Named, where it would otherwise be returned as it is written, because a",
-          "// revise ends in a replace and asks this repository for it.",
+          supports(resource, "update")
+            ? "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it, and a file of\n// records is stored a create at a time."
+            : "// Named, where it would otherwise be returned as it is written, because a\n// file of records is stored a create at a time.",
           `const repository: ${names.repositoryType} = {`,
           ...resource.operations.flatMap((operation) => bodies[operation]),
           "};",

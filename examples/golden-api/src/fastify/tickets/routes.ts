@@ -4,7 +4,15 @@ import type { IncomingMessage } from "node:http";
 
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 
-import { MALFORMED, MAX_BODY_BYTES, TIMED_OUT, TOO_LARGE, createTicketHandlers } from "./handlers";
+import {
+  MALFORMED,
+  MAX_BODY_BYTES,
+  MAX_CSV_BYTES,
+  TIMED_OUT,
+  TOO_LARGE,
+  createTicketHandlers,
+  sendsCsv,
+} from "./handlers";
 import type { Arrived, Audit, TicketAnswer } from "./handlers";
 import type { TicketRepository } from "./repository";
 
@@ -22,7 +30,8 @@ const send = (request: FastifyRequest, reply: FastifyReply, answer: TicketAnswer
       })
       .send(answer.csv);
   if (answer.status === 204) return reply.code(204).send();
-  if (answer.status === 201) {
+  // A create's 201 has a location, and a file of records' has none.
+  if ("location" in answer) {
     // The path the request came to is the path these routes are registered
     // under, as it was asked for and not as a pattern.
     const [path = ""] = request.url.split("?");
@@ -93,6 +102,83 @@ const bodyOf = async (payload: IncomingMessage): Promise<unknown> => {
   } catch (cause) {
     // Out of time, or else not JSON, nothing at all, or a body that stopped
     // arriving part way: no JSON was sent.
+    return outOfTime(cause) ? TIMED_OUT : MALFORMED;
+  }
+};
+
+/**
+ * Room for what has arrived of a body and for what is arriving: at least
+ * twice the room there was, so that however small the chunks are, what is
+ * copied in all is no more than twice what arrived; and never more room than
+ * a file may be.
+ */
+const roomFor = (held: Uint8Array, size: number, end: number): Uint8Array => {
+  const room = new Uint8Array(Math.min(MAX_CSV_BYTES, Math.max(end, held.byteLength * 2)));
+
+  room.set(held.subarray(0, size));
+
+  return room;
+};
+
+/**
+ * A body as bytes, counted as it arrives and kept no further once it is over
+ * `MAX_CSV_BYTES`: then `TOO_LARGE`.
+ *
+ * A turn for each chunk, and none of them waiting on the next. A turn that
+ * answered with the turn after it would be held until the last had answered,
+ * and a body can be sent a byte at a time: five million turns, held at once.
+ * So each asks for the next and is done with. What has arrived is kept in one
+ * place, which is written into and made larger when it is full (`roomFor`),
+ * and not as a list of chunks, which would be as long as the turns.
+ */
+const bytesOf = (payload: IncomingMessage): Promise<Uint8Array | typeof TOO_LARGE> =>
+  new Promise((resolve, reject) => {
+    const chunks = payload.iterator({ destroyOnReturn: false });
+    const turn = (held: Uint8Array, size: number): void => {
+      chunks
+        .next()
+        .then(async (chunk) => {
+          if (chunk.done === true) {
+            resolve(held.subarray(0, size));
+
+            return;
+          }
+
+          const bytes: Uint8Array = chunk.value;
+          const end = size + bytes.byteLength;
+
+          if (end > MAX_CSV_BYTES) {
+            // Let run out unread, and not destroyed, as `textOf` does.
+            await chunks.return?.();
+            payload.resume();
+            resolve(TOO_LARGE);
+
+            return;
+          }
+
+          const room = end <= held.byteLength ? held : roomFor(held, size, end);
+
+          room.set(bytes, size);
+          turn(room, end);
+        })
+        .catch(reject);
+    };
+
+    turn(new Uint8Array(0), 0);
+  });
+
+/**
+ * A request's body as the bytes of a file of records, read off the request as
+ * Node has it when this is called and not before. In its place, `TOO_LARGE`
+ * for one over `MAX_CSV_BYTES`, `TIMED_OUT` for one the request ran out of time
+ * before reading, and `MALFORMED` for one that stopped arriving part way.
+ */
+const fileOf = async (
+  payload: IncomingMessage,
+): Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED> => {
+  try {
+    return await bytesOf(payload);
+  } catch (cause) {
     return outOfTime(cause) ? TIMED_OUT : MALFORMED;
   }
 };
@@ -366,7 +452,7 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  *   GET    /            a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:ticketKey  one record, with its version as its ETag, or 404
- *   POST   /            create from a JSON body: 201 with a Location, or 422 with issues
+ *   POST   /            create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none
  *   PUT    /:ticketKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
  *   PATCH  /:ticketKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
  *   DELETE /:ticketKey  204, 404, 409, or 412
@@ -426,7 +512,9 @@ export const createTicketRoutes =
       send(
         request,
         reply,
-        await handlers.create(() => bodyOf(request.raw), arrival(request, reply)),
+        sendsCsv(request.headers["content-type"])
+          ? await handlers.createFromCsv(() => fileOf(request.raw), arrival(request, reply))
+          : await handlers.create(() => bodyOf(request.raw), arrival(request, reply)),
       ),
     );
     app.put<{ Params: Readonly<{ ticketKey: string }> }>("/:ticketKey", async (request, reply) =>

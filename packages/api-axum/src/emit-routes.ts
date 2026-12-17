@@ -193,6 +193,8 @@ const send = (
       : []),
     ...(supports(resource, "create")
       ? [
+          "// How many records a file of them stored: all of them.",
+          `${names.answer}::Imported { created } => (status, Json(serde_json::json!({ "created": created }))).into_response(),`,
           "// Where the record now lives is added by the route that created it,",
           "// which is the one that knows what address it was asked at.",
           `${names.answer}::Created { record, .. } => (`,
@@ -249,6 +251,24 @@ const ifMatchOf: readonly string[] = [
   "None",
   "} else {",
   'Some(named.join(","))',
+  "}",
+  "}",
+  "",
+];
+
+/**
+ * A file of records, read as a body is, to its own limit, and handed over as
+ * the bytes it is: the handlers say where a file stops being UTF-8.
+ */
+const fileOf = (names: RustNames): readonly string[] => [
+  "/// A request body as the bytes of a file of records: read up to the limit the",
+  "/// handlers declare for one and no further, and handed over unread, as a body",
+  "/// is (`body_of`), and refused the same way.",
+  `async fn file_of(body: Body) -> ${names.file} {`,
+  "match axum::body::to_bytes(body, MAX_CSV_BYTES).await {",
+  `Ok(bytes) => ${names.file}::Bytes(bytes.to_vec()),`,
+  `Err(error) if out_of_time(&error) => ${names.file}::TimedOut,`,
+  `Err(_) => ${names.file}::TooLarge,`,
   "}",
   "}",
   "",
@@ -540,7 +560,13 @@ const handlersFor = (
       arrived,
       // The body is handed over unread: a future the handler waits for once it
       // knows the caller may go on, and never where it refuses first.
-      `let answer = handlers::create(${caller}&*repository, body_of(request.into_body())).await;`,
+      // A body whose `Content-Type` is `text/csv` is a file of records, and any
+      // other is a create's, read as JSON as it always was.
+      "let answer = if handlers::sends_csv(headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
+      `handlers::create_from_csv(${caller}&*repository, file_of(request.into_body())).await`,
+      "} else {",
+      `handlers::create(${caller}&*repository, body_of(request.into_body())).await`,
+      "};",
       `let answer = handlers::recorded(&audit, AuditOperation::Create, ${caller}None, &arrived, answer).await;`,
       "// The path the request was sent to is the path these routes are nested",
       "// under, as it was asked for and not as a pattern.",
@@ -624,8 +650,8 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken.
     create: conflicts(resource)
-      ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
-      : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+      ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none`
+      : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none`,
     update: [
       `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, or 412`,
       `/// PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, or 412`,
@@ -720,7 +746,7 @@ export const emitRoutes = (
     `use axum::routing::${routing.length === 1 ? (routing[0] ?? "") : `{${routing.join(", ")}}`};`,
     `use axum::{${[...(records ? ["Extension"] : []), "Json", "Router"].join(", ")}};`,
     "",
-    `use super::handlers::{${["self", ...(records ? ["Arrived", "Audit", "AuditOperation"] : []), ...(guarded ? ["Caller", "Identify"] : []), ...(reads ? ["MAX_BODY_BYTES"] : []), names.answer, ...(reads ? [names.body] : []), ...(guarded ? [names.problem] : [])].join(", ")}};`,
+    `use super::handlers::{${["self", ...(records ? ["Arrived", "Audit", "AuditOperation"] : []), ...(guarded ? ["Caller", "Identify"] : []), ...(reads ? ["MAX_BODY_BYTES"] : []), ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), names.answer, ...(reads ? [names.body] : []), ...(supports(resource, "create") ? [names.file] : []), ...(guarded ? [names.problem] : [])].join(", ")}};`,
     `use super::repository::{${names.repository}, ${names.storageError}};`,
     "",
     ...send(resource, names, guarded, logs),
@@ -730,6 +756,7 @@ export const emitRoutes = (
     ...(guarded ? who(resource, logs) : []),
     ...(records ? arriving : []),
     ...(reads ? bodyOf(names) : []),
+    ...(supports(resource, "create") ? fileOf(names) : []),
     ...(lists ? listing : []),
     ...(addressesOne(resource) ? keyIn : []),
     ...(conditional(resource) ? ifMatchOf : []),

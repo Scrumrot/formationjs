@@ -19,6 +19,7 @@ export type {
 export { createCategoryHandlers } from "./handlers";
 export type {
   CategoryIssue,
+  CategoryRowIssue,
   CategoryProblem,
   CategoryAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   CategoryListCsvReply,
   CategoryReadReply,
   CategoryCreateReply,
+  CategoryImportReply,
   CategoryUpdateReply,
   CategoryReviseReply,
   CategoryRemoveReply,

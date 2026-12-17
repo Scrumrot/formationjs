@@ -158,7 +158,8 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
     : []),
   ...(supports(resource, "create")
     ? [
-        "if (answer.status === 201) {",
+        "// A create's 201 has a location, and a file of records' has none.",
+        `if ("location" in answer) {`,
         "// The path the request came to is the path these routes are registered",
         "// under, as it was asked for and not as a pattern.",
         `const [path = ""] = request.url.split("?");`,
@@ -266,6 +267,93 @@ const bodyOf: readonly string[] = [
 ];
 
 /**
+ * Reading a file of records, emitted only where a create takes one: off the
+ * request as Node has it, as `bodyOf` reads a JSON body, as bytes counted to
+ * `MAX_CSV_BYTES` and kept no further. The chunks are kept as they arrive and
+ * joined once, at the end: a file joined a chunk at a time would be copied
+ * whole for every chunk.
+ */
+const fileOf: readonly string[] = [
+  "/**",
+  " * Room for what has arrived of a body and for what is arriving: at least",
+  " * twice the room there was, so that however small the chunks are, what is",
+  " * copied in all is no more than twice what arrived; and never more room than",
+  " * a file may be.",
+  " */",
+  "const roomFor = (held: Uint8Array, size: number, end: number): Uint8Array => {",
+  "const room = new Uint8Array(Math.min(MAX_CSV_BYTES, Math.max(end, held.byteLength * 2)));",
+  "",
+  "room.set(held.subarray(0, size));",
+  "",
+  "return room;",
+  "};",
+  "",
+  "/**",
+  " * A body as bytes, counted as it arrives and kept no further once it is over",
+  " * `MAX_CSV_BYTES`: then `TOO_LARGE`.",
+  " *",
+  " * A turn for each chunk, and none of them waiting on the next. A turn that",
+  " * answered with the turn after it would be held until the last had answered,",
+  " * and a body can be sent a byte at a time: five million turns, held at once.",
+  " * So each asks for the next and is done with. What has arrived is kept in one",
+  " * place, which is written into and made larger when it is full (`roomFor`),",
+  " * and not as a list of chunks, which would be as long as the turns.",
+  " */",
+  "const bytesOf = (payload: IncomingMessage): Promise<Uint8Array | typeof TOO_LARGE> =>",
+  "new Promise((resolve, reject) => {",
+  "const chunks = payload.iterator({ destroyOnReturn: false });",
+  "const turn = (held: Uint8Array, size: number): void => {",
+  "chunks",
+  ".next()",
+  ".then(async (chunk) => {",
+  "if (chunk.done === true) {",
+  "resolve(held.subarray(0, size));",
+  "",
+  "return;",
+  "}",
+  "",
+  "const bytes: Uint8Array = chunk.value;",
+  "const end = size + bytes.byteLength;",
+  "",
+  "if (end > MAX_CSV_BYTES) {",
+  "// Let run out unread, and not destroyed, as `textOf` does.",
+  "await chunks.return?.();",
+  "payload.resume();",
+  "resolve(TOO_LARGE);",
+  "",
+  "return;",
+  "}",
+  "",
+  "const room = end <= held.byteLength ? held : roomFor(held, size, end);",
+  "",
+  "room.set(bytes, size);",
+  "turn(room, end);",
+  "})",
+  ".catch(reject);",
+  "};",
+  "",
+  "turn(new Uint8Array(0), 0);",
+  "});",
+  "",
+  "/**",
+  " * A request's body as the bytes of a file of records, read off the request as",
+  " * Node has it when this is called and not before. In its place, `TOO_LARGE`",
+  " * for one over `MAX_CSV_BYTES`, `TIMED_OUT` for one the request ran out of time",
+  " * before reading, and `MALFORMED` for one that stopped arriving part way.",
+  " */",
+  "const fileOf = async (",
+  "payload: IncomingMessage,",
+  "): Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED> => {",
+  "try {",
+  "return await bytesOf(payload);",
+  "} catch (cause) {",
+  "return outOfTime(cause) ? TIMED_OUT : MALFORMED;",
+  "}",
+  "};",
+  "",
+];
+
+/**
  * The parser reads nothing, which is the point of it. Fastify runs a parser
  * before a route's handler, so a parser that read the body would have read
  * it before anybody had asked whether the caller may send one. This one hands
@@ -338,7 +426,15 @@ const routes = (
       `app.post("/", async (request, reply) =>`,
       // A body is handed over as a way of reading it. The handlers call it once
       // they know the caller may, so one who may not is refused with it unread.
-      `send(request, reply, await handlers.create(${who}() => bodyOf(request.raw)${how("create")})),`,
+      // A body whose `Content-Type` is `text/csv` is a file of records, and any
+      // other is a create's, read as JSON as it always was.
+      "send(",
+      "request,",
+      "reply,",
+      `sendsCsv(request.headers["content-type"])`,
+      `? await handlers.createFromCsv(${who}() => fileOf(request.raw)${how("create")})`,
+      `: await handlers.create(${who}() => bodyOf(request.raw)${how("create")}),`,
+      "),",
       ");",
     ],
     update: [
@@ -373,8 +469,8 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
     // description says, too.
     create:
       resource.key.mintedBy === "client"
-        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
-        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none`
+        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none`,
     update: [
       `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
       ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
@@ -404,12 +500,13 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(recorded || readsBody(resource) ? [""] : []),
     `import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : [])].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
     ...(readsBody(resource) ? bodyOf : []),
+    ...(supports(resource, "create") ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
     ...(guarded || recorded ? sentOnce : []),

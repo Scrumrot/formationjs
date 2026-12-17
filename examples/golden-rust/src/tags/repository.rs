@@ -86,6 +86,23 @@ pub enum TagCreated {
     Conflict,
 }
 
+/// Why a record of a file of them was not stored, with its place in the
+/// file, from 0: its key held already, or by a record before it in the
+/// file, or a field naming a record there is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagImportRefusal {
+    Taken(usize),
+    Repeated(usize),
+}
+
+/// What storing a file of records came to: all of them, or, for what was
+/// refused, none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagImported {
+    Created(usize),
+    Refused(Vec<TagImportRefusal>),
+}
+
 /// What a revise came to. `E` is whatever `change` refuses with: the repository
 /// hands it back and does not look at it.
 #[allow(clippy::large_enum_variant)]
@@ -131,6 +148,12 @@ pub trait TagRepository: Send + Sync + 'static {
         &self,
         input: TagInput,
     ) -> impl Future<Output = Result<TagCreated, TagStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<TagInput>,
+    ) -> impl Future<Output = Result<TagImported, TagStorageError>> + Send;
     fn update(
         &self,
         key: TagKey,
@@ -308,6 +331,42 @@ impl TagRepository for MemoryTagRepository {
 
         held.records.insert(record.slug.clone(), record.clone());
         Ok(TagCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<TagInput>) -> Result<TagImported, TagStorageError> {
+        let mut held = self.held();
+        let mut seen = std::collections::HashSet::new();
+        let mut refused = Vec::new();
+
+        for (index, input) in inputs.iter().enumerate() {
+            let key = input.slug.clone();
+
+            if held.records.contains_key(&key) {
+                refused.push(TagImportRefusal::Taken(index));
+            } else if !seen.insert(key.clone()) {
+                refused.push(TagImportRefusal::Repeated(index));
+            }
+        }
+
+        if !refused.is_empty() {
+            return Ok(TagImported::Refused(refused));
+        }
+
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = input.slug.clone();
+            let record = Tag {
+                slug: key,
+                名前: input.名前,
+                display_name: input.display_name,
+                display_name_2: input.display_name_2,
+            };
+
+            held.records.insert(record.slug.clone(), record);
+        }
+
+        Ok(TagImported::Created(count))
     }
 
     async fn update(&self, key: TagKey, input: TagInput) -> Result<Option<Tag>, TagStorageError> {

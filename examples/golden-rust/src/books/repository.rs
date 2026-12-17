@@ -142,6 +142,12 @@ pub trait BookRepository: Send + Sync + 'static {
         &self,
         input: BookInput,
     ) -> impl Future<Output = Result<BookCreated, BookStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<BookInput>,
+    ) -> impl Future<Output = Result<usize, BookStorageError>> + Send;
     fn update(
         &self,
         key: BookKey,
@@ -346,6 +352,28 @@ impl BookRepository for MemoryBookRepository {
 
         held.records.insert(key, record.clone());
         Ok(BookCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<BookInput>) -> Result<usize, BookStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for input in inputs {
+            held.last += 1;
+
+            let key = held.last;
+            let record = Book {
+                id: key,
+                title: input.title,
+                isbn: input.isbn,
+                pages: input.pages,
+                shelf: input.shelf,
+            };
+
+            held.records.insert(key, record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

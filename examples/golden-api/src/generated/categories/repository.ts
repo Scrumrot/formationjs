@@ -36,6 +36,9 @@ export type CategoryPage = Readonly<{ items: readonly Category[]; total: number 
 export type CategoryCreateResult =
   Readonly<{ kind: "created"; record: Category }> | Readonly<{ kind: "conflict" }>;
 
+/** What storing a file's records came to: every one of them stored, and how many. */
+export type CategoryImportResult = Readonly<{ kind: "created"; count: number }>;
+
 /**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
@@ -175,6 +178,7 @@ export type CategoryRepository = Readonly<{
   list: (query: CategoryListQuery) => Promise<CategoryPage>;
   read: (id: CategoryKey) => Promise<Category | undefined>;
   create: (input: CategoryInput) => Promise<CategoryCreateResult>;
+  createAll: (inputs: readonly CategoryInput[]) => Promise<CategoryImportResult>;
   update: (id: CategoryKey, input: CategoryInput) => Promise<CategoryUpdateResult>;
   revise: <Refusal>(
     id: CategoryKey,
@@ -205,7 +209,8 @@ export const createMemoryCategoryRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: CategoryRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -223,6 +228,13 @@ export const createMemoryCategoryRepository = (
 
       records.set(record.id, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

@@ -659,8 +659,9 @@ describe("what storage cannot hold is refused before a repository is asked", () 
     const all = handlers([field("total", text)]);
     const readOnly = handlers([field("total", text)], { operations: ["list", "read", "delete"] });
 
-    // And on a revise, which hands its refusal to the repository to hand back.
-    expect(all.match(/const refused = unstorable\(parsed\.data\);/g)).toHaveLength(3);
+    // And on a revise, which hands its refusal to the repository to hand back,
+    // and on each record of a file taken in.
+    expect(all.match(/const refused = unstorable\(parsed\.data\);/g)).toHaveLength(4);
     expect(all.match(/if \(refused\.length > 0\) return rejected\(refused\);/g)).toHaveLength(2);
     expect(all).toContain('? { kind: "refuse", refusal: rejected(refused) }');
     expect(before(all, "unstorable(parsed.data)", "await repository.create(parsed.data)")).toBe(
@@ -737,8 +738,9 @@ describe("what storage cannot hold is refused before a repository is asked", () 
     expect(source).toContain(
       "const refused = [...unaddressable(parsed.data.slug), ...unstorable(parsed.data)];",
     );
-    // A replace takes its key from the URL, which addressed something.
-    expect(source.match(/unaddressable\(parsed/g)).toHaveLength(1);
+    // A replace takes its key from the URL, which addressed something. A
+    // file's records are each a create.
+    expect(source.match(/unaddressable\(parsed/g)).toHaveLength(2);
   });
 
   it("refuses a negative number as a key, which the URL reader would never read back", () => {
@@ -773,6 +775,8 @@ describe("what the folder's index re-exports", () => {
     expect(binding.publicValues["handlers"]).toEqual(["createOrderHandlers"]);
     expect(binding.publicTypes["handlers"]).toEqual([
       "OrderIssue",
+      // An issue of a file taken in, at its row: there is a create.
+      "OrderRowIssue",
       "OrderProblem",
       "OrderAnswer",
       // How a request arrived, which whatever calls a handler hands it.
@@ -1122,7 +1126,11 @@ describe("what is put on record", () => {
     expect(all).toContain("const answering = (repository: OrderRepository): OrderHandlers => ({");
     expect(all).toContain("const handlers = answering(repository);");
     expect(all).toContain("if (audit === undefined) return handlers;");
-    expect(all).toContain("answer.status,\n),\n);");
+    expect(all).toContain("answer.status,\n");
+    // And how many records a file stored, off the one 201 with no location.
+    expect(all).toContain(
+      'answer.status === 201 && !("location" in answer) ? answer.body.created : undefined,\n),\n);',
+    );
     // And off what it failed with, when it did not answer at all.
     expect(all).toContain("await audit(entry(key, 500));");
     expect(all).toContain("throw failure;");
@@ -1133,12 +1141,13 @@ describe("what is put on record", () => {
     const deleting = handlers([field("total", text)], { operations: ["read", "delete"] });
 
     expect(creating).toContain('operation: "create";');
-    expect(creating).toContain(
-      "answer.status === 201 ? decodeURIComponent(answer.location) : key,",
-    );
+    // Off the answer that has a location: a file taken in is a 201 too, and
+    // names no one record.
+    expect(creating).toContain('"location" in answer ? decodeURIComponent(answer.location) : key,');
     expect(deleting).toContain('operation: "remove";');
     // No answer of its handlers is a 201: comparing with one would not compile.
     expect(deleting).not.toContain("answer.status === 201");
+    expect(deleting).not.toContain('"location" in answer');
   });
 
   it("is nothing at all for a resource that changes nothing", () => {
@@ -1450,7 +1459,7 @@ describe("how a request arrived, in what is put on record", () => {
   it("has a created record's key where a key is, and not after who created it", () => {
     const source = handlersOf(kit(undefined, {}, asking));
 
-    expect(source).toContain("answer.status === 201 ? decodeURIComponent(answer.location) : key,");
+    expect(source).toContain('"location" in answer ? decodeURIComponent(answer.location) : key,');
     expect(entryOf(source).indexOf("{ key: which }")).toBeLessThan(
       entryOf(source).indexOf("caller,"),
     );

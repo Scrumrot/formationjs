@@ -45,6 +45,23 @@ export type TagCreateResult =
   Readonly<{ kind: "created"; record: Tag }> | Readonly<{ kind: "conflict" }>;
 
 /**
+ * Why one record of a file was not stored, by its place among the records
+ * handed over (`index`, from 0).
+ * `taken`: a record is held under its key already.
+ * `repeated`: a record before it in the file has its key.
+ */
+export type TagImportRefusal =
+  Readonly<{ index: number; kind: "taken" }> | Readonly<{ index: number; kind: "repeated" }>;
+
+/**
+ * What storing a file's records came to: every one of them stored, and how
+ * many, or none of them, and why each that was refused was.
+ */
+export type TagImportResult =
+  | Readonly<{ kind: "created"; count: number }>
+  | Readonly<{ kind: "refused"; refusals: readonly TagImportRefusal[] }>;
+
+/**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
  */
@@ -187,6 +204,7 @@ export type TagRepository = Readonly<{
   list: (query: TagListQuery) => Promise<TagPage>;
   read: (id: TagKey) => Promise<Tag | undefined>;
   create: (input: TagInput) => Promise<TagCreateResult>;
+  createAll: (inputs: readonly TagInput[]) => Promise<TagImportResult>;
   update: (id: TagKey, input: TagInput) => Promise<TagUpdateResult>;
   revise: <Refusal>(id: TagKey, change: TagChange<Refusal>) => Promise<TagRevision<Refusal>>;
   remove: <Refusal = never>(
@@ -209,7 +227,8 @@ export const createMemoryTagRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: TagRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -228,6 +247,29 @@ export const createMemoryTagRepository = (
 
       records.set(record.slug, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Each key as the map holds it.
+      const keyed = inputs.map((input) => ({ input, key: input.slug }));
+      // Where in the file each key is first: one found anywhere else is a repeat.
+      // Reversed, so that of two entries for one key the first is put in last.
+      const first = new Map(keyed.map(({ key }, index) => [key, index] as const).reverse());
+      const refusals = keyed.flatMap((entry, index): readonly TagImportRefusal[] => {
+        return [
+          ...(records.has(entry.key) ? [{ index, kind: "taken" as const }] : []),
+          ...(!records.has(entry.key) && first.get(entry.key) !== index
+            ? [{ index, kind: "repeated" as const }]
+            : []),
+        ];
+      });
+
+      if (refusals.length > 0) return { kind: "refused", refusals };
+
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

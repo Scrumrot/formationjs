@@ -4,7 +4,15 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import type { Context } from "hono";
 
-import { MALFORMED, MAX_BODY_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers } from "./handlers";
+import {
+  MALFORMED,
+  MAX_BODY_BYTES,
+  MAX_CSV_BYTES,
+  TIMED_OUT,
+  TOO_LARGE,
+  createOrderHandlers,
+  sendsCsv,
+} from "./handlers";
 import type { Arrived, Audit, OrderAnswer } from "./handlers";
 import type { OrderRepository } from "./repository";
 
@@ -19,7 +27,7 @@ const send = (c: Context, answer: OrderAnswer): Response => {
       "X-Total-Count": String(answer.total),
     });
   if (answer.status === 204) return c.body(null, 204);
-  if (answer.status === 201) {
+  if ("location" in answer) {
     c.header("Location", `${c.req.path.replace(/\/$/, "")}/${answer.location}`);
   }
   // A record's version, for a caller to send back as `If-Match`.
@@ -83,6 +91,86 @@ const bodyOf = async (c: Context): Promise<unknown> => {
   } catch (cause) {
     // Out of time, or else not JSON, or a body that stopped arriving part way:
     // no JSON was sent.
+    return outOfTime(cause) ? TIMED_OUT : MALFORMED;
+  }
+};
+
+/**
+ * Room for what has arrived of a body and for what is arriving: at least
+ * twice the room there was, so that however small the chunks are, what is
+ * copied in all is no more than twice what arrived; and never more room than
+ * a file may be.
+ */
+const roomFor = (held: Uint8Array, size: number, end: number): Uint8Array => {
+  const room = new Uint8Array(Math.min(MAX_CSV_BYTES, Math.max(end, held.byteLength * 2)));
+
+  room.set(held.subarray(0, size));
+
+  return room;
+};
+
+/**
+ * A body as bytes, counted as it arrives and read no further once it is over
+ * `MAX_CSV_BYTES`: then `TOO_LARGE`.
+ *
+ * A turn for each chunk, and none of them waiting on the next. A turn that
+ * answered with the turn after it would be held until the last had answered,
+ * and a body can be sent a byte at a time: five million turns, held at once.
+ * So each asks for the next and is done with. What has arrived is kept in one
+ * place, which is written into and made larger when it is full (`roomFor`),
+ * and not as a list of chunks, which would be as long as the turns.
+ */
+const bytesOf = (body: Request["body"]): Promise<Uint8Array | typeof TOO_LARGE> =>
+  new Promise((resolve, reject) => {
+    const reader = body?.getReader();
+    const turn = (held: Uint8Array, size: number): void => {
+      // No body is a file of nothing.
+      (reader === undefined ? Promise.resolve(undefined) : reader.read())
+        .then((chunk) => {
+          if (chunk === undefined || chunk.done) {
+            resolve(held.subarray(0, size));
+
+            return;
+          }
+
+          const end = size + chunk.value.byteLength;
+
+          // The rest is left unread, and not cancelled, as for a JSON body.
+          if (end > MAX_CSV_BYTES) {
+            resolve(TOO_LARGE);
+
+            return;
+          }
+
+          const room = end <= held.byteLength ? held : roomFor(held, size, end);
+
+          room.set(chunk.value, size);
+          turn(room, end);
+        })
+        .catch(reject);
+    };
+
+    turn(new Uint8Array(0), 0);
+  });
+
+/**
+ * A request's body as the bytes of a file of records. In its place, `TOO_LARGE`
+ * for one over `MAX_CSV_BYTES`, `TIMED_OUT` for one the request ran out of time
+ * before reading, and `MALFORMED` for one that stopped arriving part way.
+ *
+ * A body some middleware of the app's has already read is the bytes Hono kept,
+ * held to the same limit.
+ */
+const fileOf = async (
+  c: Context,
+): Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED> => {
+  try {
+    if (!c.req.raw.bodyUsed) return await bytesOf(c.req.raw.body);
+
+    const kept = new Uint8Array(await c.req.arrayBuffer());
+
+    return kept.byteLength > MAX_CSV_BYTES ? TOO_LARGE : kept;
+  } catch (cause) {
     return outOfTime(cause) ? TIMED_OUT : MALFORMED;
   }
 };
@@ -386,7 +474,7 @@ const arrival = (c: Context): Arrived => {
  *     app.route("/orders", createOrderRoutes(repository, audit));
  *
  *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
- *   POST   /           create from a JSON body: 201 with a Location, or 422 with issues
+ *   POST   /           create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none
  *   DELETE /:orderKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.
@@ -409,7 +497,14 @@ export const createOrderRoutes = (repository: OrderRepository, audit?: Audit): H
 
     return send(c, await handlers.list(c.req.url, c.req.header("Accept")));
   });
-  app.post("/", async (c) => send(c, await handlers.create(() => bodyOf(c), arrival(c))));
+  app.post("/", async (c) =>
+    send(
+      c,
+      sendsCsv(c.req.header("Content-Type"))
+        ? await handlers.createFromCsv(() => fileOf(c), arrival(c))
+        : await handlers.create(() => bodyOf(c), arrival(c)),
+    ),
+  );
   app.delete("/:orderKey", async (c) =>
     send(c, await handlers.remove(c.req.param("orderKey"), c.req.header("If-Match"), arrival(c))),
   );

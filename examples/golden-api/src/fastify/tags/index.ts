@@ -19,6 +19,7 @@ export type {
 export { createTagHandlers } from "./handlers";
 export type {
   TagIssue,
+  TagRowIssue,
   TagProblem,
   TagAnswer,
   Arrived,

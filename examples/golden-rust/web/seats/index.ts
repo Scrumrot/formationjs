@@ -2,7 +2,7 @@
 export { seatSchema } from "./schema";
 export { seatInputSchema } from "./model";
 export type { Seat, SeatInput, SeatKey } from "./model";
-export type { SeatFilter, SeatSort, SeatPage, SeatIssue } from "./types";
+export type { SeatFilter, SeatSort, SeatPage, SeatIssue, SeatRowIssue } from "./types";
 export { createSeatClient } from "./client";
 export type {
   SeatClient,
@@ -15,6 +15,7 @@ export type {
   SeatListCsvReply,
   SeatReadReply,
   SeatCreateReply,
+  SeatImportReply,
   SeatUpdateReply,
   SeatReviseReply,
   SeatRemoveReply,

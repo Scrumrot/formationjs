@@ -224,6 +224,12 @@ pub trait OddityRepository: Send + Sync + 'static {
         &self,
         input: OddityInput,
     ) -> impl Future<Output = Result<OddityCreated, OddityStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<OddityInput>,
+    ) -> impl Future<Output = Result<usize, OddityStorageError>> + Send;
     fn update(
         &self,
         key: OddityKey,
@@ -582,6 +588,56 @@ impl OddityRepository for MemoryOddityRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(OddityCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<OddityInput>) -> Result<usize, OddityStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = uuid::Uuid::new_v4().to_string();
+            let now = now();
+            let record = Oddity {
+                id: key,
+                r#type: input.r#type,
+                path: input.path,
+                value: input.value,
+                pair: input.pair,
+                issues: input.issues,
+                fields: input.fields,
+                ratio: input.ratio,
+                level: input.level,
+                mixed: input.mixed,
+                codes: input.codes,
+                matrix: input.matrix,
+                maybe: input.maybe.as_ref().map(|value| value.to_ascii_lowercase()),
+                others: input.others.as_ref().map(|values| {
+                    values
+                        .iter()
+                        .map(|value| value.to_ascii_lowercase())
+                        .collect()
+                }),
+                flag: input.flag,
+                rank: input.rank,
+                mode: input.mode,
+                retries: input.retries,
+                label: input.label,
+                weight: input.weight,
+                active: input.active,
+                status: Some(OddityStatus::New),
+                audit: None,
+                created_on: Some(now[..10].to_string()),
+                modified_at: now.clone(),
+                value_from: input.value_from,
+                wish: input.wish,
+                sign: input.sign,
+                letters: input.letters,
+            };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

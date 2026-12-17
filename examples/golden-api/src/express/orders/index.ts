@@ -19,6 +19,7 @@ export type {
 export { createOrderHandlers } from "./handlers";
 export type {
   OrderIssue,
+  OrderRowIssue,
   OrderProblem,
   OrderAnswer,
   Arrived,

@@ -21,6 +21,7 @@ export type {
 export { createTeamHandlers } from "./handlers";
 export type {
   TeamIssue,
+  TeamRowIssue,
   TeamProblem,
   TeamAnswer,
   Arrived,
@@ -45,6 +46,7 @@ export type {
   TeamListCsvReply,
   TeamReadReply,
   TeamCreateReply,
+  TeamImportReply,
   TeamUpdateReply,
   TeamReviseReply,
   TeamRemoveReply,

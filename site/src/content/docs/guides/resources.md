@@ -210,7 +210,35 @@ curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -
 
 The typed client has `listCsv`, which takes what `list` takes, and the generated list
 page has an Export button that saves the list as it is narrowed and sorted. A TypeScript
-service and a Rust one write the same bytes. Taking a file back in is not built yet.
+service and a Rust one write the same bytes.
+
+## A file of records taken in
+
+From 0.5.0, a resource with a create also takes a CSV file of records. Send it where a
+create is sent, with `Content-Type: text/csv`:
+
+```text
+curl -H "Content-Type: text/csv" --data-binary @orders.csv localhost:3000/orders
+```
+
+- **The file.** UTF-8, with or without a byte order mark, rows ended by CR LF or LF. The
+  first row names the columns, each a field a record is created with.
+- **All or none.** Each row is checked as a create's body is, by the same validator, and
+  every record is stored or none is. The answer is a 201 with `{ "created": 3 }`.
+- **What is wrong, by row.** A 422 lists issues that each say the `row` they are on (the
+  first row is 1), the first 100 of them, with how many there are in `total`. A file
+  that is not CSV at all is a 400 with the row it stopped on.
+- **How much.** Up to 5 MiB and 10,000 records, and no row larger than a create's body
+  may be.
+- **A file the list wrote.** It also has the columns the server writes itself, such as a
+  key it mints and its stamps. Take those out first: the file is refused with their names
+  until then, so that it is not stored a second time. The `'` before a formula is taken
+  off again.
+- **Records that point at others.** A record has to point at one that is stored already,
+  and not at one in the same file.
+
+The typed client has `createFromCsv`, which takes the file's text. The generated list
+page has no Import button yet.
 
 ## The typed client
 
@@ -347,6 +375,6 @@ Rust routes into a folder of its own.
 ## Not here yet
 
 A picker that searches for the record a field points at (the one from 0.5.0 offers the
-first 200), a file of records taken in, rules about which records a caller may touch, and
-a filter by more than equality and a range (any of several values, or a search inside
+first 200), an Import button on the list page and a file that updates the records it
+names, rules about which records a caller may touch, and a filter by more than equality and a range (any of several values, or a search inside
 text).

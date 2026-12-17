@@ -219,6 +219,8 @@ describe("a resource's description", () => {
       "OrderPage",
       "OrderIssue",
       "OrderWithoutKey",
+      // An issue at a row of a file of records, which a create takes.
+      "OrderRowIssue",
     ]);
     expect(Object.keys(held(fileOf(output, "openapi.rs"), "SCHEMAS") as object).toSorted()).toEqual(
       output.components?.toSorted(),

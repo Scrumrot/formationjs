@@ -45,6 +45,7 @@ import { readsBody, refusesRequests } from "./emit-model.js";
 import type { RustNames } from "./names.js";
 import { referenceVariants } from "./names.js";
 import { dangles, pinned, updateDangles } from "./references.js";
+import { csvReading, fileTypes, importing, refusesImport, rowIssueStruct } from "./emit-import.js";
 import { rustString } from "./rust.js";
 
 /**
@@ -111,6 +112,18 @@ const problem = (resource: Resource, names: RustNames, guarded: boolean): readon
         ...(guarded ? ["Unauthenticated,", "Forbidden,"] : []),
         ...(readsBody(resource) ? ["Malformed,", "TimedOut,", "TooLarge,"] : []),
         ...(refusesRequests(resource) ? [`Invalid { issues: Vec<${names.issue}> },`] : []),
+        // A file of records: the row it stopped being one on, and its issues,
+        // each with its row, the first of them and how many there were. Said
+        // with the same words as the two above, which a client tells apart by
+        // what comes with them.
+        ...(supports(resource, "create")
+          ? [
+              `#[serde(rename = "malformed")]`,
+              "MalformedFile { row: usize },",
+              `#[serde(rename = "invalid")]`,
+              `InvalidFile { issues: Vec<${names.rowIssue}>, total: usize },`,
+            ]
+          : []),
         ...(addressesOne(resource) ? ["NotFound,"] : []),
         ...(conflicts(resource) ? ["Conflict,"] : []),
         // Still there: something holds its key. What does is said, so that
@@ -246,6 +259,8 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
       ? [
           "/// 201. `location` is the new record's key, as the last segment of its address.",
           `Created { record: ${names.record}, location: String },`,
+          "/// 201, for a file of records: how many it stored, which is all of them.",
+          "Imported { created: usize },",
         ]
       : []),
     ...(supports(resource, "delete") ? ["/// 204: done, with nothing to say.", "Removed,"] : []),
@@ -267,10 +282,16 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
           ].join(" | ")} => 200,`,
         ]
       : []),
-    ...(supports(resource, "create") ? [`${names.answer}::Created { .. } => 201,`] : []),
+    ...(supports(resource, "create")
+      ? [`${names.answer}::Created { .. } | ${names.answer}::Imported { .. } => 201,`]
+      : []),
     ...(supports(resource, "delete") ? [`${names.answer}::Removed => 204,`] : []),
     ...(readsBody(resource)
-      ? [`${names.answer}::Refused(${names.problem}::Malformed) => 400,`]
+      ? [
+          supports(resource, "create")
+            ? `${names.answer}::Refused(${names.problem}::Malformed | ${names.problem}::MalformedFile { .. }) => 400,`
+            : `${names.answer}::Refused(${names.problem}::Malformed) => 400,`,
+        ]
       : []),
     ...(guarded
       ? [
@@ -297,7 +318,11 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
       ? [`${names.answer}::Refused(${names.problem}::TooLarge) => 413,`]
       : []),
     ...(refusesRequests(resource)
-      ? [`${names.answer}::Refused(${names.problem}::Invalid { .. }) => 422,`]
+      ? [
+          supports(resource, "create")
+            ? `${names.answer}::Refused(${names.problem}::Invalid { .. } | ${names.problem}::InvalidFile { .. }) => 422,`
+            : `${names.answer}::Refused(${names.problem}::Invalid { .. }) => 422,`,
+        ]
       : []),
     "}",
     "}",
@@ -1262,7 +1287,14 @@ const accepted = (resource: Resource, names: RustNames, plan: ModelPlan): readon
     `${names.body}::Malformed => return Err(${names.problem}::Malformed),`,
     `${names.body}::Json(body) => body,`,
     "};",
-    `let input = ${names.parse}(&body).map_err(|issues| ${names.problem}::Invalid { issues })?;`,
+    "",
+    `admitted(&body${keyed ? ", creating" : ""}).map_err(|issues| ${names.problem}::Invalid { issues })`,
+    "}",
+    "",
+    "/// A body as an input every storage can hold, or the issues it has: what",
+    "/// `accepted` holds a body to, and a row of a file of records too.",
+    `fn admitted(body: &Value${keyed ? ", creating: bool" : ""}) -> Result<${names.input}, Vec<${names.issue}>> {`,
+    `let input = ${names.parse}(body)?;`,
     "// The input as the JSON a record holds, which is what a column is handed.",
     "let held = serde_json::to_value(&input).unwrap_or(Value::Null);",
     ...(keyed || dated
@@ -1278,7 +1310,7 @@ const accepted = (resource: Resource, names: RustNames, plan: ModelPlan): readon
     "if refused.is_empty() {",
     "Ok(input)",
     "} else {",
-    `Err(${names.problem}::Invalid { issues: refused })`,
+    "Err(refused)",
     "}",
     "}",
     "",
@@ -1541,6 +1573,7 @@ const operations = (
       "})",
       "}",
       "",
+      ...importing(resource, names, (body) => `admitted(${body}${keyed ? ", true" : ""})`),
     ],
     update: [
       `pub async fn update${generic}(repository: &R, raw: &str, body: impl Future<Output = ${names.body}>, if_match: Option<&str>) -> ${result} {`,
@@ -1715,9 +1748,12 @@ const summary = (resource: Resource): Readonly<Record<Operation, string>> => ({
   read: "read     200 with the record, or 404",
   // A 409 is said only where one can be answered: a key the server mints is
   // never found taken, and `Created` is then the only way a create ends.
-  create: conflicts(resource)
-    ? "create   201 with the record and its location, 422 with issues, or 409"
-    : "create   201 with the record and its location, or 422 with issues",
+  create: [
+    conflicts(resource)
+      ? "create   201 with the record and its location, 422 with issues, or 409"
+      : "create   201 with the record and its location, or 422 with issues",
+    "//   create_from_csv   every record of a file or none: 201 with how many, 400 with the row, or 422 with issues and their rows",
+  ].join("\n"),
   update: [
     "update   replaces: 200 with the record, 422 with issues, 404, or 412",
     "//   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 412",
@@ -1876,6 +1912,16 @@ const recording = (
     ...(identified ? [guarded ? "caller: Some(caller.clone())," : "caller: None,"] : []),
     `status: attempt.as_ref().map_or(500, ${names.answer}::status),`,
     counts ? "returned," : "returned: None,",
+    ...(supports(resource, "create")
+      ? [
+          "// How many records a file of them stored. A file is one entry, of a create",
+          "// that names no record, and says nothing of what they hold.",
+          "created: match &attempt {",
+          `Ok(${names.answer}::Imported { created }) => Some(*created),`,
+          "_ => None,",
+          "},",
+        ]
+      : ["created: None,"]),
     "arrived: arrived.clone(),",
     "})",
     ".await?;",
@@ -2039,6 +2085,7 @@ export const emitHandlers = (
   ];
   const repositoryImports = [
     ...(supports(resource, "create") ? [names.created] : []),
+    ...(refusesImport(resource) ? [names.importRefusal, names.imported] : []),
     ...(dangles(resource) ? [names.reference] : []),
     ...(pinned(resource) ? [names.referrer] : []),
     ...(updateDangles(resource) ? [names.updated] : []),
@@ -2091,6 +2138,9 @@ export const emitHandlers = (
     ...answer(resource, names, guarded),
     ...(guarded ? guarding(resource, names, access) : []),
     ...(reads ? body(names) : []),
+    ...(supports(resource, "create")
+      ? [...fileTypes(names), ...rowIssueStruct(names), ...csvReading(resource, names)]
+      : []),
     ...(supports(resource, "list")
       ? [...listing, ...csvListing(resource, names), ...querying(resource, names, plan)]
       : []),

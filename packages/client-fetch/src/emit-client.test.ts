@@ -74,7 +74,7 @@ describe("what the client imports", () => {
     expect(imports(source)).toEqual([
       'import type { z } from "zod";',
       'import type { Order, OrderKey, orderInputSchema } from "./model";',
-      'import type { OrderFilter, OrderPage, OrderSort, OrderIssue } from "./types";',
+      'import type { OrderFilter, OrderPage, OrderSort, OrderIssue, OrderRowIssue } from "./types";',
     ]);
     // And that statement is the whole of the difference: the same client.
     expect(lines(source).filter((line) => !line.startsWith("import"))).toEqual(
@@ -408,10 +408,14 @@ describe("a body over the limit", () => {
     expect(between(source, "export type OrderReviseReply", ";\n")).toContain(
       '| Readonly<{ kind: "too_large" }>',
     );
-    // On the three methods that send a body: a create, a replace and a revise.
+    expect(between(source, "export type OrderImportReply", ";\n")).toContain(
+      '| Readonly<{ kind: "too_large" }>',
+    );
+    // On the four methods that send a body: a create, a file of them, a
+    // replace and a revise.
     expect(
       source.match(/if \(reply\.response\.status === 413\) return \{ kind: "too_large" \};/g),
-    ).toHaveLength(3);
+    ).toHaveLength(4);
     expect(between(source, "export type OrderReadReply", ";\n")).not.toContain("too_large");
     expect(between(source, "export type OrderListReply", ";\n")).not.toContain("too_large");
   });
@@ -513,6 +517,8 @@ describe("what the adapter reports", () => {
       "OrderListCsvReply",
       "OrderReadReply",
       "OrderCreateReply",
+      // What a file of records sent to the create is answered.
+      "OrderImportReply",
       "OrderUpdateReply",
       "OrderReviseReply",
       "OrderRemoveReply",

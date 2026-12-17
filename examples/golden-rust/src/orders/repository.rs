@@ -173,6 +173,12 @@ pub trait OrderRepository: Send + Sync + 'static {
         &self,
         input: OrderInput,
     ) -> impl Future<Output = Result<OrderCreated, OrderStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<OrderInput>,
+    ) -> impl Future<Output = Result<usize, OrderStorageError>> + Send;
     fn update(
         &self,
         key: OrderKey,
@@ -460,6 +466,33 @@ impl OrderRepository for MemoryOrderRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(OrderCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<OrderInput>) -> Result<usize, OrderStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = uuid::Uuid::new_v4().to_string();
+            let record = Order {
+                id: key,
+                customer: input.customer,
+                currency: input.currency,
+                priority: input.priority,
+                placed_at: as_stored(&input.placed_at),
+                deliver_by: input.deliver_by,
+                express: input.express,
+                discount: input.discount,
+                notes: input.notes,
+                reference: input.reference,
+                lines: input.lines,
+                metadata: input.metadata,
+            };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

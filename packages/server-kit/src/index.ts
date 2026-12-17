@@ -54,7 +54,17 @@ export {
   needsManaged,
   pinned,
   pointingFields,
+  refusesImport,
 } from "./emit-repository.js";
+export type { CsvKind } from "./emit-import.js";
+export {
+  CSV_ISSUES_SHOWN,
+  CSV_MESSAGES,
+  MAX_CSV_BYTES,
+  csvFields,
+  csvKind,
+  takesCsv,
+} from "./emit-import.js";
 export {
   CSV_LIMIT,
   CSV_MEDIA_TYPE,

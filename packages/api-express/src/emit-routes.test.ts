@@ -81,9 +81,10 @@ describe("the operations decide what is emitted", () => {
     expect(readOnly).toContain('import type { Response } from "express";');
     expect(readOnly).not.toContain("MALFORMED");
     expect(readOnly).not.toContain("bodyOf");
-    expect(writing).toContain('import { Router, text } from "express";');
+    // `raw` for a file of records, read as bytes to a limit of its own.
+    expect(writing).toContain('import { Router, raw, text } from "express";');
     expect(writing).toContain(
-      'import { MALFORMED, MAX_BODY_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers } from "./handlers";',
+      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers, sendsCsv } from "./handlers";',
     );
     // Handed over as a way of reading it, and not read here: the handlers
     // call it once they know the caller may. Read in the route, a body was
@@ -140,9 +141,11 @@ describe("the operations decide what is emitted", () => {
     // In the project this lands in, comparing a status the answer type does
     // not have is a compile error, so the branch must not be there at all.
     expect(readOnly).not.toContain("answer.status === 204");
-    expect(readOnly).not.toContain("answer.status === 201");
     expect(everything).toContain("answer.status === 204");
-    expect(everything).toContain("answer.status === 201");
+    // A created record's Location is read off the answer that has one: a
+    // file taken in is a 201 too, and has none.
+    expect(readOnly).not.toContain('"location" in answer');
+    expect(everything).toContain('"location" in answer');
   });
 });
 
@@ -290,9 +293,13 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     expect(source).toContain("const HEADER_LINES = 100;");
     // The headers read as Express has them are the version a write is held to
     // (`If-Match`) and what a list may be answered as (`Accept`): lists, which
-    // two lines make one of, and nothing about who is calling.
+    // two lines make one of, and nothing about who is calling. And whether a
+    // create's body is a file of records or one record (`Content-Type`).
     expect(
-      source.replaceAll('request.get("If-Match")', "").replaceAll('request.get("Accept")', ""),
+      source
+        .replaceAll('request.get("If-Match")', "")
+        .replaceAll('request.get("Accept")', "")
+        .replaceAll('request.get("Content-Type")', ""),
     ).not.toContain("request.get(");
     expect(source).not.toContain("request.headers[");
   });
@@ -453,10 +460,10 @@ describe("how a request arrived, as the routes find it out", () => {
     const writes = written();
     const reads = written({}, undefined, "reads-and-writes");
 
-    // Create, replace, revise and remove; and a list and a read beside them
-    // where reads are kept.
-    expect(writes.split(", arrival(request, response))").length).toBe(5);
-    expect(reads.split(", arrival(request, response))").length).toBe(7);
+    // Create from a body and from a file, replace, revise and remove; and a
+    // list and a read beside them where reads are kept.
+    expect(writes.split(", arrival(request, response))").length).toBe(6);
+    expect(reads.split(", arrival(request, response))").length).toBe(8);
     expect(writes).toContain('await handlers.list(request.originalUrl, request.get("Accept")),');
     expect(reads).toContain(
       'await handlers.list(request.originalUrl, request.get("Accept"), arrival(request, response)),',

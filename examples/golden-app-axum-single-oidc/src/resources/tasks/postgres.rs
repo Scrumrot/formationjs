@@ -119,6 +119,11 @@ select jsonb_build_object(
 )
 from "row""#;
 
+const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "tasks" ("title", "notes", "done", "priority", "due_on") select ("sent"."value"->>'title')::text, ("sent"."value"->>'notes')::text, ("sent"."value"->>'done')::boolean, ("sent"."value"->>'priority')::text, ("sent"."value"->>'dueOn')::date from "sent" where not exists (select from "refused") order by "at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
+
 const UPDATE: &str = r#"with "row" as (
   update "tasks"
   set
@@ -230,6 +235,40 @@ impl TaskRepository for PostgresTaskRepository {
             .await?;
 
         Ok(TaskCreated::Created(record))
+    }
+
+    // The row it answers with is how many, and what was refused, as JSON.
+    #[allow(clippy::type_complexity)]
+    async fn create_all(&self, inputs: Vec<TaskInput>) -> Result<usize, TaskStorageError> {
+        /// How many times the statement is run before a write that keeps coming
+        /// between is passed on as the error it is.
+        const ATTEMPTS: usize = 3;
+
+        let mut attempt = 1;
+
+        loop {
+            let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> =
+                sqlx::query_as(CREATE_ALL)
+                    .bind(Json(&inputs))
+                    .fetch_one(&self.pool)
+                    .await;
+
+            match row {
+                Ok((created, _)) => {
+                    return Ok(usize::try_from(created).unwrap_or_default());
+                }
+                Err(error)
+                    if attempt < ATTEMPTS
+                        && error
+                            .as_database_error()
+                            .and_then(|refusal| refusal.code())
+                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     async fn update(

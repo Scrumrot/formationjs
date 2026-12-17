@@ -47,6 +47,10 @@ const SORTED: Readonly<Record<TokenSort["by"], readonly [ascending: string, desc
 
 const CREATE = `insert into "tokens" default values
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"tokens", "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "tokens" select from "sent" where not exists (select from "refused") returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const REMOVE = `delete from "tokens" where "id" = $1 returning "id"`;
 const HELD = `select ${COLUMNS}, xmin::text as "xmin" from "tokens" where "id" = $1`;
 const REMOVE_HELD = `delete from "tokens" where "id" = $1 and xmin::text = $2 returning "id"`;
@@ -90,6 +94,13 @@ export const createPostgresTokenRepository = (client: SqlClient): TokenRepositor
       const [row] = await rows(CREATE, []);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(inputs.map(() => ({})));
+      const [row] = await rows(CREATE_ALL, [sent]);
+
+      return { kind: "created", count: Number(row?.["created"] ?? 0) };
     },
     update: async (id) => {
       const [row] = await rows(READ, [id]);

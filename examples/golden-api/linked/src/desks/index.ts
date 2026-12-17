@@ -21,6 +21,7 @@ export type {
 export { createDeskHandlers } from "./handlers";
 export type {
   DeskIssue,
+  DeskRowIssue,
   DeskProblem,
   DeskAnswer,
   Arrived,
@@ -45,6 +46,7 @@ export type {
   DeskListCsvReply,
   DeskReadReply,
   DeskCreateReply,
+  DeskImportReply,
   DeskUpdateReply,
   DeskReviseReply,
   DeskRemoveReply,

@@ -116,6 +116,23 @@ pub enum DeviceCreated {
     Conflict,
 }
 
+/// Why a record of a file of them was not stored, with its place in the
+/// file, from 0: its key held already, or by a record before it in the
+/// file, or a field naming a record there is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceImportRefusal {
+    Taken(usize),
+    Repeated(usize),
+}
+
+/// What storing a file of records came to: all of them, or, for what was
+/// refused, none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceImported {
+    Created(usize),
+    Refused(Vec<DeviceImportRefusal>),
+}
+
 /// What a revise came to. `E` is whatever `change` refuses with: the repository
 /// hands it back and does not look at it.
 #[allow(clippy::large_enum_variant)]
@@ -161,6 +178,12 @@ pub trait DeviceRepository: Send + Sync + 'static {
         &self,
         input: DeviceInput,
     ) -> impl Future<Output = Result<DeviceCreated, DeviceStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<DeviceInput>,
+    ) -> impl Future<Output = Result<DeviceImported, DeviceStorageError>> + Send;
     fn update(
         &self,
         key: DeviceKey,
@@ -436,6 +459,51 @@ impl DeviceRepository for MemoryDeviceRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(DeviceCreated::Created(record))
+    }
+
+    async fn create_all(
+        &self,
+        inputs: Vec<DeviceInput>,
+    ) -> Result<DeviceImported, DeviceStorageError> {
+        let mut held = self.held();
+        let mut seen = std::collections::HashSet::new();
+        let mut refused = Vec::new();
+
+        for (index, input) in inputs.iter().enumerate() {
+            let key = input.id.to_ascii_lowercase();
+
+            if held.records.contains_key(&key) {
+                refused.push(DeviceImportRefusal::Taken(index));
+            } else if !seen.insert(key.clone()) {
+                refused.push(DeviceImportRefusal::Repeated(index));
+            }
+        }
+
+        if !refused.is_empty() {
+            return Ok(DeviceImported::Refused(refused));
+        }
+
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = input.id.to_ascii_lowercase();
+            let record = Device {
+                id: key,
+                name: input.name,
+                reading: input.reading,
+                frequency: input.frequency,
+                interval: input.interval,
+                paired_with: input
+                    .paired_with
+                    .as_ref()
+                    .map(|value| value.to_ascii_lowercase()),
+                seen_at: input.seen_at.as_deref().map(as_stored),
+            };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(DeviceImported::Created(count))
     }
 
     async fn update(

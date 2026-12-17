@@ -27,6 +27,7 @@ import {
   needsManaged,
   pinned,
   pointingFields,
+  refusesImport,
 } from "@formationjs/server-kit";
 
 import type { MappedColumn } from "./emit-table.js";
@@ -37,6 +38,7 @@ import {
   ident,
   isInstant,
   mappedColumns,
+  pointingColumns,
   tableName,
 } from "./emit-table.js";
 import { tsString } from "@formationjs/core";
@@ -570,6 +572,7 @@ const statements = (resource: Resource, sortName: string): Statements => {
           "returning ${COLUMNS}",
         ].join("\n"),
       )};`,
+      `const CREATE_ALL = ${template(createAllSql(resource))};`,
     ],
     update:
       assignments.length === 0
@@ -622,6 +625,101 @@ const statements = (resource: Resource, sortName: string): Statements => {
     updateValues: replaced.map((written) => written.value),
     updates: assignments.length > 0,
   };
+};
+
+// ---- A file of records ------------------------------------------------------
+
+/** What a statement that stores a file of records calls the place of each in it. */
+const AT = `"formation:at"`;
+
+/**
+ * The one statement that stores a file of records: every one of them, or none.
+ *
+ * One statement, and not a transaction of many, because what this module is
+ * handed is a pool of connections that runs one statement at a time on any of
+ * them, and a transaction needs one connection held for all of it. A statement
+ * is all or nothing by itself: what it asks and what it writes are one step.
+ *
+ * The records are one parameter, a JSON array of objects keyed by column, and
+ * each is made a row of the table by the table's own type
+ * (`jsonb_populate_record`), so a value is converted to its column as the
+ * column reads it. Each row is asked, in order, what would refuse it: a key
+ * the client mints that is held already, or by a row before it in the file; a
+ * field that names a record there is not. Only where none is refused is any
+ * stored, in the order of the file, and the statement answers with how many,
+ * and with what was refused: the place of each, from 0, why, and the field.
+ *
+ * A write of somebody else's can still come between, after what was asked:
+ * the key taken, the record pointed at gone. The table then refuses the whole
+ * statement, nothing is stored, and the repository asks again.
+ *
+ * Exported for the Rust repository, which runs the same statement.
+ */
+export const createAllSql = (resource: Resource): string => {
+  const columns = mappedColumns(resource);
+  const table = ident(tableName(resource));
+  const keyColumn = ident(columns.find((mapped) => isKey(resource, mapped))?.column.name ?? "id");
+  const created = [...inputColumns(resource, columns), ...suppliedColumns(resource, columns)];
+  const written = pointingFields(resource).map((reference) => reference.field);
+  // A record may point at itself, where its key is the client's: the row is
+  // there by the time a foreign key looks.
+  const own = (to: string): boolean =>
+    to === tableName(resource) && resource.key.mintedBy === "client";
+  const reasons = [
+    ...(resource.key.mintedBy === "client"
+      ? [
+          `when exists (select from ${table} as "held" where "held".${keyColumn} = "sent".${keyColumn}) then 'taken'`,
+          `when row_number() over (partition by "sent".${keyColumn} order by "sent".${AT}) > 1 then 'repeated'`,
+        ]
+      : []),
+    ...pointingColumns(resource)
+      .filter((pointing) => written.includes(pointing.field))
+      .map(
+        (pointing) =>
+          `when "sent".${ident(pointing.column)} is not null${own(pointing.table) ? ` and "sent".${ident(pointing.column)} is distinct from "sent".${keyColumn}` : ""} and not exists (select from ${ident(pointing.table)} as "held" where "held".${ident(pointing.key)} = "sent".${ident(pointing.column)}) then ${sqlText(pointing.field)}`,
+      ),
+  ];
+  const names = created.map((entry) => ident(entry.mapped.column.name));
+  const values = created.map((entry) =>
+    holdsJsonNull(entry.mapped)
+      ? `coalesce(${ident(entry.mapped.column.name)}, 'null'::jsonb)`
+      : ident(entry.mapped.column.name),
+  );
+
+  return [
+    `with "sent" as (select "row".${AT}, "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", ${AT}) cross join lateral jsonb_populate_record(null::${table}, "row"."value") as "record"),`,
+    reasons.length === 0
+      ? `"refused" as (select 0 as "index", '' as "why" where false),`
+      : `"refused" as (select "index", "why" from (select "sent".${AT} - 1 as "index", case ${reasons.join(" ")} end as "why" from "sent") as "asked" where "why" is not null),`,
+    created.length === 0
+      ? `"stored" as (insert into ${table} select from "sent" where not exists (select from "refused") returning 1)`
+      : `"stored" as (insert into ${table} (${names.join(", ")}) select ${values.join(", ")} from "sent" where not exists (select from "refused") order by ${AT} returning 1)`,
+    `select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`,
+  ].join("\n");
+};
+
+/** Text as a SQL literal. */
+const sqlText = (text: string): string => `'${text.replace(/'/g, "''")}'`;
+
+/**
+ * A record as the JSON object `createAllSql` makes a row of: each column a
+ * create writes, under the column's name, with the value a create would
+ * write. A document is its value and not its text, and a value left out is
+ * left out, which the table reads as its blank.
+ */
+const createAllObject = (resource: Resource): string => {
+  const columns = mappedColumns(resource);
+  const entries = [
+    ...inputColumns(resource, columns).map((entry) => ({ entry, source: "input" })),
+    ...suppliedColumns(resource, columns).map((entry) => ({ entry, source: "supplied" })),
+  ];
+
+  return `{ ${entries
+    .map(
+      ({ entry, source }) =>
+        `${quote(entry.mapped.column.name)}: ${access(source, entry.mapped.column.field)}`,
+    )
+    .join(", ")} }`;
 };
 
 // `template` escapes `${` so SQL text cannot interpolate by accident. The one
@@ -813,7 +911,7 @@ const methods = (
       `return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };`,
     ],
     dangles(resource) ? { by: "pointing", result: server.names.createResultType } : undefined,
-  ),
+  ).concat(createAllMethod(resource, server)),
   update: built.updates
     ? [
         // The same, for a replace that sets a stamp and nothing a client sent.
@@ -909,6 +1007,77 @@ const methods = (
   ],
 });
 
+/**
+ * Storing a file of records: one statement (`createAllSql`), asked again
+ * where a write of somebody else's came between what it asked and what it
+ * stored, and refused it whole.
+ */
+const createAllMethod = (resource: Resource, server: ServerBinding): readonly string[] => {
+  const managed = needsManaged(resource);
+  const object = createAllObject(resource);
+  const sent = [
+    "// The records as one JSON array, each keyed by the columns a create writes.",
+    managed
+      ? `const sent = JSON.stringify(inputs.map((input) => { const supplied = options.managed(input); return ${object}; }));`
+      : object === "{  }"
+        ? "const sent = JSON.stringify(inputs.map(() => ({})));"
+        : `const sent = JSON.stringify(inputs.map((input) => (${object})));`,
+  ];
+
+  return refusesImport(resource)
+    ? [
+        "createAll: async (inputs) => {",
+        ...sent,
+        `const attempt = async (left: number): Promise<${server.names.importResultType}> => {`,
+        "try {",
+        "const [row] = await rows(CREATE_ALL, [sent]);",
+        `const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];`,
+        "",
+        "return refused.length === 0",
+        `? { kind: "created", count: Number(row?.["created"] ?? 0) }`,
+        ": {",
+        `kind: "refused",`,
+        "refusals: refused.map(([index, why]) =>",
+        `(${[
+          ...(resource.key.mintedBy === "client"
+            ? [
+                `why === "taken" ? { index, kind: "taken" as const } :`,
+                ...(dangles(resource)
+                  ? [`why === "repeated" ? { index, kind: "repeated" as const } :`]
+                  : []),
+              ]
+            : []),
+          dangles(resource)
+            ? `{ index, kind: "dangling" as const, field: why as ${server.names.referenceType} }`
+            : `{ index, kind: "repeated" as const }`,
+        ].join(" ")}),`,
+        "),",
+        "};",
+        "} catch (thrown) {",
+        "// Somebody else's write came between what was asked and what was stored,",
+        "// and the table refused the statement whole: nothing was stored. Asked",
+        "// again, the statement finds what that write did.",
+        `const code = typeof thrown === "object" && thrown !== null ? (thrown as Readonly<Record<string, unknown>>)["code"] : undefined;`,
+        "",
+        `if (left > 1 && (code === "23505" || code === "23503")) return attempt(left - 1);`,
+        "",
+        "throw thrown;",
+        "}",
+        "};",
+        "",
+        "return attempt(ATTEMPTS);",
+        "},",
+      ]
+    : [
+        "createAll: async (inputs) => {",
+        ...sent,
+        "const [row] = await rows(CREATE_ALL, [sent]);",
+        "",
+        `return { kind: "created", count: Number(row?.["created"] ?? 0) };`,
+        "},",
+      ];
+};
+
 export const emitPostgresRepository = (resource: Resource, server: ServerBinding): string => {
   const columns = mappedColumns(resource);
   const built = statements(resource, server.names.sortType);
@@ -940,7 +1109,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
       : []),
     // The revision is named only where a revise tries again, and has to say
     // what each try comes to.
-    `import type { ${[...(revises ? [server.names.changeType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(refusesImport(resource) ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
     "",
     "/**",
     " * All this module asks of a Postgres client: run one statement with its",
@@ -992,10 +1161,12 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
     ...refusedBy(resource),
     ...pointingGuard(resource, server),
     ...pinnedGuard(resource, server),
-    ...((revises && built.updates) || removes
+    ...((revises && built.updates) || removes || refusesImport(resource)
       ? [
           "",
-          "// How many times a revise or a remove asks before it gives up: see the repository type.",
+          refusesImport(resource)
+            ? "// How many times a revise, a remove or a file of records asks before it gives up."
+            : "// How many times a revise or a remove asks before it gives up: see the repository type.",
           `const ATTEMPTS = ${REVISE_ATTEMPTS};`,
         ]
       : []),

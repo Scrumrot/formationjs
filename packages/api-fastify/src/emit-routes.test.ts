@@ -93,7 +93,7 @@ describe("the operations decide what is emitted", () => {
     expect(writing).toContain("app.addContentTypeParser(");
     expect(writing).toContain('import type { IncomingMessage } from "node:http";');
     expect(writing).toContain(
-      'import { MALFORMED, MAX_BODY_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers } from "./handlers";',
+      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers, sendsCsv } from "./handlers";',
     );
   });
 
@@ -146,7 +146,9 @@ describe("the operations decide what is emitted", () => {
     expect(listed).not.toContain("const bodyOf");
 
     expect(all).toContain("if (answer.status === 204) return reply.code(204).send();");
-    expect(all).toContain("if (answer.status === 201) {");
+    // A created record's Location is read off the answer that has one: a
+    // file taken in is a 201 too, and has none.
+    expect(all).toContain('if ("location" in answer) {');
     expect(all).toContain("request: FastifyRequest,");
   });
 
@@ -302,7 +304,12 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     // The one header read as Fastify has it is the version a write is held to
     // (`If-Match`): a list, which two lines make one of, and nothing about who
     // is calling.
-    expect(source.replaceAll('request.headers["if-match"]', "")).not.toContain("request.headers[");
+    // And whether a create's body is a file of records or one record.
+    expect(
+      source
+        .replaceAll('request.headers["if-match"]', "")
+        .replaceAll('request.headers["content-type"]', ""),
+    ).not.toContain("request.headers[");
   });
 
   it("ask nobody, and declare nothing to ask with, where every route is open", () => {
@@ -459,10 +466,10 @@ describe("how a request arrived, as the routes find it out", () => {
     const writes = written();
     const reads = written({}, undefined, "reads-and-writes");
 
-    // Create, replace, revise and remove; and a list and a read beside them
-    // where reads are kept.
-    expect(writes.split(", arrival(request, reply))").length).toBe(5);
-    expect(reads.split(", arrival(request, reply))").length).toBe(7);
+    // Create from a body and from a file, replace, revise and remove; and a
+    // list and a read beside them where reads are kept.
+    expect(writes.split(", arrival(request, reply))").length).toBe(6);
+    expect(reads.split(", arrival(request, reply))").length).toBe(8);
     expect(writes).toContain("await handlers.list(request.url, request.headers.accept)");
     expect(reads).toContain(
       "await handlers.list(request.url, request.headers.accept, arrival(request, reply))",

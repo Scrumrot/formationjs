@@ -94,6 +94,8 @@ describe("the half of the kit a browser is sent", () => {
       "OrderSort",
       "OrderPage",
       "OrderIssue",
+      // An issue of a file taken in, at its row, which the client reads.
+      "OrderRowIssue",
     ]);
     expect(declared.filter((block) => !server.includes(block))).toEqual([]);
     // Not the query a repository is handed: nothing a browser is sent names it.
@@ -111,7 +113,7 @@ describe("the half of the kit a browser is sent", () => {
     expect(binding.publicValues).toEqual({ model: ["orderInputSchema"] });
     expect(binding.publicTypes).toEqual({
       model: ["Order", "OrderInput", "OrderKey"],
-      types: ["OrderFilter", "OrderSort", "OrderPage", "OrderIssue"],
+      types: ["OrderFilter", "OrderSort", "OrderPage", "OrderIssue", "OrderRowIssue"],
     });
     expect(binding.openapiModule).toBeUndefined();
     expect(binding.exampleModule).toBeUndefined();
@@ -122,8 +124,11 @@ describe("the half of the kit a browser is sent", () => {
       fileOf(web(fields, { operations }), "types.ts");
 
     // A list with nothing to narrow it by would still be in an order.
-    expect(declarations(types(["read", "create"]))).toHaveLength(1);
+    // An issue, and an issue at a row of a file, which a create takes too.
+    expect(declarations(types(["read", "create"]))).toHaveLength(2);
     expect(types(["read", "create"])).toContain("export type OrderIssue");
+    expect(types(["read", "create"])).toContain("export type OrderRowIssue");
+    expect(types(["read", "update"])).not.toContain("OrderRowIssue");
     // No page, so nothing of the model's to import.
     expect(types(["read", "create"])).not.toContain("import");
     expect(types(["list"])).toContain('import type { Order } from "./model";');
@@ -1193,11 +1198,17 @@ describe("a revise in the repository", () => {
   });
 
   it("is not declared where nothing is replaced, and the repository is returned as it is written", () => {
-    const source = repository({ operations: ["list", "read", "create"] });
+    const source = repository({ operations: ["list", "read"] });
+    const creating = repository({ operations: ["list", "read", "create"] });
 
     expect(source).not.toContain("revise");
     expect(source).not.toContain("OrderChange");
     expect(source).not.toContain("REVISE_ATTEMPTS");
     expect(source).toContain("return {\n");
+    // Named where records are created: a file of them is stored a create at
+    // a time, and asks the repository for its create.
+    expect(creating).not.toContain("revise");
+    expect(creating).toContain("const repository: OrderRepository = {");
+    expect(creating).toContain("return repository;");
   });
 });

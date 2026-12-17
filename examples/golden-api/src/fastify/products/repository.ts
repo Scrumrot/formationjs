@@ -61,6 +61,23 @@ export type ProductCreateResult =
   Readonly<{ kind: "created"; record: Product }> | Readonly<{ kind: "conflict" }>;
 
 /**
+ * Why one record of a file was not stored, by its place among the records
+ * handed over (`index`, from 0).
+ * `taken`: a record is held under its key already.
+ * `repeated`: a record before it in the file has its key.
+ */
+export type ProductImportRefusal =
+  Readonly<{ index: number; kind: "taken" }> | Readonly<{ index: number; kind: "repeated" }>;
+
+/**
+ * What storing a file's records came to: every one of them stored, and how
+ * many, or none of them, and why each that was refused was.
+ */
+export type ProductImportResult =
+  | Readonly<{ kind: "created"; count: number }>
+  | Readonly<{ kind: "refused"; refusals: readonly ProductImportRefusal[] }>;
+
+/**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
  */
@@ -288,6 +305,7 @@ export type ProductRepository = Readonly<{
   list: (query: ProductListQuery) => Promise<ProductPage>;
   read: (id: ProductKey) => Promise<Product | undefined>;
   create: (input: ProductInput) => Promise<ProductCreateResult>;
+  createAll: (inputs: readonly ProductInput[]) => Promise<ProductImportResult>;
   update: (id: ProductKey, input: ProductInput) => Promise<ProductUpdateResult>;
   revise: <Refusal>(
     id: ProductKey,
@@ -315,7 +333,8 @@ export const createMemoryProductRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: ProductRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -337,6 +356,29 @@ export const createMemoryProductRepository = (
 
       records.set(record.sku, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Each key as the map holds it.
+      const keyed = inputs.map((input) => ({ input, key: input.sku }));
+      // Where in the file each key is first: one found anywhere else is a repeat.
+      // Reversed, so that of two entries for one key the first is put in last.
+      const first = new Map(keyed.map(({ key }, index) => [key, index] as const).reverse());
+      const refusals = keyed.flatMap((entry, index): readonly ProductImportRefusal[] => {
+        return [
+          ...(records.has(entry.key) ? [{ index, kind: "taken" as const }] : []),
+          ...(!records.has(entry.key) && first.get(entry.key) !== index
+            ? [{ index, kind: "repeated" as const }]
+            : []),
+        ];
+      });
+
+      if (refusals.length > 0) return { kind: "refused", refusals };
+
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

@@ -130,9 +130,14 @@ describe("who may", () => {
     // The routes hand a body over as a future and wait for none themselves.
     // Awaited in the route, a body was read whole before the handler that
     // refuses the caller had been asked.
+    // A file of records, the same.
     expect(routes).toContain(
-      "let answer = handlers::create(&caller, &*repository, body_of(request.into_body())).await;",
+      "handlers::create(&caller, &*repository, body_of(request.into_body())).await\n",
     );
+    expect(routes).toContain(
+      "handlers::create_from_csv(&caller, &*repository, file_of(request.into_body())).await\n",
+    );
+    expect(routes).not.toContain("file_of(request.into_body()).await");
     expect(routes.split("let body = body_of(request.into_body());")).toHaveLength(3);
     expect(routes).not.toContain("body_of(request.into_body()).await");
     // And each handler that takes one waits for it after it has asked.
@@ -2793,21 +2798,26 @@ describe("how many records a list handed over, in what is put on record", () => 
     const handlers = handlersOf("reads-and-writes");
 
     expect(handlers).toContain("Ok(OrderAnswer::Listed(page)) => Some(page.items.len()),");
-    expect(handlers).toContain("\nreturned,\narrived: arrived.clone(),");
+    expect(handlers).toContain("\nreturned,\n");
   });
 
   it("is declared and always empty where they are not, so that what builds an entry compiles either way", () => {
     const handlers = handlersOf(undefined);
 
     expect(handlers).toContain("pub returned: Option<usize>,");
-    expect(handlers).toContain("\nreturned: None,\narrived: arrived.clone(),");
+    expect(handlers).toContain("\nreturned: None,\n");
     expect(handlers).not.toContain("Some(page.items.len())");
   });
 
   it("is always empty in a resource with no list, though its reads are kept", () => {
     const handlers = handlersOf("reads-and-writes", { operations: ["read", "create"] });
 
-    expect(handlers).toContain("\nreturned: None,\narrived: arrived.clone(),");
+    expect(handlers).toContain("\nreturned: None,\n");
+    // How many records a file stored is said where a create is, off its answer.
+    expect(handlers).toContain("Ok(OrderAnswer::Imported { created }) => Some(*created),");
+    expect(handlersOf("reads-and-writes", { operations: ["read", "update"] })).toContain(
+      "\ncreated: None,\narrived: arrived.clone(),",
+    );
   });
 
   it("is left out of the line when there is none to say", () => {

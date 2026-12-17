@@ -19,6 +19,7 @@ export type {
 export { createMeetingHandlers } from "./handlers";
 export type {
   MeetingIssue,
+  MeetingRowIssue,
   MeetingProblem,
   MeetingAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   MeetingListCsvReply,
   MeetingReadReply,
   MeetingCreateReply,
+  MeetingImportReply,
   MeetingUpdateReply,
   MeetingReviseReply,
   MeetingRemoveReply,

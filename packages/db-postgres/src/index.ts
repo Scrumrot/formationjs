@@ -10,6 +10,7 @@ import { TABLE_FILE, emitTable, tableDefinition } from "./emit-table.js";
 
 export {
   POSTGRES_REPOSITORY_MODULE,
+  createAllSql,
   emitPostgresRepository,
   holdsJsonNull,
   isKey,
@@ -52,6 +53,7 @@ export {
   indexSql,
   indexesOf,
   mappedColumns,
+  pointingColumns,
   snake,
   tableDefinition,
   tableName,

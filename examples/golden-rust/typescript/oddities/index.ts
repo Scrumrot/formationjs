@@ -19,6 +19,7 @@ export type {
 export { createOddityHandlers } from "./handlers";
 export type {
   OddityIssue,
+  OddityRowIssue,
   OddityProblem,
   OddityAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   OddityListCsvReply,
   OddityReadReply,
   OddityCreateReply,
+  OddityImportReply,
   OddityUpdateReply,
   OddityReviseReply,
   OddityRemoveReply,

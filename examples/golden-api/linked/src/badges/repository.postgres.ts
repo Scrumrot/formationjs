@@ -2,6 +2,7 @@
 import type { Badge, BadgeKey } from "./model";
 import type {
   BadgeChange,
+  BadgeImportResult,
   BadgeParting,
   BadgeRemoval,
   BadgeRepository,
@@ -62,6 +63,10 @@ const CREATE = `insert into "badges" ("code", "colour")
 values ($1, $2)
 on conflict ("code") do nothing
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"badges", "row"."value") as "record"),
+"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "badges" as "held" where "held"."code" = "sent"."code") then 'taken' when row_number() over (partition by "sent"."code" order by "sent"."formation:at") > 1 then 'repeated' end as "why" from "sent") as "asked" where "why" is not null),
+"stored" as (insert into "badges" ("code", "colour") select "code", "colour" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "badges"
 set "colour" = $2
 where "code" = $1
@@ -121,7 +126,7 @@ const releasing = async <Result>(
   }
 };
 
-// How many times a revise or a remove asks before it gives up: see the repository type.
+// How many times a revise, a remove or a file of records asks before it gives up.
 const ATTEMPTS = 5;
 
 const toRecord = (row: Row): Badge => ({
@@ -164,6 +169,43 @@ export const createPostgresBadgeRepository = (client: SqlClient): BadgeRepositor
       const [row] = await rows(CREATE, [input.code, plain(input.colour)]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({ code: input.code, colour: input.colour })),
+      );
+      const attempt = async (left: number): Promise<BadgeImportResult> => {
+        try {
+          const [row] = await rows(CREATE_ALL, [sent]);
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+
+          return refused.length === 0
+            ? { kind: "created", count: Number(row?.["created"] ?? 0) }
+            : {
+                kind: "refused",
+                refusals: refused.map(([index, why]) =>
+                  why === "taken"
+                    ? { index, kind: "taken" as const }
+                    : { index, kind: "repeated" as const },
+                ),
+              };
+        } catch (thrown) {
+          // Somebody else's write came between what was asked and what was stored,
+          // and the table refused the statement whole: nothing was stored. Asked
+          // again, the statement finds what that write did.
+          const code =
+            typeof thrown === "object" && thrown !== null
+              ? (thrown as Readonly<Record<string, unknown>>)["code"]
+              : undefined;
+
+          if (left > 1 && (code === "23505" || code === "23503")) return attempt(left - 1);
+
+          throw thrown;
+        }
+      };
+
+      return attempt(ATTEMPTS);
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [id, plain(input.colour)]);

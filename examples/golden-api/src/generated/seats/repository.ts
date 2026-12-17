@@ -48,6 +48,23 @@ export type SeatCreateResult =
   Readonly<{ kind: "created"; record: Seat }> | Readonly<{ kind: "conflict" }>;
 
 /**
+ * Why one record of a file was not stored, by its place among the records
+ * handed over (`index`, from 0).
+ * `taken`: a record is held under its key already.
+ * `repeated`: a record before it in the file has its key.
+ */
+export type SeatImportRefusal =
+  Readonly<{ index: number; kind: "taken" }> | Readonly<{ index: number; kind: "repeated" }>;
+
+/**
+ * What storing a file's records came to: every one of them stored, and how
+ * many, or none of them, and why each that was refused was.
+ */
+export type SeatImportResult =
+  | Readonly<{ kind: "created"; count: number }>
+  | Readonly<{ kind: "refused"; refusals: readonly SeatImportRefusal[] }>;
+
+/**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
  */
@@ -209,6 +226,7 @@ export type SeatRepository = Readonly<{
   list: (query: SeatListQuery) => Promise<SeatPage>;
   read: (id: SeatKey) => Promise<Seat | undefined>;
   create: (input: SeatInput) => Promise<SeatCreateResult>;
+  createAll: (inputs: readonly SeatInput[]) => Promise<SeatImportResult>;
   update: (id: SeatKey, input: SeatInput) => Promise<SeatUpdateResult>;
   revise: <Refusal>(id: SeatKey, change: SeatChange<Refusal>) => Promise<SeatRevision<Refusal>>;
   remove: <Refusal = never>(
@@ -233,7 +251,8 @@ export const createMemorySeatRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: SeatRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -252,6 +271,29 @@ export const createMemorySeatRepository = (
 
       records.set(record.number, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Each key as the map holds it.
+      const keyed = inputs.map((input) => ({ input, key: input.number }));
+      // Where in the file each key is first: one found anywhere else is a repeat.
+      // Reversed, so that of two entries for one key the first is put in last.
+      const first = new Map(keyed.map(({ key }, index) => [key, index] as const).reverse());
+      const refusals = keyed.flatMap((entry, index): readonly SeatImportRefusal[] => {
+        return [
+          ...(records.has(entry.key) ? [{ index, kind: "taken" as const }] : []),
+          ...(!records.has(entry.key) && first.get(entry.key) !== index
+            ? [{ index, kind: "repeated" as const }]
+            : []),
+        ];
+      });
+
+      if (refusals.length > 0) return { kind: "refused", refusals };
+
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

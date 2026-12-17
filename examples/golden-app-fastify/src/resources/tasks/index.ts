@@ -19,6 +19,7 @@ export type {
 export { createTaskHandlers } from "./handlers";
 export type {
   TaskIssue,
+  TaskRowIssue,
   TaskProblem,
   TaskAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   TaskListCsvReply,
   TaskReadReply,
   TaskCreateReply,
+  TaskImportReply,
   TaskUpdateReply,
   TaskReviseReply,
   TaskRemoveReply,

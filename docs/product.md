@@ -1003,8 +1003,8 @@ was measured. It is not built.
   a route that refuses it and reads the refusal every time.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
-what is here before it was. The first four are built, the second without a picker that
-searches, the fifth as far as the way out, and the rest are not begun. In the order they are worth doing:
+what is here before it was. The first five are built, the second without a picker that
+searches and the fifth without an Import button on the page, and the rest are not begun. In the order they are worth doing:
 
 - **A save that would undo somebody else's. Built.** The form a page edits a record with
   sends the whole record, and the replace behind it was `where "id" = $1`: of two people
@@ -1089,8 +1089,13 @@ searches, the fifth as far as the way out, and the rest are not begun. In the or
   with the total in `X-Total-Count`, by every TypeScript framework and by the Rust service
   with the same bytes. A cell a spreadsheet would run as a formula is written with a `'`
   before it. The client has `listCsv`, and the list page an Export button. The way in is
-  not built: a file of records taken in with each row held to the same validator and its
-  issues said by row, taking that `'` off again.
+  built too: a `POST` with `Content-Type: text/csv` takes a file of up to 10,000 records
+  and 5 MiB, each row held to the same validator, checks and references as a create's
+  body, and stores all of them or none, in Postgres in one statement. Its issues are said
+  by row, and the `'` the way out put before a formula is taken off again, so a file saved
+  from the list goes back in once the columns the server writes itself are taken out of
+  it; the Rust service answers every file with the same bytes. The client has `createFromCsv`. Not built: an Import button on the list page, and
+  a file that updates the records it names.
 - **The kit for somebody else's adapter.** `plan.md` §9 has `plugin-kit`, and nothing has
   been built of it. The laws and the golden schemas are what an adapter has to satisfy, and
   they can only be run from inside this repository. Given out, with a way for a project to

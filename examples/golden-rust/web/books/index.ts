@@ -2,7 +2,7 @@
 export { bookSchema } from "./schema";
 export { bookInputSchema } from "./model";
 export type { Book, BookInput, BookKey } from "./model";
-export type { BookFilter, BookSort, BookPage, BookIssue } from "./types";
+export type { BookFilter, BookSort, BookPage, BookIssue, BookRowIssue } from "./types";
 export { createBookClient } from "./client";
 export type {
   BookClient,
@@ -15,6 +15,7 @@ export type {
   BookListCsvReply,
   BookReadReply,
   BookCreateReply,
+  BookImportReply,
   BookUpdateReply,
   BookReviseReply,
   BookRemoveReply,

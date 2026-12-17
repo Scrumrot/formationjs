@@ -19,6 +19,7 @@ export type {
 export { createTagHandlers } from "./handlers";
 export type {
   TagIssue,
+  TagRowIssue,
   TagProblem,
   TagAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   TagListCsvReply,
   TagReadReply,
   TagCreateReply,
+  TagImportReply,
   TagUpdateReply,
   TagReviseReply,
   TagRemoveReply,

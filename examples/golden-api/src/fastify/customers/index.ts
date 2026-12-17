@@ -19,6 +19,7 @@ export type {
 export { createCustomerHandlers } from "./handlers";
 export type {
   CustomerIssue,
+  CustomerRowIssue,
   CustomerProblem,
   CustomerAnswer,
   Arrived,

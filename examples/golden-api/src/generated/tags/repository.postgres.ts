@@ -2,6 +2,7 @@
 import type { Tag, TagKey } from "./model";
 import type {
   TagChange,
+  TagImportResult,
   TagParting,
   TagRemoval,
   TagRepository,
@@ -68,6 +69,10 @@ const CREATE = `insert into "tags" ("slug", "名前", "display_name_d0016656", "
 values ($1, $2, $3, $4)
 on conflict ("slug") do nothing
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"tags", "row"."value") as "record"),
+"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "tags" as "held" where "held"."slug" = "sent"."slug") then 'taken' when row_number() over (partition by "sent"."slug" order by "sent"."formation:at") > 1 then 'repeated' end as "why" from "sent") as "asked" where "why" is not null),
+"stored" as (insert into "tags" ("slug", "名前", "display_name_d0016656", "display_name_81564add") select "slug", "名前", "display_name_d0016656", "display_name_81564add" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "tags"
 set "名前" = $2, "display_name_d0016656" = $3, "display_name_81564add" = $4
 where "slug" = $1
@@ -81,7 +86,7 @@ const REMOVE = `delete from "tags" where "slug" = $1 returning "slug"`;
 const REMOVE_HELD = `delete from "tags" where "slug" = $1 and xmin::text = $2 returning "slug"`;
 const READ = `select ${COLUMNS} from "tags" where "slug" = $1`;
 
-// How many times a revise or a remove asks before it gives up: see the repository type.
+// How many times a revise, a remove or a file of records asks before it gives up.
 const ATTEMPTS = 5;
 
 const toRecord = (row: Row): Tag => ({
@@ -140,6 +145,48 @@ export const createPostgresTagRepository = (client: SqlClient): TagRepository =>
       ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({
+          slug: input.slug,
+          名前: input["名前"],
+          display_name_d0016656: input.displayName,
+          display_name_81564add: input.display_name,
+        })),
+      );
+      const attempt = async (left: number): Promise<TagImportResult> => {
+        try {
+          const [row] = await rows(CREATE_ALL, [sent]);
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+
+          return refused.length === 0
+            ? { kind: "created", count: Number(row?.["created"] ?? 0) }
+            : {
+                kind: "refused",
+                refusals: refused.map(([index, why]) =>
+                  why === "taken"
+                    ? { index, kind: "taken" as const }
+                    : { index, kind: "repeated" as const },
+                ),
+              };
+        } catch (thrown) {
+          // Somebody else's write came between what was asked and what was stored,
+          // and the table refused the statement whole: nothing was stored. Asked
+          // again, the statement finds what that write did.
+          const code =
+            typeof thrown === "object" && thrown !== null
+              ? (thrown as Readonly<Record<string, unknown>>)["code"]
+              : undefined;
+
+          if (left > 1 && (code === "23505" || code === "23503")) return attempt(left - 1);
+
+          throw thrown;
+        }
+      };
+
+      return attempt(ATTEMPTS);
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [

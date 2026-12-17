@@ -112,6 +112,22 @@ pub enum MemberCreated {
     Dangling(MemberReference),
 }
 
+/// Why a record of a file of them was not stored, with its place in the
+/// file, from 0: its key held already, or by a record before it in the
+/// file, or a field naming a record there is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MemberImportRefusal {
+    Dangling(usize, MemberReference),
+}
+
+/// What storing a file of records came to: all of them, or, for what was
+/// refused, none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MemberImported {
+    Created(usize),
+    Refused(Vec<MemberImportRefusal>),
+}
+
 /// What a replace came to. No record with that key is an ordinary answer, and
 /// so is a field that names a record there is not, which writes nothing:
 /// callers match on it.
@@ -242,6 +258,12 @@ pub trait MemberRepository: Send + Sync + 'static {
         &self,
         input: MemberInput,
     ) -> impl Future<Output = Result<MemberCreated, MemberStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<MemberInput>,
+    ) -> impl Future<Output = Result<MemberImported, MemberStorageError>> + Send;
     fn update(
         &self,
         key: MemberKey,
@@ -533,6 +555,46 @@ impl MemberRepository for MemoryMemberRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(MemberCreated::Created(record))
+    }
+
+    async fn create_all(
+        &self,
+        inputs: Vec<MemberInput>,
+    ) -> Result<MemberImported, MemberStorageError> {
+        let _gate = self.gate();
+        let mut held = self.held();
+        let mut refused = Vec::new();
+
+        for (index, input) in inputs.iter().enumerate() {
+            if let Some(field) = dangling(input, &held, &self.asks.holds) {
+                refused.push(MemberImportRefusal::Dangling(index, field));
+            }
+        }
+
+        if !refused.is_empty() {
+            return Ok(MemberImported::Refused(refused));
+        }
+
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = uuid::Uuid::new_v4().to_string();
+            let record = Member {
+                id: key,
+                name: input.name,
+                team_id: input.team_id.to_ascii_lowercase(),
+                mentor_id: input
+                    .mentor_id
+                    .as_ref()
+                    .map(|value| value.to_ascii_lowercase()),
+                badge_code: input.badge_code,
+                desk_number: input.desk_number,
+            };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(MemberImported::Created(count))
     }
 
     async fn update(

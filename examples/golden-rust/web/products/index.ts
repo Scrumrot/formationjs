@@ -2,7 +2,13 @@
 export { productSchema } from "./schema";
 export { productInputSchema } from "./model";
 export type { Product, ProductInput, ProductKey } from "./model";
-export type { ProductFilter, ProductSort, ProductPage, ProductIssue } from "./types";
+export type {
+  ProductFilter,
+  ProductSort,
+  ProductPage,
+  ProductIssue,
+  ProductRowIssue,
+} from "./types";
 export { createProductClient } from "./client";
 export type {
   ProductClient,
@@ -15,6 +21,7 @@ export type {
   ProductListCsvReply,
   ProductReadReply,
   ProductCreateReply,
+  ProductImportReply,
   ProductUpdateReply,
   ProductReviseReply,
   ProductRemoveReply,

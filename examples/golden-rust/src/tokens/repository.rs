@@ -107,6 +107,12 @@ pub trait TokenRepository: Send + Sync + 'static {
         &self,
         input: TokenInput,
     ) -> impl Future<Output = Result<TokenCreated, TokenStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<TokenInput>,
+    ) -> impl Future<Output = Result<usize, TokenStorageError>> + Send;
     fn update(
         &self,
         key: TokenKey,
@@ -238,6 +244,20 @@ impl TokenRepository for MemoryTokenRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(TokenCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<TokenInput>) -> Result<usize, TokenStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for _input in inputs {
+            let key = uuid::Uuid::new_v4().to_string();
+            let record = Token { id: key };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

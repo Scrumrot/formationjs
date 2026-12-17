@@ -19,6 +19,7 @@ export type {
 export { createDeviceHandlers } from "./handlers";
 export type {
   DeviceIssue,
+  DeviceRowIssue,
   DeviceProblem,
   DeviceAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   DeviceListCsvReply,
   DeviceReadReply,
   DeviceCreateReply,
+  DeviceImportReply,
   DeviceUpdateReply,
   DeviceReviseReply,
   DeviceRemoveReply,

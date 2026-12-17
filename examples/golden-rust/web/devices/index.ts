@@ -2,7 +2,7 @@
 export { deviceSchema } from "./schema";
 export { deviceInputSchema } from "./model";
 export type { Device, DeviceInput, DeviceKey } from "./model";
-export type { DeviceFilter, DeviceSort, DevicePage, DeviceIssue } from "./types";
+export type { DeviceFilter, DeviceSort, DevicePage, DeviceIssue, DeviceRowIssue } from "./types";
 export { createDeviceClient } from "./client";
 export type {
   DeviceClient,
@@ -15,6 +15,7 @@ export type {
   DeviceListCsvReply,
   DeviceReadReply,
   DeviceCreateReply,
+  DeviceImportReply,
   DeviceUpdateReply,
   DeviceReviseReply,
   DeviceRemoveReply,

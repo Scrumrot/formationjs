@@ -320,41 +320,70 @@ export const meetingOpenApi = (mount = "/meetings") => {
         },
         post: {
           operationId: "createMeeting",
-          summary: "Create a meeting",
+          summary: "Create a meeting, or take in a file of them",
           tags: ["meetings"],
           requestBody: {
             required: true,
+            description:
+              "A meeting as JSON; or, sent as `text/csv`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the `'` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to 5242880 bytes, and 10000 records.",
             content: {
               "application/json": { schema: { $ref: "#/components/schemas/MeetingInput" } },
+              "text/csv": { schema: { type: "string" } },
             },
           },
           responses: {
             "201": {
-              description: "The meeting, as stored.",
+              description:
+                "The meeting, as stored; or, for a file, how many were stored, with no Location and no ETag.",
               headers: {
-                Location: { description: "Where it now lives.", schema: { type: "string" } },
+                Location: {
+                  description: "Where it now lives. Not sent for a file.",
+                  schema: { type: "string" },
+                },
                 ETag: {
                   description:
-                    "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                    "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other. Not sent for a file.",
                   schema: { type: "string" },
                 },
               },
-              content: { "application/json": { schema: { $ref: "#/components/schemas/Meeting" } } },
+              content: {
+                "application/json": {
+                  schema: {
+                    oneOf: [
+                      { $ref: "#/components/schemas/Meeting" },
+                      {
+                        type: "object",
+                        properties: { created: { type: "integer", minimum: 0 } },
+                        required: ["created"],
+                      },
+                    ],
+                  },
+                },
+              },
             },
             "400": {
-              description: "The body was not JSON.",
+              description:
+                "The body was not JSON; or the file was not CSV, or not UTF-8, from `row` on. Nothing was stored.",
               content: {
                 "application/json": {
                   schema: {
                     type: "object",
-                    properties: { error: { const: "malformed" } },
+                    properties: {
+                      error: { const: "malformed" },
+                      row: {
+                        type: "integer",
+                        minimum: 1,
+                        description: "For a file: the row where it stopped being one.",
+                      },
+                    },
                     required: ["error"],
                   },
                 },
               },
             },
             "413": {
-              description: "The body was over 102400 bytes, and was not read.",
+              description:
+                "The body was over 102400 bytes, or the file over 5242880, and was not read.",
               content: {
                 "application/json": {
                   schema: {
@@ -367,19 +396,35 @@ export const meetingOpenApi = (mount = "/meetings") => {
             },
             "422": {
               description:
-                "The body was rejected. Each issue names the value at fault by its dotted path.",
+                "The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most 100 of them, with how many in all in `total`.",
               content: {
                 "application/json": {
                   schema: {
-                    type: "object",
-                    properties: {
-                      error: { const: "invalid" },
-                      issues: {
-                        type: "array",
-                        items: { $ref: "#/components/schemas/MeetingIssue" },
+                    oneOf: [
+                      {
+                        type: "object",
+                        properties: {
+                          error: { const: "invalid" },
+                          issues: {
+                            type: "array",
+                            items: { $ref: "#/components/schemas/MeetingIssue" },
+                          },
+                        },
+                        required: ["error", "issues"],
                       },
-                    },
-                    required: ["error", "issues"],
+                      {
+                        type: "object",
+                        properties: {
+                          error: { const: "invalid" },
+                          issues: {
+                            type: "array",
+                            items: { $ref: "#/components/schemas/MeetingRowIssue" },
+                          },
+                          total: { type: "integer", minimum: 1 },
+                        },
+                        required: ["error", "issues", "total"],
+                      },
+                    ],
                   },
                 },
               },
@@ -745,6 +790,24 @@ export const meetingOpenApi = (mount = "/meetings") => {
           message: { type: "string" },
         },
         required: ["path", "message"],
+      },
+      MeetingRowIssue: {
+        type: "object",
+        properties: {
+          row: {
+            type: "integer",
+            minimum: 1,
+            description:
+              "The row the issue is on, as a spreadsheet numbers it: the row naming the columns is 1, and an empty line counts.",
+          },
+          path: {
+            type: "string",
+            description:
+              "The column at fault, or the dotted path of the value inside it. Empty for the row as a whole.",
+          },
+          message: { type: "string" },
+        },
+        required: ["row", "path", "message"],
       },
     },
   };

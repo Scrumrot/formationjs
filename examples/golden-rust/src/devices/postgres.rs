@@ -4,8 +4,8 @@ use sqlx::types::Json;
 
 use super::model::{Device, DeviceInput, DeviceKey};
 use super::repository::{
-    DeviceCreated, DeviceListQuery, DevicePage, DeviceRemoved, DeviceRepository, DeviceRevised,
-    DeviceSort, DeviceSortBy, DeviceStorageError,
+    DeviceCreated, DeviceImportRefusal, DeviceImported, DeviceListQuery, DevicePage, DeviceRemoved,
+    DeviceRepository, DeviceRevised, DeviceSort, DeviceSortBy, DeviceStorageError,
 };
 
 // Every statement reads a row as one JSON document, built in SQL with the name
@@ -110,6 +110,11 @@ select jsonb_build_object(
   'seenAt', to_char("seen_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "row""#;
+
+const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),
+"refused" as (select "index", "why" from (select "sent"."at" - 1 as "index", case when exists (select from "devices" as "held" where "held"."id" = ("sent"."value"->>'id')::uuid) then 'taken' when row_number() over (partition by ("sent"."value"->>'id')::uuid order by "sent"."at") > 1 then 'repeated' end as "why" from "sent") as "asked" where "why" is not null),
+"stored" as (insert into "devices" ("id", "name", "reading", "frequency", "interval", "paired_with", "seen_at") select ("sent"."value"->>'id')::uuid, ("sent"."value"->>'name')::text, "sent"."value"->'reading', ("sent"."value"->>'frequency')::bigint, ("sent"."value"->>'interval')::bigint, ("sent"."value"->>'pairedWith')::uuid, ("sent"."value"->>'seenAt')::timestamptz from "sent" where not exists (select from "refused") order by "at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
 
 const UPDATE: &str = r#"with "row" as (
   update "devices"
@@ -216,6 +221,58 @@ impl DeviceRepository for PostgresDeviceRepository {
             Some(Json(record)) => DeviceCreated::Created(record),
             None => DeviceCreated::Conflict,
         })
+    }
+
+    // The row it answers with is how many, and what was refused, as JSON.
+    #[allow(clippy::type_complexity)]
+    async fn create_all(
+        &self,
+        inputs: Vec<DeviceInput>,
+    ) -> Result<DeviceImported, DeviceStorageError> {
+        /// How many times the statement is run before a write that keeps coming
+        /// between is passed on as the error it is.
+        const ATTEMPTS: usize = 3;
+
+        let mut attempt = 1;
+
+        loop {
+            let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> =
+                sqlx::query_as(CREATE_ALL)
+                    .bind(Json(&inputs))
+                    .fetch_one(&self.pool)
+                    .await;
+
+            match row {
+                Ok((created, Json(refused))) => {
+                    if refused.is_empty() {
+                        return Ok(DeviceImported::Created(
+                            usize::try_from(created).unwrap_or_default(),
+                        ));
+                    }
+
+                    return Ok(DeviceImported::Refused(
+                        refused
+                            .into_iter()
+                            .filter_map(|(index, why)| match why.as_str() {
+                                "taken" => Some(DeviceImportRefusal::Taken(index)),
+                                "repeated" => Some(DeviceImportRefusal::Repeated(index)),
+                                _ => None,
+                            })
+                            .collect(),
+                    ));
+                }
+                Err(error)
+                    if attempt < ATTEMPTS
+                        && error
+                            .as_database_error()
+                            .and_then(|refusal| refusal.code())
+                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     async fn update(

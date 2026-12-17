@@ -46,6 +46,19 @@ formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) is writt
 with a `'` before it, so the file is safe to open, and whatever reads one back has to
 take that off again.
 
+A file is also taken in. `POST` one to the list's path with `Content-Type: text/csv`:
+a row naming fields a record is created with, then a row for each record, in the same
+shape the list is written in. Each record is checked as a create's body is, and all of
+them are stored or none is. The answer is a 201 with `{ "created": 3 }`, or a 422 whose
+issues each say the `row` they are on (the first row is 1), the first 100 of them with
+how many there are in `total`. A file is up to 5 MiB and 10,000 records. An empty cell is
+a field left out where it may be, and null where it may not; `""` is empty text. The `'`
+the list put before a formula is taken off again. A file saved from the list also has the
+columns the server writes itself (a key it mints, its stamps): take those out first, or
+the file is refused with their names, and not stored a second time. A record that points
+at another has to point at one that is stored already, and not at one in the same file.
+Any other `Content-Type` is a create, read as JSON as before.
+
 A list is narrowed to a range by two more parameters, named for a field that holds a
 number or a date: `?total.from=10` for the records that hold at least 10 there, and
 `?total.to=20` for the ones that hold at most 20. Either is given without the other, and

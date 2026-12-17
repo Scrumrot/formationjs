@@ -606,6 +606,150 @@ const exportOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
   if (guarded > 0) expect(whole.text).toContain(`"'=SUM(1,2)"`);
 };
 
+/**
+ * Text a file has to carry back as it was: what a spreadsheet would run, with
+ * and without the `'` the way out guards it with, a number written as text,
+ * the characters CSV itself is made of, a space a reader might trim, and
+ * empty text, which is not the same as nothing.
+ */
+const AWKWARD = ["=1+1", "'=1", "''-1", "-5", "a,b", 'a"b', "a\r\nb", " leading", ""];
+
+/** Sends a file of records to a create, and reads the whole answer. */
+const sendFile = async (ask: Ask, path: string, csv: string): Promise<Answer> => {
+  const response = await ask(path, {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8" },
+    body: csv,
+  });
+  const text = await response.text();
+
+  return { status: response.status, body: text === "" ? undefined : read(text) };
+};
+
+/**
+ * A file with the columns named taken out: what is left of it to send again
+ * when the first try said those are not fields a record is created with.
+ */
+const withoutColumns = (csv: string, names: readonly string[]): string => {
+  const [header = [], ...cells] = csvRows(csv);
+  const kept = header.flatMap((name, index) => (names.includes(name) ? [] : [index]));
+
+  return [header, ...cells]
+    .map((row) => `${kept.map((index) => row[index] ?? "").join(",")}\r\n`)
+    .join("");
+};
+
+/**
+ * A record as it is compared once it has been through a file: the fields
+ * the file did not carry (a key the server mints, the moments it stamps) are
+ * not, and nothing is the same as null. A cell that is empty is a field left
+ * out where the field may be, and so a null comes back as nothing there.
+ */
+const comparable = (
+  record: Readonly<Record<string, unknown>>,
+  carried: readonly string[],
+): string =>
+  JSON.stringify(
+    Object.fromEntries(
+      Object.entries(record)
+        .filter(([name, value]) => carried.includes(name) && value !== null)
+        .sort(([left], [right]) => (left < right ? -1 : 1)),
+    ),
+  );
+
+/**
+ * The way out, then the way back in: the example's record, and one for each
+ * text field of it holding each of the awkward texts above, or null, are
+ * listed as a file; the file is taken in by a service that holds nothing,
+ * and that one's list is the first one's, record for record. A body a field
+ * refuses (a key, a pattern, a list of values) lists nothing, and is passed
+ * over. `emptied` is where the second service is: given the first, it
+ * answers one that holds nothing.
+ */
+const roundTripOf = async (
+  ask: Ask,
+  example: ResourceExample,
+  emptied: () => Promise<Ask>,
+): Promise<void> => {
+  const at = `/${example.resource}`;
+  const body = example.bodies.create as Readonly<Record<string, unknown>>;
+
+  expect(await send(ask, "POST", at, body)).toMatchObject({ status: 201 });
+
+  const sent = await Object.entries(body)
+    .filter(([, value]) => typeof value === "string")
+    .flatMap(([name]) => [...AWKWARD, null].map((value) => ({ ...body, [name]: value })))
+    .reduce<Promise<number>>(async (previous, record) => {
+      const before = await previous;
+      const answer = await send(ask, "POST", at, record);
+
+      return answer.status === 201 ? before + 1 : before;
+    }, Promise.resolve(1));
+
+  // The longest page there is: more records than that are not made here.
+  const listed = (await send(ask, "GET", `${at}?limit=200`)).body as Readonly<{
+    items: readonly Readonly<Record<string, unknown>>[];
+    total: number;
+  }>;
+  const file = (await exported(ask, at)).text;
+
+  expect(listed.total).toBe(sent);
+
+  const into = await emptied();
+  // The first row alone, which stores nothing: a file of no records, or the
+  // columns a record is shown with and not created with, named at row 1.
+  const [header = [], ...rows] = csvRows(file.slice(1));
+  const probe = await sendFile(into, at, `${header.join(",")}\r\n`);
+  const shownOnly =
+    probe.status === 422
+      ? (
+          probe.body as Readonly<{ issues: readonly Readonly<{ row: number; path: string }>[] }>
+        ).issues
+          .filter((issue) => issue.row === 1)
+          .map((issue) => issue.path)
+      : [];
+
+  if (shownOnly.length === 0) expect(probe).toEqual({ status: 201, body: { created: 0 } });
+
+  const carried = header.filter((name) => !shownOnly.includes(name));
+  const sending = withoutColumns(file.slice(1), shownOnly);
+  // The same file with one row too many cells long after the rest: refused,
+  // at that row, and none of the good rows before it stored. A row is a
+  // record and not a line, though a cell may hold a line break.
+  const first = withoutColumns(
+    `${header.join(",")}\r\n${(rows[0] ?? []).join(",")}\r\n`,
+    shownOnly,
+  );
+  // The column names hold no line break: the row is what is after the first.
+  const spoiled = await sendFile(
+    into,
+    at,
+    `${sending}${first.slice(first.indexOf("\r\n") + 2, -2)},x\r\n`,
+  );
+
+  expect(rows).toHaveLength(sent);
+  expect(spoiled).toEqual({
+    status: 422,
+    body: {
+      error: "invalid",
+      issues: [
+        { row: sent + 2, path: "", message: "Has more cells than the first row has columns" },
+      ],
+      total: 1,
+    },
+  });
+  expect(await send(into, "GET", at)).toMatchObject({ status: 200, body: { total: 0 } });
+  expect(await sendFile(into, at, sending)).toEqual({ status: 201, body: { created: sent } });
+
+  const again = (await send(into, "GET", `${at}?limit=200`)).body as Readonly<{
+    items: readonly Readonly<Record<string, unknown>>[];
+  }>;
+
+  expect(again.items.map((item) => comparable(item, carried)).sort()).toEqual(
+    listed.items.map((item) => comparable(item, carried)).sort(),
+  );
+};
+
 type Linked = (typeof linked)[number];
 
 /**
@@ -892,6 +1036,30 @@ describe("the app", () => {
       inDatabase(async (database) => {
         await migrate(database, "migrations");
         await exportOf(await serving(postgresRepositories(database.client)), example);
+      }),
+  );
+
+  // And what is listed as a file is taken back in as it was.
+  it.each(exporting)("takes the file $resource is listed as back in, in memory", async (example) =>
+    roundTripOf(await serving(memoryRepositories()), example, () => serving(memoryRepositories())),
+  );
+
+  it.each(exporting)(
+    "takes the file $resource is listed as back in, in a Postgres its own migrations set up",
+    (example) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await roundTripOf(
+          await serving(postgresRepositories(database.client)),
+          example,
+          // The same database, emptied and set up again.
+          async () => {
+            await database.run("drop schema public cascade; create schema public;");
+            await migrate(database, "migrations");
+
+            return serving(postgresRepositories(database.client));
+          },
+        );
       }),
   );
 

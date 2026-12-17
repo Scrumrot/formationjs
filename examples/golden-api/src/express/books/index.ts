@@ -19,6 +19,7 @@ export type {
 export { createBookHandlers } from "./handlers";
 export type {
   BookIssue,
+  BookRowIssue,
   BookProblem,
   BookAnswer,
   Arrived,

@@ -2,7 +2,7 @@
 export { tagSchema } from "./schema";
 export { tagInputSchema } from "./model";
 export type { Tag, TagInput, TagKey } from "./model";
-export type { TagFilter, TagSort, TagPage, TagIssue } from "./types";
+export type { TagFilter, TagSort, TagPage, TagIssue, TagRowIssue } from "./types";
 export { createTagClient } from "./client";
 export type {
   TagClient,
@@ -15,6 +15,7 @@ export type {
   TagListCsvReply,
   TagReadReply,
   TagCreateReply,
+  TagImportReply,
   TagUpdateReply,
   TagReviseReply,
   TagRemoveReply,

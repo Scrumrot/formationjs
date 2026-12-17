@@ -2,7 +2,7 @@
 export { tokenSchema } from "./schema";
 export { tokenInputSchema } from "./model";
 export type { Token, TokenInput, TokenKey } from "./model";
-export type { TokenSort, TokenPage, TokenIssue } from "./types";
+export type { TokenSort, TokenPage, TokenIssue, TokenRowIssue } from "./types";
 export { createTokenClient } from "./client";
 export type {
   TokenClient,
@@ -15,6 +15,7 @@ export type {
   TokenListCsvReply,
   TokenReadReply,
   TokenCreateReply,
+  TokenImportReply,
   TokenUpdateReply,
   TokenReviseReply,
   TokenRemoveReply,

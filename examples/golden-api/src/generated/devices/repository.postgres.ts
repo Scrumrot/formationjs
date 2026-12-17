@@ -2,6 +2,7 @@
 import type { Device, DeviceKey } from "./model";
 import type {
   DeviceChange,
+  DeviceImportResult,
   DeviceParting,
   DeviceRemoval,
   DeviceRepository,
@@ -76,6 +77,10 @@ const CREATE = `insert into "devices" ("id", "name", "reading", "frequency", "in
 values ($1, $2, $3::jsonb, $4, $5, $6, $7)
 on conflict ("id") do nothing
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"devices", "row"."value") as "record"),
+"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "devices" as "held" where "held"."id" = "sent"."id") then 'taken' when row_number() over (partition by "sent"."id" order by "sent"."formation:at") > 1 then 'repeated' end as "why" from "sent") as "asked" where "why" is not null),
+"stored" as (insert into "devices" ("id", "name", "reading", "frequency", "interval", "paired_with", "seen_at") select "id", "name", coalesce("reading", 'null'::jsonb), "frequency", "interval", "paired_with", "seen_at" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "devices"
 set "name" = $2, "reading" = $3::jsonb, "frequency" = $4, "interval" = $5, "paired_with" = $6, "seen_at" = $7
 where "id" = $1
@@ -89,7 +94,7 @@ const REMOVE = `delete from "devices" where "id" = $1 returning "id"`;
 const REMOVE_HELD = `delete from "devices" where "id" = $1 and xmin::text = $2 returning "id"`;
 const READ = `select ${COLUMNS} from "devices" where "id" = $1`;
 
-// How many times a revise or a remove asks before it gives up: see the repository type.
+// How many times a revise, a remove or a file of records asks before it gives up.
 const ATTEMPTS = 5;
 
 const toRecord = (row: Row): Device => ({
@@ -160,6 +165,51 @@ export const createPostgresDeviceRepository = (client: SqlClient): DeviceReposit
       ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({
+          id: input.id,
+          name: input.name,
+          reading: input.reading,
+          frequency: input.frequency,
+          interval: input.interval,
+          paired_with: input.pairedWith,
+          seen_at: input.seenAt,
+        })),
+      );
+      const attempt = async (left: number): Promise<DeviceImportResult> => {
+        try {
+          const [row] = await rows(CREATE_ALL, [sent]);
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+
+          return refused.length === 0
+            ? { kind: "created", count: Number(row?.["created"] ?? 0) }
+            : {
+                kind: "refused",
+                refusals: refused.map(([index, why]) =>
+                  why === "taken"
+                    ? { index, kind: "taken" as const }
+                    : { index, kind: "repeated" as const },
+                ),
+              };
+        } catch (thrown) {
+          // Somebody else's write came between what was asked and what was stored,
+          // and the table refused the statement whole: nothing was stored. Asked
+          // again, the statement finds what that write did.
+          const code =
+            typeof thrown === "object" && thrown !== null
+              ? (thrown as Readonly<Record<string, unknown>>)["code"]
+              : undefined;
+
+          if (left > 1 && (code === "23505" || code === "23503")) return attempt(left - 1);
+
+          throw thrown;
+        }
+      };
+
+      return attempt(ATTEMPTS);
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [

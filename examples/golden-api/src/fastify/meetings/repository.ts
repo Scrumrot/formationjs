@@ -69,6 +69,9 @@ export type MeetingPage = Readonly<{ items: readonly Meeting[]; total: number }>
 export type MeetingCreateResult =
   Readonly<{ kind: "created"; record: Meeting }> | Readonly<{ kind: "conflict" }>;
 
+/** What storing a file's records came to: every one of them stored, and how many. */
+export type MeetingImportResult = Readonly<{ kind: "created"; count: number }>;
+
 /**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
@@ -295,6 +298,7 @@ export type MeetingRepository = Readonly<{
   list: (query: MeetingListQuery) => Promise<MeetingPage>;
   read: (id: MeetingKey) => Promise<Meeting | undefined>;
   create: (input: MeetingInput) => Promise<MeetingCreateResult>;
+  createAll: (inputs: readonly MeetingInput[]) => Promise<MeetingImportResult>;
   update: (id: MeetingKey, input: MeetingInput) => Promise<MeetingUpdateResult>;
   revise: <Refusal>(
     id: MeetingKey,
@@ -325,7 +329,8 @@ export const createMemoryMeetingRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: MeetingRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -347,6 +352,13 @@ export const createMemoryMeetingRepository = (
 
       records.set(record.id, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

@@ -31,7 +31,15 @@ import {
 
 import type { Guard } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
-import { dangles, pinned, pointingFields } from "./emit-repository.js";
+import {
+  CSV_LIMIT,
+  CSV_MESSAGES,
+  csvReadHelpers,
+  csvRequestHelpers,
+  rowIssueType,
+  takesCsv,
+} from "./emit-import.js";
+import { dangles, pinned, pointingFields, refusesImport } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
 import {
   ARRIVED_TYPE,
@@ -101,15 +109,9 @@ import {
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
 
-/**
- * How many records a list answered as CSV holds when it is not told, and the
- * most it will. One number for both, and far past a page: a file of records is
- * asked for to have all of them, and one cut at 50 would look whole and not
- * be. Bounded all the same, so that one request cannot have a table of any
- * size written out at once; a list longer than this says so, with its total,
- * and is had in parts with `offset`.
- */
-export const CSV_LIMIT = 10_000;
+// How many records a list answered as CSV holds, and a file taken in may:
+// declared beside the reading of a file, which the handlers stand on.
+export { CSV_LIMIT } from "./emit-import.js";
 
 /** The media type a list is asked for as CSV by, and answered in. */
 export const CSV_MEDIA_TYPE = "text/csv";
@@ -248,6 +250,7 @@ export const issueType = (resource: Resource, names: ServerNames): readonly stri
         " */",
         `export type ${names.issueType} = Readonly<{ path: string; message: string }>;`,
         "",
+        ...rowIssueType(resource, names),
       ]
     : [];
 
@@ -271,6 +274,14 @@ const problemType = (
       : []),
     ...(refusesRequests(resource)
       ? [`Readonly<{ error: "invalid"; issues: readonly ${names.issueType}[] }>`]
+      : []),
+    // What a file of records is refused with: the row it stopped being a file
+    // on, and the first of its issues, each with its row, with how many in all.
+    ...(takesCsv(resource)
+      ? [
+          `Readonly<{ error: "malformed"; row: number }>`,
+          `Readonly<{ error: "invalid"; issues: readonly ${names.rowIssueType}[]; total: number }>`,
+        ]
       : []),
     ...(addressesOne(resource) ? [`Readonly<{ error: "not_found" }>`] : []),
     ...(conflicts(resource) ? [`Readonly<{ error: "conflict" }>`] : []),
@@ -363,6 +374,11 @@ const answerType = (
         "   * address, and `etag` its version.",
         "   */",
         `  | Readonly<{ status: 201; body: ${names.recordType}; location: string; etag: string }>`,
+        "  /**",
+        "   * A file of records taken in: every one of them stored, and how many. It has",
+        "   * no `location`, which is how a binding tells it from a create's.",
+        "   */",
+        "  | Readonly<{ status: 201; body: Readonly<{ created: number }> }>",
       ]
     : []),
   ...(problemStatuses(resource, guard).length > 0
@@ -1337,6 +1353,9 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         ...keyCheck(resource, names),
       ]
     : []),
+  ...(takesCsv(resource)
+    ? [...csvRequestHelpers(), "", ...csvReadHelpers(resource, names), ""]
+    : []),
   ...(supports(resource, "update")
     ? [
         "const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>",
@@ -1665,6 +1684,16 @@ const auditTypes = (
         "  returned?: number;",
       ]
     : []),
+  ...(attempts(resource, audited).includes("create")
+    ? [
+        "  /**",
+        "   * How many records a file of them stored: there for a create from a file",
+        "   * that stored them (201), and for nothing else. Which records, and what",
+        "   * they hold, is not said.",
+        "   */",
+        "  created?: number;",
+      ]
+    : []),
   `}> & ${ARRIVED_TYPE};`,
   "",
   "/**",
@@ -1695,6 +1724,8 @@ const auditing = (
 ): readonly string[] => {
   const who = guarded ? ["caller"] : [];
   const counts = countsListed(resource, audited);
+  // Whether a file of records taken in is put on record: as a create is.
+  const imports = attempts(resource, audited).includes("create");
   // Each takes how the request arrived last, and hands it on with the rest:
   // the handler it wraps is typed to take one too, and lets it pass.
   const one = (attempt: string, key: string, own: readonly string[]): string =>
@@ -1774,13 +1805,14 @@ const auditing = (
       ? "// was asked for, of which record, by whom, what it was answered with, and"
       : "// was asked for, of which record, what it was answered with, and",
     "// how the request arrived.",
-    `const entry = (${["which: string | undefined", "status: number", ...(counts ? ["returned?: number"] : [])].join(", ")}): ${AUDIT_ENTRY_TYPE} => ({`,
+    `const entry = (${["which: string | undefined", "status: number", ...(counts ? ["returned?: number"] : []), ...(imports ? ["created?: number"] : [])].join(", ")}): ${AUDIT_ENTRY_TYPE} => ({`,
     `resource: ${tsString(resource.slug)},`,
     "operation,",
     "...(which === undefined ? {} : { key: which }),",
     ...(guarded ? ["caller,"] : []),
     "status,",
     ...(counts ? ["...(returned === undefined ? {} : { returned }),"] : []),
+    ...(imports ? ["...(created === undefined ? {} : { created }),"] : []),
     "...arrived,",
     "});",
     ...(keepsReads(audited)
@@ -1806,7 +1838,8 @@ const auditing = (
     ...(supports(resource, "create")
       ? [
           "// A create is told its record's key by nobody: it is the one the record got.",
-          "answer.status === 201 ? decodeURIComponent(answer.location) : key,",
+          "// A file of records taken in has no one key, and names none.",
+          `"location" in answer ? decodeURIComponent(answer.location) : key,`,
         ]
       : ["key,"]),
     "answer.status,",
@@ -1820,6 +1853,13 @@ const auditing = (
           `operation === "list" && answer.status === 200 ? ("csv" in answer ? answer.rows : (answer.body as ${names.pageType}).items.length) : undefined,`,
         ]
       : []),
+    ...(imports
+      ? [
+          "// How many records a file taken in stored: an import's 201, which has no",
+          "// location, and nothing else.",
+          `answer.status === 201 && !("location" in answer) ? answer.body.created : undefined,`,
+        ]
+      : []),
     "),",
     ");",
     "",
@@ -1829,6 +1869,19 @@ const auditing = (
     "return {",
     "...handlers,",
     ...attempts(resource, audited).map((attempt) => wrapped[attempt]),
+    // A file of records is one entry, of a create: no operation of its own,
+    // since what it does to the records is what a create does, many times.
+    ...(imports
+      ? [
+          `createFromCsv: (${[...who, "sent", "arrived"].join(", ")}) => recorded(${[
+            tsString("create"),
+            ...who,
+            "undefined",
+            "arrived",
+            `handlers.createFromCsv(${[...who, "sent", "arrived"].join(", ")})`,
+          ].join(", ")}),`,
+        ]
+      : []),
     "};",
     "};",
   ];
@@ -1870,7 +1923,15 @@ const readBody: readonly string[] = [
  * what the validator returned, and before the repository, because nothing
  * here may be found out once a record is stored.
  */
-const refuse = (resource: Resource, withKey: boolean): readonly string[] => {
+const refuse = (resource: Resource, withKey: boolean): readonly string[] => [
+  `const refused = ${storageChecks(resource, withKey)};`,
+  "",
+  "if (refused.length > 0) return rejected(refused);",
+  "",
+];
+
+/** The checks `refuse` makes, as one expression: the issues they find. */
+const storageChecks = (resource: Resource, withKey: boolean): string => {
   const checks = [
     ...(withKey && checksKey(resource)
       ? [`unaddressable(${access("parsed.data", resource.key.name)})`]
@@ -1879,14 +1940,9 @@ const refuse = (resource: Resource, withKey: boolean): readonly string[] => {
     ...(storedDates(resource).length > 0 ? ["undatable(parsed.data)"] : []),
   ];
 
-  return [
-    checks.length === 1
-      ? `const refused = ${checks[0] ?? ""};`
-      : `const refused = [${checks.map((check) => `...${check}`).join(", ")}];`,
-    "",
-    "if (refused.length > 0) return rejected(refused);",
-    "",
-  ];
+  return checks.length === 1
+    ? (checks[0] ?? "")
+    : `[${checks.map((check) => `...${check}`).join(", ")}]`;
 };
 
 /**
@@ -1903,6 +1959,16 @@ const parameters = (guarded: boolean, own: readonly string[]): string =>
  * read. See `readBody` for when it is called.
  */
 const SENT = "() => Promise<unknown>";
+
+/**
+ * How a handler takes a file of records: as a way of reading its bytes, which
+ * resolves them, or what a binding passes in place of a file it could not
+ * hand over whole (`MALFORMED` is one that stopped arriving part way). Bytes
+ * and not text: a file that is not UTF-8 is refused on the row it stops being
+ * text on, which text decoded for it cannot say.
+ */
+const SENT_CSV =
+  "() => Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED>";
 
 /**
  * How a handler that writes over a record takes what the request's `If-Match`
@@ -1931,7 +1997,10 @@ const signatures = (
   return {
     list: one("list", "list", ["url: string", "accept: string | undefined"]),
     read: one("read", "read", ["id: string"]),
-    create: one("create", "create", [`sent: ${SENT}`]),
+    create: [
+      one("create", "create", [`sent: ${SENT}`]),
+      one("create", "createFromCsv", [`sent: ${SENT_CSV}`]),
+    ].join("\n"),
     update: [
       one("update", "update", ["id: string", `sent: ${SENT}`, IF_MATCH]),
       one("update", "revise", ["id: string", `sent: ${SENT}`, IF_MATCH]),
@@ -1957,6 +2026,118 @@ const mayOrRefuse = (guarded: boolean, operation: Operation): readonly string[] 
         "",
       ]
     : [];
+
+/**
+ * Why a record of a file was not stored, as the issue of its row: the key a
+ * client minted, taken or in the file before, or a field that names a record
+ * there is not. One expression over `refusal`, for the refusals this
+ * resource's repository can make (`refusesImport`).
+ */
+const refusedAs = (resource: Resource): string => {
+  const key = tsString(resource.key.name);
+  const pointing = "{ path: refusal.field, message: NO_SUCH[refusal.field] }";
+  const minted = resource.key.mintedBy === "client";
+
+  return minted
+    ? `refusal.kind === "taken" ? { path: ${key}, message: ${tsString(CSV_MESSAGES.taken)} } : ${
+        dangles(resource)
+          ? `refusal.kind === "repeated" ? { path: ${key}, message: ${tsString(CSV_MESSAGES.again)} } : ${pointing}`
+          : `{ path: ${key}, message: ${tsString(CSV_MESSAGES.again)} }`
+      }`
+    : pointing;
+};
+
+/**
+ * A file of records taken in: read, each row made the body of a create, and
+ * each such body held to everything a create's body is held to, by the same
+ * lines. Then every record is stored or none is, by the repository.
+ *
+ * Everything is read and checked before anything is stored, and every issue
+ * of the file is found and not only the first, so that a person fixes a file
+ * once: the first hundred, by row and then as the validator says them, with
+ * how many there were.
+ */
+const importing = (resource: Resource, names: ServerNames, guarded: boolean): readonly string[] => [
+  `createFromCsv: async (${taking(guarded, ["sent"])}) => {`,
+  // Whoever may create may take in a file, and is asked the same way: first.
+  ...mayOrRefuse(guarded, "create"),
+  "const file = await sent();",
+  "",
+  "if (file === TIMED_OUT) return OUT_OF_TIME;",
+  "if (file === TOO_LARGE) return OVER_LIMIT;",
+  "// A body that stopped arriving part way: what there is of it is no file.",
+  "if (file === MALFORMED) return NOT_JSON;",
+  "",
+  "const read = csvRead(file);",
+  "",
+  `if (read.kind === "malformed") return { status: 400, body: { error: "malformed", row: read.row } };`,
+  "if (read.header === undefined)",
+  `return fileRejected([{ row: 1, path: "", message: ${tsString(CSV_MESSAGES.noHeader)} }]);`,
+  "",
+  "// The first row names the columns. Where any is no field a create takes, or is",
+  "// named twice, nothing further is read: what the rows hold is not said of",
+  "// columns that would not be stored.",
+  "const columns = read.header.cells.map((cell) => unguarded(cell.text));",
+  "const misnamed = unnamed(read.header, columns);",
+  "",
+  "if (misnamed.total > 0)",
+  `return { status: 422, body: { error: "invalid", issues: misnamed.shown, total: misnamed.total } };`,
+  "",
+  "const past = read.rows[CSV_IMPORT_LIMIT];",
+  "",
+  "if (past !== undefined)",
+  `return fileRejected([{ row: past.row, path: "", message: ${tsString(CSV_MESSAGES.tooMany)} }]);`,
+  "",
+  "// Each row as the body of a create, through the validator and the checks a",
+  "// create's body goes through, in the order a create goes through them.",
+  "const checked = await Promise.all(",
+  "read.rows.map(async (row) => {",
+  "const made = csvBody(columns, row);",
+  "",
+  `if ("issues" in made) return made;`,
+  "",
+  `const parsed = await ${names.inputSchema}.safeParseAsync(made.body);`,
+  "",
+  "if (!parsed.success)",
+  "return {",
+  "issues: parsed.error.issues.map((issue) => ({",
+  "row: row.row,",
+  `path: issue.path.map(String).join("."),`,
+  "message: issue.message,",
+  "})),",
+  "};",
+  "",
+  `const refused = ${storageChecks(resource, true)};`,
+  "",
+  "return refused.length > 0",
+  "? { issues: refused.map((issue) => ({ row: row.row, ...issue })) }",
+  ": { input: parsed.data };",
+  "}),",
+  ");",
+  `const issues = checked.flatMap((entry) => ("issues" in entry ? entry.issues : []));`,
+  "",
+  "if (issues.length > 0) return fileRejected(issues);",
+  "",
+  "const result = await repository.createAll(",
+  `checked.flatMap((entry) => ("input" in entry ? [entry.input] : [])),`,
+  ");",
+  "",
+  ...(refusesImport(resource)
+    ? [
+        "// What storage refused is laid at the row of the record it refused.",
+        `if (result.kind === "refused")`,
+        "return fileRejected(",
+        "result.refusals.map((refusal) => ({",
+        "row: read.rows[refusal.index]?.row ?? 0,",
+        `...(${refusedAs(resource)}),`,
+        "})),",
+        ");",
+        "",
+      ]
+    : []),
+  "return { status: 201, body: { created: result.count } };",
+  "},",
+];
 
 const bodies = (
   resource: Resource,
@@ -2039,6 +2220,7 @@ const bodies = (
     `      location: encodeURIComponent(String(${access("result.record", resource.key.name)})),`,
     "    };",
     "},",
+    ...importing(resource, names, guarded),
   ],
   update: [
     `update: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
@@ -2203,10 +2385,12 @@ const summaries = (resource: Resource): Readonly<Record<Operation, string>> => (
   // A 409 is said of a create only where one can be answered: where the
   // client mints the key and may send one that is taken. A revise can come to
   // one whoever mints it, which is what `conflicts` is about.
-  create:
+  create: [
     resource.key.mintedBy === "client"
       ? "create   201 with the record and its location, 422 with issues, or 409"
       : "create   201 with the record and its location, or 422 with issues",
+    " *   createFromCsv   a file of records: 201 with how many it stored, 400 with the row it is no CSV on, or 422 with issues and their rows, and none stored",
+  ].join("\n"),
   update: [
     "update   replaces: 200 with the record, 422 with issues, 404, 409, or 412",
     " *   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, 409, or 412",
@@ -2348,6 +2532,16 @@ export const emitHandlers = (
           ` * Its \`limit\` is up to ${CSV_LIMIT}, and that when none is given.`,
         ]
       : []),
+    ...(takesCsv(resource)
+      ? [
+          " *",
+          " * `createFromCsv` takes what a binding read of a body whose `Content-Type` is",
+          " * `text/csv` (`sendsCsv`), up to `MAX_CSV_BYTES`: a file of records, its first",
+          " * row naming the columns, each a field a create takes. Each row is the body of",
+          " * a create, held to all a create's body is held to, and every one of them is",
+          " * stored or none is.",
+        ]
+      : []),
     ...(readsBody(resource)
       ? [
           " *",
@@ -2399,6 +2593,7 @@ export const handlersExports = (
   values: [names.handlersFactory],
   types: [
     ...(refusesRequests(resource) ? [names.issueType] : []),
+    ...(takesCsv(resource) ? [names.rowIssueType] : []),
     names.problemType,
     names.answerType,
     // What an app's own `identify` is written against, and a test's caller.
