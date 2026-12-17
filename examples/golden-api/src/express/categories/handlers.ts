@@ -362,11 +362,9 @@ const versionOf = (record: Category): string =>
  * answer puts before it: that changes how the record was written out, and
  * not the record.
  */
-const TAGS = /^[ \t]*(?:W\/)?"[^"]*"[ \t]*(?:,[ \t]*(?:W\/)?"[^"]*"[ \t]*)*$/;
-
 const matches = (ifMatch: string, record: Category): boolean =>
   ifMatch.trim() === "*" ||
-  (TAGS.test(ifMatch) &&
+  (/^[ \t]*(?:W\/)?"[^"]*"[ \t]*(?:,[ \t]*(?:W\/)?"[^"]*"[ \t]*)*$/.test(ifMatch) &&
     (ifMatch.match(/"[^"]*"/g) ?? []).some((tag) => tag === versionOf(record)));
 
 // The record is not the one the request says was read: someone has written to it

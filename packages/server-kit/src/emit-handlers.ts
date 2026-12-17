@@ -1050,11 +1050,11 @@ const versioning = (resource: Resource, names: ServerNames): readonly string[] =
         " * answer puts before it: that changes how the record was written out, and",
         " * not the record.",
         " */",
-        'const TAGS = /^[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*(?:,[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*)*$/;',
-        "",
+        // The pattern is written where it is asked and not as a constant of the
+        // module: a constant's name is one more that no resource could be called.
         `const matches = (ifMatch: string, record: ${names.recordType}): boolean =>`,
         '  ifMatch.trim() === "*" ||',
-        "  (TAGS.test(ifMatch) &&",
+        '  (/^[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*(?:,[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*)*$/.test(ifMatch) &&',
         '    (ifMatch.match(/"[^"]*"/g) ?? []).some((tag) => tag === versionOf(record)));',
         "",
         "// The record is not the one the request says was read: someone has written to it",

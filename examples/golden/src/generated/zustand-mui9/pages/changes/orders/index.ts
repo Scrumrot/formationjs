@@ -8,6 +8,7 @@ export type {
   OrderSort,
   OrderListQuery,
   OrderPage,
+  OrderUpdateResult,
   OrderChange,
   OrderRevision,
   OrderRepository,
