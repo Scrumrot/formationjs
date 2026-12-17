@@ -8,6 +8,8 @@ import type { OrderValues } from "@generated/OrderForm";
 import { profileForm, profileInitialValues } from "@generated/ProfileForm";
 import { sharingForm, sharingInitialValues } from "@generated/SharingForm";
 import type { SharingValues } from "@generated/SharingForm";
+import { visitForm, visitInitialValues } from "@generated/VisitForm";
+import type { VisitValues } from "@generated/VisitForm";
 import type { ProfilePath, ProfileValues } from "@generated/ProfileForm";
 import type { FieldFormApi } from "formstand";
 
@@ -64,3 +66,5 @@ export const consent = stateOf(consentForm, consentInitialValues);
 export const delivery = stateOf(deliveryForm, deliveryInitialValues);
 
 export const sharing = stateOf<SharingValues>(sharingForm, sharingInitialValues);
+
+export const visit = stateOf<VisitValues>(visitForm, visitInitialValues);

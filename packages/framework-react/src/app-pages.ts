@@ -59,6 +59,15 @@ export type AppPageInput = Readonly<{
    */
   record?: Readonly<{ from: string; component: string; key: string }>;
   /**
+   * The fields of its records that point at another resource's records, each
+   * with the name of the page of that resource (`name` of another entry, or of
+   * this one). Each such page's client is made here as this page's is, and
+   * handed to this page and to its page for one record (`related`), with a
+   * link to that resource's page for one record where it has one. A field
+   * pointing at a resource with no page here gets nothing.
+   */
+  related?: readonly Readonly<{ field: string; to: string }>[];
+  /**
    * Who each operation is open to, in a project that identifies its callers.
    * Absent in one that does not, where every page is shown to everybody and
    * no button is withheld.
@@ -104,16 +113,81 @@ const BUTTONS: Readonly<Record<keyof AppPageInput["page"]["can"], PageOperation>
 const at = (object: string, key: string): string =>
   /^[A-Za-z_$][\w$]*$/.test(key) ? `${object}.${key}` : `${object}[${quoted(key)}]`;
 
-/** The lines that make a page its client, which the list's page and the record's both begin with. */
-const clientOf = (page: AppPageInput): readonly string[] => [
-  "  // Made when the API it calls changes and not on every render: a new client",
-  "  // is a reason for the page to load again.",
-  "  const client = useMemo(",
+/** The lines that make a client of a page's resource, bound to `name`. */
+const madeClient = (page: AppPageInput, name: string): readonly string[] => [
+  `  const ${name} = useMemo(`,
   `    () => ${page.client.factory}({ url: \`\${api.url}${page.path ?? `/${page.slug}`}\`, fetch: api.fetch }),`,
   "    [api.url, api.fetch],",
   "  );",
+];
+
+/** `PurchaseOrder` → `purchaseOrderClient`. */
+const clientName = (page: AppPageInput): string =>
+  `${page.name.charAt(0).toLowerCase()}${page.name.slice(1)}Client`;
+
+/**
+ * The pages a page's records point at, each once, with the fields that point
+ * at it: a field that names a resource with no page here is left out, since
+ * there is no client to hand it.
+ */
+const relatedOf = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[],
+): readonly Readonly<{ field: string; to: AppPageInput }>[] =>
+  (page.related ?? []).flatMap((related) => {
+    const to = pages.find((candidate) => candidate.name === related.to);
+
+    return to === undefined ? [] : [{ field: related.field, to }];
+  });
+
+/** The clients of the other resources a page's records point at: its own where it points at itself. */
+const othersOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly AppPageInput[] =>
+  relatedOf(page, pages)
+    .map(({ to }) => to)
+    .filter((to, index, all) => to !== page && all.indexOf(to) === index);
+
+/** The lines that make a page its client, which the list's page and the record's both begin with. */
+const clientOf = (page: AppPageInput, pages: readonly AppPageInput[] = []): readonly string[] => [
+  "  // Made when the API it calls changes and not on every render: a new client",
+  "  // is a reason for the page to load again.",
+  ...madeClient(page, "client"),
+  ...othersOf(page, pages).flatMap((other) => [
+    `  // The ${other.title.toLowerCase()} its records point at, asked by a client of their own.`,
+    ...madeClient(other, clientName(other)),
+  ]),
   "",
 ];
+
+/** `const related` for a page, or nothing where its records point at no page here. */
+const relatedProp = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] => {
+  const related = relatedOf(page, pages);
+
+  return related.length === 0
+    ? []
+    : [
+        "      // The other resources its records point at: each record is shown by",
+        "      // what it is called, and linked to where the app can go to it.",
+        "      related={{",
+        ...related.flatMap(({ field, to }) => [
+          `        ${/^[A-Za-z_$][\w$]*$/.test(field) ? field : quoted(field)}: {`,
+          `          client: ${to === page ? "client" : clientName(to)},`,
+          ...(to.record === undefined
+            ? []
+            : [
+                "          linkTo:",
+                "            navigation === undefined",
+                "              ? undefined",
+                `              : (key) => navigation.linkTo(\`/${to.slug}/\${encodeURIComponent(String(key))}\`),`,
+              ]),
+          "        },",
+        ]),
+        "      }}",
+      ];
+};
+
+/** Whether a page links to another resource's page for one record, and so needs `navigation`. */
+const linksOut = (page: AppPageInput, pages: readonly AppPageInput[]): boolean =>
+  relatedOf(page, pages).some(({ to }) => to.record !== undefined);
 
 /**
  * What the component for one record of a page is called: `OrderRecordPage`.
@@ -135,12 +209,13 @@ const recordOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly 
     ? []
     : [
         `const ${recordName(page, pages)} = ({ api, id, navigation }: RecordPageProps): ReactElement => {`,
-        ...clientOf(page),
+        ...clientOf(page, pages),
         "  return (",
         `    <${page.record.component}`,
         "      client={client}",
         "      id={id}",
         `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
+        ...relatedProp(page, pages),
         "    />",
         "  );",
         "};",
@@ -176,22 +251,24 @@ const componentOf = (page: AppPageInput, pages: readonly AppPageInput[]): readon
   const buttons = buttonsOf(page);
   const rules = rulesName(page.name);
 
+  const related = relatedProp(page, pages);
   const taken = [
     "api",
     ...(buttons.length > 0 ? ["viewer"] : []),
-    ...(page.record === undefined ? [] : ["navigation"]),
+    ...(page.record === undefined && !linksOut(page, pages) ? [] : ["navigation"]),
   ];
 
   return [
     ...rulesOf(page),
     `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
-    ...clientOf(page),
-    ...(buttons.length === 0 && page.record === undefined
+    ...clientOf(page, pages),
+    ...(buttons.length === 0 && page.record === undefined && related.length === 0
       ? [`  return <${page.page.component} client={client} />;`]
       : [
           "  return (",
           `    <${page.page.component}`,
           "      client={client}",
+          ...related,
           ...(buttons.length === 0
             ? []
             : [

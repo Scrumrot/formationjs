@@ -114,6 +114,11 @@ const errorsOf = (values: ConsentValues): Dict<string> => {
 
 type ConsentState = Readonly<{
   values: ConsentValues;
+  /**
+   * What the form was last reset to. Every change makes `values` a new
+   * object, so while the two are one the form has not been edited.
+   */
+  opened: ConsentValues;
   /** Validation's channel: rebuilt from the schema on every change. */
   errors: Dict<string>;
   /**
@@ -134,6 +139,7 @@ type ConsentState = Readonly<{
 
 const idle = (values: ConsentValues) => ({
   values,
+  opened: values,
   errors: errorsOf(values),
   serverErrors: {},
   touched: {},
@@ -224,6 +230,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -298,6 +311,7 @@ export const useConsentBoolean = (path: ConsentBooleanPath): FieldHandle<boolean
 
 export const useConsentForm = (): FormHandle => {
   const submitting = useConsentStore((state) => state.submitting);
+  const edited = useConsentStore((state) => state.values !== state.opened);
   const error = useConsentStore(
     (state) => state.serverErrors[""] ?? (state.submitCount > 0 ? state.errors[""] : undefined),
   );
@@ -306,6 +320,7 @@ export const useConsentForm = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

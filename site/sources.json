@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "529440b3f6493a10"
+    "packages/cli/src/config-schema.ts": "3ac101e2a4b9c7b8"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -20,7 +20,7 @@
   },
   "guides/existing-app.md": {
     "site/src/content/docs/guides/forms.md": "515d5e614565560b",
-    "site/src/content/docs/guides/resources.md": "664caa11316ad15e",
+    "site/src/content/docs/guides/resources.md": "39ce7932b428f84a",
     "README.md#An app that is already there": "53af4e55caa52304"
   },
   "guides/forms.md": {
@@ -35,8 +35,8 @@
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources.md": {
-    "README.md#The server side": "85ae17cd5e4b9c78",
-    "skills/formation/SKILL.md#Generate an entity's server side": "4113e60a8fa6bc59"
+    "README.md#The server side": "0058ef0e43a137c1",
+    "skills/formation/SKILL.md#Generate an entity's server side": "5e12c8daa4c95c57"
   },
   "guides/schemas.md": {
     "skills/formation/SKILL.md#Shape the schema, not the output": "aff542d9b6fa8a1c",

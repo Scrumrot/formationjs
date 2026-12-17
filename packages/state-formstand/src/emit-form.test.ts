@@ -161,7 +161,7 @@ describe("a form that uses little", () => {
 
   it("imports only what it calls, so it compiles under noUnusedLocals", () => {
     expect(source).toContain(
-      'import { createForm, type FieldFormApi, useField, useFormError, useIsSubmitting, } from "formstand";',
+      'import { createForm, type FieldFormApi, useField, useFormError, useIsDirty, useIsSubmitting, } from "formstand";',
     );
     expect(source).not.toContain("useState");
   });
@@ -262,5 +262,14 @@ describe("opening the form on a record", () => {
   it("reads a record with the blank formstand itself uses for a cleared field", () => {
     // Optional and nullable: undefined here, where a generated store holds null.
     expect(source).toContain("score: stored.score ?? undefined,");
+  });
+});
+
+describe("whether anybody has typed since the form was opened", () => {
+  it("is formstand's own dirty state, which a reset clears", () => {
+    const source = moduleFor([field(["title"], { kind: "string" })]);
+
+    expect(source).toContain("const edited = useIsDirty(sampleForm);");
+    expect(source).toMatch(/return \{[^}]*\bedited,/s);
   });
 });

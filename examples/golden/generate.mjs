@@ -14,6 +14,11 @@ const forms = [
   ["schemas/consent.json"],
   ["schemas/delivery.json"],
   ["schemas/sharing.json"],
+  // Two fields that hold another record's key, one of them a number that may
+  // be null. Read alone, as here, nothing says which records there are: the
+  // form takes them (`choices`) from whoever draws it, as a project's page
+  // does, and types the key where it is given none.
+  ["schemas/visit.json"],
 ];
 
 // Not the full state × UI product, on purpose. The two axes are independent by

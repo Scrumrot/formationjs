@@ -42,6 +42,12 @@ export type ResourceEntry = Readonly<{
   name?: string;
   key?: string;
   plural?: string;
+  /**
+   * The top-level field a record is shown by where another record points at
+   * it. Left out, the first of `name`, `title`, `label` and `displayName`
+   * that is required text, and with none of those, the key.
+   */
+  label?: string;
   operations?: readonly string[];
   /**
    * Who may do what to it: a rule per operation, as written. Held here as the
@@ -242,7 +248,7 @@ export const SERVER_KEYS = [
   "audit",
   "imports",
 ] as const;
-const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural"] as const;
+const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
 export const RESOURCE_KEYS = ["schema", ...RESOURCE_STRINGS, "operations", "access"] as const;
 
 /** What `auth` says when routes are open: the same as saying nothing. */

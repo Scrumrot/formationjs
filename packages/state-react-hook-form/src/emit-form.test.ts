@@ -261,3 +261,11 @@ describe("opening the form on a record", () => {
     expect(source).not.toContain("= field.value;");
   });
 });
+
+describe("whether anybody has typed since the form was opened", () => {
+  it("is react-hook-form's own dirty state, which a reset clears", () => {
+    expect(moduleFor([field(["title"], { kind: "string" })])).toContain(
+      "edited: formState.isDirty,",
+    );
+  });
+});

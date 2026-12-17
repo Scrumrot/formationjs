@@ -435,6 +435,7 @@ export const ${names.form} = (): FormHandle => {
   useEffect(() => ${names.instance}.mount(), []);
 
   const submitting = useStore(untyped.store, (state) => state.isSubmitting);
+  const edited = useStore(untyped.store, (state) => state.isDirty);
   const error = useStore(
     untyped.store,
     (state) =>
@@ -450,6 +451,7 @@ export const ${names.form} = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

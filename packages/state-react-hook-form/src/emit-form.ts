@@ -403,6 +403,9 @@ export const ${names.form} = (): FormHandle => {
 
   return {
     submitting: formState.isSubmitting,
+    // Read here, so that this component re-renders when it turns: a value of
+    // \`formState\` nobody reads is one react-hook-form does not watch.
+    edited: formState.isDirty,
     // "root" is where setError("root", …) puts an error of the app's; the
     // empty key is where the resolver files an issue with no path (an
     // object-level refinement that names no field). That key is read

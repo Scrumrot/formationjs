@@ -1,4 +1,5 @@
-import type { StateBinding, UiAdapter } from "./adapters.js";
+import type { PickKind, StateBinding, UiAdapter } from "./adapters.js";
+import { pickKinds } from "./adapters.js";
 import type { AlternativeField, ControlKind, ListField, VariantField } from "./bindings.js";
 import {
   alternativeFieldOf,
@@ -10,9 +11,20 @@ import {
   rowField,
   variantFieldOf,
 } from "./bindings.js";
-import { pascalCase } from "./casing.js";
+import { isIdentifier, pascalCase } from "./casing.js";
 import type { ComponentIR, ComponentModule, ElementNode, Expr, ImportMap } from "./component-ir.js";
-import { call, element, exprProp, lit, pathExpr, ref } from "./component-ir.js";
+import {
+  call,
+  element,
+  exprProp,
+  isDefined,
+  lit,
+  member,
+  object,
+  pathExpr,
+  ref,
+  when,
+} from "./component-ir.js";
 import type { Diagnostic } from "./diagnostics.js";
 import type { FieldNode, FormIR } from "./form-ir.js";
 import { INDEX_SEGMENT } from "./form-ir.js";
@@ -35,6 +47,9 @@ export type AssembledForm = Readonly<{
   imports: ImportMap;
   diagnostics: readonly Diagnostic[];
 }>;
+
+/** A property's name as a type writes it: bare where it can be. */
+const objectKey = (name: string): string => (isIdentifier(name) ? name : JSON.stringify(name));
 
 /** File holding the bound controls, relative to the form folder. */
 export const CONTROLS_MODULE = "controls";
@@ -180,12 +195,51 @@ const renderList = (list: ListField, parts: PathParts, context: Context): Render
   };
 };
 
+/** The form's prop for what each field that points at a record may be picked from. */
+const CHOICES = "choices";
+
+/**
+ * The kind of pick a field is drawn with where it is handed what to pick
+ * from, or `undefined` for a field that is never picked. One that points at
+ * another record and is a record's own, top-level: only those can point
+ * (a nested one is refused by whoever reads the schema as a resource), and
+ * a form drawn from a schema alone draws one inside a group as it is.
+ */
+const pickKindOf = (field: FieldNode): PickKind | undefined =>
+  field.references === undefined || field.path.length !== 1
+    ? undefined
+    : field.shape.kind === "number"
+      ? "number"
+      : field.shape.kind === "string" && field.shape.format !== "password"
+        ? "text"
+        : undefined;
+
 const renderField = (field: FieldNode, parts: PathParts, context: Context): Rendered => {
   const kind = controlKindOf(field.shape);
 
   if (kind !== undefined) {
+    const control = context.ui.control({ kind, field, path: pathExpr(parts) });
+    const pick = pickKindOf(field);
+    const given = member(ref(CHOICES), lastSegment(field));
+
     return {
-      node: context.ui.control({ kind, field, path: pathExpr(parts) }),
+      // Picked from what the form was handed for it, and typed as it always
+      // was where it was handed nothing: a form that does not know every
+      // record there is must not offer some of them as all there are.
+      node:
+        pick === undefined
+          ? control
+          : when(
+              isDefined(given),
+              context.ui.pick({
+                kind: pick,
+                field,
+                path: pathExpr(parts),
+                choices: given,
+                clearable: field.optional || field.nullable,
+              }),
+              control,
+            ),
       components: [],
       diagnostics: [],
     };
@@ -341,6 +395,13 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
   // import a hook the state module never exported.
   const used = new Set<ControlKind>(bindings.controls.map((control) => control.kind));
   const usedKinds = controlKinds.filter((kind) => used.has(kind));
+  // The fields that are picked where the form is handed what to pick from.
+  const picked = form.fields.flatMap((field) => {
+    const kind = pickKindOf(field);
+
+    return kind === undefined ? [] : [{ field, kind }];
+  });
+  const usedPicks = pickKinds.filter((kind) => picked.some((entry) => entry.kind === kind));
 
   const body = gather(
     form.fields.map((field) => renderField(field, [lastSegment(field)], context)),
@@ -367,6 +428,22 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
         optional: true,
         doc: "Given, a Cancel button is drawn beside the submit one and calls this. For a form in a dialog, where it is what closes the dialog. It does not reset the form: whoever opens it next says what it opens on.",
       },
+      ...(picked.length === 0
+        ? []
+        : [
+            {
+              name: CHOICES,
+              type: `Readonly<{ ${picked
+                .map(
+                  ({ field, kind }) =>
+                    `${objectKey(lastSegment(field))}?: readonly Readonly<{ value: ${kind === "number" ? "number" : "string"}; label: string }>[] | undefined`,
+                )
+                .join("; ")} }>`,
+              optional: true,
+              defaultValue: object({}),
+              doc: "For each field whose value is another record's key: every record it may point at, as `{ value, label }` with the key as `value`. Given, the field is picked from these, with a blank choice where it may be left empty, and the record it holds is offered even when it is not among them. Left out, the key is typed. Hand every record there is or none: a list that leaves some out would be read as all there are.",
+            },
+          ]),
     ],
     setup: [{ name: "form", init: call(ref(state.form)) }],
     root: ui.form({
@@ -379,17 +456,22 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
   };
 
   const controlImports: ImportMap = Object.fromEntries(
-    usedKinds.map((kind) => [
-      ui.controlNames[kind],
-      { from: `./${CONTROLS_MODULE}`, typeOnly: false },
-    ]),
+    [
+      ...usedKinds.map((kind) => ui.controlNames[kind]),
+      ...usedPicks.map((kind) => ui.pickNames[kind]),
+    ].map((name) => [name, { from: `./${CONTROLS_MODULE}`, typeOnly: false }]),
   );
 
   return {
     componentName,
     modules: [
       ...(usedKinds.length > 0
-        ? [{ name: CONTROLS_MODULE, components: ui.controls(usedKinds, state) }]
+        ? [
+            {
+              name: CONTROLS_MODULE,
+              components: [...ui.controls(usedKinds, state), ...ui.picks(usedPicks, state)],
+            },
+          ]
         : []),
       { name: componentName, components: [...body.components, root] },
     ],

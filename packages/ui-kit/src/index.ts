@@ -5,6 +5,8 @@ import type {
   ElementNode,
   Expr,
   FieldNode,
+  PickKind,
+  PickSite,
   PropBinding,
   PropDecl,
   StateBinding,
@@ -12,12 +14,17 @@ import type {
 } from "@formationjs/core";
 import {
   array,
+  arrow,
+  binary,
   call,
   comment,
+  cond,
   element,
   exprProp,
+  isDefined,
   lit,
   isProse,
+  member,
   mustBeFilled,
   object,
   ref,
@@ -41,6 +48,16 @@ export const controlNames: Readonly<Record<ControlKind, string>> = {
   boolean: "BooleanControl",
   choice: "ChoiceControl",
   date: "DateControl",
+};
+
+/**
+ * What a pick is called for each kind of key it holds. Its own component and
+ * not a prop of the control beside it: a form with nothing to pick has a
+ * `controls` file with no picks in it, and the control is the one it was.
+ */
+export const pickNames: Readonly<Record<PickKind, string>> = {
+  text: "TextPickControl",
+  number: "NumberPickControl",
 };
 
 /** Name the field handle is bound to inside every control. */
@@ -137,6 +154,87 @@ export const controlProps: Readonly<
   ],
 };
 
+/**
+ * The props a pick declares: a control's, with what to pick from in place of
+ * what to type. `choices` is each record there is, its key as `value`;
+ * `clearable` offers a blank, for a field the schema lets be left out or null.
+ */
+export const pickProps = (kind: PickKind, state: StateBinding): readonly PropDecl[] => [
+  pathProp(state.hooks[kind].pathType),
+  labelProp,
+  {
+    name: "choices",
+    type: "readonly Readonly<{ value: string | number; label: string }>[]",
+    optional: false,
+  },
+  descriptionProp,
+  requiredProp,
+  {
+    name: "clearable",
+    type: "boolean",
+    optional: true,
+    defaultValue: lit(false),
+    doc: "Offer an empty choice, for a field the schema lets stay unset.",
+  },
+];
+
+/**
+ * Whether what a pick holds is none of its choices: a key held that is not
+ * among them, which is offered all the same, shown as the key, so that a
+ * record a form was opened on is not changed by being opened. Bound once, as
+ * a `const` beside the field's handle, and read by the markup.
+ */
+export const HELD_APART = "heldApart";
+
+/**
+ * What a pick says is wrong with it: the field's own error, except for one
+ * left empty. The form's schema does not know the field is being picked (it
+ * is typed wherever nobody hands the form the records), so the error of an
+ * empty one is worded for typing: "Enter a valid UUID" under a menu nothing
+ * was chosen from. That one is said as an enum left empty is.
+ */
+export const PICK_SAID = "said";
+
+/** Said of a pick left empty that may not be: the words an enum with nothing chosen gets. */
+export const NOTHING_PICKED = "Select an option";
+
+export const pickSetup = (kind: PickKind, state: StateBinding): ComponentIR["setup"] => [
+  ...bind(state.hooks[kind].name),
+  {
+    name: HELD_APART,
+    init: binary(
+      "&&",
+      binary("!==", member(field, "value"), lit("")),
+      binary(
+        "===",
+        call(member(ref("choices"), "some"), [
+          arrow(
+            ["choice"],
+            binary(
+              "===",
+              call(ref("String"), [member(ref("choice"), "value")]),
+              member(field, "value"),
+            ),
+          ),
+        ]),
+        lit(false),
+      ),
+    ),
+  },
+  {
+    name: PICK_SAID,
+    init: cond(
+      binary(
+        "&&",
+        isDefined(member(field, "error")),
+        binary("===", member(field, "value"), lit("")),
+      ),
+      lit(NOTHING_PICKED),
+      member(field, "error"),
+    ),
+  },
+];
+
 // ---- Use sites --------------------------------------------------------------
 
 const TEXT_TYPES: Readonly<Record<string, string>> = {
@@ -201,6 +299,19 @@ export const controlSite = (site: ControlSite): ElementNode =>
     exprProp("path", site.path),
     staticProp("label", site.field.label),
     ...siteProps(site.kind, site.field),
+  ]);
+
+/** One use of a bound pick: `<TextPickControl path="customerId" label="Customer" choices={choices.customerId} />`. */
+export const pickSite = (site: PickSite): ElementNode =>
+  element(pickNames[site.kind], [
+    exprProp("path", site.path),
+    staticProp("label", site.field.label),
+    exprProp("choices", site.choices),
+    ...(site.field.description === undefined
+      ? []
+      : [staticProp("description", site.field.description)]),
+    ...(mustBeFilled(site.field) ? [staticProp("required")] : []),
+    ...(site.clearable ? [staticProp("clearable")] : []),
   ]);
 
 /** A note where a field has no control, so the gap is in the file and not only on stderr. */

@@ -22,6 +22,7 @@ import {
   sortFields,
   statedDefault,
   suppliedFields,
+  targetFromForm,
 } from "./resource.js";
 
 const field = (
@@ -1273,6 +1274,8 @@ describe("one record that points at another", () => {
       plural: "Customers",
       slug: "customers",
       key: { name: "id", type: "uuid", origin: "added", mintedBy: "server" },
+      label: "name",
+      operations: ["list", "read", "create", "update", "delete"],
     });
   });
 
@@ -1393,5 +1396,68 @@ describe("one record that points at another", () => {
     ).toEqual([
       'resource/reference-unusable: "address.countryId" points at a Customer from inside a nested value. Only a record\'s own fields can: a nested value is stored whole, in one column, and nothing can hold part of it to another table. Move the field to the top of the schema, or take "x-formation-references" off it.',
     ]);
+  });
+});
+
+describe("what a record is known by where another points at it", () => {
+  const labelled = (fields: readonly FieldNode[], options: ResourceOptions = {}) =>
+    resource(fields, options).label;
+  const refusals = (fields: readonly FieldNode[], options: ResourceOptions) =>
+    derive(fields, options).diagnostics.map((entry) => `${entry.code}: ${entry.message}`);
+
+  it("is the first of name, title, label and displayName that is required text", () => {
+    expect(labelled([field("title", text), field("name", text)])).toBe("name");
+    expect(labelled([field("label", text), field("title", text)])).toBe("title");
+    // However the schema spells it.
+    expect(labelled([field("display_name", text)])).toBe("display_name");
+    expect(labelled([field("DisplayName", text)])).toBe("DisplayName");
+  });
+
+  it("passes over one that may be empty, or that is not text", () => {
+    expect(labelled([field("name", text, { optional: true }), field("title", text)])).toBe("title");
+    expect(labelled([field("name", text, { nullable: true })])).toBeUndefined();
+    expect(labelled([field("name", whole)])).toBeUndefined();
+    expect(labelled([field("name", { kind: "string", format: "password" })])).toBeUndefined();
+  });
+
+  it("is none where there is no such field, and then the key is shown", () => {
+    expect(labelled([field("note", text)])).toBeUndefined();
+    expect("label" in resource([field("note", text)])).toBe(false);
+  });
+
+  it("is the field the config names, text or a number, and may be empty", () => {
+    expect(labelled([field("name", text), field("code", text)], { label: "code" })).toBe("code");
+    expect(labelled([field("seat", whole, { optional: true })], { label: "seat" })).toBe("seat");
+  });
+
+  it("refuses a field the config names that is not there, or holds no one line", () => {
+    expect(refusals([field("name", text)], { label: "title" })).toEqual([
+      'resource/label-unusable: "label" names "title", and there is no top-level field of that name. It has to be one of "name": the field a record is shown by where another one points at it. Name one, or leave "label" out.',
+    ]);
+    expect(
+      refusals([field("name", text), field("done", { kind: "boolean" })], { label: "done" }),
+    ).toEqual([
+      'resource/label-unusable: "label" names "done", which holds a boolean and not one line of text or a number, so it cannot stand for a record where another one points at it. Name a field of text or a number, or leave "label" out and the key is shown.',
+    ]);
+  });
+
+  it("goes with the resource to whatever points at it, with what can be done to it", () => {
+    const customer = resource([field("name", text)], { operations: ["read", "list"] }, "Customer");
+    const order = resource([field("customerId", uuid, { references: { resource: "Customer" } })], {
+      others: [referenceTarget(customer)],
+    });
+
+    expect(order.references[0]?.to).toMatchObject({
+      label: "name",
+      operations: ["list", "read"],
+    });
+    // And as a project reads each schema before any is a resource.
+    expect(
+      targetFromForm(form([field("name", text)], "Customer"), { operations: ["read", "list"] }),
+    ).toEqual([referenceTarget(customer)]);
+    // Refused as a resource, and said there: here only left out.
+    expect(
+      targetFromForm(form([field("name", text)], "Customer"), { label: "nope" })[0]?.label,
+    ).toBeUndefined();
   });
 });

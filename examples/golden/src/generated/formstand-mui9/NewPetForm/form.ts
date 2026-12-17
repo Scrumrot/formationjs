@@ -10,6 +10,7 @@ import {
   useFieldArray,
   useFormError,
   useFormSelector,
+  useIsDirty,
   useIsSubmitting,
 } from "formstand";
 import { useState } from "react";
@@ -342,6 +343,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -548,10 +556,12 @@ export const useNewPetVariant = (path: NewPetVariantPath): FieldHandle<string> =
 
 export const useNewPetForm = (): FormHandle => {
   const submitting = useIsSubmitting(newPetForm);
+  const edited = useIsDirty(newPetForm);
   const error = useFormError(newPetForm)?.[0];
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       // formstand resolves rather than rejects when `onValid` throws, so that

@@ -125,11 +125,17 @@ Each entry is a schema and the options `formation resource` takes for it:
 | `name`       | the resource's name. Default: derived from the schema                                             |
 | `key`        | the field that identifies a record. Default `id`, added as a uuid when the schema has none        |
 | `plural`     | the plural, when adding an s is wrong (`People`)                                                  |
+| `label`      | from 0.5.0: the field a record is shown by where another points at it. Default: see below         |
 | `operations` | a list, a subset of `list`, `read`, `create`, `update`, `delete`. Default: all five               |
 | `access`     | who may do what, in a project whose `auth` is not `none`                                          |
 
 Two resources may not share a name (give one another `name`) or a folder (give one another
 `plural`). The message says which to change.
+
+`label` names a top-level field of text or a number. Left out, it is the first of `name`,
+`title`, `label` and `displayName` that is required text, and with none of those a record
+is shown by its key. One that names no such field stops the run
+(`resource/label-unusable`).
 
 `formation add` for a schema already in the list replaces its entry with that run's
 options. Taking an entry out deletes the resource's generated files on the next sync and

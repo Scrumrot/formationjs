@@ -267,6 +267,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -467,6 +474,9 @@ export const useSharingForm = (): FormHandle => {
 
   return {
     submitting: formState.isSubmitting,
+    // Read here, so that this component re-renders when it turns: a value of
+    // `formState` nobody reads is one react-hook-form does not watch.
+    edited: formState.isDirty,
     // "root" is where setError("root", …) puts an error of the app's; the
     // empty key is where the resolver files an issue with no path (an
     // object-level refinement that names no field). That key is read

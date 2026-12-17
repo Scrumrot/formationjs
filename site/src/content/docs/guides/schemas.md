@@ -282,8 +282,10 @@ Search the generated code for `TODO(formation)` to find what is left for you.
 
 ## What is not here yet
 
-- A picker for the record a field points at, and its name in a list. The field is checked
-  and kept by a foreign key, and in a form it is still the key, as typed.
+- A picker that searches for the record a field points at. Up to 200 records a form picks
+  from all of them, and a list shows the record's name
+  ([Resources](/formationjs/guides/resources/#one-record-that-points-at-another)); past
+  that the field is the key, as typed.
 - A record deleted along with the one it points at, a list of keys held in a table
   between two resources, and a nested object split into a table of its own.
 - Rules about whose record it is. A rule is about an operation on a resource (who may

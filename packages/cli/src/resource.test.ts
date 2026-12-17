@@ -1378,6 +1378,8 @@ describe("a resource's page", () => {
       // And, for whatever routes an app, the page for one record and the
       // property an address for one is made from.
       record: { componentName: "ProductDetailsPage", key: "sku" },
+      // Nothing it points at: a resource generated alone points at nothing.
+      related: [],
     });
     expect(product.listTable).toEqual({
       componentName: "ProductListTable",

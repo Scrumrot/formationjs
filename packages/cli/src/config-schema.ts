@@ -224,6 +224,9 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
   name: text("The resource's name, where it is not to be the schema's own."),
   key: text("The property a record is known by. Left out, it is id."),
   plural: text("The name's plural, where adding an s is not it."),
+  label: text(
+    "The top-level field a record is shown by where another record points at it: text or a number. Left out, the first of name, title, label and displayName that is required text, and with none, the key.",
+  ),
   operations: {
     description: "Which operations the resource has. Left out, it has all of them.",
     type: "array",

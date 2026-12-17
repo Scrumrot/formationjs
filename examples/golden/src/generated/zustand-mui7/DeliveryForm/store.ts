@@ -228,6 +228,11 @@ const errorsOf = (values: DeliveryValues): Dict<string> => {
 
 type DeliveryState = Readonly<{
   values: DeliveryValues;
+  /**
+   * What the form was last reset to. Every change makes `values` a new
+   * object, so while the two are one the form has not been edited.
+   */
+  opened: DeliveryValues;
   /** Validation's channel: rebuilt from the schema on every change. */
   errors: Dict<string>;
   /**
@@ -255,6 +260,7 @@ type DeliveryState = Readonly<{
 
 const idle = (values: DeliveryValues) => ({
   values,
+  opened: values,
   errors: errorsOf(values),
   serverErrors: {},
   touched: {},
@@ -410,6 +416,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -520,6 +533,7 @@ export const useDeliveryList = (path: DeliveryListPath): ListHandle => {
 
 export const useDeliveryForm = (): FormHandle => {
   const submitting = useDeliveryStore((state) => state.submitting);
+  const edited = useDeliveryStore((state) => state.values !== state.opened);
   const error = useDeliveryStore(
     (state) => state.serverErrors[""] ?? (state.submitCount > 0 ? state.errors[""] : undefined),
   );
@@ -528,6 +542,7 @@ export const useDeliveryForm = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

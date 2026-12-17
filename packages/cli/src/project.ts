@@ -1094,6 +1094,7 @@ const pagesOf = (
                 key: page.record.key,
               },
             }),
+        ...(page.related.length === 0 ? {} : { related: page.related }),
         ...(access === undefined
           ? {}
           : {
@@ -1604,6 +1605,7 @@ const settleProject = async (
       ...(entry.name === undefined ? {} : { name: entry.name }),
       ...(entry.key === undefined ? {} : { key: entry.key }),
       ...(entry.plural === undefined ? {} : { plural: entry.plural }),
+      ...(entry.label === undefined ? {} : { label: entry.label }),
       ...(operations.value === undefined ? {} : { operations: operations.value }),
       ...(config.server.openapi === undefined ? {} : { openapi: true }),
       ...(logs.value === undefined ? {} : { logs: logs.value }),
