@@ -165,6 +165,9 @@ const onTheWire = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
  * whole, say). State an example in the schema itself and `npm run sync`: it
  * is then used as written.
  */
+/** An `If-Match` that is the version of no record: a service makes its own, and not this one. */
+const NO_VERSION = '"the-version-of-no-record"';
+
 const lifeOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
   const can = (operation: ResourceExample["operations"][number]): boolean =>
     example.operations.includes(operation);
@@ -355,13 +358,57 @@ const lifeOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
     // And what is no object names no fields: it is refused, as on a replace.
     expect(await send(ask, "PATCH", one, [])).toMatchObject({ status: 422 });
   }
+  // A write may name the version of the record it means to go over: the
+  // `ETag` an answer carried, sent back as `If-Match`. One that names a
+  // version the record is not is refused and writes nothing, which is what
+  // keeps a form that was opened an hour ago from undoing what somebody saved
+  // since. And one that names the version the record is goes through.
+  const held = async (method: string, version: string, body?: unknown): Promise<number> =>
+    (
+      await ask(one, {
+        method,
+        headers: {
+          "if-match": version,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+    ).status;
+
+  if (can("update")) {
+    expect(await held("PUT", NO_VERSION, example.bodies.replace), `PUT ${one}, held`).toBe(412);
+    expect(await held("PATCH", NO_VERSION, {}), `PATCH ${one}, held`).toBe(412);
+  }
   if (can("delete")) {
+    expect(await held("DELETE", NO_VERSION), `DELETE ${one}, held`).toBe(412);
+    // Still there, and deleted by a request that names no version.
     expect(await send(ask, "DELETE", one)).toEqual({ status: 204, body: undefined });
 
     if (can("read")) expect(await send(ask, "GET", one)).toMatchObject({ status: 404 });
     if (can("list")) {
       expect(await send(ask, "GET", at)).toEqual({ status: 200, body: { items: [], total: 0 } });
     }
+
+    // And created again, to be deleted by a request that names the version
+    // it is: the one its create was answered with. The two deletes are two
+    // statements in a database, and each is run here.
+    const again = await ask(at, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(example.bodies.create),
+    });
+    const version = again.headers.get("etag");
+    const second = `${at}/${encodeURIComponent(
+      String(((await again.json()) as Readonly<Record<string, unknown>>)[example.key]),
+    )}`;
+
+    expect(again.status, `${at}: created again`).toBe(201);
+    expect(version, `${at}: a create answered with no ETag`).not.toBeNull();
+    expect(
+      (await ask(second, { method: "DELETE", headers: { "if-match": version ?? "" } })).status,
+      `DELETE ${second}, held to the version it is`,
+    ).toBe(204);
+    if (can("read")) expect(await send(ask, "GET", second)).toMatchObject({ status: 404 });
   }
 };
 
