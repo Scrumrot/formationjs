@@ -1093,8 +1093,8 @@ searches and the fifth without an Import button on the page, and the rest are no
   and 5 MiB, each row held to the same validator, checks and references as a create's
   body, and stores all of them or none, in Postgres in one statement. Its issues are said
   by row, and the `'` the way out put before a formula is taken off again, so a file saved
-  from the list goes back in as it was; the Rust service answers every file with the same
-  bytes. The client has `createFromCsv`. Not built: an Import button on the list page, and
+  from the list goes back in once the columns the server writes itself are taken out of
+  it; the Rust service answers every file with the same bytes. The client has `createFromCsv`. Not built: an Import button on the list page, and
   a file that updates the records it names.
 - **The kit for somebody else's adapter.** `plan.md` §9 has `plugin-kit`, and nothing has
   been built of it. The laws and the golden schemas are what an adapter has to satisfy, and

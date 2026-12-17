@@ -57,6 +57,7 @@ export const CSV_MESSAGES = {
   repeated: "Named more than once",
   tooMany: `Is past the ${CSV_LIMIT} records a file may hold`,
   overlong: "Has more cells than the first row has columns",
+  oversize: "Holds more than a record may",
   number: "Must be a number",
   integer: "Must be a whole number",
   boolean: "Must be true or false",
@@ -178,10 +179,11 @@ type CsvCell = Readonly<{ text: string; quoted: boolean }>;
 
 /**
  * One row of a file: the row a spreadsheet would show it on, its cells, and
- * whether it had more cells than the first row has columns (${TICK}over${TICK}), which are
- * counted and not kept.
+ * how many more cells it had than it may hold (${TICK}over${TICK}), which are counted and
+ * not kept. A row after the first may hold as many as the first row has
+ * columns, and the first as many as ${TICK}csvRows${TICK} is told.
  */
-type CsvRow = Readonly<{ row: number; cells: readonly CsvCell[]; over: boolean }>;
+type CsvRow = Readonly<{ row: number; cells: readonly CsvCell[]; over: number }>;
 
 /** A cell with nothing in it, and no quotes. */
 const EMPTY_CELL: CsvCell = { text: "", quoted: false };
@@ -191,7 +193,8 @@ const EMPTY_CELL: CsvCell = { text: "", quoted: false };
  * that opens a run that never closes; a comma; a line ending, CR LF or LF; a CR
  * that no LF follows, with the text after it; and a run of text that is none
  * of those, which may hold a quote after its first character. Every character
- * of a file is in exactly one piece, so nothing is passed over.
+ * of a file is in exactly one piece, so nothing is passed over, and where a
+ * piece ends is where the next begins.
  *
  * A doubled quote inside quotes is where one run in quotes ends and the next
  * begins, with nothing between them: ${TICK}"a""b"${TICK} is the runs ${TICK}"a"${TICK} and ${TICK}"b"${TICK}, read
@@ -203,17 +206,28 @@ const EMPTY_CELL: CsvCell = { text: "", quoted: false };
  */
 const CSV_PIECES = /"[^"]*"|"|,|\r?\n|\r[^,\r\n]*|[^",\r\n][^,\r\n]*/g;
 
+/**
+ * How much of a file is cut into pieces at a time. A file is not cut into
+ * pieces whole: five mebibytes of commas are five million pieces, held all at
+ * once for a file that is refused at its first row. A stretch at a time, they
+ * are never more than this many.
+ */
+const CSV_WINDOW = 262_144;
+
 /** How far a file has been read: see ${TICK}csvRows${TICK}. */
 type CsvReading = Readonly<{
+  /** How far into the text the pieces read so far reach: where the next begins. */
+  at: number;
   /** The row the row being read is on: the header is 1, and an empty line counts. */
   row: number;
   /** The cells of the row being read so far. Pushed into, and a new one for each row. */
   cells: CsvCell[];
-  /** The cell being read, once something of it has been. */
-  cell: CsvCell | undefined;
+  /** Where the cell being read begins in the text, once something of it has been read, and whether it is in quotes. */
+  cell: Readonly<{ from: number; quoted: boolean }> | undefined;
   /** Whether the row being read has begun: a line with nothing on it is skipped. */
   open: boolean;
-  over: boolean;
+  /** How many cells of the row being read were past what it may hold. */
+  over: number;
   /** The first row, once it has been read, and how many columns it names. */
   header: CsvRow | undefined;
   /** The rows after it, up to one past the most a file may hold. Pushed into. */
@@ -221,46 +235,6 @@ type CsvReading = Readonly<{
   /** Where the file stopped being a file, as the row: a quote that never closes, or text after one that does. */
   malformed: number | undefined;
 }>;
-
-/**
- * A row read whole: the first is the header, and each after it is kept until
- * one past the most a file may hold, which is enough to say where the file
- * went past it. A row is held to as many cells as the header has columns, and
- * the rest are counted and not kept.
- */
-const ended = (state: CsvReading, last: CsvCell): CsvReading => {
-  const width = state.header?.cells.length;
-  const over = state.over || (width !== undefined && state.cells.length >= width);
-  const cells = over ? state.cells : [...state.cells, last];
-  const read: CsvRow = { row: state.row, cells, over };
-
-  if (state.header === undefined) return { ...state, header: read };
-  if (state.rows.length <= CSV_IMPORT_LIMIT) state.rows.push(read);
-
-  return state;
-};
-
-/** The next line: a new row begun, on the row after the one that ended. */
-const nextLine = (state: CsvReading): CsvReading => ({
-  ...state,
-  row: state.row + 1,
-  cells: [],
-  cell: undefined,
-  open: false,
-  over: false,
-});
-
-/** A cell read whole, at a comma: kept, or counted where the row has had all it may hold. */
-const nextCell = (state: CsvReading): CsvReading => {
-  const width = state.header?.cells.length;
-
-  if (width !== undefined && state.cells.length >= width)
-    return { ...state, cell: undefined, open: true, over: true };
-
-  state.cells.push(state.cell ?? EMPTY_CELL);
-
-  return { ...state, cell: undefined, open: true };
-};
 
 /**
  * The rows of a file, read piece by piece, one turn each, with nothing that
@@ -273,50 +247,128 @@ const nextCell = (state: CsvReading): CsvReading => {
  * has no empty row after it; a wholly empty line is skipped, and still counts
  * as a row, so that a row is the line a person sees it on. A quote that never
  * closes, and text after one that does, are where the file stops being one.
+ *
+ * What a hostile file costs is held down three ways. The first row is kept to
+ * ${TICK}most${TICK} cells and a row after it to as many as the first has, and the rest
+ * are counted. A cell is not put together as its pieces are read, which for a
+ * cell of a million doubled quotes is a million texts each holding the last:
+ * where it begins is kept, and it is cut out of the file once, where it ends.
+ * And the file is cut into pieces a stretch at a time (${TICK}CSV_WINDOW${TICK}).
+ *
+ * A stretch ends where it ends, which may be part way through a piece. So its
+ * last piece is not read until the next stretch, which begins again at it;
+ * nor is anything from a quote with no quote after it in the stretch, which
+ * may close further on. Only in the last stretch is every piece read, and a
+ * quote left open there is open for good. What is read is so the pieces the
+ * whole file would be cut into, whatever the stretch.
  */
-const csvRows = (text: string): CsvReading => {
+const csvRows = (text: string, most: number, stretch: number = CSV_WINDOW): CsvReading => {
+  // The cell being read, cut out of the file: it ends at ${TICK}to${TICK}. One in quotes is
+  // what is between its first quote and its last, with each doubled quote one.
+  const taken = (cell: CsvReading["cell"], to: number): CsvCell =>
+    cell === undefined
+      ? EMPTY_CELL
+      : cell.quoted
+        ? { text: text.slice(cell.from + 1, to - 1).replace(/""/g, '"'), quoted: true }
+        : { text: text.slice(cell.from, to), quoted: false };
+
+  // A row read whole, its last cell ending at ${TICK}to${TICK}: the first is the header, and
+  // each after it is kept until one past the most a file may hold, which is
+  // enough to say where the file went past it.
+  const ended = (state: CsvReading, to: number): CsvReading => {
+    const full = state.cells.length >= (state.header?.cells.length ?? most);
+    const read: CsvRow = {
+      row: state.row,
+      cells: full ? state.cells : [...state.cells, taken(state.cell, to)],
+      over: state.over + (full ? 1 : 0),
+    };
+
+    if (state.header === undefined) return { ...state, header: read };
+    if (state.rows.length <= CSV_IMPORT_LIMIT) state.rows.push(read);
+
+    return state;
+  };
+
+  // One piece read. It begins at ${TICK}state.at${TICK}, and the next begins at ${TICK}at${TICK}.
+  const turn = (state: CsvReading, piece: string): CsvReading => {
+    const at = state.at + piece.length;
+
+    // A cell read whole: kept, or counted where the row has had all it may hold.
+    if (piece === ",") {
+      if (state.cells.length >= (state.header?.cells.length ?? most))
+        return { ...state, at, cell: undefined, open: true, over: state.over + 1 };
+
+      state.cells.push(taken(state.cell, state.at));
+
+      return { ...state, at, cell: undefined, open: true };
+    }
+
+    // The next line: a new row begun, on the row after the one that ended. A
+    // line with nothing on it ends no row.
+    if (piece === "\n" || piece === "\r\n")
+      return {
+        ...(!state.open && state.cell === undefined ? state : ended(state, state.at)),
+        at,
+        row: state.row + 1,
+        cells: [],
+        cell: undefined,
+        open: false,
+        over: 0,
+      };
+
+    // A quote that never closes.
+    if (piece === '"') return { ...state, malformed: state.row };
+
+    // A run in quotes begins a cell, or is right after another: the doubled
+    // quote between them is one. After text with no quotes it is no file.
+    if (piece.startsWith('"'))
+      return state.cell === undefined
+        ? { ...state, at, open: true, cell: { from: state.at, quoted: true } }
+        : state.cell.quoted
+          ? { ...state, at }
+          : { ...state, malformed: state.row };
+
+    // Text begins a cell, or is the text after a CR that no LF follows, which is
+    // more of the cell it is in. After a cell that was in quotes, before the
+    // comma or the line ending that should follow it, it is no file.
+    return state.cell === undefined
+      ? { ...state, at, open: true, cell: { from: state.at, quoted: false } }
+      : state.cell.quoted
+        ? { ...state, malformed: state.row }
+        : { ...state, at };
+  };
+
   const start: CsvReading = {
+    at: 0,
     row: 1,
     cells: [],
     cell: undefined,
     open: false,
-    over: false,
+    over: 0,
     header: undefined,
     rows: [],
     malformed: undefined,
   };
-  const read = (text.match(CSV_PIECES) ?? []).reduce<CsvReading>((state, piece) => {
+  const stretches = Math.max(1, Math.ceil(text.length / stretch));
+  const read = Array.from({ length: stretches }, (_, index) => index).reduce<CsvReading>((state, index) => {
     if (state.malformed !== undefined) return state;
-    if (piece === ",") return nextCell(state);
-    if (piece === "\n" || piece === "\r\n")
-      return !state.open && state.cell === undefined
-        ? nextLine(state)
-        : nextLine(ended(state, state.cell ?? EMPTY_CELL));
-    // A quote that never closes.
-    if (piece === '"') return { ...state, malformed: state.row };
-    if (piece.startsWith('"')) {
-      const text = piece.slice(1, -1);
 
-      // A run in quotes right after one: the doubled quote between them is one.
-      return state.cell === undefined
-        ? { ...state, open: true, cell: { text, quoted: true } }
-        : state.cell.quoted
-          ? { ...state, cell: { text: state.cell.text.concat('"', text), quoted: true } }
-          : { ...state, malformed: state.row };
-    }
+    const last = index === stretches - 1;
+    const pieces: readonly string[] =
+      text.slice(state.at, last ? text.length : (index + 1) * stretch).match(CSV_PIECES) ?? [];
+    const open = pieces.indexOf('"');
+    // How many of the pieces are read now: all of the last stretch, and of any
+    // other all but its last, and none from a quote left open in it.
+    const settled = last ? pieces.length : open === -1 ? pieces.length - 1 : open;
 
-    // Text after a cell that was in quotes, before the comma or the line ending
-    // that should follow it; and the text after a CR that no LF follows, which
-    // is more of the cell it is in.
-    return state.cell === undefined
-      ? { ...state, open: true, cell: { text: piece, quoted: false } }
-      : state.cell.quoted
-        ? { ...state, malformed: state.row }
-        : { ...state, cell: { text: state.cell.text.concat(piece), quoted: false } };
+    return pieces.reduce<CsvReading>(
+      (reading, one, place) => (place < settled && reading.malformed === undefined ? turn(reading, one) : reading),
+      state,
+    );
   }, start);
 
   return read.malformed === undefined && (read.open || read.cell !== undefined)
-    ? ended(read, read.cell ?? EMPTY_CELL)
+    ? ended(read, text.length)
     : read;
 };
 
@@ -385,6 +437,7 @@ const csvRead = (
   })();
   const read = csvRows(
     whole ?? new TextDecoder("utf-8", { ignoreBOM: true }).decode(body.subarray(0, validUpTo(body))),
+    CSV_COLUMNS,
   );
 
   return read.malformed !== undefined
@@ -506,14 +559,24 @@ ${csvFields(resource)
 ] as const);
 
 /**
+ * How many cells of a file's first row are kept: as many as there are fields
+ * a create takes, and as many again as the issues a 422 lists. A first row
+ * longer than there are fields names one that is none, or one twice, and is
+ * refused; with this many kept, the issues listed are the first there are.
+ * Those past it are counted, each as an issue, and not read: a first row can
+ * be five million columns long.
+ */
+const CSV_COLUMNS = CSV_FIELDS.size + ISSUES_SHOWN;
+
+/**
  * What is wrong with a file's first row: each column that is no field a
  * create takes, a key the server mints or a stamp it writes among them, and
  * each named a second time. A file the list wrote has the server's columns,
  * and taken back in as it is would store every record again, so it is refused
  * with the names of the columns to take out.
  *
- * Only the first issues are kept, and the rest counted: a header can be a
- * million columns long.
+ * Only the first issues are kept, and the rest counted. A column past the
+ * most a first row is kept to (${TICK}CSV_COLUMNS${TICK}) is counted without being read.
  */
 const unnamed = (
   header: CsvRow,
@@ -536,13 +599,15 @@ const unnamed = (
     { seen: new Set<string>(), shown: [], total: 0 },
   );
 
-  return { shown, total };
+  return { shown, total: total + header.over };
 };
 
 /**
  * One row as the body a create is sent, or what is wrong with its cells: a
- * row with more cells than there are columns, or a cell its field cannot
- * read. A field with no column is left out, and so is one whose cell a row
+ * row with more cells than there are columns, one whose cells are more bytes
+ * together than a create's body may be (${TICK}MAX_BODY_BYTES${TICK}), or a cell its
+ * field cannot read. A record is held to what a create could have sent of it:
+ * a file is many records, and not a way to store one fifty times the size. A field with no column is left out, and so is one whose cell a row
  * does not reach. Built as a ${TICK}Map${TICK} and then an object, so that a column named
  * ${TICK}__proto__${TICK} is a property like any other.
  */
@@ -550,7 +615,10 @@ const csvBody = (
   columns: readonly string[],
   row: CsvRow,
 ): Readonly<{ body: Readonly<Record<string, unknown>> }> | Readonly<{ issues: readonly ${names.rowIssueType}[] }> => {
-  if (row.over) return { issues: [{ row: row.row, path: "", message: ${tsString(CSV_MESSAGES.overlong)} }] };
+  if (row.over > 0) return { issues: [{ row: row.row, path: "", message: ${tsString(CSV_MESSAGES.overlong)} }] };
+  // In bytes, as UTF-8, which is what a body is counted in and what the Rust output counts.
+  if (new TextEncoder().encode(row.cells.map((cell) => cell.text).join("")).length > MAX_BODY_BYTES)
+    return { issues: [{ row: row.row, path: "", message: ${tsString(CSV_MESSAGES.oversize)} }] };
 
   const read = columns.map((column, at) => {
     const field = CSV_FIELDS.get(column);

@@ -95,35 +95,62 @@ const bodyOf = async (c: Context): Promise<unknown> => {
 };
 
 /**
- * A body as bytes, counted as it arrives and read no further once it is over
- * `MAX_CSV_BYTES`: then `TOO_LARGE`. The chunks are joined once, at the end.
+ * Room for what has arrived of a body and for what is arriving: at least
+ * twice the room there was, so that however small the chunks are, what is
+ * copied in all is no more than twice what arrived; and never more room than
+ * a file may be.
  */
-const bytesOf = async (body: Request["body"]): Promise<Uint8Array | typeof TOO_LARGE> => {
-  const reader = body?.getReader();
-  // One chunk per turn, carrying the chunks so far and how many bytes they are.
-  const read = async (
-    chunks: readonly Uint8Array[],
-    size: number,
-  ): Promise<Uint8Array | typeof TOO_LARGE> => {
-    const chunk = await reader?.read();
+const roomFor = (held: Uint8Array, size: number, end: number): Uint8Array => {
+  const room = new Uint8Array(Math.min(MAX_CSV_BYTES, Math.max(end, held.byteLength * 2)));
 
-    if (chunk === undefined || chunk.done)
-      return chunks.reduce<Readonly<{ whole: Uint8Array; at: number }>>(
-        ({ whole, at }, part) => {
-          whole.set(part, at);
+  room.set(held.subarray(0, size));
 
-          return { whole, at: at + part.byteLength };
-        },
-        { whole: new Uint8Array(size), at: 0 },
-      ).whole;
-    // The rest is left unread, and not cancelled, as for a JSON body.
-    if (size + chunk.value.byteLength > MAX_CSV_BYTES) return TOO_LARGE;
-
-    return read([...chunks, chunk.value], size + chunk.value.byteLength);
-  };
-
-  return read([], 0);
+  return room;
 };
+
+/**
+ * A body as bytes, counted as it arrives and read no further once it is over
+ * `MAX_CSV_BYTES`: then `TOO_LARGE`.
+ *
+ * A turn for each chunk, and none of them waiting on the next. A turn that
+ * answered with the turn after it would be held until the last had answered,
+ * and a body can be sent a byte at a time: five million turns, held at once.
+ * So each asks for the next and is done with. What has arrived is kept in one
+ * place, which is written into and made larger when it is full (`roomFor`),
+ * and not as a list of chunks, which would be as long as the turns.
+ */
+const bytesOf = (body: Request["body"]): Promise<Uint8Array | typeof TOO_LARGE> =>
+  new Promise((resolve, reject) => {
+    const reader = body?.getReader();
+    const turn = (held: Uint8Array, size: number): void => {
+      // No body is a file of nothing.
+      (reader === undefined ? Promise.resolve(undefined) : reader.read())
+        .then((chunk) => {
+          if (chunk === undefined || chunk.done) {
+            resolve(held.subarray(0, size));
+
+            return;
+          }
+
+          const end = size + chunk.value.byteLength;
+
+          // The rest is left unread, and not cancelled, as for a JSON body.
+          if (end > MAX_CSV_BYTES) {
+            resolve(TOO_LARGE);
+
+            return;
+          }
+
+          const room = end <= held.byteLength ? held : roomFor(held, size, end);
+
+          room.set(chunk.value, size);
+          turn(room, end);
+        })
+        .catch(reject);
+    };
+
+    turn(new Uint8Array(0), 0);
+  });
 
 /**
  * A request's body as the bytes of a file of records. In its place, `TOO_LARGE`

@@ -349,6 +349,56 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         body: { items: [], total: 0 },
       });
     });
+
+    // A body arrives in whatever pieces its sender cuts it into. The answer
+    // here is about the last row and the first together, so it is only given
+    // by a binding that put every piece back where it was.
+    it("is read whole however small the pieces it arrives in", async () => {
+      const ask = await framework.serving(memoryRepositories(managed));
+      const body = (products?.bodies.create ?? {}) as Readonly<Record<string, unknown>>;
+      const columns = Object.keys(body);
+      const row = (sku: string): string =>
+        columns
+          .map((field) =>
+            field === "sku"
+              ? sku
+              : typeof body[field] === "object"
+                ? JSON.stringify(body[field])
+                : String(body[field]),
+          )
+          .map((cell) => `"${cell.replace(/"/g, '""')}"`)
+          .join(",");
+      const rows = Array.from({ length: 400 }, (_, at) => row(`K${String(at).padStart(4, "0")}`));
+      const file = new TextEncoder().encode(
+        [columns.join(","), ...rows, row("K0000")].join("\r\n"),
+      );
+      const pieces = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          Array.from({ length: Math.ceil(file.length / 7) }, (_, at) =>
+            file.subarray(at * 7, at * 7 + 7),
+          ).forEach((piece) => controller.enqueue(piece));
+          controller.close();
+        },
+      });
+      const response = await ask("/products", {
+        method: "POST",
+        headers: { "content-type": "text/csv" },
+        body: pieces,
+        duplex: "half",
+      } as RequestInit);
+
+      expect(file.length).toBeGreaterThan(20_000);
+      expect({ status: response.status, body: read(await response.text()) }).toEqual({
+        status: 422,
+        body: {
+          error: "invalid",
+          issues: [
+            { row: 402, path: "sku", message: "Is the key of a record before it in the file" },
+          ],
+          total: 1,
+        },
+      });
+    });
   });
 
   describe.each(BACKENDS)("$name", (backend) => {

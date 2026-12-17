@@ -442,8 +442,8 @@ const faults = [
   {
     name: "a file of records whose rows are numbered one off",
     file: HANDLERS,
-    from: "  const start: CsvReading = {\n    row: 1,",
-    to: "  const start: CsvReading = {\n    row: 0,",
+    from: "  const start: CsvReading = {\n    at: 0,\n    row: 1,",
+    to: "  const start: CsvReading = {\n    at: 0,\n    row: 0,",
   },
   {
     name: "an insert that stores two values in each other's columns",

@@ -540,14 +540,15 @@ struct CsvCell {
     quoted: bool,
 }
 
-/// One row of a file: the row a spreadsheet shows it on, its cells, and
-/// whether it had more cells than the first row has columns (`over`), which
-/// are counted and not kept.
+/// One row of a file: the row a spreadsheet shows it on, its cells, and how
+/// many more cells it had than it may hold (`over`), which are counted and
+/// not kept. A row after the first may hold as many as the first row has
+/// columns, and the first as many as `csv_rows` is told.
 #[derive(Debug, Clone, PartialEq)]
 struct CsvRow {
     row: usize,
     cells: Vec<CsvCell>,
-    over: bool,
+    over: usize,
 }
 
 /// The rows of a file, or the row it stopped being a file on: a quote that
@@ -562,19 +563,21 @@ struct CsvRow {
 ///
 /// The first row is the header, and each after it is kept until one past the
 /// most a file may hold, which is enough to say where the file went past it.
-/// A row is held to as many cells as the header has columns.
+/// A row is held to as many cells as the header has columns, and the header
+/// to `most`: five mebibytes of commas are five million cells, which are
+/// counted and not kept.
 ///
 /// What is returned beside them is the row being read where the text ran out,
 /// which is where a file whose bytes stop being UTF-8 is refused.
 #[allow(clippy::too_many_lines, clippy::type_complexity)]
-fn csv_rows(text: &str) -> (Result<(Option<CsvRow>, Vec<CsvRow>), usize>, usize) {
+fn csv_rows(text: &str, most: usize) -> (Result<(Option<CsvRow>, Vec<CsvRow>), usize>, usize) {
     let bytes = text.as_bytes();
     let mut at = 0;
     let mut row = 1;
     let mut cells: Vec<CsvCell> = Vec::new();
     let mut cell: Option<CsvCell> = None;
     let mut open = false;
-    let mut over = false;
+    let mut over = 0;
     let mut header: Option<CsvRow> = None;
     let mut rows: Vec<CsvRow> = Vec::new();
 
@@ -582,12 +585,12 @@ fn csv_rows(text: &str) -> (Result<(Option<CsvRow>, Vec<CsvRow>), usize>, usize)
     let mut ended = |row: usize,
                      mut cells: Vec<CsvCell>,
                      last: CsvCell,
-                     over: bool,
+                     over: usize,
                      header: &mut Option<CsvRow>| {
-        let width = header.as_ref().map(|header| header.cells.len());
-        let over = over || width.is_some_and(|width| cells.len() >= width);
+        let full = cells.len() >= header.as_ref().map_or(most, |header| header.cells.len());
+        let over = over + usize::from(full);
 
-        if !over {
+        if !full {
             cells.push(last);
         }
 
@@ -604,10 +607,8 @@ fn csv_rows(text: &str) -> (Result<(Option<CsvRow>, Vec<CsvRow>), usize>, usize)
         match bytes[at] {
             b',' => {
                 // A cell read whole: kept, or counted where the row has had all it may hold.
-                let width = header.as_ref().map(|header| header.cells.len());
-
-                if width.is_some_and(|width| cells.len() >= width) {
-                    over = true;
+                if cells.len() >= header.as_ref().map_or(most, |header| header.cells.len()) {
+                    over += 1;
                 } else {
                     cells.push(cell.take().unwrap_or_default());
                 }
@@ -629,7 +630,7 @@ fn csv_rows(text: &str) -> (Result<(Option<CsvRow>, Vec<CsvRow>), usize>, usize)
                 cells = Vec::new();
                 cell = None;
                 open = false;
-                over = false;
+                over = 0;
                 at += if bytes[at] == b'\r' { 2 } else { 1 };
             }
             b'"' => {
@@ -700,11 +701,11 @@ fn csv_read(bytes: &[u8]) -> Result<(Option<CsvRow>, Vec<CsvRow>), usize> {
     let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
 
     match std::str::from_utf8(body) {
-        Ok(text) => csv_rows(text).0,
+        Ok(text) => csv_rows(text, CSV_COLUMNS).0,
         Err(error) => {
             // The part before the first byte that is not UTF-8, which is.
             let text = std::str::from_utf8(&body[..error.valid_up_to()]).unwrap_or_default();
-            let (read, row) = csv_rows(text);
+            let (read, row) = csv_rows(text, CSV_COLUMNS);
 
             read.and(Err(row))
         }
@@ -885,10 +886,19 @@ const CSV_FIELDS: &[(&str, &str, bool, &[&str])] = &[
     ("seenAt", "text", true, &[]),
 ];
 
+/// How many cells of a file's first row are kept: as many as there are fields
+/// a create takes, and as many again as the issues a 422 lists. A first row
+/// longer than there are fields names one that is none, or one twice, and is
+/// refused; with this many kept, the issues listed are the first there are.
+/// Those past it are counted, each as an issue, and not read: a first row can
+/// be five million columns long.
+const CSV_COLUMNS: usize = CSV_FIELDS.len() + ISSUES_SHOWN;
+
 /// What is wrong with a file's first row: each column that is no field a
 /// create takes, a key the server mints or a stamp it writes among them, and
 /// each named a second time. Only the first issues are kept, and the rest
-/// counted: a header can be a million columns long.
+/// counted. A column past the most a first row is kept to (`CSV_COLUMNS`) is
+/// counted without being read.
 fn unnamed(header: &CsvRow, columns: &[&str]) -> (Vec<DeviceRowIssue>, usize) {
     let mut seen = std::collections::HashSet::new();
     let mut shown = Vec::new();
@@ -916,7 +926,7 @@ fn unnamed(header: &CsvRow, columns: &[&str]) -> (Vec<DeviceRowIssue>, usize) {
         }
     }
 
-    (shown, total)
+    (shown, total + header.over)
 }
 
 /// One row as the body a create is sent, or what is wrong with its cells: a
@@ -924,11 +934,21 @@ fn unnamed(header: &CsvRow, columns: &[&str]) -> (Vec<DeviceRowIssue>, usize) {
 /// read. A field with no column is left out, and so is one whose cell a row
 /// does not reach.
 fn csv_body(columns: &[&str], row: &CsvRow) -> Result<Value, Vec<DeviceRowIssue>> {
-    if row.over {
+    if row.over > 0 {
         return Err(vec![DeviceRowIssue {
             row: row.row,
             path: String::new(),
             message: "Has more cells than the first row has columns".to_string(),
+        }]);
+    }
+
+    // A record is held to what a create could have sent of it: its cells are no
+    // more bytes together than a create's body may be.
+    if row.cells.iter().map(|cell| cell.text.len()).sum::<usize>() > MAX_BODY_BYTES {
+        return Err(vec![DeviceRowIssue {
+            row: row.row,
+            path: String::new(),
+            message: "Holds more than a record may".to_string(),
         }]);
     }
 

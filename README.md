@@ -1412,12 +1412,18 @@ create read as JSON, as it always was. It is taken only where the resource has a
 and is asked who is calling first, as a create is. The file is UTF-8, with or without a
 byte order mark, read as RFC 4180: a row naming the columns, then a row for each record,
 rows ended by CR LF or LF, the last with or without one; a wholly empty line is skipped
-and still counted. Each column has to be a field a record is created with, named once.
+and still counted. Each column has to be a field a record is created with, named once. A file saved from the
+list also has the columns the server writes itself (a key it mints, its stamps), and is
+refused with their names until they are taken out: taken back in as it is, it would store
+every record a second time.
 A cell that is empty and unquoted is the field left out where it may be, and null where
 it may not; `""` is empty text. In a text field the cell is the text, with one `'` taken
-off where the way out put it before a formula, so a file saved from the list goes back
-in as it was. A number is read as JSON reads one, a whole number has to be whole, true and
-false are in any case, and a group or a list is its JSON. Then each record is checked as a
+off where the way out put it before a formula, so what the list wrote of a field is read
+back as it was. A number is read as JSON reads one, a whole number has to be whole, true and
+false are in any case, and a group or a list is its JSON. A field that may hold anything is
+read as JSON too, so text in one has to be written as JSON, in quotes, which the way out
+does not do. A row whose cells are more bytes together than a create's body may be
+(102,400) is refused, as a record of that size would be. Then each record is checked as a
 create's body is, by the same validator, with the same checks of what storage can hold and
 of the records it points at. All of them are stored or none: in Postgres in one statement,
 in memory with nothing kept until every record has passed. The answer is a 201 with
@@ -1427,7 +1433,10 @@ a 400 with the `row` it stopped on. Past 5 MiB it is a 413, and past 10,000 reco
 that stores nothing. Anything else wrong is a 422 whose issues each say the `row` they are
 on (the first row is 1), the field and the message, the first 100 of them, with how many
 there are in `total`; a key that is taken, or that a row before it in the file has, is an
-issue of its row, and so is a record that points at nothing. A file taken in is put on
+issue of its row, and so is a record that points at nothing, or at a record of the same
+file, which is not stored yet when it is looked for (a record may point at itself). A
+first row longer than the fields there are and a hundred more has the rest of its columns
+counted as issues without being read. A file taken in is put on
 record once, as a create with no key and the number it stored. The client has
 `createFromCsv(csv)`, which sends `text/csv; charset=utf-8` and replies `ok` with
 `created`, `invalid` with `issues` (each with its `row`) and `total`, `malformed` with

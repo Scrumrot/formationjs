@@ -2990,6 +2990,27 @@ describe.each(STORAGES)("a file of records, $name", (storage) => {
       file: Array.from({ length: 10_000 }, (_, index) => `c${index}`).join(","),
     },
     {
+      name: "a first row longer than is kept, naming a field past where it is kept to",
+      file: lines(
+        `${Array.from({ length: 300 }, (_, index) => `c${index}`).join(",")},${header}`,
+        example,
+      ),
+    },
+    {
+      // A body may be 102,400 bytes. The third and fourth rows are as many
+      // bytes and one more in half as many characters, and the last is under
+      // in characters and over in bytes.
+      name: "a row of as many bytes as a record may be, and of one more",
+      file: lines(
+        "notes",
+        "x".repeat(102_400),
+        "x".repeat(102_401),
+        "é".repeat(51_200),
+        `${"é".repeat(51_200)}x`,
+        "é".repeat(60_000),
+      ),
+    },
+    {
       name: "five mebibytes of one cell",
       file: lines(header, `"${"x".repeat(5 * MIB - header.length - 8)}"`),
     },

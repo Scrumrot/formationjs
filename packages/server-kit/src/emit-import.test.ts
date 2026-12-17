@@ -46,7 +46,7 @@ const resource = (() => {
 })();
 
 type Cell = Readonly<{ text: string; quoted: boolean }>;
-type Row = Readonly<{ row: number; cells: readonly Cell[]; over: boolean }>;
+type Row = Readonly<{ row: number; cells: readonly Cell[]; over: number }>;
 type Read =
   | Readonly<{ kind: "malformed"; row: number }>
   | Readonly<{ kind: "read"; header: Row | undefined; rows: readonly Row[] }>;
@@ -55,6 +55,16 @@ type Issue = Readonly<{ row: number; path: string; message: string }>;
 type Reader = Readonly<{
   sendsCsv: (contentType: string | undefined) => boolean;
   csvRead: (bytes: Uint8Array) => Read;
+  csvRows: (
+    text: string,
+    most: number,
+    stretch?: number,
+  ) => Readonly<{
+    row: number;
+    header: Row | undefined;
+    rows: readonly Row[];
+    malformed: number | undefined;
+  }>;
   unguarded: (text: string) => string;
   cellValue: (
     kind: string,
@@ -89,7 +99,7 @@ const reader = new Function(
     ts.transpileModule(source.replace(/^export /gm, ""), {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
     }).outputText
-  }\nreturn { sendsCsv, csvRead, unguarded, cellValue, unnamed, csvBody, csvOf };`,
+  }\nreturn { sendsCsv, csvRead, csvRows, unguarded, cellValue, unnamed, csvBody, csvOf };`,
 )() as Reader;
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -197,8 +207,21 @@ describe("reading a file into rows", () => {
     expect(
       result.kind === "read" && result.rows.map((row) => [row.cells.length, row.over]),
     ).toEqual([
-      [2, true],
-      [1, false],
+      [2, 2],
+      [1, 0],
+    ]);
+  });
+
+  it("holds the first row to the fields a create takes and the issues shown, counting the rest", () => {
+    // Six fields and a hundred issues: 106 cells kept of 150, and of 5,000,000.
+    const wide = reader.csvRead(bytes(`${"x,".repeat(149)}x\n`));
+    const widest = reader.csvRead(bytes(",".repeat(4_999_999)));
+
+    expect(wide.kind === "read" && [wide.header?.cells.length, wide.header?.over]).toEqual([
+      106, 44,
+    ]);
+    expect(widest.kind === "read" && [widest.header?.cells.length, widest.header?.over]).toEqual([
+      106, 4_999_894,
     ]);
   });
 
@@ -212,6 +235,55 @@ describe("reading a file into rows", () => {
 
     expect(result.kind === "read" && result.rows.length).toBe(10_001);
     expect(result.kind === "read" && result.rows[10_000]?.row).toBe(10_002);
+  });
+});
+
+describe("reading a file a stretch at a time", () => {
+  // Every text of up to seven characters over what a file's grammar turns on,
+  // and longer ones made by a fixed rule, each read whole and then in stretches
+  // of every small size: where a stretch ends must not change what is read.
+  const ALPHABET = ['"', ",", "\r", "\n", "a", "'"];
+  const texts = (length: number): readonly string[] =>
+    length === 0
+      ? [""]
+      : texts(length - 1).flatMap((text) => ALPHABET.map((letter) => `${text}${letter}`));
+  // A generator with a fixed seed, so that a failure is the same one next time.
+  const made = (count: number, length: number): readonly string[] =>
+    Array.from({ length: count }, (_, which) =>
+      Array.from({ length }, (_, at) => {
+        const mixed = Math.imul(which * 2_654_435_761 + at * 40_503 + 12_345, 1_103_515_245);
+
+        // Quotes and commas more often than not, which is where reading goes wrong.
+        return ['"', '"', ",", "\r", "\n", "a", "'", '"'][(mixed >>> 16) % 8] ?? "a";
+      }).join(""),
+    );
+  const told = (text: string, stretch?: number): unknown => {
+    const { row, header, rows, malformed } = reader.csvRows(text, 3, stretch);
+
+    return { row, header, rows, malformed };
+  };
+
+  it("reads the same rows whatever the stretch", () => {
+    const differing = [...texts(6), ...made(2_000, 40)].flatMap((text) => {
+      const whole = JSON.stringify(told(text, 1_000_000));
+
+      return [1, 2, 3, 5, 7, 16].flatMap((stretch) =>
+        JSON.stringify(told(text, stretch)) === whole ? [] : [{ text, stretch }],
+      );
+    });
+
+    expect(differing).toEqual([]);
+  });
+
+  it("reads a cell in quotes that is longer than many stretches", () => {
+    const long = `a,"${'x""y,\r\n'.repeat(500)}",b\n"c"`;
+
+    expect(told(long, 16)).toEqual(told(long, 1_000_000));
+    expect(reader.csvRows(long, 3, 16).header?.cells.map((cell) => cell.text)).toEqual([
+      "a",
+      'x"y,\r\n'.repeat(500),
+      "b",
+    ]);
   });
 });
 
@@ -325,7 +397,7 @@ describe("the columns of a file", () => {
   const header = (texts: readonly string[]): Row => ({
     row: 1,
     cells: texts.map((text) => ({ text, quoted: false })),
-    over: false,
+    over: 0,
   });
 
   it("are fields a create takes, each once", () => {
@@ -357,10 +429,16 @@ describe("the columns of a file", () => {
     expect(refused.shown).toHaveLength(100);
     expect(refused.total).toBe(10_000);
   });
+
+  it("count each column past what a first row is kept to, unread", () => {
+    const columns = Array.from({ length: 106 }, (_, at) => `c${at}`);
+
+    expect(reader.unnamed({ ...header(columns), over: 9_894 }, columns).total).toBe(10_000);
+  });
 });
 
 describe("a row as the body of a create", () => {
-  const row = (texts: readonly (string | Cell)[], over = false): Row => ({
+  const row = (texts: readonly (string | Cell)[], over = 0): Row => ({
     row: 7,
     cells: texts.map((text) => (typeof text === "string" ? { text, quoted: false } : text)),
     over,
@@ -386,9 +464,22 @@ describe("a row as the body of a create", () => {
         { row: 7, path: "count", message: CSV_MESSAGES.integer },
       ],
     });
-    expect(reader.csvBody(["name"], row(["a"], true))).toEqual({
+    expect(reader.csvBody(["name"], row(["a"], 1))).toEqual({
       issues: [{ row: 7, path: "", message: CSV_MESSAGES.overlong }],
     });
+  });
+
+  it("holds a row to the bytes a create's body may be, counted as UTF-8", () => {
+    const oversize = { issues: [{ row: 7, path: "", message: CSV_MESSAGES.oversize }] };
+
+    // 102,400 bytes is a body's most: as many is a record, and one more is not.
+    expect(reader.csvBody(["name", "note"], row(["x".repeat(102_399), "y"]))).toEqual({
+      body: { name: "x".repeat(102_399), note: "y" },
+    });
+    expect(reader.csvBody(["name", "note"], row(["x".repeat(102_399), "yz"]))).toEqual(oversize);
+    // Two bytes each, so half as many characters are as many bytes.
+    expect(reader.csvBody(["name"], row(["é".repeat(51_200)]))).toHaveProperty("body");
+    expect(reader.csvBody(["name"], row([`${"é".repeat(51_200)}x`]))).toEqual(oversize);
   });
 });
 

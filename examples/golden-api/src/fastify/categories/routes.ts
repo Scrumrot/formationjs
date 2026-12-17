@@ -111,43 +111,65 @@ const bodyOf = async (payload: IncomingMessage): Promise<unknown> => {
 };
 
 /**
- * A body as bytes, counted as it arrives and kept no further once it is over
- * `MAX_CSV_BYTES`: then `TOO_LARGE`. The chunks are joined once, at the end.
+ * Room for what has arrived of a body and for what is arriving: at least
+ * twice the room there was, so that however small the chunks are, what is
+ * copied in all is no more than twice what arrived; and never more room than
+ * a file may be.
  */
-const bytesOf = async (payload: IncomingMessage): Promise<Uint8Array | typeof TOO_LARGE> => {
-  const chunks = payload.iterator({ destroyOnReturn: false });
-  // One chunk per turn, carrying the chunks so far and how many bytes they are.
-  const read = async (
-    kept: readonly Uint8Array[],
-    size: number,
-  ): Promise<Uint8Array | typeof TOO_LARGE> => {
-    const chunk = await chunks.next();
+const roomFor = (held: Uint8Array, size: number, end: number): Uint8Array => {
+  const room = new Uint8Array(Math.min(MAX_CSV_BYTES, Math.max(end, held.byteLength * 2)));
 
-    if (chunk.done === true)
-      return kept.reduce<Readonly<{ whole: Uint8Array; at: number }>>(
-        ({ whole, at }, part) => {
-          whole.set(part, at);
+  room.set(held.subarray(0, size));
 
-          return { whole, at: at + part.byteLength };
-        },
-        { whole: new Uint8Array(size), at: 0 },
-      ).whole;
-
-    const bytes: Uint8Array = chunk.value;
-
-    if (size + bytes.byteLength > MAX_CSV_BYTES) {
-      // Let run out unread, and not destroyed, as `textOf` does.
-      await chunks.return?.();
-      payload.resume();
-
-      return TOO_LARGE;
-    }
-
-    return read([...kept, bytes], size + bytes.byteLength);
-  };
-
-  return read([], 0);
+  return room;
 };
+
+/**
+ * A body as bytes, counted as it arrives and kept no further once it is over
+ * `MAX_CSV_BYTES`: then `TOO_LARGE`.
+ *
+ * A turn for each chunk, and none of them waiting on the next. A turn that
+ * answered with the turn after it would be held until the last had answered,
+ * and a body can be sent a byte at a time: five million turns, held at once.
+ * So each asks for the next and is done with. What has arrived is kept in one
+ * place, which is written into and made larger when it is full (`roomFor`),
+ * and not as a list of chunks, which would be as long as the turns.
+ */
+const bytesOf = (payload: IncomingMessage): Promise<Uint8Array | typeof TOO_LARGE> =>
+  new Promise((resolve, reject) => {
+    const chunks = payload.iterator({ destroyOnReturn: false });
+    const turn = (held: Uint8Array, size: number): void => {
+      chunks
+        .next()
+        .then(async (chunk) => {
+          if (chunk.done === true) {
+            resolve(held.subarray(0, size));
+
+            return;
+          }
+
+          const bytes: Uint8Array = chunk.value;
+          const end = size + bytes.byteLength;
+
+          if (end > MAX_CSV_BYTES) {
+            // Let run out unread, and not destroyed, as `textOf` does.
+            await chunks.return?.();
+            payload.resume();
+            resolve(TOO_LARGE);
+
+            return;
+          }
+
+          const room = end <= held.byteLength ? held : roomFor(held, size, end);
+
+          room.set(bytes, size);
+          turn(room, end);
+        })
+        .catch(reject);
+    };
+
+    turn(new Uint8Array(0), 0);
+  });
 
 /**
  * A request's body as the bytes of a file of records, read off the request as
