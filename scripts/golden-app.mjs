@@ -314,6 +314,7 @@ const variants = [
 // web framework in front of it), and so are the tests.
 
 const POSTGRES = "src/resources/tasks/repository.postgres.ts";
+const HANDLERS = "src/resources/tasks/handlers.ts";
 const MEMORY = "src/resources/tasks/repository.ts";
 const SCHEMA = "src/resources/tasks/schema.ts";
 
@@ -321,8 +322,30 @@ const faults = [
   {
     name: "a delete statement that deletes nothing",
     file: POSTGRES,
-    from: 'delete from "tasks" where "id" = $1',
-    to: 'delete from "tasks" where false and "id" = $1',
+    // By the constant's name: a delete that is held to a version is a second
+    // statement, and begins as this one does.
+    from: 'const REMOVE = `delete from "tasks" where "id" = $1',
+    to: 'const REMOVE = `delete from "tasks" where false and "id" = $1',
+  },
+  {
+    name: "a delete held to a version that deletes nothing",
+    file: POSTGRES,
+    from: 'const REMOVE_HELD = `delete from "tasks" where "id" = $1',
+    to: 'const REMOVE_HELD = `delete from "tasks" where false and "id" = $1',
+  },
+  {
+    name: "a write that goes over whatever version it was held to",
+    file: HANDLERS,
+    from: '.some((tag) => tag === "*" || tag === versionOf(record));',
+    // The record is still read, so that the fault compiles: a parameter
+    // nothing reads does not.
+    to: '.some((tag) => tag === "*" || tag === versionOf(record) || tag.length > 0);',
+  },
+  {
+    name: "a write that is refused whatever version it names",
+    file: HANDLERS,
+    from: '.some((tag) => tag === "*" || tag === versionOf(record));',
+    to: '.some((tag) => tag === "*" || tag === `not ${versionOf(record)}`);',
   },
   {
     name: "an insert that stores two values in each other's columns",
@@ -370,8 +393,10 @@ const faults = [
   {
     name: "an in-memory delete that says it deleted and did not",
     file: MEMORY,
-    from: "remove: async (id) => records.delete(id),",
-    to: "remove: async (id) => records.has(id),",
+    // The one line of a remove that removes. What it is put in place of still
+    // reads the map, so that the fault is a statement and compiles.
+    from: "        records.delete(id);\n",
+    to: "        records.has(id);\n",
   },
   {
     name: "an in-memory update that answers with the new record and keeps the old",
@@ -404,7 +429,6 @@ const faults = [
 // identifies its callers, whose rules are the ones `formation create` starts a
 // project with.
 
-const HANDLERS = "src/resources/tasks/handlers.ts";
 const ROUTES = "src/resources/tasks/routes.ts";
 const AUTH = "src/auth.ts";
 
@@ -426,8 +450,11 @@ const accessFaults = [
   {
     name: "a route that asks nobody who is calling",
     file: ROUTES,
-    from: 'handlers.remove(await caller(c), c.req.param("taskKey"), arrival(c))',
-    to: `handlers.remove(${SOMEBODY}, c.req.param("taskKey"), arrival(c))`,
+    // The delete's, by what follows it: every route that names one record
+    // asks who is calling in these words, and only a delete reads its key and
+    // then `If-Match` with no body between.
+    from: '        await caller(c),\n        c.req.param("taskKey"),\n        c.req.header("If-Match"),\n',
+    to: `        ${SOMEBODY},\n        c.req.param("taskKey"),\n        c.req.header("If-Match"),\n`,
   },
   {
     name: "a refusal that does not say what to come back with",
@@ -677,7 +704,7 @@ const auditFaults = [
   {
     name: "a delete that is not put on record",
     file: HANDLERS,
-    from: '    remove: (caller, raw, arrived) =>\n      recorded("remove", caller, raw, arrived, handlers.remove(caller, raw, arrived)),\n',
+    from: '    remove: (caller, raw, ifMatch, arrived) =>\n      recorded("remove", caller, raw, arrived, handlers.remove(caller, raw, ifMatch, arrived)),\n',
     to: "",
   },
   {

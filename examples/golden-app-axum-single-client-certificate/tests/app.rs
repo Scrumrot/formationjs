@@ -178,6 +178,34 @@ async fn send(app: &Router, method: &str, path: &str, body: Option<&Value>) -> A
     answer_to(app, request).await
 }
 
+/// A write that names the version of the record it means to go over, as
+/// `If-Match`.
+async fn held(
+    app: &Router,
+    method: &str,
+    path: &str,
+    version: &str,
+    body: Option<&Value>,
+) -> Answer {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::IF_MATCH, version);
+    let request = match body {
+        Some(body) => request
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())),
+        None => request.body(Body::empty()),
+    }
+    .expect("a request that can be built");
+
+    answer_to(app, request).await
+}
+
+/// An `If-Match` that is the version of no record: a service makes its own,
+/// and not this one.
+const NO_VERSION: &str = "\"the-version-of-no-record\"";
+
 /// A GET with header lines exactly as given: a name and its value, in the
 /// order given, and a name as often as it is given.
 ///
@@ -613,7 +641,36 @@ async fn life_of(app: &Router, example: &ResourceExample) {
         );
     }
 
+    // A write may name the version of the record it means to go over: the
+    // `ETag` an answer carried, sent back as `If-Match`. One that names a
+    // version the record is not is refused and writes nothing, which is what
+    // keeps a form that was opened an hour ago from undoing what somebody
+    // saved since. And one that names the version the record is goes through.
+    if has("update") {
+        assert_eq!(
+            held(app, "PUT", &one, NO_VERSION, Some(&example.replace))
+                .await
+                .status,
+            StatusCode::PRECONDITION_FAILED,
+            "{one}: a replace held to a version the record is not"
+        );
+        assert_eq!(
+            held(app, "PATCH", &one, NO_VERSION, Some(&json!({})))
+                .await
+                .status,
+            StatusCode::PRECONDITION_FAILED,
+            "{one}: a revise held to a version the record is not"
+        );
+    }
+
     if has("delete") {
+        assert_eq!(
+            held(app, "DELETE", &one, NO_VERSION, None).await.status,
+            StatusCode::PRECONDITION_FAILED,
+            "{one}: a delete held to a version the record is not"
+        );
+
+        // Still there, and deleted by a request that names no version.
         assert_eq!(
             send(app, "DELETE", &one, None).await.status,
             StatusCode::NO_CONTENT,
@@ -630,6 +687,40 @@ async fn life_of(app: &Router, example: &ResourceExample) {
                 send(app, "GET", &one, None).await.status,
                 StatusCode::NOT_FOUND,
                 "{one}: read once deleted"
+            );
+        }
+
+        // And created again, to be deleted by a request that names the
+        // version it is: the one its create was answered with. The two
+        // deletes are two statements in a database, and each is run here.
+        let again = send(app, "POST", &collection, Some(&example.create)).await;
+
+        assert_eq!(
+            again.status,
+            StatusCode::CREATED,
+            "{collection}: created again, answered {}",
+            again.body
+        );
+
+        let second = address(example, &again.body);
+        let version = again
+            .headers
+            .get(header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_else(|| panic!("{collection}: a create answered with no ETag"))
+            .to_string();
+
+        assert_eq!(
+            held(app, "DELETE", &second, &version, None).await.status,
+            StatusCode::NO_CONTENT,
+            "{second}: a delete held to the version the record is"
+        );
+
+        if has("read") {
+            assert_eq!(
+                send(app, "GET", &second, None).await.status,
+                StatusCode::NOT_FOUND,
+                "{second}: read once deleted"
             );
         }
     }
