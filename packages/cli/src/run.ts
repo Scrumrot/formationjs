@@ -5,6 +5,7 @@ import pc from "picocolors";
 
 import { messageOf } from "./cause.js";
 import type { DeliveredFile, Delivery } from "./deliver.js";
+import { listed } from "./deliver.js";
 import { printDiagnostics } from "./report.js";
 import type { JevRequest, Suggestion } from "./suggest-questions.js";
 import { writeStdout } from "./stdout.js";
@@ -164,6 +165,17 @@ export const deliveredRun = (
         ...failedRun(identity, "blocked", diagnostics),
         blocked: delivery.edited,
       };
+    case "outside":
+      // The caller's to fix, like a path of the config that leads out: the
+      // checkout has a link in it, and the run was told where it may write.
+      return failedRun(identity, "usage", [
+        ...diagnostics,
+        {
+          severity: "error",
+          code: "run/outside",
+          message: `${listed(delivery.paths)} ${delivery.paths.length === 1 ? "leads" : "lead"} outside the directory this run may write in (${delivery.within}): a link on the way leads somewhere else. Nothing was written. Replace the link with a folder or a file of the project's own, or run formation yourself in that directory, where it writes wherever the project's own links lead.`,
+        },
+      ]);
     case "failed":
       return failedRun(identity, "io", [
         ...diagnostics,

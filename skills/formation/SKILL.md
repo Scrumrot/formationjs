@@ -325,6 +325,7 @@ Errors. The run failed and wrote nothing:
 - **`run/in-progress`**: another run holds the project. Run again when it has finished. If no run is in progress, delete `.formation/lock`.
 - **`run/formatter-config`**: the project's Prettier configuration, or a plugin it names, could not be used. Fix it or install what it names.
 - **`run/io`**: fix what the message names.
+- **`run/outside`** (`usage`, MCP tools only, from 0.5.0): a file the run would write leads out of the directory the MCP server was started in, because a folder of the project on the way is a symbolic link or a junction. Nothing was written. Tell the user which path it named: the link is theirs to replace with a folder, or the run theirs to make at a terminal, where formation writes wherever a project's own links lead. Do not make the link's target yourself and do not write the files by hand.
 - **`suggest/no-key`**: `suggest` was run with no `TYPESAFE_API_KEY` in the environment. Nothing was sent. The key is the user's to set; do not ask for it in chat. **`suggest/unanswered`**: the service refused the key, was over its limit, or did not answer. Nothing is suggested, and that is not the same as nothing to suggest.
 - **`run/output-unparseable`**, **`run/unexpected`**: a bug in formation. Report it.
 

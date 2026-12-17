@@ -2118,9 +2118,9 @@ export const syncProject = async (
         folder: cwd,
         cwd,
         ...options,
+        ...(within === undefined ? {} : { within }),
         project: {
           ...recordOf(config.value, cwd, project.value.files),
-          ...(within === undefined ? {} : { within }),
           prune: pruneScope(config.value, cwd),
         },
       }),
@@ -2414,9 +2414,9 @@ const addResource = async (
       force: options.force,
       dryRun: options.dryRun,
       alongside: content === existing ? [] : [{ path: CONFIG_FILE, content }],
+      ...(within === undefined ? {} : { within }),
       project: {
         ...recordOf(config, cwd, project.value.files),
-        ...(within === undefined ? {} : { within }),
         prune: pruneScope(config, cwd),
       },
     }),
@@ -2813,6 +2813,9 @@ export const executeCreate = async (
   directory: string,
   options: CreateOptions,
   cwd: string = process.cwd(),
+  // A directory the run is confined to: see `executeSync`. A directory that
+  // is created into can already be there, with a link in it.
+  within?: string,
 ): Promise<RunResult> => {
   const found = await templateFor(options.template, cwd);
 
@@ -2927,6 +2930,7 @@ export const executeCreate = async (
       cwd: root,
       force: options.force,
       dryRun: options.dryRun,
+      ...(within === undefined ? {} : { within }),
       // And which template it was, so that `upgrade` need not be told.
       template: {
         ...(ours ? { id: options.template } : {}),

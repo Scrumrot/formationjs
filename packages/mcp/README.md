@@ -24,6 +24,9 @@ is `written`, `unchanged`, `planned` or `removed`, and a failure is a result wit
   directory or a project's directory passed as an argument, and every path a project's
   `formation.config.json` names (`out`, `app`, `migrations`, each resource's `schema`). A
   path that leaves through a junction or a symbolic link is outside, however it is spelt.
+  That is asked of every file a run would write and not only of the folders it was given,
+  so a link beneath one of them is found too: such a run writes nothing and says which
+  file it was (`run/outside`).
 - **A project below that directory.** `add_resource` and `sync_project` take an optional
   `directory`: the project's, relative to the server's. Left out, it is the server's own.
   The result of `create_project` has a `directory` field with the value to pass, and the
