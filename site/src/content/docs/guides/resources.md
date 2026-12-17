@@ -98,6 +98,8 @@ there is no router, such as a serverless function.
 - **413** `{ "error": "too_large" }`: the body was over 100 kB.
 - **412** `{ "error": "changed" }`: the write named a version of the record, and the record
   has been written to since. Nothing is stored.
+- **409** `{ "error": "referenced", "by": { "resource", "field" } }`: a `DELETE` of a record
+  another record still points at. Nothing is deleted.
 
 The validator, the routes and the table are read off the same fields, so the API does not
 accept what the table refuses. A field the schema marks `readOnly` is never taken from a
@@ -116,9 +118,36 @@ the answer is 412 and nothing is stored: read the record again, show what is the
 and let the person decide.
 
 A write with no `If-Match` goes over whatever is there, so sending one is the caller's
-choice. `If-Match: *` matches any record there is. A 409 on such a write means the
+choice. `If-Match: *` matches any record there is, and anything that is neither `*` nor a
+list of quoted tags matches none. A 409 on such a write means the
 record was written to every time the write was tried, and the same request can be made
 again; a Rust service makes the write wait its turn and never answers it.
+
+## One record that points at another
+
+A field can hold the key of another resource's record, which the schema says with
+`"x-formation-references"` ([Writing a schema](/formationjs/guides/schemas/#a-field-that-points-at-another-record)).
+In a project that has both resources:
+
+- The column has a foreign key and an index.
+- A create or a write whose field names no record is answered 422, at that field:
+  `{ "path": "customerId", "message": "There is no customer with this key" }`. Nothing is
+  stored.
+- A `DELETE` of a record something still points at is answered 409, with what points:
+  `{ "error": "referenced", "by": { "resource": "Order", "field": "customerId" } }`.
+  Delete what points at it, or point it somewhere else, and the delete goes through.
+
+Refusing is the only rule: no record is deleted along with another, and no field is set
+to null for you.
+
+The in-memory repositories a project's tests use keep the same two rules, so a test needs
+no database to be refused as Postgres would refuse it, and a Rust service answers as a
+TypeScript one does.
+
+An example record that has to point at another cannot be sent as it stands, since the key
+written in it is the key of no record. A project's app module publishes those examples
+apart from the rest, as `linked`, each saying in `needs` which records to make first. The
+tests a created project comes with do that.
 
 ## Narrowing, sorting and paging a list
 
@@ -165,14 +194,14 @@ switch (reply.kind) {
 
 Every method resolves to a reply and none throws, so you `switch` on `kind`:
 
-| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                               |
-| ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| `list(query?)`                | `ok` (with `page`); `invalid` where the list has filters                                          |
-| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                   |
-| `create(body)`                | `created` (with `record`), `invalid`, `too_large`, `conflict`                                     |
-| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed` |
-| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`  |
-| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`                                                     |
+| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `list(query?)`                | `ok` (with `page`); `invalid` where the list has filters                                                |
+| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                         |
+| `create(body)`                | `created` (with `record`), `invalid`, `too_large`, `conflict`                                           |
+| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`       |
+| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`        |
+| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it |
 
 `version` is the record's `ETag`. Hand it back as the last argument of `update`, `revise`
 or `remove` and the write goes through only if the record is still that version; the
@@ -249,6 +278,13 @@ unsure of is a comment above the statement:
 - A change of type Postgres cannot convert safely, and any change of key, is a
   `TODO(formation)` block with its statements commented out (`migration/not-attempted`).
 
+A field that points at another record has a foreign key (`on delete restrict`) and an
+index. A migration drops foreign keys before anything else and adds them after everything
+else, so the order tables are made in does not matter and two may point at each other.
+Added to a table that has rows, a foreign key stops where a row holds the key of no
+record, on purpose. The migration says so above the statement, with the query that finds
+those rows.
+
 Commit `migrations/snapshot.json` with the migrations. It is formation's record of the
 tables the last migration left, and the next one is worked out from it.
 
@@ -271,5 +307,6 @@ Rust routes into a folder of its own.
 
 ## Not here yet
 
-Relations between resources, rules about which records a caller may touch, and a filter
-by more than equality and a range (any of several values, or a search inside text).
+A picker for the record a field points at and its name in a list, rules about which
+records a caller may touch, and a filter by more than equality and a range (any of several
+values, or a search inside text).
