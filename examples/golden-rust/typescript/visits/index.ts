@@ -9,6 +9,7 @@ export type {
   VisitListQuery,
   VisitPage,
   VisitCreateResult,
+  VisitUpdateResult,
   VisitChange,
   VisitRevision,
   VisitParting,

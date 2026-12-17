@@ -176,6 +176,7 @@ again is what takes the fix.
 | a value the server sets itself               | `"readOnly": true` and a `default`, not in `required`                                     |
 | a default when a field is left out           | `default` on a field that is not required                                                 |
 | example records for tests                    | `examples` on a property or on the schema                                                 |
+| a field that holds another record's key      | `"x-formation-references": "Customer"` on the property, in a project (below)              |
 
 In Zod, `.readonly()` is `"readOnly": true`, and `.default("open").readonly()` is a value
 the server sets.
@@ -189,6 +190,41 @@ timestamp, and has no default. formation cannot know its value, so the run warns
 `resource/managed-unfilled` and the repositories ask for a `managed` function that returns
 it. [Resources](/formationjs/guides/resources/) says where it goes.
 
+## A field that points at another record
+
+An order has a customer. Say so on the field that holds the customer's key:
+
+```json
+"customerId": {
+  "type": "string",
+  "format": "uuid",
+  "x-formation-references": "Customer"
+}
+```
+
+In Zod the same key goes in `.meta()`:
+
+```ts
+customerId: z.uuid().meta({ "x-formation-references": "Customer" }),
+```
+
+The value is the other resource's name, as its schema is named. It is read in a project,
+where `formation.config.json` lists both schemas, and the field is held to three things:
+
+- the project has a resource of that name;
+- the field holds what that resource's key is: a uuid, a whole number or text;
+- the field is one of the record's own, at the top of the schema, and is not its key.
+
+A field that may be null or left out points at nothing when it is. A record may point at
+another of its own kind (a member's mentor), and two resources may point at each other.
+
+What follows from it, the foreign key and what the routes then answer, is in
+[Resources](/formationjs/guides/resources/#one-record-that-points-at-another).
+
+`x-formation-` is formation's own namespace, and a key in it that formation does not have
+stops the run: a hint that is misspelt and passed over is a rule you believe is kept. Any
+other `x-` key in your schema is yours and is left alone.
+
 ## What is refused, and why
 
 A refused run writes nothing. The message names the place and says what to do.
@@ -197,6 +233,13 @@ A refused run writes nothing. The message names the place and says what to do.
 - **`resource/key-unusable`**: the key cannot identify a record. It is missing, it is not
   text or a whole number, it may be null, or the server would make it and its own rules
   exclude a uuid.
+- **`resource/reference-unusable`**: a field points at a resource the project does not
+  have, does not hold what that resource's key is, is the record's own key, or is inside a
+  nested value. Or the schema was read alone, by `formation resource`, where there are no
+  other resources to point at.
+- **`schema/keyword-unknown`**, **`schema/keyword-unusable`**: a key starting
+  `x-formation-` that formation does not have, or one it has that is said of something
+  that is not a field or does not hold a resource's name.
 - **`resource/name-reserved`**: the resource's name is one the generated code already uses
   (`Record`, `Response`, `Promise`, `Date`, `Row` and others). Pass another `--name`.
 - **`resource/plural-unusable`**: the plural has no letter from a to z and no digit, and
@@ -239,7 +282,9 @@ Search the generated code for `TODO(formation)` to find what is left for you.
 
 ## What is not here yet
 
-- Relations between resources. A record that belongs to another holds the other's key as
-  a plain field, with nothing to pick it from and nothing that checks it is there.
+- A picker for the record a field points at, and its name in a list. The field is checked
+  and kept by a foreign key, and in a form it is still the key, as typed.
+- A record deleted along with the one it points at, a list of keys held in a table
+  between two resources, and a nested object split into a table of its own.
 - Rules about whose record it is. A rule is about an operation on a resource (who may
   read, who may write, who may delete), and not about which records.

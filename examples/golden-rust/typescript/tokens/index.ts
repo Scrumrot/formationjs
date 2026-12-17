@@ -8,6 +8,7 @@ export type {
   TokenListQuery,
   TokenPage,
   TokenCreateResult,
+  TokenUpdateResult,
   TokenChange,
   TokenRevision,
   TokenParting,

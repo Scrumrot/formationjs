@@ -37,7 +37,14 @@ import {
 import { CONFIG_FILE, identifiesCallers, parseConfig } from "@formationjs/project";
 import type { ProjectConfig } from "@formationjs/project";
 import { readText } from "./read-text.js";
-import type { AccessRules, Audited, Operation, Resource } from "@formationjs/resource";
+import type {
+  AccessRules,
+  Audited,
+  Operation,
+  ReferenceTarget,
+  Referrer,
+  Resource,
+} from "@formationjs/resource";
 import {
   AUDITED,
   DEFAULT_AUDITED,
@@ -50,9 +57,11 @@ import {
   rangeFields,
   readsRecords,
   resolveAccess,
+  referrersAmong,
   resourceFromForm,
   sortFields,
   supports,
+  targetFromForm,
 } from "@formationjs/resource";
 import type {
   ApiAdapter,
@@ -70,6 +79,7 @@ import {
   WHOLE_PATTERN,
   emitServerKit,
   emitWebKit,
+  mountedAsks,
   needsManaged,
   writes,
 } from "@formationjs/server-kit";
@@ -161,6 +171,21 @@ export type ResourceRequest = Readonly<{
   /** Absolute path of the schema file. */
   schemaPath: string;
   schemaLibrary: SchemaLibraryId;
+  /**
+   * The schema, where whoever asks has read it already. A project reads each
+   * of its schemas once, to learn what every resource is before any is
+   * generated (`knownAs`), and a Zod module read is a module run: it is not
+   * run a second time to generate from.
+   */
+  ingested?: Outcome<IngestedSchema>;
+  /**
+   * The resources a field of this one may point at: the project's others, or
+   * the ones a command names beside it. Left out, a field that names another
+   * resource is refused (`resourceFromForm`).
+   */
+  others?: readonly ReferenceTarget[];
+  /** The fields of those resources that point at a record of this one. */
+  referrers?: readonly Referrer[];
   server: ServerStack;
   /** Absolute directory the resource's folder is created in. */
   outDir: string;
@@ -556,6 +581,7 @@ const emitServed = (
       ...(guard === undefined ? {} : { access: guard.access }),
       repositoryType: kit.binding.names.repositoryType,
       memoryRepository: kit.binding.names.memoryRepository,
+      ...mountedAsks(resource),
       ...(kit.binding.openapiModule === undefined
         ? {}
         : { openapi: kit.binding.names.openApiFactory }),
@@ -568,6 +594,9 @@ const emitServed = (
               inputSchema: kit.binding.names.inputSchema,
               key: resource.key.name,
               operations: resource.operations,
+              ...(kit.binding.exampleNeeds === undefined
+                ? {}
+                : { needs: kit.binding.exampleNeeds }),
             },
           }),
       ...(stored?.repository === undefined ? {} : { database: stored.repository }),
@@ -1112,6 +1141,8 @@ const generateCalled = (
   const derived = resourceFromForm(form, {
     ...(request.key === undefined ? {} : { key: request.key }),
     ...(request.plural === undefined ? {} : { plural: request.plural }),
+    ...(request.others === undefined ? {} : { others: request.others }),
+    ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
     operations: request.operations ?? offered,
     heldElsewhere: true,
   });
@@ -1179,10 +1210,56 @@ const usable = (
     : {}),
 });
 
+/**
+ * What a resource is to another one's field that points at it, known from its
+ * schema and what was asked of it, before anything is generated. Nothing
+ * where the schema reads as no resource: generating it says why.
+ */
+export const knownAs = (
+  request: Pick<ResourceRequest, "key" | "plural" | "server">,
+  ingested: Outcome<IngestedSchema>,
+): readonly ReferenceTarget[] =>
+  ingested.kind === "failed"
+    ? []
+    : targetFromForm(ingested.value.form, {
+        ...(request.key === undefined ? {} : { key: request.key }),
+        ...(request.plural === undefined ? {} : { plural: request.plural }),
+        // As `generateCalled` reads it: an API formation did not write mints
+        // whatever keys it likes.
+        ...(request.server.client !== undefined && request.server.api === undefined
+          ? { heldElsewhere: true }
+          : {}),
+      });
+
+/**
+ * The fields of a resource that point at a record, as the resources pointed
+ * at are told of them: read from its schema once every resource is known, and
+ * before any is generated. None where the schema reads as no resource, or
+ * points at what is not there: generating it says so.
+ */
+export const pointingFrom = (
+  request: Pick<ResourceRequest, "key" | "plural" | "server">,
+  ingested: Outcome<IngestedSchema>,
+  others: readonly ReferenceTarget[],
+): ReturnType<typeof referrersAmong> => {
+  if (ingested.kind === "failed") return [];
+
+  const read = resourceFromForm(ingested.value.form, {
+    ...(request.key === undefined ? {} : { key: request.key }),
+    ...(request.plural === undefined ? {} : { plural: request.plural }),
+    ...(request.server.client !== undefined && request.server.api === undefined
+      ? { heldElsewhere: true }
+      : {}),
+    others,
+  });
+
+  return read.kind === "failed" ? [] : referrersAmong([read.value]);
+};
+
 export const generateResource = async (
   request: ResourceRequest,
 ): Promise<Outcome<GeneratedResource>> => {
-  const ingested = await ingestSchema(request);
+  const ingested = request.ingested ?? (await ingestSchema(request));
 
   if (ingested.kind === "failed") return ingested;
 
@@ -1197,6 +1274,8 @@ export const generateResource = async (
     ...(request.key === undefined ? {} : { key: request.key }),
     ...(request.plural === undefined ? {} : { plural: request.plural }),
     ...(request.operations === undefined ? {} : { operations: request.operations }),
+    ...(request.others === undefined ? {} : { others: request.others }),
+    ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
   });
 
   if (derived.kind === "failed") {

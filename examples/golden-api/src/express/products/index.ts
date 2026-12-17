@@ -9,6 +9,7 @@ export type {
   ProductListQuery,
   ProductPage,
   ProductCreateResult,
+  ProductUpdateResult,
   ProductChange,
   ProductRevision,
   ProductParting,

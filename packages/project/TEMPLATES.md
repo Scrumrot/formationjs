@@ -370,6 +370,12 @@ In TypeScript (`src/app.ts`):
 - `resources`, `listable`, `examples`, `grants`, `roles`, `openApi` and `openApiPath`,
   which the template's tests walk, so that a test written once covers every resource
   added later.
+- `linked`: the examples that cannot be sent as they stand, because a field of the record
+  has to hold the key of another resource's record (`"x-formation-references"`). Each
+  says which in `needs`. They are apart from `examples` so that a test written before
+  there were any still passes; the template's tests make the records needed, put their
+  keys in, and then ask what a foreign key keeps: that a write naming no record is
+  refused at its field, and a delete of what is pointed at is refused with what points.
 
 With a `web` section, the module its `app` names (`src/web/pages.tsx`) exports `pages`,
 `authentication` and `callerPath`, and the types `Api`, `AppPage`, `Navigation`, `Viewer`,
@@ -379,7 +385,8 @@ In Rust (`src/app.rs`): `memory_app()`, `memory_app_with(audit, identify)`,
 `postgres_app(pool)` and `postgres_app_with(pool, audit, identify)`; the traits `Identify`
 and `Audit`, with `Unidentified`, `ToOutput` and `Unrecorded`; `Caller`, `Grant`,
 `AuditEntry`, `AuditOperation`, `Arrived` and `Claimed`; and `AUTHENTICATION`, `CALLER_PATH`, `GRANTS`, `ROLES`,
-`RESOURCES` and `examples()`.
+`RESOURCES`, `examples()` and, for the examples that need another record first,
+`linked()` with `LinkedExample` and `ExampleNeed`.
 
 One thing an entry point owes the routes, in Rust. Every entry says where its request
 came from, as `peer`, and the routes read that from the request's extensions and from no

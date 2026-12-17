@@ -81,6 +81,9 @@ pub struct Oddity {
     /// The same four beside a heart with its variation selector and a tab, which name no variant: held as text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign: Option<String>,
+    /// A letter and one more of anything, by a pattern that names letters: it is read a character at a time, so a letter or an emoji from outside the first sixty-five thousand is one of each. Last, so that no field before it changes place: an example's values go by place, and so do the orders the spec pins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letters: Option<String>,
 }
 
 /// What a client sends to create or replace an oddity.
@@ -139,6 +142,9 @@ pub struct OddityInput {
     /// The same four beside a heart with its variation selector and a tab, which name no variant: held as text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sign: Option<String>,
+    /// A letter and one more of anything, by a pattern that names letters: it is read a character at a time, so a letter or an emoji from outside the first sixty-five thousand is one of each. Last, so that no field before it changes place: an example's values go by place, and so do the orders the spec pins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letters: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -501,6 +507,17 @@ fn oddity_input(
         )
         .map(String::from)
     });
+    let letters = optional(fields.get("letters"), |value| {
+        text(
+            value,
+            &under(path, "letters"),
+            issues,
+            &Text {
+                pattern: Some((&ODDITY_LETTERS, "Invalid format")),
+                ..Text::ANY
+            },
+        )
+    });
 
     Some(OddityInput {
         r#type: r#type?,
@@ -526,6 +543,7 @@ fn oddity_input(
         value_from,
         wish: wish?,
         sign: sign?,
+        letters: letters?,
     })
 }
 
@@ -598,9 +616,16 @@ fn oddity_fields_deep(
     Some(OddityFieldsDeep { n: n? })
 }
 
-static ODDITY_PAIR: Pattern = LazyLock::new(|| Regex::new("^..$").ok());
+static ODDITY_PAIR: Pattern = LazyLock::new(|| Regex::new("^..$").ok().map(|regex| (regex, false)));
 
-static ODDITY_ISSUE: Pattern = LazyLock::new(|| Regex::new("^[a-z]+$").ok());
+static ODDITY_ISSUE: Pattern =
+    LazyLock::new(|| Regex::new("^[a-z]+$").ok().map(|regex| (regex, false)));
+
+static ODDITY_LETTERS: Pattern = LazyLock::new(|| {
+    Regex::with_flags("^\\p{L}.$", "u")
+        .ok()
+        .map(|regex| (regex, true))
+});
 
 // ---- What the readers above are written in ------------------------------------
 //
@@ -715,20 +740,28 @@ fn boolean(value: Option<&Value>, path: &str, issues: &mut Vec<OddityIssue>) -> 
     }
 }
 
-/// A pattern, compiled the first time it is asked about. One that does not
-/// compile is held as nothing, and is found in nothing: a schema's pattern is
-/// somebody's text, and a server does not stop for it.
-type Pattern = LazyLock<Option<Regex>>;
+/// A pattern, compiled the first time it is asked about, beside whether that
+/// was with its `u` flag. One that does not compile is held as nothing, and
+/// is found in nothing: a schema's pattern is somebody's text, and a server
+/// does not stop for it.
+type Pattern = LazyLock<Option<(Regex, bool)>>;
 
 /// Whether a pattern is found in text, read the way the schema's own validator
-/// reads it: one UTF-16 code unit at a time, so that `.` is half of an emoji and
-/// `\d` is an ASCII digit.
-fn found(pattern: &Option<Regex>, text: &str) -> bool {
+/// reads it. Without the `u` flag that is one UTF-16 code unit at a time, so
+/// that `.` is half of an emoji and `\d` is an ASCII digit. With it, a
+/// character is read whole, both its halves together: read by halves, a
+/// pattern that names a letter outside the first sixty-five thousand found it
+/// in no text, and one that counts characters counted such a letter twice.
+fn found(pattern: &Option<(Regex, bool)>, text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
 
-    pattern
-        .as_ref()
-        .is_some_and(|pattern| pattern.find_from_ucs2(&units, 0).next().is_some())
+    pattern.as_ref().is_some_and(|(pattern, whole)| {
+        if *whole {
+            pattern.find_from_utf16(&units, 0).next().is_some()
+        } else {
+            pattern.find_from_ucs2(&units, 0).next().is_some()
+        }
+    })
 }
 
 /// What a format reads text as, or `None` for text that is not of the format.
@@ -791,7 +824,7 @@ fn text(
 }
 
 static UUID: Pattern = LazyLock::new(|| {
-    Regex::new(r#"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"#).ok()
+    Regex::new(r#"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"#).ok().map(|regex| (regex, false))
 });
 
 /// A uuid of any version the standard defines, in either case.
@@ -800,7 +833,7 @@ fn uuid(text: &str) -> Option<String> {
 }
 
 static DATE_TIME: Pattern = LazyLock::new(|| {
-    Regex::new(r#"^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$"#).ok()
+    Regex::new(r#"^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$"#).ok().map(|regex| (regex, false))
 });
 
 /// An instant as ISO text in UTC: `2030-01-21T09:30:00Z`, with any number of

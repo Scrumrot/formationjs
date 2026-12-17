@@ -13,7 +13,7 @@ import { emitExample } from "./emit-example.js";
 import { emitHandlers, handlersExports } from "./emit-handlers.js";
 import { emitModel, modelDiagnostics } from "./emit-model.js";
 import { emitOpenApi } from "./emit-openapi.js";
-import { emitRepository, needsManaged } from "./emit-repository.js";
+import { asked, dangles, emitRepository, needsManaged, pinned } from "./emit-repository.js";
 import { emitTypes, typesExports } from "./emit-types.js";
 import type { ServerNames } from "./names.js";
 import {
@@ -31,8 +31,13 @@ const repositoryTypes = (resource: Resource, names: ServerNames): readonly strin
   ...(narrowsList(resource) ? [names.filterType] : []),
   ...(supports(resource, "list") ? [names.sortType, names.listQueryType, names.pageType] : []),
   ...(supports(resource, "create") ? [names.createResultType] : []),
-  ...(supports(resource, "update") ? [names.changeType, names.revisionType] : []),
+  ...(supports(resource, "update")
+    ? [names.updateResultType, names.changeType, names.revisionType]
+    : []),
+  ...(dangles(resource) ? [names.referenceType] : []),
   ...(supports(resource, "delete") ? [names.partingType, names.removalType] : []),
+  ...(pinned(resource) ? [names.referrerType] : []),
+  ...(asked(resource) ? [names.memoryRepositoryType] : []),
   ...(needsManaged(resource) ? [names.managedType] : []),
   names.repositoryType,
 ];
@@ -103,14 +108,24 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
   const guard = settledGuard(input);
 
   return {
-    binding: bindingOf(
-      input.resource,
-      names,
-      input.openapi === true,
-      exampled.kind === "made",
-      guard,
-      input.audited,
-    ),
+    binding: {
+      ...bindingOf(
+        input.resource,
+        names,
+        input.openapi === true,
+        exampled.kind === "made",
+        guard,
+        input.audited,
+      ),
+      ...(exampled.kind === "made" && exampled.needs.length > 0
+        ? {
+            exampleNeeds: exampled.needs.map((need) => ({
+              field: need.field,
+              of: need.to.slug,
+            })),
+          }
+        : {}),
+    },
     files: [
       { path: `${MODEL_MODULE}.ts`, content: emitModel(input, names) },
       { path: `${REPOSITORY_MODULE}.ts`, content: emitRepository(input.resource, names) },

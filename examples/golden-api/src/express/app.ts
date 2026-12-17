@@ -194,6 +194,9 @@ export type ResourceExample = Readonly<{
  * are now. A resource is not in here when its schema did not say enough to
  * make a record from: the run that generated it said which field, and that an
  * example stated in the schema is used as written.
+ *
+ * Nor is one whose example cannot be sent as it stands, because a field of it
+ * holds the key of another resource's record: those are in `linked`.
  */
 export const examples: readonly ResourceExample[] = [
   {
@@ -277,6 +280,19 @@ export const examples: readonly ResourceExample[] = [
     accepted: (body) => customerInputSchema.parseAsync(body),
   },
 ];
+
+/**
+ * The examples that need another record first. In each, a field in `needs`
+ * holds the key of a record of the resource beside it, and the value written
+ * there is a key of the right kind and of no record: sent as it stands, the
+ * body is refused for that field. A test makes a record of each resource
+ * needed, puts its key in the field of both bodies, and then goes on as it
+ * does for any other.
+ */
+export const linked: readonly (ResourceExample &
+  Readonly<{
+    needs: readonly Readonly<{ field: string; of: (typeof resources)[number] }>[];
+  }>)[] = [];
 
 /** What the API says of itself at the top of its own description. */
 export type ApiInfo = Readonly<{ title: string; version: string; description?: string }>;

@@ -135,7 +135,13 @@ export type Storage = Readonly<{
 
 export const DATABASE_URL = process.env["GOLDEN_DATABASE_URL"];
 
-export const inMemory: Storage = { name: "in memory", service: () => rustService() };
+/** In memory, the service told `environment` too: which app to serve, say. */
+export const inMemoryWith = (environment: Readonly<Record<string, string>>): Storage => ({
+  name: "in memory",
+  service: () => rustService(environment),
+});
+
+export const inMemory: Storage = inMemoryWith({});
 
 // Every schema this run asked a service to make, so that all of them can be
 // taken down again when the run is over. A service is stopped by being
@@ -147,14 +153,17 @@ const schemas: string[] = [];
  * a schema is as empty as a new process, and nothing here can see another
  * case's records, or another run's.
  */
-export const inPostgres = (url: string): Storage => ({
+export const inPostgres = (
+  url: string,
+  environment: Readonly<Record<string, string>> = {},
+): Storage => ({
   name: "in Postgres",
   service: () => {
     const schema = `golden_rust_${process.pid}_${schemas.length + 1}`;
 
     schemas.push(schema);
 
-    return rustService({ GOLDEN_DATABASE_URL: url, GOLDEN_SCHEMA: schema });
+    return rustService({ ...environment, GOLDEN_DATABASE_URL: url, GOLDEN_SCHEMA: schema });
   },
 });
 

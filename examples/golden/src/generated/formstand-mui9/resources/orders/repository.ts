@@ -66,6 +66,13 @@ export type OrderCreateResult =
   Readonly<{ kind: "created"; record: Order }> | Readonly<{ kind: "conflict" }>;
 
 /**
+ * What a replace came to. No record with that key is an ordinary answer to
+ * one, as a key already taken is to a create: callers switch on `kind`.
+ */
+export type OrderUpdateResult =
+  Readonly<{ kind: "updated"; record: Order }> | Readonly<{ kind: "missing" }>;
+
+/**
  * What a revise is handed to decide with: a function from the record as it is
  * held to what to write in its place, or to why nothing is written. It can be
  * asked more than once, so it must decide from what it is shown and nothing
@@ -281,8 +288,8 @@ const holds =
  * Everything the routes ask of storage. A database adapter implements this
  * type; the routes never learn which one they were given.
  *
- * `update` replaces the whole order and resolves `undefined` when there is
- * none with that key. `revise` replaces it with what `change` makes of it as
+ * `update` replaces the whole order, and says so when there is none with
+ * that key. `revise` replaces it with what `change` makes of it as
  * it is held, and writes only over the record `change` was shown: two revises
  * of one record at the same moment are applied one after the other, each to
  * what the other left.
@@ -294,7 +301,7 @@ export type OrderRepository = Readonly<{
   list: (query: OrderListQuery) => Promise<OrderPage>;
   read: (id: OrderKey) => Promise<Order | undefined>;
   create: (input: OrderInput) => Promise<OrderCreateResult>;
-  update: (id: OrderKey, input: OrderInput) => Promise<Order | undefined>;
+  update: (id: OrderKey, input: OrderInput) => Promise<OrderUpdateResult>;
   revise: <Refusal>(id: OrderKey, change: OrderChange<Refusal>) => Promise<OrderRevision<Refusal>>;
   remove: <Refusal = never>(
     id: OrderKey,
@@ -343,7 +350,7 @@ export const createMemoryOrderRepository = (
     update: async (id, input) => {
       const existing = records.get(id);
 
-      if (existing === undefined) return undefined;
+      if (existing === undefined) return { kind: "missing" };
 
       const record: Order = {
         ...settled(input),
@@ -351,7 +358,7 @@ export const createMemoryOrderRepository = (
       };
 
       records.set(id, record);
-      return record;
+      return { kind: "updated", record };
     },
     revise: async <Refusal>(id: OrderKey, change: OrderChange<Refusal>) => {
       const attempt = async (left: number): Promise<OrderRevision<Refusal>> => {
@@ -368,9 +375,10 @@ export const createMemoryOrderRepository = (
         if (records.get(id) !== current)
           return left > 1 ? attempt(left - 1) : { kind: "contended" };
 
-        const record = await repository.update(id, changed.input);
+        const written = await repository.update(id, changed.input);
 
-        return record === undefined ? { kind: "missing" } : { kind: "revised", record };
+        // Whatever else a replace came to, a revise came to as well.
+        return written.kind === "updated" ? { kind: "revised", record: written.record } : written;
       };
 
       return attempt(ATTEMPTS);

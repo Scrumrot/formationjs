@@ -20,7 +20,9 @@
 // held to on the next run with no line changed here. In a project whose routes
 // are open it is empty, and those tests find nothing to ask.
 
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,7 +35,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Router};
 use golden_app_axum_client_certificate::app::{
     self, Arrived, Audit, AuditEntry, AuditError, AuditOperation, Caller, Claimed, Grant, Identify,
-    IdentifyError, ResourceExample, Unrecorded,
+    IdentifyError, LinkedExample, ResourceExample, Unrecorded,
 };
 use golden_app_axum_client_certificate::{database, listen, timeout};
 use serde_json::{Value, json};
@@ -726,6 +728,230 @@ async fn life_of(app: &Router, example: &ResourceExample) {
     }
 }
 
+/// A record of a resource for another's to point at, made from that
+/// resource's own example, and its key.
+///
+/// `making` is what it is made for, outermost first. Two resources that each
+/// need the other first have no first record, and a test that went round
+/// after one would not end: that is said, with the way round. Boxed, because
+/// a record that needs another is made by `standing`, which makes these.
+fn made<'a>(
+    app: &'a Router,
+    resource: &'a str,
+    making: Vec<&'a str>,
+) -> Pin<Box<dyn Future<Output = Value> + 'a>> {
+    Box::pin(async move {
+        assert!(
+            !making.contains(&resource),
+            "{} needs {resource}: no record of any of them can be the first. Let one of the fields that point be null or left out, in its schema.",
+            making.join(" needs ")
+        );
+
+        let example = match app::linked()
+            .into_iter()
+            .find(|one| one.example.resource == resource)
+        {
+            Some(needing) => standing(app, &needing, making.clone()).await,
+            None => app::examples()
+                .into_iter()
+                .find(|one| one.resource == resource)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{} needs a record of {resource}, and src/app.rs publishes no example of one: it cannot be created through the API, or the run that generated it said what its schema left out.",
+                        making.join(" needs ")
+                    )
+                }),
+        };
+        let created = send(app, "POST", &format!("/{resource}"), Some(&example.create)).await;
+
+        assert_eq!(
+            created.status,
+            StatusCode::CREATED,
+            "a record of {resource}, for another to point at: {}",
+            created.body
+        );
+
+        created.body[example.key].clone()
+    })
+}
+
+/// An example that needs other records first, made ready to send: a record
+/// of each resource it needs is created, and its key is put in the field of
+/// both bodies that points at it. What comes back is an example like any
+/// other.
+async fn standing<'a>(
+    app: &'a Router,
+    linked: &LinkedExample,
+    making: Vec<&'a str>,
+) -> ResourceExample {
+    let mut keys = Vec::new();
+
+    for need in linked.needs {
+        let within = making
+            .iter()
+            .copied()
+            .chain([linked.example.resource])
+            .collect();
+
+        keys.push((need.field, made(app, need.of, within).await));
+    }
+
+    let pointed = |body: &Value| {
+        let mut body = body.clone();
+
+        if let Some(fields) = body.as_object_mut() {
+            for (field, key) in &keys {
+                fields.insert((*field).to_owned(), key.clone());
+            }
+        }
+        body
+    };
+
+    ResourceExample {
+        resource: linked.example.resource,
+        key: linked.example.key,
+        operations: linked.example.operations,
+        create: pointed(&linked.example.create),
+        replace: pointed(&linked.example.replace),
+        refused: linked.example.refused.clone(),
+    }
+}
+
+/// What holds one record to another, asked of a resource whose records
+/// point: a record that names one there is not is refused, with the field,
+/// and a record that is pointed at is not deleted, and the answer says what
+/// points.
+///
+/// In Postgres a foreign key keeps both. In memory nothing would, so each
+/// repository asks the next (`memory_repositories`, in src/app.rs), and this
+/// is asked of both: a test that passes in memory on a write the database
+/// refuses is worse than no test.
+async fn held_to(app: &Router, linked: &LinkedExample) {
+    let collection = format!("/{}", linked.example.resource);
+    let first = linked.needs.first().map(|need| need.field);
+
+    // As published, every field that points holds a key of the right kind
+    // and of no record. The first of them, in the schema's order, is what is
+    // said.
+    let astray = send(app, "POST", &collection, Some(&linked.example.create)).await;
+
+    assert_eq!(
+        astray.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{collection}: a create that points at nothing answered {}",
+        astray.body
+    );
+    assert_eq!(astray.body["error"], json!("invalid"), "{collection}");
+    assert_eq!(
+        astray.body["issues"][0]["path"].as_str(),
+        first,
+        "{collection}: {}",
+        astray.body
+    );
+
+    let ready = standing(app, linked, Vec::new()).await;
+    let created = send(app, "POST", &collection, Some(&ready.create)).await;
+
+    assert_eq!(
+        created.status,
+        StatusCode::CREATED,
+        "{collection}: create answered {}",
+        created.body
+    );
+
+    for need in linked.needs {
+        let deletes = app::examples()
+            .into_iter()
+            .chain(app::linked().into_iter().map(|one| one.example))
+            .find(|one| one.resource == need.of)
+            .is_some_and(|other| other.operations.contains(&"delete"));
+
+        // Only where the other can be deleted at all: one that cannot is not
+        // deleted from under anything.
+        if !deletes {
+            continue;
+        }
+
+        let key = match &ready.create[need.field] {
+            Value::String(key) => key.clone(),
+            other => other.to_string(),
+        };
+        let pointed_at = format!("/{}/{}", need.of, encoded(&key));
+        let refused = send(app, "DELETE", &pointed_at, None).await;
+
+        assert_eq!(
+            refused.status,
+            StatusCode::CONFLICT,
+            "DELETE {pointed_at}, which a record of {collection} points at, answered {}",
+            refused.body
+        );
+        assert_eq!(refused.body["error"], json!("referenced"), "{pointed_at}");
+        assert_eq!(
+            refused.body["by"]["field"],
+            json!(need.field),
+            "{pointed_at}"
+        );
+    }
+
+    // Still there, and still what it was made as.
+    if linked.example.operations.contains(&"read") {
+        let one = address(&linked.example, &created.body);
+        let read = send(app, "GET", &one, None).await;
+
+        assert_eq!(read.status, StatusCode::OK, "{one}: read");
+        assert_eq!(read.body, created.body, "{one}: read");
+    }
+}
+
+/// A pool on a schema of its own in the database `TEST_DATABASE_URL` names,
+/// set up by the project's migrations, with the pool it was made from, to drop
+/// it with: `None` where no database is named. One for each test that asks,
+/// so that what one makes is nothing another finds in a list.
+async fn migrated(label: &str) -> Option<(sqlx::PgPool, sqlx::PgPool, String)> {
+    let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    let schema = format!("test_{}_{label}", std::process::id());
+    let outside = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .expect("a database at TEST_DATABASE_URL");
+
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop schema if exists \"{schema}\" cascade; create schema \"{schema}\""
+    )))
+    .execute(&outside)
+    .await
+    .expect("a schema to test in");
+
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(
+            PgConnectOptions::from_str(&url)
+                .expect("a database URL")
+                .options([("search_path", schema.as_str())]),
+        )
+        .await
+        .expect("a pool on the schema");
+
+    database::migrate(&pool, "migrations", &|_| {})
+        .await
+        .expect("migrations that apply");
+
+    Some((outside, pool, schema))
+}
+
+/// The schema `migrated` made, dropped, and its pools closed.
+async fn dropped(outside: sqlx::PgPool, pool: sqlx::PgPool, schema: &str) {
+    pool.close().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "drop schema \"{schema}\" cascade"
+    )))
+    .execute(&outside)
+    .await
+    .expect("the schema to be dropped");
+    outside.close().await;
+}
+
 #[tokio::test]
 async fn it_says_it_is_up() {
     let answer = send(&app::memory_app(), "GET", "/health", None).await;
@@ -779,10 +1005,12 @@ async fn it_describes_itself_and_every_resource_it_serves_is_in_the_description(
 #[tokio::test]
 async fn every_resource_has_an_example_to_be_tested_with() {
     // A resource with no example is one nothing here writes to. That is right
-    // for one that takes no writes, and worth knowing about for any other.
+    // for one that takes no writes, and worth knowing about for any other. One
+    // whose example needs another record first is in `linked`.
     let exampled: Vec<&str> = app::examples()
         .iter()
         .map(|example| example.resource)
+        .chain(app::linked().iter().map(|linked| linked.example.resource))
         .collect();
 
     for resource in app::RESOURCES {
@@ -2502,6 +2730,62 @@ async fn every_resource_lives_a_whole_life_in_postgres() {
     .await
     .expect("the schema to be dropped");
     outside.close().await;
+}
+
+// And one case for each resource whose example needs another record first: a
+// field of it holds the key of another resource's record. That record is
+// made, and then everything above is asked of this one. Each in an app, or a
+// schema, of its own: a record made for another to point at is still there
+// when the case is over, and would be one more in a list another case reads.
+#[tokio::test]
+async fn every_resource_that_points_at_others_lives_a_whole_life_in_memory() {
+    for linked in app::linked() {
+        let app = served();
+        let ready = standing(&app, &linked, Vec::new()).await;
+
+        life_of(&app, &ready).await;
+    }
+}
+
+#[tokio::test]
+async fn every_record_that_points_at_others_is_held_to_them_in_memory() {
+    for linked in app::linked() {
+        held_to(&served(), &linked).await;
+    }
+}
+
+#[tokio::test]
+async fn every_resource_that_points_at_others_lives_a_whole_life_in_postgres() {
+    for (index, linked) in app::linked().into_iter().enumerate() {
+        let Some((outside, pool, schema)) = migrated(&format!("lives_{index}")).await else {
+            eprintln!(
+                "TEST_DATABASE_URL is not set: records that point were not tested in Postgres"
+            );
+            return;
+        };
+        let app = app::postgres_app_with(pool.clone(), Unrecorded, every_role());
+        let ready = standing(&app, &linked, Vec::new()).await;
+
+        life_of(&app, &ready).await;
+        dropped(outside, pool, &schema).await;
+    }
+}
+
+#[tokio::test]
+async fn every_record_that_points_at_others_is_held_to_them_in_postgres() {
+    for (index, linked) in app::linked().into_iter().enumerate() {
+        let Some((outside, pool, schema)) = migrated(&format!("held_{index}")).await else {
+            eprintln!("TEST_DATABASE_URL is not set: what a foreign key keeps was not tested");
+            return;
+        };
+
+        held_to(
+            &app::postgres_app_with(pool.clone(), Unrecorded, every_role()),
+            &linked,
+        )
+        .await;
+        dropped(outside, pool, &schema).await;
+    }
 }
 
 // Two migrators started together: two replicas coming up over a new

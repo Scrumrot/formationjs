@@ -9,6 +9,7 @@ export type {
   OrderListQuery,
   OrderPage,
   OrderCreateResult,
+  OrderUpdateResult,
   OrderChange,
   OrderRevision,
   OrderParting,

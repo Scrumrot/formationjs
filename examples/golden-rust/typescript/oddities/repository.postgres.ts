@@ -34,19 +34,19 @@ const json = (value: unknown): string | null =>
   value === undefined || value === null ? null : JSON.stringify(value);
 
 // Every statement reads the same columns, in the form a record holds them.
-const COLUMNS = `"id", "type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "status", "audit", to_char("created_on", 'YYYY-MM-DD') as "created_on", to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "modified_at", "value_from", "wish", "sign"`;
+const COLUMNS = `"id", "type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "status", "audit", to_char("created_on", 'YYYY-MM-DD') as "created_on", to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "modified_at", "value_from", "wish", "sign", "letters"`;
 
-const LIST = `select ${COLUMNS} from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::bigint is null or "value" >= $13::bigint) and ($14::bigint is null or "value" <= $14::bigint) and ($15::double precision is null or "ratio" >= $15::double precision) and ($16::double precision is null or "ratio" <= $16::double precision) and ($17::bigint is null or "rank" >= $17::bigint) and ($18::bigint is null or "rank" <= $18::bigint) and ($19::bigint is null or "retries" >= $19::bigint) and ($20::bigint is null or "retries" <= $20::bigint) and ($21::double precision is null or "weight" >= $21::double precision) and ($22::double precision is null or "weight" <= $22::double precision) and ($23::date is null or "created_on" >= $23::date) and ($24::date is null or "created_on" <= $24::date) and ($25::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $25::timestamptz)) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $26::timestamptz)) order by "created_on"::date, "id" limit $27 offset $28`;
-const COUNT = `select count(*) as "total" from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::bigint is null or "value" >= $13::bigint) and ($14::bigint is null or "value" <= $14::bigint) and ($15::double precision is null or "ratio" >= $15::double precision) and ($16::double precision is null or "ratio" <= $16::double precision) and ($17::bigint is null or "rank" >= $17::bigint) and ($18::bigint is null or "rank" <= $18::bigint) and ($19::bigint is null or "retries" >= $19::bigint) and ($20::bigint is null or "retries" <= $20::bigint) and ($21::double precision is null or "weight" >= $21::double precision) and ($22::double precision is null or "weight" <= $22::double precision) and ($23::date is null or "created_on" >= $23::date) and ($24::date is null or "created_on" <= $24::date) and ($25::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $25::timestamptz)) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $26::timestamptz))`;
+const LIST = `select ${COLUMNS} from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz)) order by "created_on"::date, "id" limit $28 offset $29`;
+const COUNT = `select count(*) as "total" from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz))`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::bigint is null or "value" >= $13::bigint) and ($14::bigint is null or "value" <= $14::bigint) and ($15::double precision is null or "ratio" >= $15::double precision) and ($16::double precision is null or "ratio" <= $16::double precision) and ($17::bigint is null or "rank" >= $17::bigint) and ($18::bigint is null or "rank" <= $18::bigint) and ($19::bigint is null or "retries" >= $19::bigint) and ($20::bigint is null or "retries" <= $20::bigint) and ($21::double precision is null or "weight" >= $21::double precision) and ($22::double precision is null or "weight" <= $22::double precision) and ($23::date is null or "created_on" >= $23::date) and ($24::date is null or "created_on" <= $24::date) and ($25::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $25::timestamptz)) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $26::timestamptz)) order by`,
+    `select ${COLUMNS} from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz)) order by`,
     order,
-    `limit $27 offset $28`,
+    `limit $28 offset $29`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -103,19 +103,23 @@ const SORTED: Readonly<Record<OdditySort["by"], readonly [ascending: string, des
       sorted(`"sign" collate "C" nulls last, "id"`),
       sorted(`"sign" collate "C" desc nulls last, "id"`),
     ],
+    letters: [
+      sorted(`"letters" collate "C" nulls last, "id"`),
+      sorted(`"letters" collate "C" desc nulls last, "id"`),
+    ],
   };
 
-const CREATE = `insert into "oddities" ("type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "value_from", "wish", "sign")
-values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22, $23)
+const CREATE = `insert into "oddities" ("type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "value_from", "wish", "sign", "letters")
+values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::jsonb, $22, $23, $24)
 returning ${COLUMNS}`;
 const UPDATE = `update "oddities"
-set "type" = $2, "path" = $3, "value" = $4, "pair" = $5, "issues" = $6, "fields" = $7::jsonb, "ratio" = $8, "level" = $9, "mixed" = $10::jsonb, "codes" = $11, "matrix" = $12::jsonb, "maybe" = $13, "others" = $14, "flag" = $15, "rank" = $16, "mode" = $17, "retries" = $18, "label" = $19, "weight" = $20, "active" = $21, "value_from" = $22::jsonb, "wish" = $23, "sign" = $24, "modified_at" = now()
+set "type" = $2, "path" = $3, "value" = $4, "pair" = $5, "issues" = $6, "fields" = $7::jsonb, "ratio" = $8, "level" = $9, "mixed" = $10::jsonb, "codes" = $11, "matrix" = $12::jsonb, "maybe" = $13, "others" = $14, "flag" = $15, "rank" = $16, "mode" = $17, "retries" = $18, "label" = $19, "weight" = $20, "active" = $21, "value_from" = $22::jsonb, "wish" = $23, "sign" = $24, "letters" = $25, "modified_at" = now()
 where "id" = $1
 returning ${COLUMNS}`;
 const HELD = `select ${COLUMNS}, xmin::text as "xmin" from "oddities" where "id" = $1`;
 const REVISE = `update "oddities"
-set "type" = $2, "path" = $3, "value" = $4, "pair" = $5, "issues" = $6, "fields" = $7::jsonb, "ratio" = $8, "level" = $9, "mixed" = $10::jsonb, "codes" = $11, "matrix" = $12::jsonb, "maybe" = $13, "others" = $14, "flag" = $15, "rank" = $16, "mode" = $17, "retries" = $18, "label" = $19, "weight" = $20, "active" = $21, "value_from" = $22::jsonb, "wish" = $23, "sign" = $24, "modified_at" = now()
-where "id" = $1 and xmin::text = $25
+set "type" = $2, "path" = $3, "value" = $4, "pair" = $5, "issues" = $6, "fields" = $7::jsonb, "ratio" = $8, "level" = $9, "mixed" = $10::jsonb, "codes" = $11, "matrix" = $12::jsonb, "maybe" = $13, "others" = $14, "flag" = $15, "rank" = $16, "mode" = $17, "retries" = $18, "label" = $19, "weight" = $20, "active" = $21, "value_from" = $22::jsonb, "wish" = $23, "sign" = $24, "letters" = $25, "modified_at" = now()
+where "id" = $1 and xmin::text = $26
 returning ${COLUMNS}`;
 const REMOVE = `delete from "oddities" where "id" = $1 returning "id"`;
 const REMOVE_HELD = `delete from "oddities" where "id" = $1 and xmin::text = $2 returning "id"`;
@@ -175,6 +179,9 @@ const toRecord = (row: Row): Oddity => ({
     : { "value.from": typed<NonNullable<Oddity["value.from"]>>(row["value_from"]) }),
   ...(row["wish"] === null ? {} : { wish: typed<NonNullable<Oddity["wish"]>>(row["wish"]) }),
   ...(row["sign"] === null ? {} : { sign: typed<NonNullable<Oddity["sign"]>>(row["sign"]) }),
+  ...(row["letters"] === null
+    ? {}
+    : { letters: typed<NonNullable<Oddity["letters"]>>(row["letters"]) }),
 });
 
 /**
@@ -204,6 +211,7 @@ export const createPostgresOddityRepository = (client: SqlClient): OddityReposit
         filter.active ?? null,
         filter.wish ?? null,
         filter.sign ?? null,
+        filter.letters ?? null,
         filter["value.from"] ?? null,
         filter["value.to"] ?? null,
         filter["ratio.from"] ?? null,
@@ -260,6 +268,7 @@ export const createPostgresOddityRepository = (client: SqlClient): OddityReposit
         json(input["value.from"]),
         plain(input.wish),
         plain(input.sign),
+        plain(input.letters),
       ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
@@ -290,9 +299,10 @@ export const createPostgresOddityRepository = (client: SqlClient): OddityReposit
         json(input["value.from"]),
         plain(input.wish),
         plain(input.sign),
+        plain(input.letters),
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: OddityKey, change: OddityChange<Refusal>) => {
       const attempt = async (left: number): Promise<OddityRevision<Refusal>> => {
@@ -332,6 +342,7 @@ export const createPostgresOddityRepository = (client: SqlClient): OddityReposit
           json(input["value.from"]),
           plain(input.wish),
           plain(input.sign),
+          plain(input.letters),
           held["xmin"],
         ]);
 

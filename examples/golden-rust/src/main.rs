@@ -12,13 +12,20 @@
 // module's `table.sql` describes, and mounts the Postgres repositories on
 // those. The routes are the same routes either way: they are written against
 // the repository trait and are never told which they were given.
+//
+// Told `GOLDEN_APP=linked`, it serves the project in linked/ in their place:
+// its app module as generated, with its repositories wired to each other in
+// memory, or its migration applied in the schema it was given.
 
 use std::net::SocketAddr;
 use std::str::FromStr;
 
 use axum::routing::get;
 use axum::{Json, Router};
-use golden_rust::{books, devices, oddities, orders, products, seats, tags, tokens, visits};
+use golden_rust::app::{Unidentified, Unrecorded};
+use golden_rust::{
+    app as linked, books, devices, oddities, orders, products, seats, tags, tokens, visits,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -37,8 +44,16 @@ const TABLES: [&str; 9] = [
     include_str!("visits/table.sql"),
 ];
 
+/// The linked project's tables, as its one migration makes them: with the
+/// foreign keys between them, which are what the spec asks about.
+const LINKED: [&str; 1] = [include_str!("../linked/migrations/0001_create_tables.sql")];
+
 /// A pool on a schema of this process's own, with every table made in it.
-async fn database(url: &str, schema: &str) -> Result<PgPool, Box<dyn std::error::Error>> {
+async fn database(
+    url: &str,
+    schema: &str,
+    tables: &[&'static str],
+) -> Result<PgPool, Box<dyn std::error::Error>> {
     // The schema is made on a connection that is not in it yet, and every
     // connection of the pool is then put in it and nowhere else.
     let outside = PgPoolOptions::new().max_connections(1).connect(url).await?;
@@ -53,8 +68,8 @@ async fn database(url: &str, schema: &str) -> Result<PgPool, Box<dyn std::error:
         .connect_with(PgConnectOptions::from_str(url)?.options([("search_path", schema)]))
         .await?;
 
-    for table in TABLES {
-        sqlx::raw_sql(table).execute(&pool).await?;
+    for table in tables {
+        sqlx::raw_sql(*table).execute(&pool).await?;
     }
 
     Ok(pool)
@@ -77,8 +92,49 @@ fn described(products_at: &str) -> Value {
     })
 }
 
+/// The app the linked project generated, over the storage this process was
+/// told of. It puts nothing on record and asks nobody who is calling, as the
+/// TypeScript app the spec holds it to is made to.
+async fn linked_app() -> Result<Router, Box<dyn std::error::Error>> {
+    Ok(
+        match (
+            std::env::var("GOLDEN_DATABASE_URL"),
+            std::env::var("GOLDEN_SCHEMA"),
+        ) {
+            (Ok(url), Ok(schema)) => linked::postgres_app_with(
+                database(&url, &schema, &LINKED).await?,
+                Unrecorded,
+                Unidentified,
+            ),
+            _ => linked::memory_app_with(Unrecorded, Unidentified),
+        },
+    )
+}
+
+/// Serves an app on a port the system picks, and prints the port.
+async fn serve(app: Router) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+
+    println!("{}", listener.local_addr()?.port());
+    // With each connection's address handed to the routes: what puts an
+    // attempt on record says where it came from, and reads that from here and
+    // from no header. Served without it, an entry has no `peer` and is
+    // otherwise the entry it was.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::var("GOLDEN_APP").as_deref() == Ok("linked") {
+        return serve(linked_app().await?).await;
+    }
+
     // Where the products are mounted, when the spec wants them somewhere other
     // than their own path: below a route with a parameter of its own.
     let products_at = std::env::var("PRODUCTS_AT").unwrap_or_else(|_| "/products".to_string());
@@ -87,7 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("GOLDEN_SCHEMA"),
     ) {
         (Ok(url), Ok(schema)) => {
-            let pool = database(&url, &schema).await?;
+            let pool = database(&url, &schema, &TABLES).await?;
 
             Router::new()
                 .nest(
@@ -221,18 +277,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let parts = described(&products_at);
     let app = app.route("/described", get(move || async move { Json(parts) }));
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
 
-    println!("{}", listener.local_addr()?.port());
-    // With each connection's address handed to the routes: what puts an
-    // attempt on record says where it came from, and reads that from here and
-    // from no header. Served without it, an entry has no `peer` and is
-    // otherwise the entry it was.
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
-
-    Ok(())
+    serve(app).await
 }

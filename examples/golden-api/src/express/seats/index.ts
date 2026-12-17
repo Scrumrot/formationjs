@@ -9,6 +9,7 @@ export type {
   SeatListQuery,
   SeatPage,
   SeatCreateResult,
+  SeatUpdateResult,
   SeatChange,
   SeatRevision,
   SeatParting,

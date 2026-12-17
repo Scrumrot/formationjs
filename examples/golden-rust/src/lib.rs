@@ -15,3 +15,13 @@ pub mod seats;
 pub mod tags;
 pub mod tokens;
 pub mod visits;
+
+// And a project whose records point at each other, as `formation sync` wrote
+// it in linked/ (see `generate.mjs`). Its app module names its resources as
+// `crate::resources::...`, which is where a created project has them, so the
+// two are taken in at the crate's root, under those names.
+#[path = "../linked/src/resources/mod.rs"]
+pub mod resources;
+
+#[path = "../linked/src/app.rs"]
+pub mod app;

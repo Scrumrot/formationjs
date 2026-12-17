@@ -5,6 +5,7 @@ import type {
   DiagnosticCode,
   EnumOption,
   FieldNode,
+  FieldReference,
   FieldShape,
   FormIR,
   Outcome,
@@ -29,7 +30,7 @@ import {
 } from "@formationjs/core";
 
 import type { JsonRecord } from "./select.js";
-import { keywordNames } from "./keyword-names.js";
+import { REFERENCES, keywordNames } from "./keyword-names.js";
 import { isRecord, own, resolvePointer, selectSchema } from "./select.js";
 
 /**
@@ -2630,6 +2631,38 @@ const shapeOf = (schema: unknown, context: Context): Shaped & Readonly<{ nullabl
     : { ...shapeOfResolved(normalized, context), nullable: normalized.nullable };
 };
 
+/**
+ * The record a field says its value is the key of.
+ *
+ * Read from the field's own schema once references and `allOf` are resolved
+ * away, so a key type defined once (`$defs/CustomerId`) can say it for every
+ * field that is one. Which resources there are is not known here, so the name
+ * is carried as written and checked where they are known. What is checked
+ * here is what one schema can be wrong about alone: a value that is no name.
+ */
+const referenceOf = (
+  record: JsonRecord,
+  context: Context,
+): Readonly<{ reference?: FieldReference; diagnostics: readonly Diagnostic[] }> => {
+  const named = own(record, REFERENCES);
+  const resource = stringOf(named);
+
+  return {
+    ...(resource === undefined ? {} : { reference: { resource } }),
+    diagnostics:
+      named !== undefined && resource === undefined
+        ? [
+            diagnose(
+              context,
+              "schema/keyword-unusable",
+              `"${REFERENCES}" names the resource a field's value is the key of, as text ("Customer"), and here it is ${JSON.stringify(named)}.`,
+              "error",
+            ),
+          ]
+        : [],
+  };
+};
+
 const fieldOf = (
   name: string,
   schema: unknown,
@@ -2663,6 +2696,7 @@ const fieldOf = (
           : shapeOfResolved(normalized, context);
 
   const defaultValue = own(record, "default");
+  const pointed = referenceOf(record, context);
 
   return {
     field: {
@@ -2676,9 +2710,10 @@ const fieldOf = (
       // Only `true` is carried: `readOnly: false` is the default spelled out,
       // and a non-boolean value is a malformed document, not a claim.
       ...(own(record, "readOnly") === true ? { readOnly: true } : {}),
+      ...(pointed.reference === undefined ? {} : { references: pointed.reference }),
       shape: shaped.shape,
     },
-    diagnostics: shaped.diagnostics,
+    diagnostics: [...shaped.diagnostics, ...pointed.diagnostics],
   };
 };
 
@@ -2834,6 +2869,10 @@ export const fromJsonSchema = (
   // Refused whole, with nothing but the refusals: what else there was to say
   // is about a schema that has to be retyped before it is read again.
   if (hasErrors(text)) return failed(text.filter((entry) => entry.severity === "error"));
+
+  // And so is one whose keyword of formation's own holds what it cannot mean
+  // (`referenceOf`): read on, it would be a schema with a rule left out.
+  if (hasErrors(all)) return failed(all.filter((entry) => entry.severity === "error"));
 
   const said = [...all, ...misnamed, ...text];
 

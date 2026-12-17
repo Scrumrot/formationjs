@@ -3,8 +3,18 @@ import { jsonText } from "@formationjs/core";
 import type { MigrationInput, MigrationOutput } from "@formationjs/server-kit";
 import { MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
 
-import type { Check, ColumnDefinition, TableDefinition } from "./emit-table.js";
-import { columnSql, createTableSql, ident, renamedIn, sameSql } from "./emit-table.js";
+import type { Check, ColumnDefinition, ForeignKey, Index, TableDefinition } from "./emit-table.js";
+import {
+  columnSql,
+  createTableSql,
+  foreignKeySql,
+  foreignKeysOf,
+  ident,
+  indexSql,
+  indexesOf,
+  renamedIn,
+  sameSql,
+} from "./emit-table.js";
 
 /**
  * From the tables a database has to the tables the schemas now describe.
@@ -78,11 +88,27 @@ const isColumn = (value: unknown): value is ColumnDefinition =>
   Array.isArray(value["checks"]) &&
   value["checks"].every(isCheck);
 
+const isForeignKey = (value: unknown): value is ForeignKey =>
+  isRecord(value) &&
+  typeof value["name"] === "string" &&
+  typeof value["column"] === "string" &&
+  typeof value["table"] === "string" &&
+  typeof value["key"] === "string";
+
+const isIndex = (value: unknown): value is Index =>
+  isRecord(value) && typeof value["name"] === "string" && typeof value["column"] === "string";
+
+/** A list a snapshot may leave out, which one written before there was such a list does. */
+const isListOrAbsent = (value: unknown, every: (entry: unknown) => boolean): boolean =>
+  value === undefined || (Array.isArray(value) && value.every(every));
+
 const isTable = (value: unknown): value is TableDefinition =>
   isRecord(value) &&
   typeof value["name"] === "string" &&
   Array.isArray(value["columns"]) &&
-  value["columns"].every(isColumn);
+  value["columns"].every(isColumn) &&
+  isListOrAbsent(value["foreignKeys"], isForeignKey) &&
+  isListOrAbsent(value["indexes"], isIndex);
 
 /** A snapshot's text as a snapshot, or `undefined` for text that is not one. */
 const parseSnapshot = (text: string): Snapshot | undefined => {
@@ -860,10 +886,86 @@ const alterTable = (before: TableDefinition, after: TableDefinition): readonly S
   ];
 };
 
+// ---- What holds one table to another --------------------------------------------
+//
+// A foreign key is about two tables, so it is not changed where either one is.
+// Every one that is to go is dropped before any table or column is touched,
+// and every one that is to be there is added after all of them are: then no
+// statement in between meets a key that names a table not yet created, a
+// column about to change, or a table about to be dropped. The index beside
+// each goes and comes with it.
+
+const sameForeignKey = (left: ForeignKey, right: ForeignKey): boolean =>
+  left.name === right.name &&
+  left.column === right.column &&
+  left.table === right.table &&
+  left.key === right.key;
+
+const sameIndex = (left: Index, right: Index): boolean =>
+  left.name === right.name && left.column === right.column;
+
+/**
+ * What a table that stays is let go of first: each key and index it has and
+ * is not to have as it is. One on a column that is dropped is left to the
+ * drop, which takes with it everything that was about the column.
+ */
+const released = (before: TableDefinition, after: TableDefinition): readonly Step[] => {
+  const stays = (column: string): boolean => after.columns.some((kept) => kept.name === column);
+
+  return [
+    ...foreignKeysOf(before)
+      .filter(
+        (key) =>
+          stays(key.column) && !foreignKeysOf(after).some((kept) => sameForeignKey(kept, key)),
+      )
+      .map((key) => step(alter(before.name, `drop constraint ${ident(key.name)}`))),
+    ...indexesOf(before)
+      .filter(
+        (index) => stays(index.column) && !indexesOf(after).some((kept) => sameIndex(kept, index)),
+      )
+      .map((index) => step(`drop index ${ident(index.name)};`)),
+  ];
+};
+
+/**
+ * What a table is held by last: each key and index it is to have and has not
+ * as it is. A key added to a table that may hold rows says what stops it,
+ * and how to find the rows that would.
+ */
+const held = (before: TableDefinition | undefined, after: TableDefinition): readonly Step[] => [
+  ...indexesOf(after)
+    .filter(
+      (index) => before === undefined || !indexesOf(before).some((kept) => sameIndex(kept, index)),
+    )
+    .map((index) => step(indexSql(after.name, index))),
+  ...foreignKeysOf(after)
+    .filter(
+      (key) =>
+        before === undefined || !foreignKeysOf(before).some((kept) => sameForeignKey(kept, key)),
+    )
+    .map((key) =>
+      step(
+        foreignKeySql(after.name, key),
+        before === undefined
+          ? []
+          : [
+              `Stops where a row of ${after.name} holds, in ${key.column}, the key of no row of ${key.table}.`,
+              "Such a row is one the schema now says cannot be. To see them before this runs:",
+              `  select * from ${ident(after.name)} where ${ident(key.column)} is not null`,
+              `    and ${ident(key.column)} not in (select ${ident(key.key)} from ${ident(key.table)});`,
+            ],
+      ),
+    ),
+];
+
 type TableChange = Readonly<{
   table: string;
   kind: "create" | "alter" | "drop";
+  /** Run before any table's `steps`: see `released`. */
+  first: readonly Step[];
   steps: readonly Step[];
+  /** Run after every table's `steps`: see `held`. */
+  last: readonly Step[];
 }>;
 
 const changesBetween = (
@@ -874,10 +976,20 @@ const changesBetween = (
     const existing = before.find((candidate) => candidate.name === table.name);
     const steps =
       existing === undefined ? [step(createTableSql(table))] : alterTable(existing, table);
+    const first = existing === undefined ? [] : released(existing, table);
+    const last = held(existing, table);
 
-    return steps.length === 0
+    return steps.length + first.length + last.length === 0
       ? []
-      : [{ table: table.name, kind: existing === undefined ? "create" : "alter", steps }];
+      : [
+          {
+            table: table.name,
+            kind: existing === undefined ? "create" : "alter",
+            first,
+            steps,
+            last,
+          },
+        ];
   }),
   // Dropped tables last, so nothing that is about to go is altered first.
   ...before
@@ -885,6 +997,11 @@ const changesBetween = (
     .map((table): TableChange => ({
       table: table.name,
       kind: "drop",
+      // Its own keys and indexes go with it. One of another table that points
+      // at it is that table's to let go of, and it has: a field cannot point
+      // at a resource the project no longer has.
+      first: [],
+      last: [],
       steps: [
         {
           ...step(`drop table ${ident(table.name)};`),
@@ -917,7 +1034,11 @@ const VERBS: Readonly<Record<TableChange["kind"], string>> = {
 
 /** Every step of a file in order, with a helper two columns both asked for kept where it is first needed. */
 const stepsOf = (changes: readonly TableChange[]): readonly Step[] => {
-  const steps = changes.flatMap((change) => change.steps);
+  const steps = [
+    ...changes.flatMap((change) => change.first),
+    ...changes.flatMap((change) => change.steps),
+    ...changes.flatMap((change) => change.last),
+  ];
 
   return steps.filter(
     (entry, index) =>

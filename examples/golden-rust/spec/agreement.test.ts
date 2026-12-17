@@ -283,6 +283,13 @@ const RESOURCES: readonly Agreed[] = [
       { fields: { self: true, any: { deep: [null] } } },
       { fields: { self: true, crate: null, when: "2030-01-21T09:30:00.123456Z" } },
       { status: "seen", audit: "mine", id: "11111111-1111-4111-8111-000000000001" },
+      // A pattern that names letters is read a character at a time. Read by
+      // halves, the Rust service found no letter in the first, and refused
+      // the second for the half of an emoji left over.
+      { letters: "\u{20000}a" },
+      { letters: `a${EMOJI}` },
+      { letters: `ab${EMOJI}` },
+      { letters: EMOJI },
     ],
     ordered: [
       {
@@ -505,6 +512,11 @@ const STAND_INS: readonly (Json | typeof ABSENT)[] = [
   "2026-11-27t22:30:00z",
   "2026-02-30T00:00:00Z",
   "0000-01-01T00:00:00Z",
+  // The last second there is a spelling for, and a fraction that is a whole
+  // second once it is kept to a millionth: the year 10000, stored. And the
+  // last moment that is not.
+  "9999-12-31T23:59:59.9999995Z",
+  "9999-12-31T23:59:59.9999994Z",
   "11111111-1111-4111-8111-000000000001",
   "ABCDEF12-1111-4111-8111-000000000001",
   "11111111-1111-9111-8111-000000000001",
@@ -2134,6 +2146,35 @@ describe.each(STORAGES)("a write that names the version it may go over, $name", 
       JSON.stringify({ name: "Several" }),
       `"0000000000000000", ${weak.etag ?? ""}`,
     );
+    // No spelling here names what is there. Cut at its commas, the first is
+    // three pieces and the middle one a `*`; the second is no tag; and a
+    // `*` in a list is not the `*` that stands alone. Nor is a tag with no
+    // quotes round it, or with something before them.
+    const tag = several.etag ?? "";
+    const astray = await [
+      '"foo,*,bar"',
+      "W/*",
+      '"0000000000000000", *',
+      tag.slice(1, -1),
+      `x${tag}`,
+      `${tag} ${tag}`,
+    ].reduce<Promise<readonly unknown[]>>(
+      async (before, ifMatch) => [
+        ...(await before),
+        await sendHeld(ask, "PATCH", at, JSON.stringify({ name: "Astray" }), ifMatch).then(
+          (answer) => [answer.status, answer.body],
+        ),
+      ],
+      Promise.resolve([]),
+    );
+    // And the spellings that do: blanks about a tag, and a weak one in a list.
+    const spaced = await sendHeld(
+      ask,
+      "PATCH",
+      at,
+      JSON.stringify({ name: "Spaced" }),
+      `"0000000000000000" ,\tW/${tag}`,
+    );
     const unnamed = await sendHeld(ask, "PUT", at, body("Unnamed"));
     const nowhere = [
       await sendHeld(ask, "PUT", `/products/${products.missing}`, body("Nowhere"), "*"),
@@ -2147,6 +2188,8 @@ describe.each(STORAGES)("a write that names the version it may go over, $name", 
         .concat(nowhere, [removed, await sendHeld(ask, "GET", at)])
         .map((answer) => answer.status),
       refusals: stale.map((answer) => answer.body),
+      astray,
+      spaced: spaced.status,
       tagged: [created, read, theirs, any, weak, several, unnamed].map((answer) =>
         TAG.test(answer.etag ?? ""),
       ),
@@ -2168,6 +2211,8 @@ describe.each(STORAGES)("a write that names the version it may go over, $name", 
     expect(fromRust).toEqual({
       statuses: [201, 200, 200, 412, 412, 412, 200, 200, 200, 200, 200, 404, 404, 204, 404],
       refusals: [{ error: "changed" }, { error: "changed" }, { error: "changed" }],
+      astray: Array.from({ length: 6 }, () => [412, { error: "changed" }]),
+      spaced: 200,
       tagged: [true, true, true, true, true, true, true],
       sameWhereRead: true,
       anotherOnceSaved: true,
@@ -2355,92 +2400,53 @@ describe("where the Rust service differs, by name", () => {
     expect(said.rust).toBe('400 {"error":"malformed"}');
   });
 
-  it("an instant that rounds up into the year 10000: respelled by one, left as sent by the other", async () => {
-    const [fromTs, fromRust] = await Promise.all([
-      send(
-        orders.typescript(),
-        "POST",
-        "/orders",
-        JSON.stringify({ ...order, placedAt: "9999-12-31T23:59:59.9999996Z" }),
-      ),
-      send(
-        await rustService(),
-        "POST",
-        "/orders",
-        JSON.stringify({ ...order, placedAt: "9999-12-31T23:59:59.9999996Z" }),
-      ),
-    ]);
+  it("an instant that rounds up into the year 10000 is refused by both, where they once differed", async () => {
+    // The last second of 9999 with a fraction that is a whole second once it
+    // is kept to a millionth. It was taken by both and held three ways: as
+    // `+010000-01-01T00:00:00.000Z` by the TypeScript service in memory, as
+    // sent by the Rust one, and as `10000-01-01` by a database. Two of those
+    // the validator refuses, so the record could never be revised again.
+    // Neither takes it now, and the last moment that is still 9999 is kept
+    // by both as the millisecond it is in.
+    const asked = async (ask: Ask, placedAt: string): Promise<readonly [number, unknown]> => {
+      const answer = await send(ask, "POST", "/orders", JSON.stringify({ ...order, placedAt }));
 
-    expect([fromTs.status, fromRust.status]).toEqual([201, 201]);
-    expect((fromTs.body as Readonly<{ placedAt: string }>).placedAt).toBe(
-      "+010000-01-01T00:00:00.000Z",
-    );
-    expect((fromRust.body as Readonly<{ placedAt: string }>).placedAt).toBe(
-      "9999-12-31T23:59:59.9999996Z",
-    );
-  });
-
-  it("and such an instant is put in the same place in a list by both, spelled as each has it", async () => {
-    // The one place a difference in what is held could have become a
-    // difference in order. As the text Rust keeps, the instant would come
-    // before the last millisecond of the year it rounds out of, and two of
-    // them would be in the order of digits nobody can see. Both put it after
-    // every other instant, and two of them in the order of their keys.
+      return [
+        answer.status,
+        answer.status === 201
+          ? (answer.body as Readonly<{ placedAt: string }>).placedAt
+          : answer.body,
+      ];
+    };
     const sent = [
+      "9999-12-31T23:59:59.9999995Z",
       "9999-12-31T23:59:59.9999996Z",
+      "9999-12-31T23:59:59.99999999999Z",
+      "9999-12-31T23:59:59.9999994Z",
       "9999-12-31T23:59:59.999Z",
-      "9999-12-31T23:59:59.9999999Z",
-      "2030-01-18T09:30:00.000Z",
     ];
-    const listed = async (ask: Ask): Promise<unknown> => {
-      const made = await sent.reduce<Promise<readonly Answer[]>>(
-        async (previous, placedAt) => [
-          ...(await previous),
-          await send(ask, "POST", "/orders", JSON.stringify({ ...order, placedAt })),
-        ],
+    const through = (ask: Ask): Promise<readonly (readonly [number, unknown])[]> =>
+      sent.reduce<Promise<readonly (readonly [number, unknown])[]>>(
+        async (before, placedAt) => [...(await before), await asked(ask, placedAt)],
         Promise.resolve([]),
       );
-      const keys = made.map((answer) => (answer.body as Readonly<{ id: string }>).id);
-      // The two that round up are told apart by nothing but their keys, and
-      // a server mints those: named here for which of the two it made smaller.
-      const [smaller, larger] = byKey(keys[0], keys[2]) < 0 ? [0, 2] : [2, 0];
-      const named = (place: number): string =>
-        place === smaller
-          ? "rounded up, the smaller key"
-          : place === larger
-            ? "rounded up, the larger key"
-            : (sent[place] ?? "not one of these");
-      const places = async (query: string): Promise<readonly string[]> =>
-        (
-          (await send(ask, "GET", `/orders?${query}`)).body as Readonly<{
-            items: readonly Readonly<{ id: string }>[];
-          }>
-        ).items.map((item) => named(keys.indexOf(item.id)));
+    const refused = [
+      422,
+      {
+        error: "invalid",
+        issues: [{ path: "placedAt", message: "Must not round up into the year 10000" }],
+      },
+    ];
+    const fromRust = await through(await rustService());
 
-      return {
-        made: made.map((answer) => answer.status),
-        ascending: await places("sort=placedAt"),
-        descending: await places("sort=-placedAt"),
-      };
-    };
-    const agreed = {
-      made: [201, 201, 201, 201],
-      ascending: [
-        "2030-01-18T09:30:00.000Z",
-        "9999-12-31T23:59:59.999Z",
-        "rounded up, the smaller key",
-        "rounded up, the larger key",
-      ],
-      descending: [
-        "rounded up, the smaller key",
-        "rounded up, the larger key",
-        "9999-12-31T23:59:59.999Z",
-        "2030-01-18T09:30:00.000Z",
-      ],
-    };
-
-    expect(await listed(orders.typescript())).toEqual(agreed);
-    expect(await listed(await rustService())).toEqual(agreed);
+    expect(fromRust).toEqual([
+      refused,
+      refused,
+      refused,
+      [201, "9999-12-31T23:59:59.999Z"],
+      [201, "9999-12-31T23:59:59.999Z"],
+    ]);
+    expect(await through(orders.typescript())).toEqual(fromRust);
   });
 
   it("an address no route is for: each framework's own 404, in its own words or none", async () => {

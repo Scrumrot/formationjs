@@ -86,7 +86,9 @@ const COLLECTION: &str = r##"{
             "wish",
             "-wish",
             "sign",
-            "-sign"
+            "-sign",
+            "letters",
+            "-letters"
           ]
         }
       },
@@ -180,6 +182,14 @@ const COLLECTION: &str = r##"{
       },
       {
         "name": "sign",
+        "in": "query",
+        "description": "Only the oddities that hold exactly this value.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      {
+        "name": "letters",
         "in": "query",
         "description": "Only the oddities that hold exactly this value.",
         "schema": {
@@ -1080,6 +1090,10 @@ const SCHEMAS: &str = r##"{
           "❤\ufe0f",
           "\t"
         ]
+      },
+      "letters": {
+        "type": "string",
+        "pattern": "^\\p{L}.$"
       }
     },
     "required": [
@@ -1292,6 +1306,10 @@ const SCHEMAS: &str = r##"{
           "❤\ufe0f",
           "\t"
         ]
+      },
+      "letters": {
+        "type": "string",
+        "pattern": "^\\p{L}.$"
       }
     },
     "required": [
@@ -1658,6 +1676,17 @@ const SCHEMAS: &str = r##"{
               "❤\ufe0f",
               "\t"
             ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "letters": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^\\p{L}.$"
           },
           {
             "type": "null"

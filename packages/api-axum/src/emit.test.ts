@@ -2846,8 +2846,14 @@ describe("a record's version", () => {
 
   it("holds a replace, a revise and a delete to the version they name, and answers 412", () => {
     expect(handlers).toContain("fn matches(if_match: &str, record: &Order) -> bool {");
-    expect(handlers).toContain('.map(|tag| tag.strip_prefix("W/").unwrap_or(tag))');
-    expect(handlers).toContain('.any(|tag| tag == "*" || tag == version)');
+    // Read as a list of tags in their quotes, or a `*` that stands alone, and
+    // never cut at commas: one inside a tag's quotes is part of the tag.
+    expect(handlers).toContain("fn tags(listed: &str) -> Option<Vec<&str>> {");
+    expect(handlers).toContain('let tag = tag.strip_prefix("W/").unwrap_or(tag);');
+    expect(handlers).toContain(
+      "|| tags(if_match).is_some_and(|tags| tags.iter().any(|tag| *tag == version))",
+    );
+    expect(handlers).not.toContain(".split(',')");
     expect(handlers).toContain("OrderAnswer::Refused(OrderProblem::Changed) => 412,");
     expect(handlers.match(/Err\(OrderProblem::Changed\)/g)).toHaveLength(3);
     // A write that names no version is the write it always was.

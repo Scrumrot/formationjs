@@ -1693,7 +1693,8 @@ project holds what a running Rust service says of each of nine resources to what
 TypeScript module says, part for part. They differ in one status: two writes over one
 record at once wait their turn in Rust, so a `PATCH` there, and a `PUT` or a `DELETE`
 that names a version, has no `409` to describe. A record's version is each service's own
-tag, and the two answer every `If-Match` alike.
+tag, and the two answer every `If-Match` alike. They refuse alike a write that points at
+no record and a delete of what is pointed at, in memory and on Postgres.
 
 Rust has no Zod, so `model.rs` states the schema's rules itself, as code meant to be read:
 
@@ -1776,7 +1777,8 @@ answered 422 at create.
   enum values become `check` constraints; a rule a table cannot check the way the API does
   (a regular expression) is named in a comment above its column and reported on the run. A
   body the schema accepts and no storage could hold (nested more than 64 levels deep, text
-  holding U+0000 or half a surrogate pair, a date in the year 0000) is answered 422 before
+  holding U+0000 or half a surrogate pair, a date in the year 0000, a date-time that would
+  be stored as the year 10000) is answered 422 before
   anything is stored. A default its own field refuses (one that breaks a bound, a length, a
   pattern or a format, is a URL written with spaces the validator would strip, is of
   another kind or outside the field's options, is a whole number past what a double holds
@@ -1817,7 +1819,41 @@ answered 422 at create.
   save, and says so in the form when somebody else saved first. A write that names no
   version goes over whatever is there, as every write once did: `If-Match` is the
   caller's to send, and `If-Match: *` is any record there is. The page holds a save to a
-  version and not a delete.
+  version and not a delete. The header is read as HTTP writes a list of tags, each in
+  its quotes, or as `*` alone: anything else names no version, and is answered 412.
+- **One record that points at another.** A field says which resource its value is the key
+  of: `"x-formation-references": "Customer"` on the property in JSON Schema or OpenAPI,
+  and the same key in a Zod `.meta()`. It is read in a project, where the other resource
+  is known because `formation.config.json` lists both schemas, and it is held to three
+  things there: that the project has a resource of that name, that the field holds what
+  that resource's key is (a uuid, a whole number or text), and that the field is one of
+  the record's own and not its key. Otherwise the run stops
+  (`resource/reference-unusable`), as it does for a schema read alone by
+  `formation resource`: a reference passed over would be a foreign key its author
+  believes is there. The column then has a foreign key and an index. A migration drops
+  the keys before anything else and adds them after everything else, so two tables may
+  point at each other, and a record at another of its own kind. A create or a write
+  whose field names no record is answered 422 at that field
+  (`There is no customer with this key`); a field that may be null or left out points at
+  nothing. A delete of a record something still points at is refused, with what points:
+  409 `{ "error": "referenced", "by": { "resource": "Order", "field": "customerId" } }`.
+  The client's `remove` replies `referenced` with the same `by`, and the description
+  states it beside `conflict`. A project's in-memory repositories (`memoryRepositories()`)
+  keep what the foreign keys keep, so a test with no database is answered as one with a
+  database is, and a Rust service answers as a TypeScript one does. An example whose
+  record has to point says which records it needs first: the app module publishes those
+  apart, as `linked`, each with its `needs`, and a created project's tests make the
+  records needed and then ask what a foreign key keeps. Refusing is the one rule for a
+  delete: no record is deleted along with another, and no field is blanked. A form does
+  not yet pick the record and a list does not yet show its name: the field is the key,
+  as typed.
+- **A keyword of formation's own is read or refused.** A key of a schema that starts
+  `x-formation-` and that nothing reads (`x-formation-refrences`) stops the run
+  (`schema/keyword-unknown`), and so does one said of something that is not a field (a
+  list's items, the schema itself) or holding what it cannot mean
+  (`schema/keyword-unusable`). Every other key nobody reads is the document's own and is
+  passed over; these are written for formation to act on, and a hint that is misspelt
+  and passed over is a rule its author believes is kept.
 - **A seam, not a framework.** The handlers call a repository _type_. Swapping the
   in-memory repository for Postgres does not touch them, and one spec is run against both
   to pin what must not differ: the order of a list (oldest first where records are

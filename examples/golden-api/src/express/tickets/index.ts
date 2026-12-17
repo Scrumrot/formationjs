@@ -9,6 +9,7 @@ export type {
   TicketListQuery,
   TicketPage,
   TicketCreateResult,
+  TicketUpdateResult,
   TicketChange,
   TicketRevision,
   TicketParting,

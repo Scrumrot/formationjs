@@ -1,6 +1,6 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { Resource, ResourceOptions } from "@formationjs/resource";
-import { resourceFromForm } from "@formationjs/resource";
+import { referenceTarget, resourceFromForm } from "@formationjs/resource";
 import { describe, expect, it } from "vitest";
 
 import { columnsOf, emitTable, tableDefinition, tableName } from "./emit-table.js";
@@ -13,7 +13,10 @@ const field = (
   name: string,
   shape: FieldShape,
   extra: Partial<
-    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "requiredInOutput">
+    Pick<
+      FieldNode,
+      "optional" | "nullable" | "readOnly" | "defaultValue" | "requiredInOutput" | "references"
+    >
   > = {},
 ): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
 
@@ -719,5 +722,70 @@ describe("the columns as data", () => {
       { field: "tags", name: "tags", storage: "array", type: "text[]" },
       { field: "customer", name: "customer", storage: "document", type: "jsonb" },
     ]);
+  });
+});
+
+describe("a column that points at another table's key", () => {
+  const product = referenceTarget(resourceOf([field("sku", text)], { key: "sku" }, "Product"));
+  const slot = referenceTarget(resourceOf([field("ctid", whole)], { key: "ctid" }, "Slot"));
+  const order = resourceOf(
+    [
+      field("sku", text, { references: { resource: "Product" } }),
+      field("slot", whole, { nullable: true, references: { resource: "Slot" } }),
+      field("previousId", uuid, { nullable: true, references: { resource: "Order" } }),
+      field("note", text),
+    ],
+    { others: [product, slot] },
+  );
+
+  it("is held by a foreign key and an index, named for the table and the column", () => {
+    expect(tableDefinition(order)).toMatchObject({
+      name: "orders",
+      foreignKeys: [
+        { name: "orders_sku_fkey", column: "sku", table: "products", key: "sku" },
+        // The other table's key column, named as that table names it: `ctid`
+        // is a column Postgres keeps, so the key's is fingerprinted there.
+        {
+          name: "orders_slot_fkey",
+          column: "slot",
+          table: "slots",
+          key: tableDefinition(resourceOf([field("ctid", whole)], { key: "ctid" }, "Slot"))
+            .columns[0]?.name,
+        },
+        { name: "orders_previous_id_fkey", column: "previous_id", table: "orders", key: "id" },
+      ],
+      indexes: [
+        { name: "orders_sku_idx", column: "sku" },
+        { name: "orders_slot_idx", column: "slot" },
+        { name: "orders_previous_id_idx", column: "previous_id" },
+      ],
+    });
+  });
+
+  it("is written under the table, to be run once the table pointed at is there", () => {
+    const sql = emitTable(order).content;
+
+    expect(sql.slice(sql.indexOf(");") + 3).split("\n")).toEqual([
+      "",
+      "-- What it points at, and an index for each, since Postgres makes none for the",
+      "-- column that points. Added once the table pointed at exists: in a database",
+      "-- set up from the migrations they come after every table is created.",
+      'alter table "orders" add constraint "orders_sku_fkey" foreign key ("sku") references "products" ("sku") on delete restrict;',
+      expect.stringMatching(
+        /^alter table "orders" add constraint "orders_slot_fkey" foreign key \("slot"\) references "slots" \("ctid_[0-9a-f]+"\) on delete restrict;$/,
+      ),
+      'alter table "orders" add constraint "orders_previous_id_fkey" foreign key ("previous_id") references "orders" ("id") on delete restrict;',
+      'create index "orders_sku_idx" on "orders" ("sku");',
+      'create index "orders_slot_idx" on "orders" ("slot");',
+      'create index "orders_previous_id_idx" on "orders" ("previous_id");',
+      "",
+    ]);
+  });
+
+  it("says nothing of keys or indexes for a table that points at nothing", () => {
+    const plain = resourceOf([field("note", text)]);
+
+    expect(Object.keys(tableDefinition(plain))).toEqual(["name", "columns"]);
+    expect(emitTable(plain).content).not.toContain("alter table");
   });
 });

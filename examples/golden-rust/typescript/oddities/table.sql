@@ -46,5 +46,7 @@ create table "oddities" (
   "wish" text
     constraint "oddities_wish_in" check ("wish" in (E'می\u200Cخواهم', E'रक्\u200Dत', '대기', E'co\u00ADoperate')),
   "sign" text
-    constraint "oddities_sign_in" check ("sign" in (E'می\u200Cخواهم', E'रक्\u200Dत', '대기', E'co\u00ADoperate', E'❤\uFE0F', '	'))
+    constraint "oddities_sign_in" check ("sign" in (E'می\u200Cخواهم', E'रक्\u200Dत', '대기', E'co\u00ADoperate', E'❤\uFE0F', '	')),
+  -- not checked here, only by the API: its pattern
+  "letters" text
 );

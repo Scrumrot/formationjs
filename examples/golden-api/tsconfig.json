@@ -20,5 +20,5 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true
   },
-  "include": ["schemas", "src"]
+  "include": ["schemas", "src", "linked/schemas", "linked/src"]
 }

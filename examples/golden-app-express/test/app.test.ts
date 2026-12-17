@@ -17,6 +17,7 @@ import {
   createApp,
   examples,
   grants,
+  linked,
   listable,
   memoryRepositories,
   openApiPath,
@@ -457,6 +458,125 @@ const inDatabase = async (body: (database: Database) => Promise<void>): Promise<
   await body(database);
 };
 
+type Linked = (typeof linked)[number];
+
+/**
+ * Makes a record of a resource for another's to point at, from that
+ * resource's own example, and answers its key.
+ *
+ * `making` is what is being made this for, outermost first. Two resources
+ * that each need the other first have no first record, and a test that went
+ * round after one would not end: it is said, with the way round.
+ */
+const made = async (ask: Ask, resource: string, making: readonly string[]): Promise<unknown> => {
+  if (making.includes(resource)) {
+    throw new Error(
+      `${[...making, resource].join(" needs ")}: no record of any of them can be the first. Let one of the fields that point be null or left out, in its schema.`,
+    );
+  }
+
+  const needing = linked.find((one) => one.resource === resource);
+  const example =
+    needing === undefined
+      ? examples.find((one) => one.resource === resource)
+      : await standing(ask, needing, making);
+
+  if (example === undefined) {
+    throw new Error(
+      `${making.join(" needs ")} needs a record of ${resource}, and src/app.ts publishes no example of one: it cannot be created through the API, or the run that generated it said what its schema left out.`,
+    );
+  }
+
+  const created = await send(ask, "POST", `/${resource}`, example.bodies.create);
+
+  expect(created, `a record of ${resource}, for another to point at`).toMatchObject({
+    status: 201,
+  });
+
+  return (created.body as Readonly<Record<string, unknown>>)[example.key];
+};
+
+/**
+ * An example that needs other records first, made ready to send: a record of
+ * each resource it needs is created, and its key is put in the field of both
+ * bodies that points at it. What comes back is an example like any other.
+ */
+const standing = async (
+  ask: Ask,
+  example: Linked,
+  making: readonly string[] = [],
+): Promise<ResourceExample> => {
+  const keys = await example.needs.reduce<Promise<Readonly<Record<string, unknown>>>>(
+    async (previous, need) => ({
+      ...(await previous),
+      [need.field]: await made(ask, need.of, [...making, example.resource]),
+    }),
+    Promise.resolve({}),
+  );
+  const pointed = (body: unknown): unknown => ({
+    ...(body as Readonly<Record<string, unknown>>),
+    ...keys,
+  });
+
+  return {
+    ...example,
+    bodies: { create: pointed(example.bodies.create), replace: pointed(example.bodies.replace) },
+  };
+};
+
+/**
+ * What holds one record to another, asked of a resource whose records point:
+ * a record that names one there is not is refused, with the field, and a
+ * record that is pointed at is not deleted, and the answer says what points.
+ *
+ * In Postgres a foreign key keeps both. In memory nothing would, so each
+ * repository asks the next (`memoryRepositories`, in src/app.ts), and this is
+ * asked of both: a test that passes in memory on a write the database refuses
+ * is worse than no test.
+ */
+const heldTo = async (ask: Ask, example: Linked): Promise<void> => {
+  const at = `/${example.resource}`;
+  const [first] = example.needs;
+
+  // As published, every field that points holds a key of the right kind and
+  // of no record. The first of them, in the schema's order, is what is said.
+  expect(await send(ask, "POST", at, example.bodies.create)).toMatchObject({
+    status: 422,
+    body: { error: "invalid", issues: [{ path: first?.field }] },
+  });
+
+  const ready = await standing(ask, example);
+  const created = await send(ask, "POST", at, ready.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  await example.needs.reduce<Promise<void>>(async (previous, need) => {
+    await previous;
+
+    const other = [...examples, ...linked].find((one) => one.resource === need.of);
+    const key = (ready.bodies.create as Readonly<Record<string, unknown>>)[need.field];
+
+    // Only where the other can be deleted at all: one that cannot is not
+    // deleted from under anything.
+    if (other?.operations.includes("delete") !== true) return;
+
+    expect(
+      await send(ask, "DELETE", `/${need.of}/${encodeURIComponent(String(key))}`),
+      `DELETE of the ${need.of} record a ${example.resource} record points at`,
+    ).toMatchObject({ status: 409, body: { error: "referenced", by: { field: need.field } } });
+  }, Promise.resolve());
+
+  // Still there, and still what it was made as.
+  if (example.operations.includes("read")) {
+    const key = (created.body as Readonly<Record<string, unknown>>)[example.key];
+
+    expect(await send(ask, "GET", `${at}/${encodeURIComponent(String(key))}`)).toEqual({
+      status: 200,
+      body: created.body,
+    });
+  }
+};
+
 describe("the app", () => {
   it("answers its health check", async () => {
     const response = await (await serving(memoryRepositories()))("/health");
@@ -605,6 +725,43 @@ describe("the app", () => {
       inDatabase(async (database) => {
         await migrate(database, "migrations");
         await lifeOf(await serving(postgresRepositories(database.client)), example);
+      }),
+  );
+
+  // And one case for each resource whose example needs another record first:
+  // a field of it holds the key of another resource's record. That record is
+  // made, and then everything above is asked of this one.
+  it.each(linked)(
+    "keeps a record of $resource, which points at others, in memory",
+    async (example) => {
+      const ask = await serving(memoryRepositories());
+
+      await lifeOf(ask, await standing(ask, example));
+    },
+  );
+
+  it.each(linked)(
+    "keeps a record of $resource, which points at others, in a Postgres its own migrations set up",
+    (example) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+
+        const ask = await serving(postgresRepositories(database.client));
+
+        await lifeOf(ask, await standing(ask, example));
+      }),
+  );
+
+  it.each(linked)("holds a record of $resource to what it points at, in memory", async (example) =>
+    heldTo(await serving(memoryRepositories()), example),
+  );
+
+  it.each(linked)(
+    "holds a record of $resource to what it points at, in a Postgres its own migrations set up",
+    (example) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await heldTo(await serving(postgresRepositories(database.client)), example);
       }),
   );
 });

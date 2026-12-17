@@ -160,7 +160,8 @@ fn product_input(
     })
 }
 
-static PRODUCT_SKU: Pattern = LazyLock::new(|| Regex::new("^[A-Z0-9-]+$").ok());
+static PRODUCT_SKU: Pattern =
+    LazyLock::new(|| Regex::new("^[A-Z0-9-]+$").ok().map(|regex| (regex, false)));
 
 // ---- What the readers above are written in ------------------------------------
 //
@@ -249,20 +250,28 @@ fn object<'a>(
     }
 }
 
-/// A pattern, compiled the first time it is asked about. One that does not
-/// compile is held as nothing, and is found in nothing: a schema's pattern is
-/// somebody's text, and a server does not stop for it.
-type Pattern = LazyLock<Option<Regex>>;
+/// A pattern, compiled the first time it is asked about, beside whether that
+/// was with its `u` flag. One that does not compile is held as nothing, and
+/// is found in nothing: a schema's pattern is somebody's text, and a server
+/// does not stop for it.
+type Pattern = LazyLock<Option<(Regex, bool)>>;
 
 /// Whether a pattern is found in text, read the way the schema's own validator
-/// reads it: one UTF-16 code unit at a time, so that `.` is half of an emoji and
-/// `\d` is an ASCII digit.
-fn found(pattern: &Option<Regex>, text: &str) -> bool {
+/// reads it. Without the `u` flag that is one UTF-16 code unit at a time, so
+/// that `.` is half of an emoji and `\d` is an ASCII digit. With it, a
+/// character is read whole, both its halves together: read by halves, a
+/// pattern that names a letter outside the first sixty-five thousand found it
+/// in no text, and one that counts characters counted such a letter twice.
+fn found(pattern: &Option<(Regex, bool)>, text: &str) -> bool {
     let units: Vec<u16> = text.encode_utf16().collect();
 
-    pattern
-        .as_ref()
-        .is_some_and(|pattern| pattern.find_from_ucs2(&units, 0).next().is_some())
+    pattern.as_ref().is_some_and(|(pattern, whole)| {
+        if *whole {
+            pattern.find_from_utf16(&units, 0).next().is_some()
+        } else {
+            pattern.find_from_ucs2(&units, 0).next().is_some()
+        }
+    })
 }
 
 /// What a format reads text as, or `None` for text that is not of the format.
@@ -325,7 +334,7 @@ fn text(
 }
 
 static DATE: Pattern = LazyLock::new(|| {
-    Regex::new(r#"^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$"#).ok()
+    Regex::new(r#"^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))$"#).ok().map(|regex| (regex, false))
 });
 
 /// A calendar day as ISO text: `2030-01-21`. A day no calendar has (the 30th

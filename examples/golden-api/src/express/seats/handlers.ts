@@ -380,15 +380,18 @@ const versionOf = (record: Seat): string =>
 
 /**
  * Whether what a request's `If-Match` held names the record as it is held now.
- * `*` names any record there is. A tag is compared without the `W/` that a
- * proxy which compresses an answer puts before it: that changes how the
- * record was written out, and not the record.
+ * `*`, alone, names any record there is. Anything else is a list of tags as
+ * HTTP writes one, each in its quotes, and is read as that or as nothing: a
+ * comma inside a tag's quotes is part of the tag, so text cut at every comma
+ * found a `*` in the one tag `"a,*,b"` and wrote over a record it did not
+ * name. A tag is compared without the `W/` that a proxy which compresses an
+ * answer puts before it: that changes how the record was written out, and
+ * not the record.
  */
 const matches = (ifMatch: string, record: Seat): boolean =>
-  ifMatch
-    .split(",")
-    .map((tag) => tag.trim().replace(/^W\//, ""))
-    .some((tag) => tag === "*" || tag === versionOf(record));
+  ifMatch.trim() === "*" ||
+  (/^[ \t]*(?:W\/)?"[^"]*"[ \t]*(?:,[ \t]*(?:W\/)?"[^"]*"[ \t]*)*$/.test(ifMatch) &&
+    (ifMatch.match(/"[^"]*"/g) ?? []).some((tag) => tag === versionOf(record)));
 
 // The record is not the one the request says was read: someone has written to it
 // since. Nothing was written, and what is held now is a read away.
@@ -649,11 +652,15 @@ const answering = (repository: SeatRepository): SeatHandlers => ({
         ),
       );
 
-    const record = await repository.update(id, parsed.data);
+    const result = await repository.update(id, parsed.data);
 
-    return record === undefined
-      ? NOT_FOUND
-      : { status: 200, body: record, etag: versionOf(record) };
+    // No `default`: a new way for a replace to end has to be answered here.
+    switch (result.kind) {
+      case "updated":
+        return { status: 200, body: result.record, etag: versionOf(result.record) };
+      case "missing":
+        return NOT_FOUND;
+    }
   },
   revise: async (raw, sent, ifMatch) => {
     const id = keyOf(raw);

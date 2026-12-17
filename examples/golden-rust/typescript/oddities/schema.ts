@@ -66,4 +66,5 @@ export const odditySchema = z.object({
       "Select an option",
     )
     .optional(),
+  letters: z.string().regex(new RegExp("^\\p{L}.$", "u"), "Invalid format").optional(),
 });

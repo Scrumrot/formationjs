@@ -29,6 +29,7 @@ import {
 } from "./emit-model.js";
 import { POSTGRES_MODULE, emitPostgres } from "./emit-postgres.js";
 import { emitRepository } from "./emit-repository.js";
+import { mountedLinks } from "./references.js";
 import { emitRoutes } from "./emit-routes.js";
 import type { AxumLogs } from "./logs.js";
 import { DEFAULT_AXUM_LOGS } from "./logs.js";
@@ -383,9 +384,15 @@ export const emitAxumResource = ({
               make: names.example,
               key: resource.key.name,
               operations: resource.operations,
+              ...(example.needs.length === 0
+                ? {}
+                : {
+                    needs: example.needs.map((need) => ({ field: need.field, of: need.to.slug })),
+                  }),
             },
           }
         : {}),
+      ...mountedLinks(resource, names, plan),
     },
     // All of them whatever the operations, as a TypeScript resource lists
     // them: which of them a description holds changes with the operations,

@@ -9,6 +9,7 @@ export type {
   CategoryListQuery,
   CategoryPage,
   CategoryCreateResult,
+  CategoryUpdateResult,
   CategoryChange,
   CategoryRevision,
   CategoryParting,

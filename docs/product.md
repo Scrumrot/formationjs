@@ -1003,8 +1003,8 @@ was measured. It is not built.
   a route that refuses it and reads the refusal every time.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
-what is here before it was. The first is built and the rest are not begun. In the order
-they are worth doing:
+what is here before it was. The first is built, the second is built on the server and not
+yet in the app, and the rest are not begun. In the order they are worth doing:
 
 - **A save that would undo somebody else's. Built.** The form a page edits a record with
   sends the whole record, and the replace behind it was `where "id" = $1`: of two people
@@ -1022,12 +1022,23 @@ they are worth doing:
   built: the page holds a save to a version and not a delete, and on `changed` it says so
   and leaves reopening the record to whoever is at it, where it could show the two side by
   side.
-- **One record that points at another.** The first gap of §10 a prototype meets (an order
-  has a customer). The schema says which resource a field names, in the one place for what
-  its keywords cannot say (below). Then the column has a foreign key and an index, the routes
-  say which field named nothing, the form has a picker that searches, and a list shows the
-  other record's name and goes to it. Deleting what is pointed at is refused unless the
-  schema says otherwise.
+- **One record that points at another. Built on the server.** The first gap of §10 a
+  prototype meets (an order has a customer). The schema says which resource a field names
+  (`x-formation-references`, the first key of the one vocabulary below), and a project,
+  which is where the other resource is known, holds the field to that resource's key. The
+  column has a foreign key (`on delete restrict`, said and not left to be the default) and
+  an index; a migration drops the keys first and adds them last, so tables may point at
+  each other. A write that names no record is answered 422 at its field, and a delete of
+  what is pointed at 409 `referenced` with what points, which the client and the
+  description both state. In memory as in Postgres, since a test that needs a database to
+  be refused is a test most projects will not have; and in both languages, held to one
+  answer by `examples/golden-rust`. A resource is told what points at it by a second pass
+  over the project, because that is not in its own schema. Decisions that could be made
+  the other way: refusing is the only rule for a delete (no cascade, nothing set to
+  null), a single `formation resource` run cannot point at anything, and the answer says
+  which resource and field points but not which record. Not built: the form has no
+  picker, and a list shows the key and not the other record's name. Those are the app
+  half, and the next thing here.
 - **What a run would change, shown.** `--dry-run` names files. Before taking a new version or
   a changed schema what somebody wants to read is the lines, and the SQL of the migration
   first. It is also what `formation upgrade` needs, so it comes before that one or with it.
@@ -1139,9 +1150,9 @@ passes over the rest without a word.
   (out of lists, and audited when read), a column that is unique or indexed, a point or an
   area once PostGIS is there, the record another field points at. A suggestion from
   `formation suggest` is then a line to add to the schema, where today it is a flag.
-- **A closed set, and an unknown key is an error.** Each key is defined here, and each
-  emitter turns it into its own idiom: an attribute in Rust, code in TypeScript, a
-  constraint in SQL. A key in the namespace that nothing knows is refused, not passed
+- **A closed set, and an unknown key is an error. Built, with one key in it** (the record
+  a field points at). Each key is defined here, and each emitter turns it into its own
+  idiom: an attribute in Rust, code in TypeScript, a constraint in SQL. A key in the namespace that nothing knows is refused, not passed
   over: a misspelt hint that silently does nothing is the failure `required` with a hidden
   character in it was.
 
@@ -1201,9 +1212,12 @@ decision that has not been made.
   route asks who is calling can reply `unauthenticated`, and `forbidden` where the route
   asks for a role, so a caller that switches on `kind` is made to handle exactly the
   refusals that operation can give.
-- **No relations.** A resource is one table. A nested object or a list of objects is one
-  `jsonb` column, validated by the API. Splitting it into a child table is a decision about
-  keys and lifetimes that the schema has not made.
+- **No child tables.** A resource is one table, and a field of it can hold the key of
+  another's record (§9). A nested object or a list of objects is one `jsonb` column,
+  validated by the API, and nothing inside it can point at a record. Splitting it into a
+  child table is a decision about keys and lifetimes that the schema has not made. Nor is
+  there a list of keys held by a table between two others: a field that holds a list is
+  stored as a list.
 - **A revise reaches one level down.** `PATCH` replaces the top-level fields its body
   names and keeps the rest; an object named in the body replaces the one held, whole.
   There is no merging inside a nested value and no JSON Patch. What is validated is the

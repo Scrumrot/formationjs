@@ -540,7 +540,8 @@ const unstorable = (input: unknown): readonly OrderIssue[] => {
 
 /**
  * No calendar a database keeps has a year 0000, though ISO text can spell one
- * and the validator lets it through.
+ * and the validator lets it through. Nor is there a spelling every database
+ * and driver reads alike for a moment that is kept as the year 10000.
  */
 const undatable = (input: OrderInput): readonly OrderIssue[] =>
   [
@@ -549,7 +550,9 @@ const undatable = (input: OrderInput): readonly OrderIssue[] =>
   ].flatMap(({ path, value }) =>
     typeof value === "string" && value.startsWith("0000-")
       ? [{ path, message: "Must not be in the year 0000" }]
-      : [],
+      : typeof value === "string" && /^9999-12-31T23:59:59\.9{6}[5-9]/.test(value)
+        ? [{ path, message: "Must not round up into the year 10000" }]
+        : [],
   );
 
 /** What each operation answers, with nothing put on record of it. */

@@ -9,6 +9,7 @@ export type {
   CustomerListQuery,
   CustomerPage,
   CustomerCreateResult,
+  CustomerUpdateResult,
   CustomerChange,
   CustomerRevision,
   CustomerParting,

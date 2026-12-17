@@ -84,6 +84,12 @@ export type ServerBinding = Readonly<{
   openapiModule?: string;
   /** The module that holds an example of the resource, when one could be made. */
   exampleModule?: string;
+  /**
+   * The fields of that example that hold the key of another resource's
+   * record, with the path that resource is mounted under: what has to be made
+   * first. Left out where the example can be sent as it stands.
+   */
+  exampleNeeds?: readonly Readonly<{ field: string; of: string }>[];
   /** What the resource folder's `index` re-exports from each module. */
   publicValues: Readonly<Record<string, readonly string[]>>;
   publicTypes: Readonly<Record<string, readonly string[]>>;
@@ -314,6 +320,17 @@ export type Mounted = Readonly<{
   reads: boolean;
   repositoryType: string;
   memoryRepository: string;
+  /**
+   * What its in-memory repository asks the app's other ones, to keep what a
+   * database's foreign keys keep (`asksOthers`): for each field that holds
+   * another resource's key, whether there is such a record, and before a
+   * remove, what still points at the record. Each names the other resource by
+   * its `slug`. Left out where it asks nothing, which is most resources.
+   */
+  asks?: Readonly<{
+    holds: readonly Readonly<{ field: string; of: string }>[];
+    pointedAt: readonly Readonly<{ by: string; resource: string; field: string }>[];
+  }>;
   /** Present when a database adapter implemented the repository. */
   database?: Readonly<{ factory: string; clientType: string }>;
   /** Present when the repositories need a function only the app can write. */
@@ -345,6 +362,12 @@ export type Mounted = Readonly<{
     /** The property a record is identified by. */
     key: string;
     operations: readonly Operation[];
+    /**
+     * The fields of the bodies that hold the key of another resource's record,
+     * and the path that resource is mounted under. An example with any is
+     * published apart (`linked`): it cannot be sent until those are made.
+     */
+    needs?: readonly Readonly<{ field: string; of: string }>[];
   }>;
 }>;
 

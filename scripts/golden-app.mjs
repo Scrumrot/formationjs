@@ -134,6 +134,38 @@ const customer = `${JSON.stringify(
   2,
 )}\n`;
 
+// Two resources whose records point: a card is on a board, which every card
+// has, and may be held up by another card, or by none.
+const board = `${JSON.stringify(
+  {
+    title: "Board",
+    type: "object",
+    required: ["name"],
+    properties: { name: { type: "string", minLength: 1 } },
+  },
+  null,
+  2,
+)}\n`;
+
+const card = `${JSON.stringify(
+  {
+    title: "Card",
+    type: "object",
+    required: ["title", "boardId"],
+    properties: {
+      title: { type: "string", minLength: 1 },
+      boardId: { type: "string", format: "uuid", "x-formation-references": "Board" },
+      blockedBy: {
+        type: ["string", "null"],
+        format: "uuid",
+        "x-formation-references": "Card",
+      },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
 const rewriteJson = (path, change) =>
   writeFileSync(
     path,
@@ -275,6 +307,25 @@ const variants = [
     },
   },
   {
+    // Records that point at each other. A card's example cannot be sent until
+    // there is a board for it to be on, so the app publishes it apart
+    // (`linked`), and the project's tests make the board first. They then ask
+    // what a foreign key keeps, of the repositories in memory and of the
+    // tables its own migration makes: a card on no board is refused, with the
+    // field, and a board with a card on it is not deleted. No other golden
+    // app has a record that points, so without this nothing committed would
+    // run those tests on anything.
+    name: "linked",
+    steps: (project) => {
+      writeFileSync(join(project.copy, "schemas", "board.json"), board);
+      writeFileSync(join(project.copy, "schemas", "card.json"), card);
+      project.formation("add", "schemas/board.json");
+      project.formation("add", "schemas/card.json");
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
     // A project with no resources yet, with a description and then without:
     // the two parameters of `createApp` that then go unread, one at a time and
     // together. Only the app module is compiled. The entry point and the
@@ -336,16 +387,16 @@ const faults = [
   {
     name: "a write that goes over whatever version it was held to",
     file: HANDLERS,
-    from: '.some((tag) => tag === "*" || tag === versionOf(record));',
+    from: ".some((tag) => tag === versionOf(record)));",
     // The record is still read, so that the fault compiles: a parameter
     // nothing reads does not.
-    to: '.some((tag) => tag === "*" || tag === versionOf(record) || tag.length > 0);',
+    to: ".some((tag) => tag === versionOf(record) || tag.length > 0));",
   },
   {
     name: "a write that is refused whatever version it names",
     file: HANDLERS,
-    from: '.some((tag) => tag === "*" || tag === versionOf(record));',
-    to: '.some((tag) => tag === "*" || tag === `not ${versionOf(record)}`);',
+    from: ".some((tag) => tag === versionOf(record)));",
+    to: ".some((tag) => tag === `not ${versionOf(record)}`));",
   },
   {
     name: "an insert that stores two values in each other's columns",
@@ -387,8 +438,13 @@ const faults = [
   {
     name: "an in-memory revise that writes nothing and says it did",
     file: MEMORY,
-    from: "const record = await repository.update(id, changed.input);",
-    to: "const record = await repository.read(id);",
+    from: "const written = await repository.update(id, changed.input);",
+    // What a replace comes to is a union now, so the fault is made of one:
+    // the record as it is held, said to have been written.
+    to:
+      "const held = await repository.read(id);\n" +
+      "        const written =\n" +
+      '          held === undefined ? { kind: "missing" as const } : { kind: "updated" as const, record: held };',
   },
   {
     name: "an in-memory delete that says it deleted and did not",

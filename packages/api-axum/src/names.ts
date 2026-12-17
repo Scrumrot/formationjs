@@ -1,7 +1,8 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import { singularize, splitWords } from "@formationjs/core";
-import type { Resource, SortField } from "@formationjs/resource";
+import type { Reference, Resource, SortField } from "@formationjs/resource";
 import { fieldName, sortFields } from "@formationjs/resource";
+import { pointingFields } from "@formationjs/server-kit";
 
 import { HELPER_FUNCTIONS, HELPER_STATICS, HELPER_TYPES } from "./helpers.js";
 import { asPlainName, pascalName, snakeWords, uniquely } from "./rust.js";
@@ -32,9 +33,28 @@ export type RustNames = Readonly<{
   listQuery: string;
   page: string;
   created: string;
+  /** What a replace came to, where it can be refused for pointing at nothing: `OrderUpdated`. */
+  updated: string;
   revised: string;
   /** What a remove that was asked about first came to: `OrderRemoved`. */
   removed: string;
+  /** The fields that hold another record's key, as an enum: `OrderReference`. */
+  reference: string;
+  /** What can point at a record, that it is not removed for: `OrderReferrer`. */
+  referrer: string;
+  /** What the in-memory repository asks the app's other ones: `OrderAsks`. */
+  asks: string;
+  /** The part of that which asks whether there is a record with a key: `OrderHolds`. */
+  holds: string;
+  /**
+   * What one of those questions is, by the kind of key it asks about:
+   * `OrderHasText`, `OrderHasNumber`. And what the question of what points at
+   * a record is: `OrderPointedAt`. Named, because written out in a field's
+   * type they are more than clippy lets a type be.
+   */
+  hasText: string;
+  hasNumber: string;
+  pointedAt: string;
   storageError: string;
   repository: string;
   memoryRepository: string;
@@ -110,8 +130,16 @@ export const namesFor = (resource: Resource): RustNames => {
     listQuery: `${name}ListQuery`,
     page: `${name}Page`,
     created: `${name}Created`,
+    updated: `${name}Updated`,
     revised: `${name}Revised`,
     removed: `${name}Removed`,
+    reference: `${name}Reference`,
+    referrer: `${name}Referrer`,
+    asks: `${name}Asks`,
+    holds: `${name}Holds`,
+    hasText: `${name}HasText`,
+    hasNumber: `${name}HasNumber`,
+    pointedAt: `${name}PointedAt`,
     storageError: `${name}StorageError`,
     repository: `${name}Repository`,
     memoryRepository: `Memory${inside}Repository`,
@@ -147,8 +175,16 @@ export const fixedTypeNames = (names: RustNames): readonly string[] => [
   names.listQuery,
   names.page,
   names.created,
+  names.updated,
   names.revised,
   names.removed,
+  names.reference,
+  names.referrer,
+  names.asks,
+  names.holds,
+  names.hasText,
+  names.hasNumber,
+  names.pointedAt,
   names.storageError,
   names.repository,
   names.memoryRepository,
@@ -402,6 +438,31 @@ export const sortVariants = (resource: Resource): readonly SortVariant[] => {
 
   return fields.map((field, index) => ({
     ...field,
+    variant: variants[index] ?? `Field${index + 1}`,
+  }));
+};
+
+/** A field that holds another record's key, with the variant that stands for it. */
+export type ReferenceVariant = Reference & Readonly<{ variant: string }>;
+
+/**
+ * A variant for every field a client writes that holds another record's key
+ * (`pointingFields`), in the schema's order: `teamId` is `TeamId`. What a
+ * write that names a record there is not ends with, and what the handlers
+ * say of each, by a `match` that a field added stops compiling.
+ *
+ * Numbered as the sort's variants are, for the reason they are: `teamId`
+ * beside `team_id` would both be `TeamId`.
+ */
+export const referenceVariants = (resource: Resource): readonly ReferenceVariant[] => {
+  const fields = pointingFields(resource);
+  const variants = numbered(
+    fields.map(({ field }, index) => pascalName(field) ?? `Field${index + 1}`),
+    [],
+  );
+
+  return fields.map((reference, index) => ({
+    ...reference,
     variant: variants[index] ?? `Field${index + 1}`,
   }));
 };

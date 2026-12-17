@@ -51,6 +51,29 @@ pub fn examples() -> Vec<ResourceExample> {
     }]
 }
 
+/// A record an example needs made first: the field of both its bodies that
+/// holds that record's key, and the path the record's resource is served under.
+pub struct ExampleNeed {
+    pub field: &'static str,
+    pub of: &'static str,
+}
+
+/// An example that needs another record first. A field in `needs` holds the key
+/// of a record of the resource beside it, and the value written there is a key
+/// of the right kind and of no record: sent as it stands, the body is refused
+/// for that field. A test makes a record of each resource needed, puts its key
+/// in the field of both bodies, and then goes on as it does for any other.
+pub struct LinkedExample {
+    pub example: ResourceExample,
+    pub needs: &'static [ExampleNeed],
+}
+
+/// Every resource's example that needs other records first: see `LinkedExample`.
+/// None of them is in `examples`.
+pub fn linked() -> Vec<LinkedExample> {
+    Vec::new()
+}
+
 /// Who is asking: nobody the app could identify, or someone, as the name
 /// whatever identifies them knows them by and the roles it says they hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

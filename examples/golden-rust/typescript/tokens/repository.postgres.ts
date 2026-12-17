@@ -94,7 +94,7 @@ export const createPostgresTokenRepository = (client: SqlClient): TokenRepositor
     update: async (id) => {
       const [row] = await rows(READ, [id]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: TokenKey, change: TokenChange<Refusal>) => {
       const [row] = await rows(READ, [id]);

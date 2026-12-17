@@ -29,6 +29,9 @@ export type {
   Operation,
   RangeField,
   RangeKind,
+  Reference,
+  ReferenceTarget,
+  Referrer,
   Resource,
   ResourceKey,
   ResourceOptions,
@@ -55,14 +58,17 @@ export {
   operations,
   pluralize,
   rangeFields,
+  referenceTarget,
+  referrersAmong,
   requiredInRecord,
   resourceFromForm,
   sortFields,
   statedDefault,
   suppliedFields,
   supports,
+  targetFromForm,
 } from "./resource.js";
-export type { ExampleBodies, Exampled, JsonValue } from "./example.js";
+export type { ExampleBodies, ExampleNeed, Exampled, JsonValue } from "./example.js";
 export { exampleOf } from "./example.js";
 export type { Refused } from "./refused.js";
 export { changedBy, refusedOf } from "./refused.js";

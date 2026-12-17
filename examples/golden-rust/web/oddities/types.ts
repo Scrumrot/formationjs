@@ -24,6 +24,7 @@ export type OddityFilter = Readonly<{
   active?: boolean;
   wish?: string;
   sign?: string;
+  letters?: string;
   "value.from"?: number;
   "value.to"?: number;
   "ratio.from"?: number;
@@ -68,7 +69,8 @@ export type OdditySort = Readonly<{
     | "createdOn"
     | "modifiedAt"
     | "wish"
-    | "sign";
+    | "sign"
+    | "letters";
   descending?: boolean;
 }>;
 

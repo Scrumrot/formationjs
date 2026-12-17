@@ -15,6 +15,8 @@ import {
   narrowsList,
   pluralize,
   rangeFields,
+  referenceTarget,
+  referrersAmong,
   requiredInRecord,
   resourceFromForm,
   sortFields,
@@ -25,7 +27,9 @@ import {
 const field = (
   name: string,
   shape: FieldShape,
-  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "requiredInOutput">> = {},
+  extra: Partial<
+    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "requiredInOutput" | "references">
+  > = {},
 ): FieldNode => ({
   path: [name],
   label: name,
@@ -1236,6 +1240,158 @@ describe("operations", () => {
     expect(resource(one, { operations: ["create", "list"] }).operations).toEqual([
       "list",
       "create",
+    ]);
+  });
+});
+
+describe("one record that points at another", () => {
+  const customer = referenceTarget(resource([field("name", text)], {}, "Customer"));
+  const product = referenceTarget(resource([field("sku", text)], { key: "sku" }, "Product"));
+  const slot = referenceTarget(resource([field("number", whole)], { key: "number" }, "Slot"));
+  const others = [customer, product, slot];
+  const refusals = (fields: readonly FieldNode[], options: ResourceOptions = { others }) =>
+    derive(fields, options).diagnostics.map((entry) => `${entry.code}: ${entry.message}`);
+
+  it("is the field and the resource it names", () => {
+    const order = resource(
+      [
+        field("customerId", uuid, { references: { resource: "customer" } }),
+        field("sku", text, { references: { resource: "Product" } }),
+        field("slot", whole, { nullable: true, references: { resource: "slot" } }),
+        field("note", text),
+      ],
+      { others },
+    );
+
+    expect(order.references).toEqual([
+      { field: "customerId", to: customer },
+      { field: "sku", to: product },
+      { field: "slot", to: slot },
+    ]);
+    expect(customer).toEqual({
+      name: "Customer",
+      plural: "Customers",
+      slug: "customers",
+      key: { name: "id", type: "uuid", origin: "added", mintedBy: "server" },
+    });
+  });
+
+  it("is empty for a resource that points at nothing", () => {
+    expect(resource([field("note", text)]).references).toEqual([]);
+    expect(resource([field("note", text)]).referencedBy).toEqual([]);
+  });
+
+  it("knows what points at it: its own fields, and those it is told of", () => {
+    const order = resource([field("customerId", uuid, { references: { resource: "Customer" } })], {
+      others,
+    });
+    const employee = resource(
+      [field("managerId", uuid, { nullable: true, references: { resource: "Employee" } })],
+      {},
+      "Employee",
+    );
+    const told = referrersAmong([order, employee]);
+
+    expect(told).toEqual([
+      { to: "Customer", referrer: { from: referenceTarget(order), field: "customerId" } },
+      { to: "Employee", referrer: { from: referenceTarget(employee), field: "managerId" } },
+    ]);
+    expect(
+      resource(
+        [field("name", text)],
+        { referrers: [told[0]?.referrer].flatMap((one) => one ?? []) },
+        "Customer",
+      ).referencedBy,
+    ).toEqual([{ from: referenceTarget(order), field: "customerId" }]);
+    // Its own, found without being told, and not twice where it is told too.
+    expect(
+      resource(
+        [field("managerId", uuid, { nullable: true, references: { resource: "Employee" } })],
+        {
+          referrers: told.map((one) => one.referrer).filter((one) => one.from.name === "Employee"),
+        },
+        "Employee",
+      ).referencedBy,
+    ).toEqual([{ from: referenceTarget(employee), field: "managerId" }]);
+  });
+
+  it("finds a resource by its name however the schema spelled it", () => {
+    const purchase = referenceTarget(resource([field("note", text)], {}, "PurchaseOrder"));
+    const named = (spelling: string) =>
+      resource([field("orderId", uuid, { references: { resource: spelling } })], {
+        others: [purchase],
+      }).references[0]?.to.name;
+
+    expect(
+      ["PurchaseOrder", "purchase-order", "purchase_order", "purchase order"].map(named),
+    ).toEqual(["PurchaseOrder", "PurchaseOrder", "PurchaseOrder", "PurchaseOrder"]);
+  });
+
+  it("lets a record point at one of its own kind, with no other resource known", () => {
+    const employee = resource(
+      [field("managerId", uuid, { nullable: true, references: { resource: "Employee" } })],
+      {},
+      "Employee",
+    );
+
+    expect(employee.references).toEqual([{ field: "managerId", to: referenceTarget(employee) }]);
+  });
+
+  it("refuses a name no resource of the project has, and says which there are", () => {
+    expect(refusals([field("supplierId", uuid, { references: { resource: "Supplier" } })])).toEqual(
+      [
+        'resource/reference-unusable: "supplierId" points at a Supplier, and this project has no resource of that name. It has Order, Customer, Product, Slot. A resource is named as its schema is: by its title, the name it is selected by, or the "name" its entry in formation.config.json gives it.',
+      ],
+    );
+  });
+
+  it("refuses to point at another resource where the schema was read alone", () => {
+    expect(
+      refusals([field("customerId", uuid, { references: { resource: "Customer" } })], {}),
+    ).toEqual([
+      'resource/reference-unusable: "customerId" points at a Customer, and which resources there are is only known in a project: this schema was read alone. List both schemas in one formation.config.json and run `formation sync`, or take "x-formation-references" off the field.',
+    ]);
+  });
+
+  it("refuses a field that is not what the other record's key is", () => {
+    expect(
+      refusals([
+        field("customerId", text, { references: { resource: "Customer" } }),
+        field("sku", uuid, { references: { resource: "Product" } }),
+        field("slot", text, { references: { resource: "Slot" } }),
+        field("tags", { kind: "array", of: uuid }, { references: { resource: "Customer" } }),
+      ]).map((message) => message.split(", and this field is not.")[0]),
+    ).toEqual([
+      'resource/reference-unusable: "customerId" points at a Customer, whose key "id" is a UUID (`"type": "string", "format": "uuid"`, `z.uuid()`)',
+      'resource/reference-unusable: "sku" points at a Product, whose key "sku" is text (`"type": "string"`, `z.string()`)',
+      'resource/reference-unusable: "slot" points at a Slot, whose key "number" is a whole number (`"type": "integer"`, `z.int()`)',
+      'resource/reference-unusable: "tags" points at a Customer, whose key "id" is a UUID (`"type": "string", "format": "uuid"`, `z.uuid()`)',
+    ]);
+  });
+
+  it("refuses a record's own key as its pointer at another", () => {
+    expect(
+      refusals([field("id", uuid, { readOnly: true, references: { resource: "Customer" } })]),
+    ).toEqual([
+      "resource/reference-unusable: \"id\" is the key of a Order and cannot also be the key of a Customer: a record's own key is not another record's to delete or change. Give the Order a field of its own for the Customer it points at.",
+    ]);
+  });
+
+  it("refuses one inside a nested value, which no column of its own holds", () => {
+    expect(
+      refusals([
+        field("address", {
+          kind: "object",
+          fields: [
+            {
+              ...field("countryId", uuid, { references: { resource: "Customer" } }),
+              path: ["address", "countryId"],
+            },
+          ],
+        }),
+      ]),
+    ).toEqual([
+      'resource/reference-unusable: "address.countryId" points at a Customer from inside a nested value. Only a record\'s own fields can: a nested value is stored whole, in one column, and nothing can hold part of it to another table. Move the field to the top of the schema, or take "x-formation-references" off it.',
     ]);
   });
 });

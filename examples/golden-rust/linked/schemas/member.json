@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Member",
+  "$comment": "A member of a team: the golden API's linked member (member.ts there), as the JSON Schema Zod describes it as, since the Rust target reads no Zod. Four of its fields hold the key of another record: a team's, which every member has; another member's, or null; a badge's and a desk's, which may be left out.",
+  "type": "object",
+  "required": ["name", "teamId", "mentorId"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "teamId": { "type": "string", "format": "uuid", "x-formation-references": "Team" },
+    "mentorId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "uuid",
+          "description": "The member who shows this one around.",
+          "x-formation-references": "Member"
+        },
+        { "type": "null" }
+      ]
+    },
+    "badgeCode": { "type": "string", "x-formation-references": "Badge" },
+    "deskNumber": {
+      "anyOf": [{ "type": "integer" }, { "type": "null" }],
+      "x-formation-references": "Desk"
+    }
+  }
+}

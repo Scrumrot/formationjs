@@ -197,7 +197,7 @@ export const createPostgresOrderRepository = (client: SqlClient): OrderRepositor
         json(input.metadata),
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: OrderKey, change: OrderChange<Refusal>) => {
       const attempt = async (left: number): Promise<OrderRevision<Refusal>> => {

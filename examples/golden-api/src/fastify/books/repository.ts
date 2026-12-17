@@ -51,6 +51,13 @@ export type BookCreateResult =
   Readonly<{ kind: "created"; record: Book }> | Readonly<{ kind: "conflict" }>;
 
 /**
+ * What a replace came to. No record with that key is an ordinary answer to
+ * one, as a key already taken is to a create: callers switch on `kind`.
+ */
+export type BookUpdateResult =
+  Readonly<{ kind: "updated"; record: Book }> | Readonly<{ kind: "missing" }>;
+
+/**
  * What a revise is handed to decide with: a function from the record as it is
  * held to what to write in its place, or to why nothing is written. It can be
  * asked more than once, so it must decide from what it is shown and nothing
@@ -212,8 +219,8 @@ const holds =
  * Everything the routes ask of storage. A database adapter implements this
  * type; the routes never learn which one they were given.
  *
- * `update` replaces the whole book and resolves `undefined` when there is
- * none with that key. `revise` replaces it with what `change` makes of it as
+ * `update` replaces the whole book, and says so when there is none with
+ * that key. `revise` replaces it with what `change` makes of it as
  * it is held, and writes only over the record `change` was shown: two revises
  * of one record at the same moment are applied one after the other, each to
  * what the other left.
@@ -225,7 +232,7 @@ export type BookRepository = Readonly<{
   list: (query: BookListQuery) => Promise<BookPage>;
   read: (id: BookKey) => Promise<Book | undefined>;
   create: (input: BookInput) => Promise<BookCreateResult>;
-  update: (id: BookKey, input: BookInput) => Promise<Book | undefined>;
+  update: (id: BookKey, input: BookInput) => Promise<BookUpdateResult>;
   revise: <Refusal>(id: BookKey, change: BookChange<Refusal>) => Promise<BookRevision<Refusal>>;
   remove: <Refusal = never>(
     id: BookKey,
@@ -279,7 +286,7 @@ export const createMemoryBookRepository = (
     update: async (id, input) => {
       const existing = records.get(id);
 
-      if (existing === undefined) return undefined;
+      if (existing === undefined) return { kind: "missing" };
 
       const record: Book = {
         ...settled(input),
@@ -287,7 +294,7 @@ export const createMemoryBookRepository = (
       };
 
       records.set(id, record);
-      return record;
+      return { kind: "updated", record };
     },
     revise: async <Refusal>(id: BookKey, change: BookChange<Refusal>) => {
       const attempt = async (left: number): Promise<BookRevision<Refusal>> => {
@@ -304,9 +311,10 @@ export const createMemoryBookRepository = (
         if (records.get(id) !== current)
           return left > 1 ? attempt(left - 1) : { kind: "contended" };
 
-        const record = await repository.update(id, changed.input);
+        const written = await repository.update(id, changed.input);
 
-        return record === undefined ? { kind: "missing" } : { kind: "revised", record };
+        // Whatever else a replace came to, a revise came to as well.
+        return written.kind === "updated" ? { kind: "revised", record: written.record } : written;
       };
 
       return attempt(ATTEMPTS);

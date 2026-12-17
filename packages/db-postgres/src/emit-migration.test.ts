@@ -1,7 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { ResourceOptions } from "@formationjs/resource";
-import { resourceFromForm } from "@formationjs/resource";
+import { referenceTarget, resourceFromForm } from "@formationjs/resource";
 import type { MigrationOutput } from "@formationjs/server-kit";
 import { afterAll, describe, expect, it } from "vitest";
 
@@ -14,7 +14,9 @@ import { emitTable, tableDefinition } from "./emit-table.js";
 // can be: both are built in a real Postgres (PGlite, in process) and their
 // catalogs are compared, column by column and constraint by constraint.
 
-type Extra = Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue">>;
+type Extra = Partial<
+  Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "references">
+>;
 
 const field = (name: string, shape: FieldShape, extra: Extra = {}): FieldNode => ({
   path: [name],
@@ -94,7 +96,11 @@ const recipeOf = (output: MigrationOutput | undefined): string =>
 const codesOf = (output: MigrationOutput | undefined): readonly string[] =>
   (output?.diagnostics ?? []).map((entry) => entry.code);
 
-type Catalog = Readonly<{ columns: readonly unknown[]; constraints: readonly unknown[] }>;
+type Catalog = Readonly<{
+  columns: readonly unknown[];
+  constraints: readonly unknown[];
+  indexes: readonly unknown[];
+}>;
 
 /** Everything Postgres knows about the tables, in an order that does not depend on how they got there. */
 const catalogOf = async (database: PGlite): Promise<Catalog> => ({
@@ -109,6 +115,12 @@ const catalogOf = async (database: PGlite): Promise<Catalog> => ({
     await database.query(
       `select conrelid::regclass::text as on_table, conname, pg_get_constraintdef(oid) as definition
        from pg_constraint where connamespace = 'public'::regnamespace
+       order by 1, 2`,
+    )
+  ).rows,
+  indexes: (
+    await database.query(
+      `select tablename, indexname, indexdef from pg_indexes where schemaname = 'public'
        order by 1, 2`,
     )
   ).rows,
@@ -1158,5 +1170,211 @@ describe("a change of key", () => {
       'alter table "orders" alter column "id" drop not null;',
     ]);
     expect(codesOf(change)).toEqual(["migration/not-attempted", "migration/not-attempted"]);
+  });
+});
+
+describe("one table held to another", () => {
+  const uuid: FieldShape = { kind: "string", format: "uuid" };
+  const customer: Version = { name: "Customer", fields: [field("name", text)] };
+  const others = [referenceTarget(resourceOf(customer))];
+  // An order, whose `customerId` is plain text of a kind, or points at a customer.
+  const order = (references?: FieldNode["references"], extra: Extra = {}): Version => ({
+    fields: [
+      field("title", text),
+      field("customerId", uuid, { ...extra, ...(references === undefined ? {} : { references }) }),
+    ],
+    options: { others },
+  });
+  const pointing = order({ resource: "Customer" });
+  const A_CUSTOMER = "8d8f1b6e-0d4b-4c58-8d0a-3a1f2f6f8a11";
+  const NOBODY = "00000000-0000-4000-8000-000000000000";
+  const rows = (customerId: string): string =>
+    `insert into "customers" ("id", "name") values ('${A_CUSTOMER}', 'Ada');
+     insert into "orders" ("title", "customer_id") values ('Row', '${customerId}');`;
+
+  it("is a foreign key and an index, added after every table is created", async () => {
+    const [first] = plan([[pointing, customer]]);
+    const { migrated, fresh } = await evolve([[customer, pointing]]);
+
+    expect(migrated).toEqual(fresh);
+    // Orders sort before customers, and its table is created before the
+    // table it points at: the key is what waits, not the table.
+    expect(
+      liveSql(first)
+        .split("\n")
+        .filter((line) => /^(create|alter)/.test(line)),
+    ).toEqual([
+      'create table "customers" (',
+      'create table "orders" (',
+      'create index "orders_customer_id_idx" on "orders" ("customer_id");',
+      'alter table "orders" add constraint "orders_customer_id_fkey" foreign key ("customer_id") references "customers" ("id") on delete restrict;',
+    ]);
+    expect(migrated.constraints).toContainEqual({
+      on_table: "orders",
+      conname: "orders_customer_id_fkey",
+      definition: "FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT",
+    });
+  });
+
+  it("is added to a table that has rows, where each points at a row that is there", async () => {
+    const { migrated, fresh } = await evolve(
+      [
+        [customer, order()],
+        [customer, pointing],
+      ],
+      [rows(A_CUSTOMER)],
+    );
+
+    expect(migrated).toEqual(fresh);
+  });
+
+  it("stops where a row points at nothing, and the file says how to find such rows", async () => {
+    const planned = plan([
+      [customer, order()],
+      [customer, pointing],
+    ]);
+
+    expect(sqlOf(planned[1])).toContain(
+      [
+        "-- Stops where a row of orders holds, in customer_id, the key of no row of customers.",
+        "-- Such a row is one the schema now says cannot be. To see them before this runs:",
+        '--   select * from "orders" where "customer_id" is not null',
+        '--     and "customer_id" not in (select "id" from "customers");',
+        'alter table "orders" add constraint "orders_customer_id_fkey"',
+      ].join("\n"),
+    );
+    await expect(
+      evolve(
+        [
+          [customer, order()],
+          [customer, pointing],
+        ],
+        [rows(NOBODY)],
+      ),
+    ).rejects.toThrow(/orders_customer_id_fkey/);
+  });
+
+  it("is dropped and added again when the field comes to point at another table", async () => {
+    const agent: Version = { name: "Agent", fields: [field("name", text)] };
+    const known = [...others, referenceTarget(resourceOf(agent))];
+    const steps = [
+      [agent, customer, { ...pointing, options: { others: known } }],
+      [agent, customer, { ...order({ resource: "Agent" }), options: { others: known } }],
+    ];
+    const { migrated, fresh } = await evolve(steps);
+
+    expect(migrated).toEqual(fresh);
+    expect(
+      liveSql(plan(steps)[1])
+        .split("\n")
+        .filter((line) => line.includes("fkey")),
+    ).toEqual([
+      'alter table "orders" drop constraint "orders_customer_id_fkey";',
+      'alter table "orders" add constraint "orders_customer_id_fkey" foreign key ("customer_id") references "agents" ("id") on delete restrict;',
+    ]);
+  });
+
+  it("goes, with its index, when the field stops pointing, and the column stays", async () => {
+    const steps = [
+      [customer, pointing],
+      [customer, order()],
+    ];
+    const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
+
+    expect(migrated).toEqual(fresh);
+    expect(liveSql(plan(steps)[1]).trim().split("\n")).toEqual([
+      'alter table "orders" drop constraint "orders_customer_id_fkey";',
+      "",
+      'drop index "orders_customer_id_idx";',
+    ]);
+  });
+
+  it("goes with its column, before the table it pointed at is dropped", async () => {
+    const steps = [[customer, pointing], [{ fields: [field("title", text)] }]];
+    const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
+
+    expect(migrated).toEqual(fresh);
+    expect(
+      liveSql(plan(steps)[1])
+        .split("\n")
+        .filter((line) => line !== ""),
+    ).toEqual(['alter table "orders" drop column "customer_id";', 'drop table "customers";']);
+  });
+
+  it("holds two tables that point at each other, and one that points at itself", async () => {
+    const employee = (fields: readonly FieldNode[]): Version => ({ name: "Employee", fields });
+    const team = (fields: readonly FieldNode[]): Version => ({ name: "Team", fields });
+    const known = [
+      referenceTarget(resourceOf(employee([field("name", text)]))),
+      referenceTarget(resourceOf(team([field("name", text)]))),
+    ];
+    const versions: readonly Version[] = [
+      {
+        ...employee([
+          field("name", text),
+          field("teamId", uuid, { references: { resource: "Team" } }),
+          field("managerId", uuid, { nullable: true, references: { resource: "Employee" } }),
+        ]),
+        options: { others: known },
+      },
+      {
+        ...team([
+          field("name", text),
+          field("leadId", uuid, { nullable: true, references: { resource: "Employee" } }),
+        ]),
+        options: { others: known },
+      },
+    ];
+    const database = new PGlite();
+
+    try {
+      await database.exec(sqlOf(plan([versions])[0]));
+
+      expect((await catalogOf(database)).constraints).toEqual(
+        expect.arrayContaining([
+          {
+            on_table: "employees",
+            conname: "employees_manager_id_fkey",
+            definition: "FOREIGN KEY (manager_id) REFERENCES employees(id) ON DELETE RESTRICT",
+          },
+          {
+            on_table: "employees",
+            conname: "employees_team_id_fkey",
+            definition: "FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE RESTRICT",
+          },
+          {
+            on_table: "teams",
+            conname: "teams_lead_id_fkey",
+            definition: "FOREIGN KEY (lead_id) REFERENCES employees(id) ON DELETE RESTRICT",
+          },
+        ]),
+      );
+    } finally {
+      await database.close();
+    }
+  });
+
+  it("writes a table that points at nothing into the snapshot as it always was", () => {
+    const [first] = plan([[customer, pointing]]);
+    const tables = (
+      JSON.parse(first?.snapshot?.content ?? "{}") as Readonly<{
+        tables: readonly Readonly<Record<string, unknown>>[];
+      }>
+    ).tables;
+
+    expect(tables.map((table) => [table["name"], Object.keys(table)])).toEqual([
+      ["customers", ["name", "columns"]],
+      ["orders", ["name", "columns", "foreignKeys", "indexes"]],
+    ]);
+  });
+
+  it("refuses a snapshot whose foreign keys are not foreign keys", () => {
+    const [first] = plan([[customer, pointing]]);
+    const spoiled = (first?.snapshot?.content ?? "").replace('"table": "customers"', '"table": 3');
+
+    expect(
+      planMigration({ previous: spoiled, existing: ["0001_create_tables.sql"], tables: [] })
+        .diagnostics[0]?.code,
+    ).toBe("migration/snapshot-invalid");
   });
 });

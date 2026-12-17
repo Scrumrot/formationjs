@@ -224,25 +224,63 @@ const examples = (mounted: readonly Mounted[]): readonly string[] => [
   " * are now. A resource is not in here when its schema did not say enough to",
   " * make a record from: the run that generated it said which field, and that an",
   " * example stated in the schema is used as written.",
+  " *",
+  " * Nor is one whose example cannot be sent as it stands, because a field of it",
+  " * holds the key of another resource's record: those are in `linked`.",
   " */",
   "export const examples: readonly ResourceExample[] = [",
   ...mounted.flatMap((entry) =>
-    entry.example === undefined
-      ? []
-      : [
-          "{",
-          `resource: ${tsString(entry.slug)},`,
-          `key: ${jsonText(entry.example.key)},`,
-          `operations: [${entry.example.operations.map((operation) => tsString(operation)).join(", ")}],`,
-          `bodies: ${entry.example.bodies},`,
-          `refused: ${entry.example.refused},`,
-          `accepted: (body) => ${entry.example.inputSchema}.parseAsync(body),`,
-          "},",
-        ],
+    entry.example === undefined || needsOf(entry, mounted).length > 0 ? [] : exampleOf(entry),
   ),
   "];",
   "",
+  "/**",
+  " * The examples that need another record first. In each, a field in `needs`",
+  " * holds the key of a record of the resource beside it, and the value written",
+  " * there is a key of the right kind and of no record: sent as it stands, the",
+  " * body is refused for that field. A test makes a record of each resource",
+  " * needed, puts its key in the field of both bodies, and then goes on as it",
+  " * does for any other.",
+  " */",
+  "export const linked: readonly (ResourceExample &",
+  "  Readonly<{",
+  "    needs: readonly Readonly<{ field: string; of: (typeof resources)[number] }>[];",
+  "  }>)[] = [",
+  ...mounted.flatMap((entry) => {
+    const needs = needsOf(entry, mounted);
+
+    return entry.example === undefined || needs.length === 0
+      ? []
+      : exampleOf(entry, [
+          `needs: [${needs.map((need) => `{ field: ${tsString(need.field)}, of: ${tsString(need.of)} }`).join(", ")}],`,
+        ]);
+  }),
+  "];",
+  "",
 ];
+
+/** What an example says it needs of the resources that are mounted beside it. */
+const needsOf = (
+  entry: Mounted,
+  mounted: readonly Mounted[],
+): readonly Readonly<{ field: string; of: string }>[] =>
+  (entry.example?.needs ?? []).filter((need) => mounted.some((one) => one.slug === need.of));
+
+/** One resource's example, as an entry of either list. */
+const exampleOf = (entry: Mounted, more: readonly string[] = []): readonly string[] =>
+  entry.example === undefined
+    ? []
+    : [
+        "{",
+        `resource: ${tsString(entry.slug)},`,
+        `key: ${jsonText(entry.example.key)},`,
+        `operations: [${entry.example.operations.map((operation) => tsString(operation)).join(", ")}],`,
+        `bodies: ${entry.example.bodies},`,
+        `refused: ${entry.example.refused},`,
+        `accepted: (body) => ${entry.example.inputSchema}.parseAsync(body),`,
+        ...more,
+        "},",
+      ];
 
 /** Whether a resource's routes ask who is calling, and so take the app's `identify`. */
 const guarded = (entry: Mounted): boolean => entry.access !== undefined && isGuarded(entry.access);
@@ -467,6 +505,75 @@ const factory = (
 ];
 
 /**
+ * What one resource's in-memory repository is handed to ask the others with,
+ * as the members of its options. Only what another mounted resource answers:
+ * a project is generated whole, so that is all of it, and a resource whose
+ * other half is somehow not here asks nothing and is told nothing.
+ */
+const asking = (entry: Mounted, mounted: readonly Mounted[]): readonly string[] => {
+  const other = (slug: string): Mounted | undefined => mounted.find((one) => one.slug === slug);
+  const holds = (entry.asks?.holds ?? []).flatMap((asked) => {
+    const of = other(asked.of);
+
+    return of === undefined
+      ? []
+      : [`${key(asked.field)}: (key) => ${dot("held", of.name)}.has(key),`];
+  });
+  const pointed = (entry.asks?.pointedAt ?? []).flatMap((asked) => {
+    const by = other(asked.by);
+
+    return by === undefined
+      ? []
+      : [
+          `${dot("held", by.name)}.pointing(${tsString(asked.field)}, key) ? { resource: ${tsString(asked.resource)}, field: ${tsString(asked.field)} }`,
+        ];
+  });
+
+  return [
+    ...(holds.length > 0 ? ["holds: {", ...holds, "},"] : []),
+    ...(pointed.length > 0 ? [`pointedAt: (key) => ${pointed.join(" : ")} : undefined,`] : []),
+  ];
+};
+
+/**
+ * `memoryRepositories` for an app in which one record points at another.
+ *
+ * A database holds one table to another by a foreign key. In memory there is
+ * no table, so each repository is handed questions to put to the others:
+ * whether there is a record with the key a write names, and what still holds
+ * the key of a record about to be removed. They are asked through `held`,
+ * which is every repository by its name, because each needs the ones made
+ * after it as much as the ones made before: nothing is asked until a request
+ * comes in, and by then all of them are there.
+ */
+const memoryFactory = (mounted: readonly Mounted[], managed: boolean): readonly string[] => [
+  `export const memoryRepositories = (${managed ? "managed: Managed" : ""}): Repositories => {`,
+  "// Each repository is handed what a database's foreign keys would keep for it: a",
+  "// write that names a record there is not is not made, and a record that another",
+  "// points at is not removed. Typed, and not inferred, because each is made",
+  "// from the others.",
+  "const held: Readonly<{",
+  ...mounted.map((entry) => `${key(entry.name)}: ReturnType<typeof ${entry.memoryRepository}>;`),
+  "}> = {",
+  ...mounted.map((entry) => {
+    const asks = asking(entry, mounted);
+    const given = [
+      ...(entry.managed === undefined ? [] : [`managed: ${dot("managed", entry.name)},`]),
+      ...asks,
+    ];
+
+    return given.length === 0
+      ? `${key(entry.name)}: ${entry.memoryRepository}(),`
+      : [`${key(entry.name)}: ${entry.memoryRepository}({`, ...given, "}),"].join("\n");
+  }),
+  "};",
+  "",
+  "return held;",
+  "};",
+  "",
+];
+
+/**
  * The API's description of itself: each resource's part, put in one document.
  * The parts are typed loosely on purpose. What is in a path or a schema is the
  * resource's business; all this function needs of a part is its three halves.
@@ -652,12 +759,14 @@ export const composeAppWith =
           ]
         : []),
       "/** Storage that lives in memory: for tests, and for a first run with no database. */",
-      ...factory(
-        "memoryRepositories",
-        managed ? ["managed: Managed"] : [],
-        mounted,
-        (entry) => `${entry.memoryRepository}(${supplied(entry)})`,
-      ),
+      ...(mounted.some((entry) => asking(entry, mounted).length > 0)
+        ? memoryFactory(mounted, managed)
+        : factory(
+            "memoryRepositories",
+            managed ? ["managed: Managed"] : [],
+            mounted,
+            (entry) => `${entry.memoryRepository}(${supplied(entry)})`,
+          )),
       ...(database && first?.database !== undefined
         ? [
             "/** Storage in Postgres, through any client with a `query` method. */",

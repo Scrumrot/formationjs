@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Badge",
+  "description": "A door badge, known by the code printed on it: a key that is text, and the client's to choose.",
+  "type": "object",
+  "required": ["code"],
+  "properties": {
+    "code": { "type": "string", "minLength": 1 },
+    "colour": { "type": "string" }
+  }
+}

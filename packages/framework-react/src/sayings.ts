@@ -27,6 +27,8 @@ const SAYINGS: Readonly<Record<string, (noun: string) => string>> = {
   conflict: (noun) => `That ${noun} is already there: another one has its key.`,
   changed: (noun) =>
     `Someone else has changed that ${noun} since this was opened, so nothing was saved. Close this and open it again to see it as it is now.`,
+  referenced: (noun) =>
+    `That ${noun} is still in use: another record points at it, so it was not deleted. Delete what points at it, or point it somewhere else, and try again.`,
   too_large: () => "That is more than the server takes in one request.",
   unreachable: () => "The server could not be reached. Check your connection and try again.",
   unexpected: () => "The server answered with something this page does not know what to do with.",

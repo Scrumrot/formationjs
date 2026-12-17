@@ -130,6 +130,11 @@
         "\t"
       ],
       "description": "The same four beside a heart with its variation selector and a tab, which name no variant: held as text."
+    },
+    "letters": {
+      "type": "string",
+      "pattern": "^\\p{L}.$",
+      "description": "A letter and one more of anything, by a pattern that names letters: it is read a character at a time, so a letter or an emoji from outside the first sixty-five thousand is one of each. Last, so that no field before it changes place: an example's values go by place, and so do the orders the spec pins."
     }
   }
 }

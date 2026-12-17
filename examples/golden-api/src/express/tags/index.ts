@@ -9,6 +9,7 @@ export type {
   TagListQuery,
   TagPage,
   TagCreateResult,
+  TagUpdateResult,
   TagChange,
   TagRevision,
   TagParting,

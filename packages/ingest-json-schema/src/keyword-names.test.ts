@@ -277,3 +277,106 @@ describe("the names a document is written in", () => {
     expect(read.kind).toBe("ok");
   });
 });
+
+describe("the keywords of formation's own", () => {
+  const key = { type: "string", format: "uuid" };
+  const fieldsOf = (document: unknown) => {
+    const read = fromJsonSchema(document);
+
+    return read.kind === "ok"
+      ? read.value.fields.map((field) => [field.path.join("."), field.nullable, field.references])
+      : read.diagnostics.map((entry) => entry.code);
+  };
+
+  it("reads the record a field points at", () => {
+    expect(
+      fieldsOf(
+        object({
+          customerId: { ...key, "x-formation-references": "Customer" },
+          note: { type: "string" },
+        }),
+      ),
+    ).toEqual([
+      ["customerId", false, { resource: "Customer" }],
+      ["note", false, undefined],
+    ]);
+  });
+
+  it("reads it of a field that is a key by reference, joined from one, or one or null", () => {
+    const named = { ...key, "x-formation-references": "Customer" };
+
+    expect(
+      fieldsOf(
+        object(
+          {
+            byReference: { $ref: "#/$defs/CustomerId" },
+            joined: { allOf: [{ $ref: "#/$defs/CustomerId" }], description: "Who pays." },
+            // How a Zod `.nullable()` is written out.
+            orNull: { anyOf: [named, { type: "null" }] },
+            typedNull: { type: ["string", "null"], "x-formation-references": "Customer" },
+          },
+          { $defs: { CustomerId: named } },
+        ),
+      ),
+    ).toEqual([
+      ["byReference", false, { resource: "Customer" }],
+      ["joined", false, { resource: "Customer" }],
+      ["orNull", true, { resource: "Customer" }],
+      ["typedNull", true, { resource: "Customer" }],
+    ]);
+  });
+
+  it("refuses one nothing reads, where a document's own extension is passed over", () => {
+    refusedAs(
+      object({
+        customerId: { ...key, "x-formation-refrences": "Customer" },
+        // What becomes of a record when the one it points at is deleted is
+        // not a schema's to say yet, and is not passed over either.
+        agentId: { ...key, "x-formation-references": "Agent", "x-formation-on-delete": "cascade" },
+      }),
+      [
+        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
+        'schema/keyword-unknown: "x-formation-on-delete" of "agentId" is not a keyword formation has.',
+      ],
+    );
+    expect(
+      fromJsonSchema(object({ customerId: { ...key, "x-internal-owner": "billing" } })).kind,
+    ).toBe("ok");
+  });
+
+  it("refuses one said of a list's items or of the schema, where nothing is generated from it", () => {
+    refusedAs(
+      object({
+        tagIds: { type: "array", items: { ...key, "x-formation-references": "Tag" } },
+      }),
+      [
+        'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of something inside "tagIds" (a list\'s items, say).',
+      ],
+    );
+    refusedAs(object({ id: key }, { "x-formation-references": "Tag" }), [
+      'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of the schema itself.',
+    ]);
+  });
+
+  it("refuses a value that is no name", () => {
+    refusedAs(object({ a: { ...key, "x-formation-references": 3 } }), [
+      'schema/keyword-unusable: "x-formation-references" names the resource a field\'s value is the key of, as text ("Customer"), and here it is 3.',
+    ]);
+  });
+
+  it("reads one on a field of a group, which is a resource's to refuse or not", () => {
+    const read = fromJsonSchema(
+      object({
+        address: {
+          type: "object",
+          properties: { countryId: { ...key, "x-formation-references": "Country" } },
+        },
+      }),
+    );
+    const address = read.kind === "ok" ? read.value.fields[0] : undefined;
+
+    expect(
+      address?.shape.kind === "object" ? address.shape.fields[0]?.references : undefined,
+    ).toEqual({ resource: "Country" });
+  });
+});

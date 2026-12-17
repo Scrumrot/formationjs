@@ -2,7 +2,7 @@ import type { AskValidator, Diagnostic, FieldNode, FieldShape } from "@formation
 import { flattenFields, isCalendarDay, keptAs } from "@formationjs/core";
 
 import { samplesOf } from "./pattern-sample.js";
-import type { Resource } from "./resource.js";
+import type { ReferenceTarget, Resource } from "./resource.js";
 import {
   fieldName,
   inputFields,
@@ -61,8 +61,22 @@ export type ExampleBodies = Readonly<{
   replace: Readonly<Record<string, JsonValue>>;
 }>;
 
+/**
+ * A field of an example that holds the key of another resource's record. The
+ * value written there is a key of the right kind and of no record: before the
+ * example is sent, a record of that resource has to be made, and its key put
+ * in the field.
+ */
+export type ExampleNeed = Readonly<{ field: string; to: ReferenceTarget }>;
+
 export type Exampled =
-  | Readonly<{ kind: "made"; bodies: ExampleBodies; diagnostics: readonly Diagnostic[] }>
+  | Readonly<{
+      kind: "made";
+      bodies: ExampleBodies;
+      /** Empty for an example that can be sent as it stands, which is most. */
+      needs: readonly ExampleNeed[];
+      diagnostics: readonly Diagnostic[];
+    }>
   | Readonly<{ kind: "none"; diagnostics: readonly Diagnostic[] }>;
 
 /** Which of the two bodies a value is for. */
@@ -847,7 +861,27 @@ const refusalOf = (
 export const exampleOf = (resource: Resource, ask?: AskValidator): Exampled => {
   const chosen = chosenFor(resource);
 
-  if (chosen.kind === "none" || ask === undefined) return chosen;
+  if (chosen.kind === "none") return chosen;
+
+  // A record that has to point at another of its own kind has no first one:
+  // nothing can be made for the example to point at but the example.
+  const own = chosen.needs.find((need) => need.to.name === resource.name);
+
+  if (own !== undefined) {
+    return {
+      kind: "none",
+      diagnostics: [
+        ...chosen.diagnostics,
+        missing(
+          resource,
+          `${quoted([own.field])} holds the key of another ${resource.name}, and the example is the first there is. Where the field may be null or left out, an example leaves it so`,
+          [own.field],
+        ),
+      ],
+    };
+  }
+
+  if (ask === undefined) return chosen;
 
   const refusal =
     refusalOf(resource, ask, chosen.bodies.create) ??
@@ -867,6 +901,45 @@ export const exampleOf = (resource: Resource, ask?: AskValidator): Exampled => {
         ],
       };
 };
+
+/** The fields of two bodies that hold a key, and so need the record it is the key of. */
+const needsOf = (resource: Resource, bodies: ExampleBodies): readonly ExampleNeed[] =>
+  resource.references
+    .filter((reference) =>
+      [bodies.create, bodies.replace].some((body) => {
+        const held = body[reference.field];
+
+        return held !== undefined && held !== null;
+      }),
+    )
+    .map((reference) => ({ field: reference.field, to: reference.to }));
+
+/**
+ * Whether a field holds another record's key and says nothing of what an
+ * example of it is. A value made up for it would be the key of no record.
+ */
+const pointsUnstated = (resource: Resource, field: FieldNode): boolean =>
+  (field.examples ?? []).length === 0 &&
+  resource.references.some((reference) => reference.field === fieldName(field));
+
+/**
+ * A made-up body with each such field left blank where it can be: null where
+ * that is a value of it, and otherwise not there (a field that may be left
+ * out is never made up at all: see `chosenFor`). What is left pointing is
+ * what every record has to have, and is the example's to say it needs.
+ */
+const unpointed = (
+  resource: Resource,
+  fields: readonly FieldNode[],
+  body: Readonly<Record<string, JsonValue>>,
+): Readonly<Record<string, JsonValue>> => ({
+  ...body,
+  ...Object.fromEntries(
+    fields
+      .filter((field) => pointsUnstated(resource, field) && field.nullable)
+      .map((field) => [fieldName(field), null]),
+  ),
+});
 
 const chosenFor = (resource: Resource): Exampled => {
   if (!supports(resource, "create")) return { kind: "none", diagnostics: [] };
@@ -891,32 +964,44 @@ const chosenFor = (resource: Resource): Exampled => {
   const first = whole.bodies[0];
 
   if (first !== undefined) {
-    return {
-      kind: "made",
-      bodies: { create: first, replace: sameKey(resource, first, whole.bodies[1] ?? first) },
-      diagnostics: passedOver,
-    };
+    const bodies = { create: first, replace: sameKey(resource, first, whole.bodies[1] ?? first) };
+
+    // Used as written, a key it states included: the record that is the key
+    // of is then the example's to say it needs.
+    return { kind: "made", bodies, needs: needsOf(resource, bodies), diagnostics: passedOver };
   }
 
-  const create = objectOf(addressable, 0);
-  const replace = objectOf(addressable, 1);
+  // Not a field that points and may be left out: there is no key to write in
+  // it until a record is made, and an example that needs none is one every
+  // test can send as it stands.
+  const written = addressable.filter(
+    (field) => !(field.optional && pointsUnstated(resource, field)),
+  );
+  const create = objectOf(written, 0);
+  const replace = objectOf(written, 1);
 
-  return create.kind === "value" &&
+  if (
+    create.kind === "value" &&
     replace.kind === "value" &&
     isObject(create.value) &&
     isObject(replace.value)
-    ? {
-        kind: "made",
-        bodies: { create: create.value, replace: sameKey(resource, create.value, replace.value) },
-        diagnostics: passedOver,
-      }
-    : {
-        kind: "none",
-        diagnostics: [
-          ...passedOver,
-          create.kind === "none"
-            ? missing(resource, create.because, create.path)
-            : missing(resource, "nothing could be written", undefined),
-        ],
-      };
+  ) {
+    const made = unpointed(resource, written, create.value);
+    const bodies = {
+      create: made,
+      replace: sameKey(resource, made, unpointed(resource, written, replace.value)),
+    };
+
+    return { kind: "made", bodies, needs: needsOf(resource, bodies), diagnostics: passedOver };
+  }
+
+  return {
+    kind: "none",
+    diagnostics: [
+      ...passedOver,
+      create.kind === "none"
+        ? missing(resource, create.because, create.path)
+        : missing(resource, "nothing could be written", undefined),
+    ],
+  };
 };

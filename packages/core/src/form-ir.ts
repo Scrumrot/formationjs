@@ -128,6 +128,19 @@ export type FieldShape =
  */
 export const INDEX_SEGMENT = "*";
 
+/**
+ * A field whose value is the key of a record of another resource.
+ *
+ * `resource` is the name as the schema wrote it, unchecked: an ingest reads
+ * one schema, and which resources there are is only known where several are
+ * read together (`@formationjs/resource`, given a project's others).
+ *
+ * An object and not the name alone, because there is more a schema will come
+ * to say here: what becomes of this record when that one is deleted, which
+ * today is one thing only (the delete is refused).
+ */
+export type FieldReference = Readonly<{ resource: string }>;
+
 export type FieldNode = Readonly<{
   /**
    * Path as segments, never a joined string. `address.street` vs
@@ -186,6 +199,13 @@ export type FieldNode = Readonly<{
    * its own cannot know whether it is editing an input or showing a record.
    */
   readOnly?: boolean;
+  /**
+   * The value names a record of another resource (`x-formation-references`
+   * in JSON Schema and OpenAPI, and the same key in a Zod `.meta()`). A form
+   * generated straight from the schema draws the control its shape asks for:
+   * what there is to pick from is a resource's to know.
+   */
+  references?: FieldReference;
   shape: FieldShape;
 }>;
 

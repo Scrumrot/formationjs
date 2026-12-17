@@ -212,6 +212,8 @@ export const oddityOpenApi = (mount = "/oddities") => {
                   "-wish",
                   "sign",
                   "-sign",
+                  "letters",
+                  "-letters",
                 ],
               },
             },
@@ -283,6 +285,12 @@ export const oddityOpenApi = (mount = "/oddities") => {
             },
             {
               name: "sign",
+              in: "query",
+              description: "Only the oddities that hold exactly this value.",
+              schema: { type: "string" },
+            },
+            {
+              name: "letters",
               in: "query",
               description: "Only the oddities that hold exactly this value.",
               schema: { type: "string" },

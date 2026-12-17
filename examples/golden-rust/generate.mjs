@@ -101,6 +101,20 @@ formation(
   "../golden/src/generated/zustand-mui9-axum/resources",
 );
 
+// And a project whose records point at each other (linked/), made the way
+// the golden API's is (examples/golden-api/linked): a member holds the key of
+// a team, of another member, of a badge and of a desk. A project, because
+// which resources there are is only known in one. The team, the badge and the
+// desk are read from that project's own schemas. The member there is Zod,
+// which this target does not take, so its schemas/member.json here is the JSON
+// Schema that Zod describes it as. The crate takes the project in as two
+// modules (src/lib.rs), and the spec holds it to the TypeScript one
+// (spec/linked.test.ts).
+execFileSync(process.execPath, [cli, "sync", "--force"], {
+  stdio: "inherit",
+  cwd: fileURLToPath(new URL("./linked", import.meta.url)),
+});
+
 // With everything a run can be asked for, though the spec only asks the
 // routes: this schema was written to be awkward, and it is as awkward for the
 // TypeScript emitters, whose output for it is typechecked here.

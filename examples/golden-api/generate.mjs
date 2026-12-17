@@ -86,3 +86,13 @@ resources.forEach((args) =>
     { stdio: "inherit" },
   ),
 );
+
+// And a project whose records point at each other (linked/): a member holds
+// the key of a team, of another member, of a badge and of a desk. A project,
+// because which resources there are is only known in one, and on Postgres,
+// because a foreign key is what keeps the pointers there. Its tests put the
+// same questions to the repositories in memory and to the tables in Postgres.
+execFileSync(process.execPath, [cli, "sync", "--force"], {
+  stdio: "inherit",
+  cwd: fileURLToPath(new URL("./linked", import.meta.url)),
+});
