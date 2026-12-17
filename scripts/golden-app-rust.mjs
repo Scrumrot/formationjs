@@ -744,6 +744,69 @@ say(
   rmSync(copy, { recursive: true, force: true });
 }
 
+// Two resources whose records point: a card is on a board, which every card
+// has, and may be held up by another card, or by none. The same two the
+// TypeScript golden app's `linked` variant adds (scripts/golden-app.mjs).
+const board = `${JSON.stringify(
+  {
+    title: "Board",
+    type: "object",
+    required: ["name"],
+    properties: { name: { type: "string", minLength: 1 } },
+  },
+  null,
+  2,
+)}\n`;
+
+const card = `${JSON.stringify(
+  {
+    title: "Card",
+    type: "object",
+    required: ["title", "boardId"],
+    properties: {
+      title: { type: "string", minLength: 1 },
+      boardId: { type: "string", format: "uuid", "x-formation-references": "Board" },
+      blockedBy: {
+        type: ["string", "null"],
+        format: "uuid",
+        "x-formation-references": "Card",
+      },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+// A card's example cannot be sent until there is a board for it to be on, so
+// the app lists it apart (`linked`), and the project's tests make the board
+// first. They then ask what a foreign key keeps, of the repositories in memory
+// and of the tables its own migrations make: a card on no board is refused,
+// with the field, and a board with a card on it is not deleted. No other
+// golden app has a record that points, so without this nothing committed
+// would run those tests, or compile the in-memory repositories wired to each
+// other, on anything.
+say("with records that point at each other: it compiles, and its tests hold each to the other");
+{
+  const copy = copied("linked");
+
+  writeFileSync(join(copy, "schemas", "board.json"), board);
+  writeFileSync(join(copy, "schemas", "card.json"), card);
+  formation(copy, "add", "schemas/board.json");
+  formation(copy, "add", "schemas/card.json");
+  execFileSync("cargo", ["fmt", "--check"], { cwd: copy, stdio: "inherit", env: inCopy });
+  execFileSync("cargo", ["clippy", "--all-targets", "--", "-D", "warnings"], {
+    cwd: copy,
+    stdio: "inherit",
+    env: inCopy,
+  });
+  execFileSync("cargo", ["test"], {
+    cwd: copy,
+    stdio: "inherit",
+    env: { ...inCopy, ...(databaseUrl === undefined ? {} : { TEST_DATABASE_URL: databaseUrl }) },
+  });
+  rmSync(copy, { recursive: true, force: true });
+}
+
 say("with no resources at all: it still compiles, and its tests pass");
 {
   const copy = copied("emptied");

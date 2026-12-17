@@ -81,7 +81,47 @@ export type AxumMounted = Readonly<{
   /** `PostgresPurchaseOrderRepository`, where a database was asked for. */
   postgresRepository?: string;
   /** The function that makes its example, where it has one, with what a test needs beside it. */
-  example?: Readonly<{ make: string; key: string; operations: readonly Operation[] }>;
+  example?: Readonly<{
+    make: string;
+    key: string;
+    operations: readonly Operation[];
+    /**
+     * The fields of the bodies that hold the key of another resource's record,
+     * and the path that resource is served under. An example with any is
+     * listed apart (`linked`): it cannot be sent until those are made.
+     */
+    needs?: readonly Readonly<{ field: string; of: string }>[];
+  }>;
+  /**
+   * Whether a copy of its in-memory repository is the same records: the app's
+   * other repositories ask it something (see `references.ts`). Left out where
+   * none does, which is most, and its repository is not one that copies.
+   */
+  shared?: boolean;
+  /**
+   * What its in-memory repository is handed to ask the others with, where it
+   * asks them anything: for each field that holds another resource's key,
+   * that resource's repository (`holds`), and before a remove, what of theirs
+   * still points at the record (`pointedAt`). Each names the other resource
+   * by its `slug`.
+   */
+  asks?: Readonly<{
+    /** `MemberAsks` */
+    type: string;
+    /** `MemberHolds`, where it holds any field to another resource. */
+    holds?: Readonly<{
+      type: string;
+      fields: readonly Readonly<{ ident: string; of: string; integer: boolean }>[];
+    }>;
+    pointedAt?: Readonly<{
+      /** `TeamReferrer` */
+      referrer: string;
+      /** `TeamKey`, in its model module. */
+      key: string;
+      integer: boolean;
+      by: readonly Readonly<{ by: string; resource: string; field: string }>[];
+    }>;
+  }>;
   /** `purchase_order_open_api`, where its routes are described. */
   openapi?: string;
 }>;
@@ -374,6 +414,229 @@ const description = (
   ];
 };
 
+/** What an example says it needs of the resources that are mounted beside it. */
+const needsOf = (
+  resource: AxumMounted,
+  mounted: readonly AxumMounted[],
+): readonly Readonly<{ field: string; of: string }>[] =>
+  (resource.example?.needs ?? []).filter((need) => mounted.some((one) => one.slug === need.of));
+
+/** One resource's example as a value, made from its module's example. */
+const exampleValue = (resource: AxumMounted): readonly string[] =>
+  resource.example === undefined
+    ? []
+    : [
+        "ResourceExample {",
+        `resource: ${rustString(resource.slug)},`,
+        `key: ${rustString(resource.example.key)},`,
+        `operations: &[${resource.example.operations.map((operation) => rustString(operation)).join(", ")}],`,
+        "create: example.create,",
+        "replace: example.replace,",
+        "refused: example.refused,",
+        "}",
+      ];
+
+/** One resource's example, as an entry of `examples`. */
+const exampleEntry = (resource: AxumMounted): readonly string[] =>
+  resource.example === undefined
+    ? []
+    : [
+        "{",
+        `let example = ${resource.module}::example::${resource.example.make}();`,
+        "",
+        ...exampleValue(resource),
+        "},",
+      ];
+
+/**
+ * The examples that need another record first, and what each needs. Always
+ * declared, empty in most projects, so that a project's tests can walk it
+ * whatever its resources are.
+ */
+const linkedExamples = (mounted: readonly AxumMounted[]): readonly string[] => {
+  const linked = mounted.filter((resource) => needsOf(resource, mounted).length > 0);
+
+  return [
+    "/// A record an example needs made first: the field of both its bodies that",
+    "/// holds that record's key, and the path the record's resource is served under.",
+    "pub struct ExampleNeed {",
+    "pub field: &'static str,",
+    "pub of: &'static str,",
+    "}",
+    "",
+    "/// An example that needs another record first. A field in `needs` holds the key",
+    "/// of a record of the resource beside it, and the value written there is a key",
+    "/// of the right kind and of no record: sent as it stands, the body is refused",
+    "/// for that field. A test makes a record of each resource needed, puts its key",
+    "/// in the field of both bodies, and then goes on as it does for any other.",
+    "pub struct LinkedExample {",
+    "pub example: ResourceExample,",
+    "pub needs: &'static [ExampleNeed],",
+    "}",
+    "",
+    "/// Every resource's example that needs other records first: see `LinkedExample`.",
+    "/// None of them is in `examples`.",
+    "pub fn linked() -> Vec<LinkedExample> {",
+    ...(linked.length === 0
+      ? ["Vec::new()"]
+      : [
+          "vec![",
+          ...linked.flatMap((resource) => [
+            "{",
+            `let example = ${resource.module}::example::${resource.example?.make ?? ""}();`,
+            "",
+            "LinkedExample {",
+            ...exampleValue(resource).map((line, index, all) =>
+              index === 0 ? `example: ${line}` : index === all.length - 1 ? `${line},` : line,
+            ),
+            `needs: &[${needsOf(resource, mounted)
+              .map(
+                (need) =>
+                  `ExampleNeed { field: ${rustString(need.field)}, of: ${rustString(need.of)} }`,
+              )
+              .join(", ")}],`,
+            "}",
+            "},",
+          ]),
+          "]",
+        ]),
+    "}",
+    "",
+  ];
+};
+
+/**
+ * What one resource's in-memory repository is handed to ask the others with,
+ * as the expression that hands it. Only what another mounted resource
+ * answers: a project is generated whole, so that is all of it.
+ */
+const askingWith = (
+  resource: AxumMounted,
+  mounted: readonly AxumMounted[],
+  last: boolean,
+): string => {
+  const asks = resource.asks;
+  const other = (slug: string): AxumMounted | undefined => mounted.find((one) => one.slug === slug);
+  const fields = asks?.holds?.fields ?? [];
+  const answered = fields.flatMap((field) => {
+    const of = other(field.of);
+
+    return of === undefined ? [] : [{ ...field, module: of.module.split("::").at(-1) ?? "" }];
+  });
+  const holds = answered.flatMap((field) => [
+    `${field.ident}: Some(std::sync::Arc::new({`,
+    `let other = made.${field.module}.clone();`,
+    "",
+    `move |key: ${field.integer ? "i64" : "&str"}| other.has(key)`,
+    "})),",
+  ]);
+  const pointed = asks?.pointedAt;
+  const by = (pointed?.by ?? []).flatMap((entry) => {
+    const of = other(entry.by);
+
+    return of === undefined ? [] : [{ ...entry, module: of.module.split("::").at(-1) ?? "" }];
+  });
+
+  return asks === undefined
+    ? ""
+    : [
+        `${resource.module}::repository::${asks.type} {`,
+        ...(asks.holds === undefined
+          ? []
+          : [
+              `holds: ${resource.module}::repository::${asks.holds.type} {`,
+              ...holds,
+              // A field whose other half is somehow not mounted asks nothing.
+              ...(answered.length < fields.length ? ["..Default::default()"] : []),
+              "},",
+            ]),
+        ...(pointed === undefined
+          ? []
+          : by.length === 0
+            ? ["pointed_at: None,"]
+            : [
+                "pointed_at: Some(std::sync::Arc::new({",
+                ...by.map((entry, index) => `let by_${index + 1} = made.${entry.module}.clone();`),
+                "",
+                `move |key: &${resource.module}::model::${pointed.key}| {`,
+                `let key = Value::from(${pointed.integer ? "*key" : "key.as_str()"});`,
+                "",
+                ...by.flatMap((entry, index) => [
+                  `${index === 0 ? "if" : "} else if"} by_${index + 1}.pointing(${rustString(entry.field)}, &key) {`,
+                  `Some(${resource.module}::repository::${pointed.referrer} { resource: ${rustString(entry.resource)}, field: ${rustString(entry.field)} })`,
+                ]),
+                "} else {",
+                "None",
+                "}",
+                "}",
+                "})),",
+              ]),
+        last ? "gate," : "gate: gate.clone(),",
+        "}",
+      ].join("\n");
+};
+
+/**
+ * The in-memory repositories, wired to each other, for an app in which one
+ * record points at another.
+ *
+ * A database holds one table to another by a foreign key. In memory there is
+ * no table, so each repository is handed questions to put to the others:
+ * whether there is a record with the key a write names, and what still holds
+ * the key of a record about to be removed. Each is made first, and then
+ * handed copies of the others to ask, because each needs the ones made after
+ * it as much as the ones made before: a copy is the same records, so what it
+ * answers is what is there when it is asked.
+ */
+const memoryFactory = (mounted: readonly AxumMounted[]): readonly string[] => {
+  const askers = mounted.filter((resource) => resource.asks !== undefined);
+  const lastAsker = askers.at(-1);
+  const field = (resource: AxumMounted): string => resource.module.split("::").at(-1) ?? "";
+
+  return [
+    "/// One in-memory repository per resource, by the name of its module.",
+    "pub struct MemoryRepositories {",
+    ...mounted.map(
+      (resource) =>
+        `pub ${field(resource)}: ${resource.module}::repository::${resource.memoryRepository},`,
+    ),
+    "}",
+    "",
+    "/// The in-memory repositories, each handed what a database's foreign keys would",
+    "/// keep for it: a write that names a record there is not is not made, and a",
+    "/// record that another points at is not removed. Each is made first and then",
+    "/// handed copies of the others to ask, since each needs the ones made after it",
+    "/// as much as those made before. A copy is the same records, so it answers",
+    "/// with what is there when it is asked.",
+    "pub fn memory_repositories() -> MemoryRepositories {",
+    "let made = MemoryRepositories {",
+    ...mounted.map(
+      (resource) =>
+        `${field(resource)}: ${resource.module}::repository::${resource.memoryRepository}::new(),`,
+    ),
+    "};",
+    "",
+    "// Taken by each write that asks another repository: one for all of them.",
+    "let gate = std::sync::Arc::new(std::sync::Mutex::new(()));",
+    "",
+    "MemoryRepositories {",
+    ...mounted.map((resource) =>
+      resource.asks === undefined
+        ? resource.shared === true
+          ? `${field(resource)}: made.${field(resource)}.clone(),`
+          : `${field(resource)}: made.${field(resource)},`
+        : `${field(resource)}: made.${field(resource)}.clone().asking(${askingWith(resource, mounted, resource === lastAsker)}),`,
+    ),
+    "}",
+    "}",
+    "",
+  ];
+};
+
+/** Whether the app's in-memory repositories ask each other anything. */
+const linksMemory = (mounted: readonly AxumMounted[]): boolean =>
+  mounted.some((resource) => resource.asks !== undefined);
+
 export const composeAxumApp = (
   resources: readonly AxumMounted[],
   options: AxumAppOptions,
@@ -391,7 +654,10 @@ export const composeAxumApp = (
     ...resource,
     module: `${options.resources}::${resource.module}`,
   }));
-  const exampled = mounted.filter((resource) => resource.example !== undefined);
+  // An example that needs another record first is listed apart (`linked`).
+  const exampled = mounted.filter(
+    (resource) => resource.example !== undefined && needsOf(resource, mounted).length === 0,
+  );
   const stored = mounted.every((resource) => resource.postgresRepository !== undefined);
   const withDatabase = options.database && stored;
   // Named where a resource takes it, and held unused where none does: the
@@ -458,34 +724,10 @@ export const composeAxumApp = (
     "/// Every resource's example. A project's tests walk this, so a resource added",
     "/// to the project is written to and read back by them the day it is added.",
     "pub fn examples() -> Vec<ResourceExample> {",
-    ...(exampled.length === 0
-      ? ["Vec::new()"]
-      : [
-          "vec![",
-          ...exampled.flatMap((resource) => {
-            const example = resource.example;
-
-            return example === undefined
-              ? []
-              : [
-                  "{",
-                  `let example = ${resource.module}::example::${example.make}();`,
-                  "",
-                  "ResourceExample {",
-                  `resource: ${rustString(resource.slug)},`,
-                  `key: ${rustString(example.key)},`,
-                  `operations: &[${example.operations.map((operation) => rustString(operation)).join(", ")}],`,
-                  "create: example.create,",
-                  "replace: example.replace,",
-                  "refused: example.refused,",
-                  "}",
-                  "},",
-                ];
-          }),
-          "]",
-        ]),
+    ...(exampled.length === 0 ? ["Vec::new()"] : ["vec![", ...exampled.flatMap(exampleEntry), "]"]),
     "}",
     "",
+    ...linkedExamples(mounted),
     ...accessDeclarations,
     ...said(mounted, options.identifies),
     "/// The path the app serves its own description at, an OpenAPI 3.1 document,",
@@ -535,15 +777,20 @@ export const composeAxumApp = (
           "/// caller of its own making for the second.",
         ]),
     `pub fn memory_app_with<A: Audit, I: Identify>(${audit}: A, ${identify}: I) -> Router {`,
+    ...(linksMemory(mounted) ? ["let repositories = memory_repositories();", ""] : []),
     ...mounts(
       mounted,
-      (resource) => `${resource.module}::repository::${resource.memoryRepository}::new()`,
+      (resource) =>
+        linksMemory(mounted)
+          ? `repositories.${resource.module.split("::").at(-1) ?? ""}`
+          : `${resource.module}::repository::${resource.memoryRepository}::new()`,
       callerPath,
       described?.path,
       options.audited,
     ),
     "}",
     "",
+    ...(linksMemory(mounted) ? memoryFactory(mounted) : []),
     ...(withDatabase
       ? [
           "/// The app over the tables of a Postgres database. The tables are the ones",

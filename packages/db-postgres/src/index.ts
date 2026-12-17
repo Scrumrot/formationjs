@@ -39,8 +39,13 @@ export {
   columnLines,
   columnSql,
   columnsOf,
+  // What a foreign key is called, from either end of it: what a repository in
+  // another language lays a refused statement at, by the names these tables
+  // give their keys.
+  constraintsFrom,
   createTableSql,
   emitTable,
+  foreignKeyFields,
   foreignKeySql,
   foreignKeysOf,
   ident,

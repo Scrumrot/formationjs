@@ -22,6 +22,19 @@ import type { FieldPlan, ModelPlan } from "./emit-model.js";
 import { readsBody } from "./emit-model.js";
 import type { RustNames } from "./names.js";
 import { sortVariants } from "./names.js";
+import {
+  asking,
+  dangles,
+  danglingCall,
+  gated,
+  memoryMethods,
+  pinned,
+  referenceDeclarations,
+  referenceFunctions,
+  referrerCall,
+  shared,
+  updateDangles,
+} from "./references.js";
 import { docLines, firstOf, rustString } from "./rust.js";
 
 /**
@@ -189,20 +202,49 @@ const recordLiteral = (
   ];
 };
 
-const traitMembers = (names: RustNames): Readonly<Record<Operation, readonly string[]>> => {
+/**
+ * What a replace comes to: the record or nothing, and where it can be refused
+ * for pointing at nothing, an enum that says that too. Only there, so that a
+ * resource that points at nothing has the trait it always had.
+ */
+const updatedType = (resource: Resource, names: RustNames): string =>
+  updateDangles(resource) ? names.updated : `Option<${names.record}>`;
+
+/**
+ * What a remove with nothing to ask comes to: whether there was a record, and
+ * where one can be pointed at, what a remove that was asked about comes to,
+ * which can say what points. Its refusal is never made, and is whatever the
+ * caller matches it as.
+ */
+const removeSignature = (
+  resource: Resource,
+  names: RustNames,
+): Readonly<{
+  generic: string;
+  result: string;
+}> =>
+  pinned(resource)
+    ? { generic: "<E: Send>", result: `${names.removed}<E>` }
+    : { generic: "", result: "bool" };
+
+const traitMembers = (
+  resource: Resource,
+  names: RustNames,
+): Readonly<Record<Operation, readonly string[]>> => {
   const result = (type: string): string =>
     `impl Future<Output = Result<${type}, ${names.storageError}>> + Send`;
+  const removal = removeSignature(resource, names);
 
   return {
     list: [`fn list(&self, query: ${names.listQuery}) -> ${result(names.page)};`],
     read: [`fn read(&self, key: ${names.key}) -> ${result(`Option<${names.record}>`)};`],
     create: [`fn create(&self, input: ${names.input}) -> ${result(names.created)};`],
     update: [
-      `fn update(&self, key: ${names.key}, input: ${names.input}) -> ${result(`Option<${names.record}>`)};`,
+      `fn update(&self, key: ${names.key}, input: ${names.input}) -> ${result(updatedType(resource, names))};`,
       `fn revise<E: Send, F: Fn(&${names.record}) -> Result<${names.input}, E> + Send>(&self, key: ${names.key}, change: F) -> ${result(`${names.revised}<E>`)};`,
     ],
     delete: [
-      `fn remove(&self, key: ${names.key}) -> ${result("bool")};`,
+      `fn remove${removal.generic}(&self, key: ${names.key}) -> ${result(removal.result)};`,
       `fn remove_if<E: Send, F: Fn(&${names.record}) -> Result<(), E> + Send>(&self, key: ${names.key}, parting: F) -> ${result(`${names.removed}<E>`)};`,
     ],
   };
@@ -728,8 +770,22 @@ const createMethod = (resource: Resource, plan: ModelPlan, names: RustNames): re
   const sentKey = `input.${plan.key.ident}`;
   const client = key.mintedBy === "client";
 
+  // A write that names, in a field which holds another record's key, a record
+  // there is not ends here, after a key already taken and before anything is
+  // counted: as the TypeScript repository does. The record's own key, where
+  // the client chose it, is a record a field may point at.
+  const astray = dangles(resource)
+    ? [
+        `if let Some(field) = ${danglingCall(resource, client ? "Some(&key)" : undefined)} {`,
+        `return Ok(${names.created}::Dangling(field));`,
+        "}",
+        "",
+      ]
+    : [];
+
   return [
     `async fn create(&self, ${taken(plan)}: ${names.input}) -> Result<${names.created}, ${names.storageError}> {`,
+    ...gated(resource, "write"),
     "let mut held = self.held();",
     ...(client
       ? [
@@ -745,10 +801,14 @@ const createMethod = (resource: Resource, plan: ModelPlan, names: RustNames): re
           `return Ok(${names.created}::Conflict);`,
           "}",
           "",
+          ...astray,
         ]
       : key.type === "integer"
-        ? ["", "held.last += 1;", "", "let key = held.last;"]
-        : ["let key = uuid::Uuid::new_v4().to_string();"]),
+        ? ["", ...astray, "held.last += 1;", "", "let key = held.last;"]
+        : [
+            ...(astray.length > 0 ? ["", ...astray] : []),
+            "let key = uuid::Uuid::new_v4().to_string();",
+          ]),
     ...(stampedOnCreate(resource) ? ["let now = now();"] : []),
     `let record = ${recordLiteral(resource, plan, names, "create").join("\n")};`,
     "",
@@ -767,17 +827,31 @@ const updateMethod = (resource: Resource, plan: ModelPlan, names: RustNames): re
       !managedWith(resource, "updated-at").some((entry) => entry.name === field.name),
   );
 
+  const dangling = updateDangles(resource);
+  const missing = dangling ? `${names.updated}::Missing` : "None";
+
   return [
-    `async fn update(&self, key: ${names.key}, ${taken(plan)}: ${names.input}) -> Result<Option<${names.record}>, ${names.storageError}> {`,
+    `async fn update(&self, key: ${names.key}, ${taken(plan)}: ${names.input}) -> Result<${updatedType(resource, names)}, ${names.storageError}> {`,
+    ...gated(resource, "write"),
     "let mut held = self.held();",
     ...(carried
-      ? ["let Some(existing) = held.records.get(&key) else {", "return Ok(None);", "};"]
-      : ["", "if !held.records.contains_key(&key) {", "return Ok(None);", "}", ""]),
+      ? ["let Some(existing) = held.records.get(&key) else {", `return Ok(${missing});`, "};"]
+      : ["", "if !held.records.contains_key(&key) {", `return Ok(${missing});`, "}", ""]),
+    // A record that is not there first, as the TypeScript repository and a
+    // database answer: an update of no row checks no key.
+    ...(dangling
+      ? [
+          `if let Some(field) = ${danglingCall(resource, undefined)} {`,
+          `return Ok(${names.updated}::Dangling(field));`,
+          "}",
+          "",
+        ]
+      : []),
     ...(stampedOnUpdate(resource) ? ["let now = now();"] : []),
     `let record = ${recordLiteral(resource, plan, names, "update").join("\n")};`,
     "",
     `held.records.insert(${resource.key.type === "integer" ? "key" : `record.${plan.key.ident}.clone()`}, record.clone());`,
-    "Ok(Some(record))",
+    dangling ? `Ok(${names.updated}::Updated(record))` : "Ok(Some(record))",
     "}",
     "",
     // The same replace, with `change` asked between finding the record and
@@ -786,6 +860,7 @@ const updateMethod = (resource: Resource, plan: ModelPlan, names: RustNames): re
     `async fn revise<E: Send, F: Fn(&${names.record}) -> Result<${names.input}, E> + Send>(&self, key: ${names.key}, change: F) -> Result<${names.revised}<E>, ${names.storageError}> {`,
     "// Held for all of it: `change` is shown the record, and what it makes is",
     "// written over that record with nothing between.",
+    ...gated(resource, "write"),
     "let mut held = self.held();",
     "let Some(existing) = held.records.get(&key) else {",
     `return Ok(${names.revised}::Missing);`,
@@ -794,6 +869,15 @@ const updateMethod = (resource: Resource, plan: ModelPlan, names: RustNames): re
     "Ok(input) => input,",
     `Err(refusal) => return Ok(${names.revised}::Refused(refusal)),`,
     "};",
+    ...(dangling
+      ? [
+          "",
+          `if let Some(field) = ${danglingCall(resource, undefined)} {`,
+          `return Ok(${names.revised}::Dangling(field));`,
+          "}",
+          "",
+        ]
+      : []),
     ...(stampedOnUpdate(resource) ? ["let now = now();"] : []),
     `let record = ${recordLiteral(resource, plan, names, "update").join("\n")};`,
     "",
@@ -803,6 +887,22 @@ const updateMethod = (resource: Resource, plan: ModelPlan, names: RustNames): re
     "",
   ];
 };
+
+/**
+ * What a remove asks last, where something can point at the record: a
+ * remove that was refused for another reason is answered with that one, as a
+ * database answers.
+ */
+const referenced = (resource: Resource, names: RustNames): readonly string[] =>
+  pinned(resource)
+    ? [
+        "",
+        `if let Some(by) = ${referrerCall(resource)} {`,
+        `return Ok(${names.removed}::Referenced(by));`,
+        "}",
+        "",
+      ]
+    : [];
 
 const methods = (
   resource: Resource,
@@ -819,15 +919,33 @@ const methods = (
   create: createMethod(resource, plan, names),
   update: updateMethod(resource, plan, names),
   delete: [
-    `async fn remove(&self, key: ${names.key}) -> Result<bool, ${names.storageError}> {`,
-    "Ok(self.held().records.remove(&key).is_some())",
-    "}",
-    "",
+    ...(pinned(resource)
+      ? [
+          `async fn remove<E: Send>(&self, key: ${names.key}) -> Result<${names.removed}<E>, ${names.storageError}> {`,
+          ...gated(resource, "remove"),
+          "let mut held = self.held();",
+          "",
+          "if !held.records.contains_key(&key) {",
+          `return Ok(${names.removed}::Missing);`,
+          "}",
+          ...referenced(resource, names),
+          "held.records.remove(&key);",
+          `Ok(${names.removed}::Removed)`,
+          "}",
+          "",
+        ]
+      : [
+          `async fn remove(&self, key: ${names.key}) -> Result<bool, ${names.storageError}> {`,
+          "Ok(self.held().records.remove(&key).is_some())",
+          "}",
+          "",
+        ]),
     // The same remove, with `parting` asked between finding the record and
     // removing it, under the one lock.
     `async fn remove_if<E: Send, F: Fn(&${names.record}) -> Result<(), E> + Send>(&self, key: ${names.key}, parting: F) -> Result<${names.removed}<E>, ${names.storageError}> {`,
     "// Held for all of it: `parting` is shown the record, and that record is",
     "// the one removed, with nothing between.",
+    ...gated(resource, "remove"),
     "let mut held = self.held();",
     "let Some(existing) = held.records.get(&key) else {",
     `return Ok(${names.removed}::Missing);`,
@@ -836,6 +954,7 @@ const methods = (
     "if let Err(refusal) = parting(existing) {",
     `return Ok(${names.removed}::Refused(refusal));`,
     "}",
+    ...referenced(resource, names),
     "",
     "held.records.remove(&key);",
     `Ok(${names.removed}::Removed)`,
@@ -905,7 +1024,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
   const noun = names.noun;
   const client = supports(resource, "create") && resource.key.mintedBy === "client";
   const implemented = methods(resource, plan, names);
-  const members = traitMembers(names);
+  const members = traitMembers(resource, names);
   const timeTypes = [
     ...(respells(resource) ? ["Duration"] : []),
     ...(stamps(resource) || respells(resource) ? ["OffsetDateTime"] : []),
@@ -1004,13 +1123,36 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
                 "/// today; it is an enum so that a second (a key already taken, where a client",
                 "/// mints it) is a variant to add and not a signature to change.",
               ]),
+          ...(dangles(resource)
+            ? [
+                "///",
+                "/// A create that names, in a field which holds another record's key, a",
+                "/// record there is not is not made, and ends `Dangling`, with the field.",
+              ]
+            : []),
           // Said for the variant that holds nothing, beside the one that holds
           // a record: see the answer enum in the handlers, which says why.
-          ...(client ? ["#[allow(clippy::large_enum_variant)]"] : []),
+          ...(client || dangles(resource) ? ["#[allow(clippy::large_enum_variant)]"] : []),
           "#[derive(Debug, Clone, PartialEq)]",
           `pub enum ${names.created} {`,
           `Created(${names.record}),`,
           ...(client ? ["Conflict,"] : []),
+          ...(dangles(resource) ? [`Dangling(${names.reference}),`] : []),
+          "}",
+          "",
+        ]
+      : []),
+    ...(updateDangles(resource)
+      ? [
+          "/// What a replace came to. No record with that key is an ordinary answer, and",
+          "/// so is a field that names a record there is not, which writes nothing:",
+          "/// callers match on it.",
+          "#[allow(clippy::large_enum_variant)]",
+          "#[derive(Debug, Clone, PartialEq)]",
+          `pub enum ${names.updated} {`,
+          `Updated(${names.record}),`,
+          "Missing,",
+          `Dangling(${names.reference}),`,
           "}",
           "",
         ]
@@ -1025,6 +1167,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           `Revised(${names.record}),`,
           "Refused(E),",
           "Missing,",
+          ...(dangles(resource) ? [`Dangling(${names.reference}),`] : []),
           "}",
           "",
         ]
@@ -1038,10 +1181,17 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           "Removed,",
           "Refused(E),",
           "Missing,",
+          ...(pinned(resource)
+            ? [
+                "/// Another record still points at it, and it is still there: what points.",
+                `Referenced(${names.referrer}),`,
+              ]
+            : []),
           "}",
           "",
         ]
       : []),
+    ...referenceDeclarations(resource, names, plan),
     "/// What storage itself got wrong: a database that is down, a query it refused.",
     "/// Never something a client sent. The routes answer it with a 500.",
     `pub type ${names.storageError} = Box<dyn std::error::Error + Send + Sync>;`,
@@ -1051,8 +1201,15 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
     ...(supports(resource, "update")
       ? [
           "///",
-          `/// \`update\` replaces the whole ${noun} and resolves \`None\` when there is none`,
-          "/// with that key.",
+          ...(updateDangles(resource)
+            ? [
+                `/// \`update\` replaces the whole ${noun}, and says so when there is none with`,
+                "/// that key.",
+              ]
+            : [
+                `/// \`update\` replaces the whole ${noun} and resolves \`None\` when there is none`,
+                "/// with that key.",
+              ]),
         ]
       : []),
     ...(supports(resource, "delete")
@@ -1061,6 +1218,20 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           `/// \`remove\` resolves whether there was ${article(noun)} ${noun} to remove. \`remove_if\` shows`,
           "/// `parting` the record as it is held, and removes that record and no other",
           "/// unless it refuses.",
+        ]
+      : []),
+    ...(dangles(resource)
+      ? [
+          "///",
+          "/// A write that names, in a field which holds another record's key, a record",
+          "/// there is not, is not made: it ends `Dangling`, with the field.",
+        ]
+      : []),
+    ...(pinned(resource)
+      ? [
+          "///",
+          `/// ${capitalize(article(noun))} ${noun} that another record points at is not removed: the remove`,
+          "/// ends `Referenced`, with what points.",
         ]
       : []),
     `pub trait ${names.repository}: Send + Sync + 'static {`,
@@ -1086,6 +1257,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
     "}",
     "",
     ...holdsFunction(resource, plan, names),
+    ...referenceFunctions(resource, names, plan),
     ...(supports(resource, "list") ? sortFunctions(resource, names) : []),
     // The plural is whatever `--plural` was given: somebody else's prose,
     // which crosses into a comment the way a description does.
@@ -1093,10 +1265,23 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
       `${capitalize(pluralNoun(resource))} held in memory: for tests, and for running the routes before a`,
     ),
     "/// database is chosen. Nothing here survives a restart.",
-    "#[derive(Debug, Default)]",
-    `pub struct ${names.memoryRepository} {`,
-    "held: Mutex<Held>,",
-    "}",
+    ...(shared(resource)
+      ? [
+          "///",
+          "/// A copy is the same records: the app's other repositories ask it what they",
+          "/// would ask its table's foreign keys, through copies of it.",
+          "#[derive(Debug, Default, Clone)]",
+          `pub struct ${names.memoryRepository} {`,
+          "held: std::sync::Arc<Mutex<Held>>,",
+          ...(asking(resource) ? [`asks: ${names.asks},`] : []),
+          "}",
+        ]
+      : [
+          "#[derive(Debug, Default)]",
+          `pub struct ${names.memoryRepository} {`,
+          "held: Mutex<Held>,",
+          "}",
+        ]),
     "",
     `impl ${names.memoryRepository} {`,
     "pub fn new() -> Self {",
@@ -1109,6 +1294,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
     "fn held(&self) -> MutexGuard<'_, Held> {",
     "self.held.lock().unwrap_or_else(PoisonError::into_inner)",
     "}",
+    ...(memoryMethods(resource, names).length > 0 ? ["", ...memoryMethods(resource, names)] : []),
     "}",
     "",
     `impl ${names.repository} for ${names.memoryRepository} {`,

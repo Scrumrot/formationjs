@@ -128,7 +128,7 @@ export const createPostgresVisitRepository = (client: SqlClient): VisitRepositor
     update: async (id) => {
       const [row] = await rows(UPDATE, [id]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: VisitKey, change: VisitChange<Refusal>) => {
       const attempt = async (left: number): Promise<VisitRevision<Refusal>> => {

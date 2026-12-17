@@ -24,7 +24,13 @@ import {
   requiredInRecord,
   supports,
 } from "@formationjs/resource";
-import { DECIMAL_PATTERN, DEFAULT_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "@formationjs/server-kit";
+import {
+  DECIMAL_PATTERN,
+  DEFAULT_LIMIT,
+  MAX_BODY_BYTES,
+  MAX_LIMIT,
+  nounOf,
+} from "@formationjs/server-kit";
 
 import type { AccessSource } from "./emit-access.js";
 import { ACCESS_NAMES, grantSource, grantsOf, guards, mayName } from "./emit-access.js";
@@ -33,6 +39,8 @@ import { AUDIT_NAMES, auditDeclarations, keepsReads, putsOnRecord } from "./emit
 import type { ModelPlan } from "./emit-model.js";
 import { readsBody, refusesRequests } from "./emit-model.js";
 import type { RustNames } from "./names.js";
+import { referenceVariants } from "./names.js";
+import { dangles, pinned, updateDangles } from "./references.js";
 import { rustString } from "./rust.js";
 
 /**
@@ -101,6 +109,9 @@ const problem = (resource: Resource, names: RustNames, guarded: boolean): readon
         ...(refusesRequests(resource) ? [`Invalid { issues: Vec<${names.issue}> },`] : []),
         ...(addressesOne(resource) ? ["NotFound,"] : []),
         ...(conflicts(resource) ? ["Conflict,"] : []),
+        // Still there: something holds its key. What does is said, so that
+        // whoever asked knows what to remove or point elsewhere first.
+        ...(pinned(resource) ? [`Referenced { by: ${names.referrer} },`] : []),
         ...(conditional(resource) ? ["Changed,"] : []),
         "}",
         "",
@@ -231,6 +242,9 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
       : []),
     ...(conflicts(resource)
       ? [`${names.answer}::Refused(${names.problem}::Conflict) => 409,`]
+      : []),
+    ...(pinned(resource)
+      ? [`${names.answer}::Refused(${names.problem}::Referenced { .. }) => 409,`]
       : []),
     ...(conditional(resource)
       ? [`${names.answer}::Refused(${names.problem}::Changed) => 412,`]
@@ -1246,6 +1260,7 @@ const operations = (
       ...(conflicts(resource)
         ? [`${names.created}::Conflict => ${names.answer}::Refused(${names.problem}::Conflict),`]
         : []),
+      ...(dangles(resource) ? [`${names.created}::Dangling(field) => astray(field),`] : []),
       `${names.created}::Created(record) => ${names.answer}::Created {`,
       `location: encoded(${keyText}),`,
       "record,",
@@ -1278,9 +1293,21 @@ const operations = (
       "};",
       "",
       "// A replace that names no version writes over whatever is there.",
-      "let Some(if_match) = if_match else {",
-      `return Ok(repository.update(key, input).await?.map_or(NOT_FOUND, ${names.answer}::Found));`,
-      "};",
+      ...(updateDangles(resource)
+        ? [
+            "let Some(if_match) = if_match else {",
+            "return Ok(match repository.update(key, input).await? {",
+            `${names.updated}::Updated(record) => ${names.answer}::Found(record),`,
+            `${names.updated}::Missing => NOT_FOUND,`,
+            `${names.updated}::Dangling(field) => astray(field),`,
+            "});",
+            "};",
+          ]
+        : [
+            "let Some(if_match) = if_match else {",
+            `return Ok(repository.update(key, input).await?.map_or(NOT_FOUND, ${names.answer}::Found));`,
+            "};",
+          ]),
       "// One that names a version is shown the record as it is held, and writes",
       "// over it only where it is that version.",
       "let revised = repository",
@@ -1328,13 +1355,22 @@ const operations = (
       `pub async fn remove${generic}(repository: &R, raw: &str, if_match: Option<&str>) -> ${result} {`,
       ...readKey,
       "// A delete that names no version removes whatever is there.",
-      "let Some(if_match) = if_match else {",
-      "return Ok(if repository.remove(key).await? {",
-      `${names.answer}::Removed`,
-      "} else {",
-      "NOT_FOUND",
-      "});",
-      "};",
+      ...(pinned(resource)
+        ? [
+            "// Unless something points at it: that is asked, whatever version is named.",
+            "let Some(if_match) = if_match else {",
+            "return Ok(removed_as(repository.remove(key).await?));",
+            "};",
+          ]
+        : [
+            "let Some(if_match) = if_match else {",
+            "return Ok(if repository.remove(key).await? {",
+            `${names.answer}::Removed`,
+            "} else {",
+            "NOT_FOUND",
+            "});",
+            "};",
+          ]),
       "// One that names a version is shown the record as it is held, and removes",
       "// it only where it is that version.",
       "let removed = repository",
@@ -1347,11 +1383,15 @@ const operations = (
       "})",
       ".await?;",
       "",
-      "Ok(match removed {",
-      `${names.removed}::Removed => ${names.answer}::Removed,`,
-      `${names.removed}::Refused(problem) => ${names.answer}::Refused(problem),`,
-      `${names.removed}::Missing => NOT_FOUND,`,
-      "})",
+      ...(pinned(resource)
+        ? ["Ok(removed_as(removed))"]
+        : [
+            "Ok(match removed {",
+            `${names.removed}::Removed => ${names.answer}::Removed,`,
+            `${names.removed}::Refused(problem) => ${names.answer}::Refused(problem),`,
+            `${names.removed}::Missing => NOT_FOUND,`,
+            "})",
+          ]),
       "}",
       "",
     ],
@@ -1409,7 +1449,9 @@ const summary = (resource: Resource): Readonly<Record<Operation, string>> => ({
     "update   replaces: 200 with the record, 422 with issues, 404, or 412",
     "//   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 412",
   ].join("\n"),
-  delete: "remove   204, 404, or 412",
+  delete: pinned(resource)
+    ? "remove   204, 404, 409 with what points at it, or 412"
+    : "remove   204, 404, or 412",
 });
 
 /**
@@ -1573,6 +1615,34 @@ const recording = (
  * Whether the handlers match text against a pattern: only an end of a range is
  * read by one, and a whole number's is read without.
  */
+/**
+ * A write that names a record there is not, as an answer: a 422 with the
+ * field, in the words the TypeScript handlers use. What is wrong with the
+ * request is the field, so it is answered as any other value that cannot be
+ * held is: a form shows it where the value was typed.
+ */
+const astrayFunction = (resource: Resource, names: RustNames): readonly string[] => [
+  "/// A write that names a record there is not, as an answer. What is wrong with",
+  "/// the request is the field, so it is answered as any other value that cannot",
+  "/// be held is: a form shows it where the value was typed.",
+  `fn astray(field: ${names.reference}) -> ${names.answer} {`,
+  "let (path, message) = match field {",
+  ...referenceVariants(resource).map(
+    ({ field, to, variant }) =>
+      `${names.reference}::${variant} => (${rustString(field)}, ${rustString(`There is no ${nounOf(to)} with this key`)}),`,
+  ),
+  "};",
+  "",
+  `${names.answer}::Refused(${names.problem}::Invalid {`,
+  `issues: vec![${names.issue} {`,
+  "path: path.to_string(),",
+  "message: message.to_string(),",
+  "}],",
+  "})",
+  "}",
+  "",
+];
+
 const matchesPatterns = (resource: Resource): boolean =>
   rangeFields(resource).some(({ kind }) => kind !== "integer");
 
@@ -1616,6 +1686,9 @@ export const emitHandlers = (
   ];
   const repositoryImports = [
     ...(supports(resource, "create") ? [names.created] : []),
+    ...(dangles(resource) ? [names.reference] : []),
+    ...(pinned(resource) ? [names.referrer] : []),
+    ...(updateDangles(resource) ? [names.updated] : []),
     ...(filterFields(resource).length > 0 ? [names.filter] : []),
     ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
     ...(rangeFields(resource).length > 0 ? [names.ranges] : []),
@@ -1682,11 +1755,28 @@ export const emitHandlers = (
           `${names.revised}::Revised(record) => ${names.answer}::Found(record),`,
           `${names.revised}::Refused(problem) => ${names.answer}::Refused(problem),`,
           `${names.revised}::Missing => NOT_FOUND,`,
+          ...(dangles(resource) ? [`${names.revised}::Dangling(field) => astray(field),`] : []),
           "}",
           "}",
           "",
         ]
       : []),
+    ...(pinned(resource)
+      ? [
+          "/// What a remove came to, as an answer: asked about first or not, it is",
+          "/// refused alike for what points at the record.",
+          `fn removed_as(removed: ${names.removed}<${names.problem}>) -> ${names.answer} {`,
+          "match removed {",
+          `${names.removed}::Removed => ${names.answer}::Removed,`,
+          `${names.removed}::Refused(problem) => ${names.answer}::Refused(problem),`,
+          `${names.removed}::Missing => NOT_FOUND,`,
+          `${names.removed}::Referenced(by) => ${names.answer}::Refused(${names.problem}::Referenced { by }),`,
+          "}",
+          "}",
+          "",
+        ]
+      : []),
+    ...(dangles(resource) ? astrayFunction(resource, names) : []),
     ...(supports(resource, "create") ? encoded : []),
     ...(reads
       ? [

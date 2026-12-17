@@ -292,7 +292,7 @@ export const createPostgresOddityRepository = (client: SqlClient): OddityReposit
         plain(input.sign),
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: OddityKey, change: OddityChange<Refusal>) => {
       const attempt = async (left: number): Promise<OddityRevision<Refusal>> => {

@@ -9,6 +9,7 @@ export type {
   OddityListQuery,
   OddityPage,
   OddityCreateResult,
+  OddityUpdateResult,
   OddityChange,
   OddityRevision,
   OddityParting,
