@@ -331,7 +331,10 @@ const printImports = (module: ComponentModule, imports: ImportMap): string => {
   const used = [...new Set(module.components.flatMap(componentRefs))]
     .filter((name) => !own.has(name))
     .flatMap((name) => {
-      const source = known[name];
+      // Its own, and not one every object has: `toString` and `constructor`
+      // are names a local can have, and read off the map they were
+      // `Object.prototype`'s functions, which have no `from` to sort by.
+      const source = Object.hasOwn(known, name) ? known[name] : undefined;
 
       return source === undefined || source.from === `./${module.name}` ? [] : [{ name, source }];
     });

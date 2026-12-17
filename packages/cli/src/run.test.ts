@@ -42,6 +42,21 @@ describe("how a delivery ends, as a run", () => {
     expect(result.diagnostics[0]?.message).toContain("EPERM: operation not permitted");
   });
 
+  it("calls a file that leads out of where a confined run may write usage, and says what to do", () => {
+    const result = run({
+      kind: "outside",
+      paths: ["src/tasks/model.ts", "src/tasks/routes.ts"],
+      within: "/work/app",
+    });
+
+    // Not `io`: the file system refused nothing, and would have written it.
+    expect(result).toMatchObject({ ok: false, problem: "usage", files: [] });
+    expect(result.diagnostics[0]).toMatchObject({ severity: "error", code: "run/outside" });
+    expect(result.diagnostics[0]?.message).toBe(
+      "src/tasks/model.ts, src/tasks/routes.ts lead outside the directory this run may write in (/work/app): a link on the way leads somewhere else. Nothing was written. Replace the link with a folder or a file of the project's own, or run formation yourself in that directory, where it writes wherever the project's own links lead.",
+    );
+  });
+
   it("says which files had already been replaced when it stopped part way", () => {
     const result = run({
       kind: "failed",

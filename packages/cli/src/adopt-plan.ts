@@ -400,6 +400,21 @@ const planPackage = (found: FoundPackage, choices: AdoptChoices, cli: string): A
 
   if (questions.length > 0) return { kind: "refused", diagnostics: questions };
 
+  // A database that was asked for by name and is not going to be used. One
+  // only found among the project's packages is left out without a word,
+  // being for something formation was not asked about; one typed as a flag
+  // was asked about, and a run that ended well said nothing of it at all.
+  if (choices.db !== undefined && choices.db !== NONE && stored === undefined) {
+    return {
+      kind: "refused",
+      diagnostics: [
+        refusal(
+          `--db ${choices.db} is where routes formation writes keep their records, and none are asked for: with --ui and no --api, the pages call an API that is somebody else's. Add --api to have routes written here, or leave --db out.`,
+        ),
+      ],
+    };
+  }
+
   if (apiFrameworkIds.some((id) => id === apiId && apiFrameworks[id].language === "rust")) {
     return {
       kind: "refused",
@@ -625,6 +640,15 @@ const planCrate = (found: FoundCrate, choices: AdoptChoices, cli: string): Adopt
   // generated too, and declares the resources and nothing else.
   const app = `${out}_app`;
   const asModule = (path: string): string => path.split("/").slice(1).join("::");
+  // Where the two are declared, and as what: a module is declared by its own
+  // name in the module it is in, and `pub mod api::formation;` is no Rust.
+  // Under `src` that is the crate's root; further down, the module above.
+  const above = out.split("/").slice(1, -1);
+  const declared = (path: string): string => `pub mod ${path.split("/").at(-1) ?? ""};`;
+  const declaring =
+    above.length === 0
+      ? `Declare the two modules beside your own in src/lib.rs: ${declared(out)} and ${declared(app)}. In a program with no library, declare them in src/main.rs with #[allow(dead_code)] above each, since you will not call all of it.`
+      : `Declare the two modules in the module they are in, ${above.join("::")} (src/${above.join("/")}.rs or src/${above.join("/")}/mod.rs): ${declared(out)} and ${declared(app)}. In a program with no library, put #[allow(dead_code)] above each, since you will not call all of it.`;
   const short = needs.filter((need) => {
     const here = crates[need.name];
 
@@ -666,7 +690,7 @@ const planCrate = (found: FoundCrate, choices: AdoptChoices, cli: string): Adopt
     next: [...short.map(cargoAdd), `npx @formationjs/cli@${cli} add <schema>`],
     said: [
       told(
-        `Declare the two modules beside your own in src/lib.rs: pub mod ${asModule(out)}; and pub mod ${asModule(app)};. In a program with no library, declare them in src/main.rs with #[allow(dead_code)] above each, since you will not call all of it. Then, once there is a resource, one line mounts it and every one after it, on a router that already has its state: ${MOUNTED.axum(routes)}.${db === undefined ? ' Records are held in memory and gone at a restart. Where they belong in Postgres, put "db": "postgres" under "server" in the config.' : ""}`,
+        `${declaring} Then, once there is a resource, one line mounts it and every one after it, on a router that already has its state: ${MOUNTED.axum(routes)}.${db === undefined ? ' Records are held in memory and gone at a restart. Where they belong in Postgres, put "db": "postgres" under "server" in the config.' : ""}`,
       ),
       told(authSaid(auth)),
       ...(db === undefined

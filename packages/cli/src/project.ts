@@ -78,7 +78,7 @@ import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
 import type { DeliveredFile } from "./deliver.js";
-import { deliver, withHeader } from "./deliver.js";
+import { RECORDS, deliver, withHeader } from "./deliver.js";
 import {
   componentsAliasFor,
   componentsAliasNear,
@@ -524,6 +524,37 @@ const importFrom = (module: string, folder: string): string => {
  * names one bare leaves which to the diagnostic's path, which a person
  * reading a terminal is not shown.
  */
+/**
+ * The paths of the service that formation writes to and that are in the
+ * folder it keeps its own record in, each as a diagnostic at its key. The
+ * web side's were refused already, where they are read (`webOf`).
+ *
+ * That folder is set apart from every run: nothing in it is ever removed as
+ * "a file this run no longer generates", whatever a record says. So a
+ * project generated into it was written and never tidied, a resource taken
+ * out of the config stayed there for good, and `adopt --out .formation`
+ * made such a project without a word.
+ */
+const inRecords = (config: ProjectConfig, root: string): readonly Diagnostic[] =>
+  [
+    { key: ["server", "out"], path: config.server.out },
+    { key: ["server", "app"], path: config.server.app },
+    { key: ["server", "migrations"], path: config.server.migrations },
+  ].flatMap(({ key, path }) => {
+    const [top] = path === undefined ? [] : relative(root, resolve(root, path)).split(/[\\/]/);
+
+    // However it is cased: on most disks a person has, `.Formation` is the
+    // same folder.
+    return path !== undefined && top?.toLowerCase() === RECORDS
+      ? [
+          invalidConfig(
+            `${keyNamed(key)} is "${path}", which is in ${RECORDS}: the folder formation keeps its own record of the project in. Nothing is generated there, because nothing there is ever removed by a run. Name a folder of the project's own, such as src/formation.`,
+            key,
+          ),
+        ]
+      : [];
+  });
+
 const keyNamed = (key: readonly string[]): string => {
   const [section, name] = key;
 
@@ -1519,6 +1550,10 @@ const settleProject = async (
     ]);
   }
 
+  const recorded = inRecords(config, root);
+
+  if (recorded.length > 0) return failed(recorded);
+
   // Before the schemas are read: telling what kind of schema a file is opens
   // it, and reading a Zod schema runs it.
   const escaped = within === undefined ? [] : await escapes(config, root, schemaRoot, within);
@@ -2205,9 +2240,9 @@ export const syncProject = async (
         folder: cwd,
         cwd,
         ...options,
+        ...(within === undefined ? {} : { within }),
         project: {
           ...recordOf(config.value, cwd, project.value.files),
-          ...(within === undefined ? {} : { within }),
           prune: pruneScope(config.value, cwd),
         },
       }),
@@ -2515,9 +2550,9 @@ const addResource = async (
       force: options.force,
       dryRun: options.dryRun,
       alongside: content === existing ? [] : [{ path: CONFIG_FILE, content }],
+      ...(within === undefined ? {} : { within }),
       project: {
         ...recordOf(config, cwd, project.value.files),
-        ...(within === undefined ? {} : { within }),
         prune: pruneScope(config, cwd),
       },
     }),
@@ -2914,6 +2949,9 @@ export const executeCreate = async (
   directory: string,
   options: CreateOptions,
   cwd: string = process.cwd(),
+  // A directory the run is confined to: see `executeSync`. A directory that
+  // is created into can already be there, with a link in it.
+  within?: string,
 ): Promise<RunResult> => {
   const found = await templateFor(options.template, cwd);
 
@@ -2946,8 +2984,14 @@ export const executeCreate = async (
     ]);
   }
 
-  // Before the lock too, for the same reason.
-  const misnamed = refusedName(options.name);
+  // Before the lock too, for the same reason. Not of a project in Rust,
+  // whose name is its crate's and is asked about as one below: `events` is
+  // a module of Node's and a crate like any other, and a service in Rust was
+  // refused it for a package.json it does not have. Where such a project
+  // has one all the same (its browser's half), that is found out from the
+  // files it is made of, further down.
+  const rustic = languageOf(configFor(template, chosen.choices)) === "rust";
+  const misnamed = rustic ? [] : refusedName(options.name);
 
   if (misnamed.length > 0) return failedRun({ command: "create" }, "usage", misnamed);
 
@@ -3015,6 +3059,15 @@ export const executeCreate = async (
     }
 
     const { skeleton } = drafted.value;
+    // A project in Rust with a package of its own in it, which the name is
+    // written into as it is into the crate.
+    const unpackaged =
+      rust && skeleton.some((file) => basename(file.path) === "package.json")
+        ? refusedName(options.name)
+        : [];
+
+    if (unpackaged.length > 0) return failedRun({ command: "create" }, "usage", unpackaged);
+
     const project = { value: drafted.value.project, diagnostics: drafted.value.diagnostics };
     const scripts = scriptsOf(skeleton);
     const app = appFolderOf(skeleton, config);
@@ -3028,6 +3081,7 @@ export const executeCreate = async (
       cwd: root,
       force: options.force,
       dryRun: options.dryRun,
+      ...(within === undefined ? {} : { within }),
       // And which template it was, so that `upgrade` need not be told.
       template: {
         ...(ours ? { id: options.template } : {}),

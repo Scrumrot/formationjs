@@ -181,6 +181,20 @@ const text = (value: string): string =>
  */
 const PIECE = /"(?:[^"]|"")*"|E'(?:[^'\\]|''|\\[\s\S])*'|'(?:[^']|'')*'|["'$]|--|\/\*/g;
 
+/**
+ * An expression with a column renamed in it, as Postgres leaves a check when
+ * its column is renamed: the name where it is a name, and not the same
+ * characters inside the text a check compares with.
+ *
+ * `from` and `to` are quoted names (`ident`). Every place of `from` used
+ * to be replaced, wherever it stood, so for a column `x` whose one value is
+ * the text `"x"`, `"x" in ('"x"')` was foretold as `"y" in ('"y"')`: the
+ * check the new column has, which the old one is not. The recipe for the
+ * rename then left the old rule in force under the new rule's name.
+ */
+export const renamedIn = (expression: string, from: string, to: string): string =>
+  expression.replace(PIECE, (piece) => (piece === from ? to : piece));
+
 /** One thing inside an escape string as `sqlEscape` and `text` write it, and nothing else an escape string can hold. */
 const WRITTEN = /''|\\\\|\\r|\\u[0-9A-F]{4}|\\U[0-9A-F]{8}|[^'\\]/g;
 
@@ -853,6 +867,15 @@ const quoted = (name: string): string => `"${name}"`;
 const SYSTEM_COLUMNS: readonly string[] = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
 
 /**
+ * What is put after a field's name before its fingerprint is taken, where the
+ * fingerprint of the name alone is the one in the key's column (see `naming`).
+ * The one character a name is least likely to have in it: a second field
+ * whose name is the first's and this would take the same fingerprint, which
+ * is the chance any two fingerprints have of being one, and no more.
+ */
+const BESIDE_KEY = "\u0000";
+
+/**
  * What each column is called. A column's name is a function of its own
  * field's name, and of nothing about where the field stands.
  *
@@ -881,6 +904,15 @@ const SYSTEM_COLUMNS: readonly string[] = ["tableoid", "xmin", "cmin", "xmax", "
  * shared too, with a column no table can be without, and is named the same
  * way. That holds for the key as well, which otherwise keeps its plain name:
  * here there is no plain name for it to keep.
+ *
+ * And a key too long for Postgres is cut and given a fingerprint of its
+ * fold, which is the name a field has if its own name is that fold: a key
+ * `myLongName…` and a field `my_long_name…`, past 63 bytes, were one column
+ * twice in a `create table` Postgres refuses, with nothing said. The key's
+ * column is in tables that exist, so it stays as it is and the field gives
+ * way, as a field does to a key everywhere else: its fingerprint is taken of
+ * its name and a mark no field name has in it, which is still a function of
+ * the field's own name and of nothing about where it stands.
  */
 /**
  * The column a key is held in. From the key alone, so that a table that
@@ -894,21 +926,49 @@ const keyColumnName = (key: ResourceKey): string => {
 };
 
 /**
- * A field's column where no other field of its table folds to the same name:
- * from the field and the table's key column alone.
+ * A table's key as a field's column is named beside it: what the key's name
+ * folds to, and the column it is held in. The two differ for a key that was
+ * cut to what Postgres keeps, or that folds to a column of Postgres's own.
  */
-const columnAlone = (keyColumn: string, field: string): string => {
+type KeyNamed = Readonly<{ base: string; column: string }>;
+
+const keyNamed = (key: ResourceKey): KeyNamed => ({
+  base: snake(key.name) || "id",
+  column: keyColumnName(key),
+});
+
+/**
+ * A column that would be the key's own, named again from the field's name and
+ * a mark no field's name holds: a field whose long name is cut to the same 63
+ * bytes as a long key's, fingerprint and all, was a second column of the
+ * key's name and a table Postgres refused.
+ */
+const besideKey = (key: KeyNamed, field: string, column: string): string =>
+  column === key.column ? fingerprinted(snake(field) || "field", `${field}${BESIDE_KEY}`) : column;
+
+/**
+ * A field's column where no other field of its table folds to the same name:
+ * from the field and the table's key alone. Asked of the key's fold and not
+ * its column: a field that folds as the key does is sharing with it, whatever
+ * the key's column came to be called.
+ */
+const columnAlone = (key: KeyNamed, field: string): string => {
   const base = snake(field);
 
-  return base === ""
-    ? fingerprinted("field", field)
-    : base === keyColumn || SYSTEM_COLUMNS.includes(base) || byteLength(base) > IDENTIFIER_LIMIT
-      ? fingerprinted(base, field)
-      : base;
+  return besideKey(
+    key,
+    field,
+    base === ""
+      ? fingerprinted("field", field)
+      : base === key.base || SYSTEM_COLUMNS.includes(base) || byteLength(base) > IDENTIFIER_LIMIT
+        ? fingerprinted(base, field)
+        : base,
+  );
 };
 
 /** And where another does: by its fingerprint, whatever else is so. */
-const columnShared = (field: string): string => fingerprinted(snake(field) || "field", field);
+const columnShared = (key: KeyNamed, field: string): string =>
+  besideKey(key, field, fingerprinted(snake(field) || "field", field));
 
 /**
  * The names the foreign key from a field of another table can have, there
@@ -919,9 +979,9 @@ const columnShared = (field: string): string => fingerprinted(snake(field) || "f
  */
 export const constraintsFrom = (referrer: Referrer): readonly string[] => {
   const table = tableName(referrer.from);
-  const key = keyColumnName(referrer.from.key);
+  const key = keyNamed(referrer.from.key);
 
-  return [...new Set([columnAlone(key, referrer.field), columnShared(referrer.field)])].map(
+  return [...new Set([columnAlone(key, referrer.field), columnShared(key, referrer.field)])].map(
     (column) => constraintName(table, column, "fkey"),
   );
 };
@@ -933,9 +993,13 @@ const naming = (resource: Resource): Naming => {
   const bases = fields.map(snake);
   const sharing = (base: string): readonly string[] =>
     fields.filter((_, index) => bases[index] === base);
-  const shared = (base: string): boolean => base === key || sharing(base).length > 1;
+  // The key's fold and not its column: a key that was cut, or that folds to
+  // one of Postgres's own, has a column no field folds to, and a field that
+  // folds as it does is still sharing with it.
+  const shared = (base: string): boolean => base === keyBase || sharing(base).length > 1;
+  const beside = keyNamed(resource.key);
   const named = (field: string, base: string): string =>
-    sharing(base).length > 1 ? columnShared(field) : columnAlone(key, field);
+    sharing(base).length > 1 ? columnShared(beside, field) : columnAlone(beside, field);
   const others = fields.map((field, index) => named(field, bases[index] ?? ""));
   // One sentence for a name taken by Postgres, whoever asked for it. A base
   // that several fields share is left to the warning below, which already
@@ -963,12 +1027,12 @@ const naming = (resource: Resource): Naming => {
         .filter((base) => base !== "" && shared(base))
         .map((base) => {
           const group = sharing(base);
-          const onKey = base === key;
+          const onKey = base === keyBase;
 
           return {
             severity: "warning" as const,
             code: "resource/column-name-shared" as const,
-            message: `${[...group.map(quoted), ...(onKey ? [`the key ${quoted(resource.key.name)}`] : [])].join(" and ")} fold to one column name, ${quoted(base)}.${onKey ? " The key keeps it." : ""} So that no column can pass from one field to another when a field is added, removed or moved, ${group.length === 1 ? "the field's column is" : "each field's column is"} named with a fingerprint of the field's own name: ${group.map((field) => quoted(named(field, base))).join(", ")}. Rename a field to give it a plain column name.`,
+            message: `${[...group.map(quoted), ...(onKey ? [`the key ${quoted(resource.key.name)}`] : [])].join(" and ")} fold to one column name, ${quoted(base)}.${onKey ? (key === base ? " The key keeps it." : ` The key's column is ${quoted(key)}.`) : ""} So that no column can pass from one field to another when a field is added, removed or moved, ${group.length === 1 ? "the field's column is" : "each field's column is"} named with a fingerprint of the field's own name: ${group.map((field) => quoted(named(field, base))).join(", ")}. Rename a field to give it a plain column name.`,
             path: [group[0] ?? resource.key.name],
           };
         }),

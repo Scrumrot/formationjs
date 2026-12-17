@@ -49,6 +49,7 @@ export type DiagnosticCode =
   // formatter that cannot be loaded, and what a run replaced or left behind.
   | "run/in-progress"
   | "run/io"
+  | "run/outside"
   | "run/formatter-config"
   | "run/output-unparseable"
   | "run/unexpected"

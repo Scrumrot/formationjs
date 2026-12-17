@@ -36,5 +36,8 @@ export const importSpecifier = (fromDir: string, target: string): string => {
   const bare = path.slice(0, path.length - extension.length);
   const specifier = `${bare}${WRITTEN[extension.toLowerCase()] ?? ""}`;
 
-  return specifier.startsWith(".") ? specifier : `./${specifier}`;
+  // A path that climbs is relative as it stands. Any other is one from here,
+  // and says so: `.schemas/task` begins with a dot and is still a package's
+  // name to whatever resolves it, as `schemas/task` is.
+  return specifier.startsWith("../") ? specifier : `./${specifier}`;
 };

@@ -787,6 +787,42 @@ describe("what a server found wrong with a submit", () => {
     expect(await screen.findByText("warehouse.region: Not served")).toBeTruthy();
   });
 
+  it("shows what is said of a union beside its picker, with a branch chosen", async () => {
+    const user = userEvent.setup();
+
+    // A profile the schema accepts, card and all, so the submit goes out.
+    profile.reset({
+      ...profile.values(),
+      fullName: "Ada Lovelace",
+      email: "ada@example.com",
+      password: "correct-horse",
+      confirmPassword: "correct-horse",
+      role: "editor",
+      birthday: new Date(1990, 6, 15),
+      address: { street: "1 Analytical Way", city: "London", postalCode: undefined },
+      contacts: [{ name: "Charles", phone: undefined, kind: "work", emails: [] }],
+      payment: { method: "card", last4: "4242" },
+    });
+
+    render(
+      <ProfileForm onSubmit={() => [{ path: "payment", message: "Cards are not taken today" }]} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    // Two of the four libraries' forms held back whatever was at the union's
+    // own path once a branch was chosen, for the sake of a "choose one" that
+    // choosing had already answered. This was then shown nowhere at all: not
+    // here, and not as the form's, since the form has a control at the path.
+    expect(await screen.findByText("Cards are not taken today")).toBeTruthy();
+    expect(descriptionOf(screen.getByRole("combobox", { name: /^Payment/ }))).toContain(
+      "Cards are not taken today",
+    );
+
+    // And it goes with the branch it was said of.
+    await choose(user, /^Payment/, "Bank");
+    expect(screen.queryByText("Cards are not taken today")).toBeNull();
+  });
+
   it("takes each answer in place of the one before", async () => {
     const user = userEvent.setup();
     const onSubmit = vi

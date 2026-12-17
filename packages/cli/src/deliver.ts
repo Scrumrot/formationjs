@@ -51,7 +51,7 @@ import {
  */
 
 /** Where formation keeps its own record of a project: the manifest, and the lock a run holds. */
-const RECORDS = ".formation";
+export const RECORDS = ".formation";
 
 const MANIFEST = join(RECORDS, "manifest.json");
 
@@ -138,6 +138,16 @@ export type Delivery =
   /** Files edited since formation wrote them stand in the way. Nothing was written. */
   | Readonly<{ kind: "blocked"; edited: readonly string[] }>
   /**
+   * A confined run (`DeliverRequest.within`) had a file to write that leads
+   * out of the directory it is confined to. Nothing was read or written.
+   */
+  | Readonly<{
+      kind: "outside";
+      /** Every file that leads out, relative to `cwd`. */
+      paths: readonly string[];
+      within: string;
+    }>
+  /**
    * The file system refused: a path that cannot be read, created, written or
    * replaced. Nothing formation or the schema did wrong.
    */
@@ -180,6 +190,20 @@ export type DeliverRequest = Readonly<{
   force: boolean;
   dryRun: boolean;
   /**
+   * A directory the run is confined to, when it is: what the MCP server
+   * starts every run with, because there the checkout was not necessarily
+   * written by whoever asked for the run.
+   *
+   * Nothing is written that does not resolve to somewhere inside it, every
+   * link on the way followed, and nothing is removed that does not. Asked of
+   * each file and not of the folders the run was given, which its caller has
+   * already asked about: `src` is in the project, and `src/tasks` in it can
+   * be a junction to anywhere. A run that asked only about `src` wrote a
+   * resource's files through one, into a directory outside the one it was
+   * confined to.
+   */
+  within?: string;
+  /**
    * Files of the project's own that have to change together with this
    * delivery, paths relative to `cwd`. Written as given: not formatted, never
    * held to the ownership rule, not recorded in the manifest, and not reported
@@ -219,12 +243,6 @@ export type DeliverRequest = Readonly<{
      */
     named?: Readonly<Record<string, string>>;
     /**
-     * A directory the run is confined to, when it is (see `generateProject`).
-     * Nothing is removed that does not resolve to somewhere inside it,
-     * whatever the config names.
-     */
-    within?: string;
-    /**
      * Given, a file the last run generated from the config and this one does
      * not is removed, if nobody edited it, wherever in the project the last
      * run put it, and outside the project under a directory `prune.under`
@@ -254,10 +272,41 @@ const NOTHING_SEEN: Survey = new Map();
 const LISTED = 5;
 
 /** Paths for a sentence: all of a few, and the first of many with a count of the rest. */
-const listed = (keys: readonly string[]): string =>
+export const listed = (keys: readonly string[]): string =>
   keys.length > LISTED
     ? `${keys.slice(0, LISTED).join(", ")} and ${keys.length - LISTED} more`
     : keys.join(", ");
+
+/**
+ * Takes files off the record, for a run that removed them itself or handed
+ * them to the project after its delivery was made (`upgrade`, for what a
+ * template no longer has). Says nothing where there is no record, or none
+ * that can be read or written: the files are gone either way, and the worst
+ * that is left is what was there before this.
+ *
+ * Without it a file an upgrade removed stayed on record with what it had
+ * held. When a later version of the template had the file again, a record
+ * and no file read as "somebody deleted this", and it was never put back.
+ */
+export const forget = async (
+  cwd: string,
+  keys: readonly string[],
+  disk: Disk = fs,
+): Promise<void> => {
+  const path = join(cwd, MANIFEST);
+  const recorded = keys.length === 0 ? undefined : await readText(path);
+
+  if (recorded?.kind !== "read" || recorded.text === undefined) return;
+
+  const manifest = parseManifest(recorded.text);
+  const kept = Object.fromEntries(
+    Object.entries(manifest.files).filter(([key]) => !keys.includes(key)),
+  );
+
+  if (Object.keys(kept).length === Object.keys(manifest.files).length) return;
+
+  await commit([{ destination: path, content: serialized({ ...manifest, files: kept }) }], disk);
+};
 
 export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise<Delivery> => {
   const beside = request.beside;
@@ -280,6 +329,30 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
   // project has an absolute path for a key, which `join` would bury under `cwd`.
   const atKey = (key: string): string => resolve(request.cwd, key);
   const manifestPath = join(request.cwd, MANIFEST);
+  const confined = request.within;
+  // Before any of them is so much as read: where each file this run would
+  // write really is. The record is one of them, and so is whatever changes
+  // with the delivery. Asked of a dry run too, which is how a caller finds
+  // out what a run would do.
+  const leading =
+    confined === undefined
+      ? []
+      : await Promise.all(
+          [
+            ...formatted.files.map((entry) => entry.destination),
+            ...(request.alongside ?? []).map((file) => join(request.cwd, file.path)),
+            manifestPath,
+          ].map(async (destination) => ({
+            key: keyOf(destination),
+            stays: await staysInside(confined, destination),
+          })),
+        );
+  const astray = leading.filter(({ stays }) => !stays).map(({ key }) => key);
+
+  if (confined !== undefined && astray.length > 0) {
+    return { kind: "outside", paths: astray, within: confined };
+  }
+
   const recorded = await readText(manifestPath);
   const looked = await Promise.all(
     formatted.files.map(async (entry) => ({
@@ -398,7 +471,6 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
     request.cwd,
     ...current.filter((top) => top !== "" && placeKind(top) !== "malformed").map(atKey),
   ];
-  const confined = request.project?.within;
   const mayReach = async (path: string): Promise<boolean> =>
     (await Promise.all(roots.map((directory) => staysInside(directory, path)))).some(
       (stays) => stays,

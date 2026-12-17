@@ -185,7 +185,11 @@ export const wordsOrListOf = (shape: FieldShape): WordsOrList | undefined => {
     union.variants.some((variant) => variant.kind !== "array" && variant.kind !== "enum") ||
     // Compared as text because that is how the picker carries them, and how
     // the generated code looks a word up again.
-    new Set(words.map((word) => String(word.value))).size !== words.length
+    new Set(words.map((word) => String(word.value))).size !== words.length ||
+    // And "" is what the picker holds while nothing is chosen, as it is for a
+    // union a property tells apart (`variantFieldOf`). A word that is "" was
+    // a menu item with no value, which one kit throws at as it is drawn.
+    words.some((word) => word.value === "")
     ? undefined
     : { words, list: list.variant, listLabel: list.label };
 };

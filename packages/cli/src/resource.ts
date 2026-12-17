@@ -2074,6 +2074,7 @@ const generateAndDeliver = async (
   schemaArgument: string,
   options: ResourceOptions,
   cwd: string,
+  within: string | undefined,
 ): Promise<RunResult> => {
   const schemaPath = resolve(cwd, schemaArgument);
   const schemaLibrary = checkSchemaLibrary(
@@ -2283,6 +2284,7 @@ const generateAndDeliver = async (
       cwd,
       force: options.force,
       dryRun: options.dryRun,
+      ...(within === undefined ? {} : { within }),
     }),
     outcome.diagnostics,
   );
@@ -2319,9 +2321,11 @@ export const executeResource = (
   schemaArgument: string,
   options: ResourceOptions,
   cwd: string = process.cwd(),
+  // A directory the run is confined to: see `executeSync`.
+  within?: string,
 ): Promise<RunResult> =>
   exclusively({ root: cwd, command: "resource", dryRun: options.dryRun }, () =>
-    generateAndDeliver(schemaArgument, options, cwd),
+    generateAndDeliver(schemaArgument, options, cwd, within),
   );
 
 /** Exit code, returned rather than thrown so another command can reuse this path. */

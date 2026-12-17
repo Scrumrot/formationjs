@@ -58,11 +58,23 @@ const mayBeLeftOut = (field: FieldNode): boolean =>
 const everyField = (field: FieldNode): readonly FieldNode[] =>
   everyPlaced(field).map((placed) => placed.field);
 
-/** A field, with the branch of a union it is declared straight in, where it is. */
+/**
+ * A field, with the branch of a union it is declared in, where it is in one:
+ * straight in it, or further down, in a section or a row of the branch's.
+ *
+ * Further down too, because that is where two branches differ as often as
+ * not: a pickup's `shipping.address` that may be left out beside a
+ * delivery's that may not. Kept only for a branch's own fields, such an
+ * address was asked of neither branch, and what it requires was required of
+ * a pickup.
+ */
 type Placed = Readonly<{ field: FieldNode; branch?: Branch }>;
 
-/** The property that says which branch a union is in, and what it says of this one. */
-type Branch = Readonly<{ tag: string; is: string | number }>;
+/**
+ * Which union, by its path pattern, the property that says which branch it is
+ * in, and what that says of this one.
+ */
+type Branch = Readonly<{ under: string; tag: string; is: string | number }>;
 
 const everyPlaced = (field: FieldNode, branch?: Branch): readonly Placed[] => {
   const variant = variantFieldOf(field);
@@ -71,17 +83,22 @@ const everyPlaced = (field: FieldNode, branch?: Branch): readonly Placed[] => {
   return [
     { field, ...(branch === undefined ? {} : { branch }) },
     ...(field.shape.kind === "object"
-      ? field.shape.fields.flatMap((child) => everyPlaced(child))
+      ? field.shape.fields.flatMap((child) => everyPlaced(child, branch))
       : isListField(field)
-        ? everyPlaced(rowField(field))
+        ? everyPlaced(rowField(field), branch)
         : variant !== undefined
           ? variant.variants.flatMap((one) =>
               one.fields.flatMap((child) =>
-                everyPlaced(child, { tag: variant.discriminator, is: one.tag }),
+                // The nearest union is the one whose branches declare it.
+                everyPlaced(child, {
+                  under: pathPattern(field.path),
+                  tag: variant.discriminator,
+                  is: one.tag,
+                }),
               ),
             )
           : alternative !== undefined
-            ? everyPlaced(rowField(alternative.list))
+            ? everyPlaced(rowField(alternative.list), branch)
             : []),
   ];
 };
@@ -152,7 +169,7 @@ const branchTable = (parts: readonly BranchLeftOut[]): string =>
   `[${parts
     .map(
       (part) =>
-        `{ at: ${jsonText(part.pattern)}, tag: ${jsonText(part.tag)}, is: ${jsonText(part.is)}, as: ${String(part.as)} }`,
+        `{ at: ${jsonText(part.pattern)}, under: ${jsonText(part.under)}, tag: ${jsonText(part.tag)}, is: ${jsonText(part.is)}, as: ${String(part.as)} }`,
     )
     .join(", ")}]`;
 
@@ -209,11 +226,12 @@ const nullAt: readonly string[] = ${patternList(asNull)};
             ? `
 /**
  * The parts only some branches of a union let be left out, where another
- * declares a field of the same name: which property says the branch, and what
- * it says of the one that does.
+ * declares a field of the same name: which union, which property of it says
+ * the branch, and what it says of the one that does.
  */
 const leftOutInBranch: readonly Readonly<{
   at: string;
+  under: string;
   tag: string;
   is: string | number;
   as: null | undefined;
@@ -239,22 +257,34 @@ const nothingIn = (value: unknown): boolean =>
     ? value.length === 0
     : isSection(value) && Object.values(value).every(nothingIn));
 
+${
+  inBranch
+    ? `
+/** The sections a value is in, outermost first, each with the path it is at. */
+type Above = readonly (readonly [at: string, section: Readonly<Record<string, unknown>>])[];
+`
+    : ""
+}
 /** A value as it is checked: from the inside out, so a section of blank sections is blank. */
-const sentAt = (value: unknown, pattern: string${inBranch ? ", within?: unknown" : ""}): unknown => {
+const sentAt = (value: unknown, pattern: string${inBranch ? ", above: Above = []" : ""}): unknown => {
   const held = Array.isArray(value)
-    ? value.map((row) => sentAt(row, \`\${pattern}.*\`))
+    ? value.map((row) => sentAt(row, \`\${pattern}.*\`${inBranch ? ", above" : ""}))
     : isSection(value)
       ? Object.fromEntries(
           Object.entries(value).map(([key, child]) => [
             key,
-            sentAt(child, pattern === "" ? key : \`\${pattern}.\${key}\`${inBranch ? ", value" : ""}),
+            sentAt(child, pattern === "" ? key : \`\${pattern}.\${key}\`${inBranch ? ", [...above, [pattern, value]]" : ""}),
           ]),
         )
       : value;
 ${
   inBranch
-    ? `  const branch = leftOutInBranch.find(
-    (part) => part.at === pattern && isSection(within) && within[part.tag] === part.is,
+    ? `  // Asked of the union the part is in, however far above it that is: a
+  // part may be a section of a section of the branch.
+  const branch = leftOutInBranch.find(
+    (part) =>
+      part.at === pattern &&
+      above.some(([at, section]) => at === part.under && section[part.tag] === part.is),
   );
 
   if (branch !== undefined && nothingIn(held)) return branch.as;

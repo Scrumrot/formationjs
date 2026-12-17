@@ -22,4 +22,28 @@ describe("a schema's pattern, as JavaScript is asked it", () => {
     expect(patternRegExp("(?i)^a")).toBeUndefined();
     expect(patternRegExp("^\\p{NoSuchThing}$")).toBeUndefined();
   });
+
+  it("is nothing where the flag refuses it and a character of two halves would be read as two", () => {
+    // No pattern with the flag, for the `\-`. Without it the set was four
+    // halves: "😀-a" was refused, and half of it and "-a" was taken.
+    expect(patternRegExp("^[😀😁]\\-a$")).toBeUndefined();
+    expect(patternFlags("^[😀😁]\\-a$")).toBe("");
+    // A count after one counts its second half.
+    expect(patternRegExp("^😀+\\-$")).toBeUndefined();
+    expect(patternRegExp("^😀{2}\\-$")).toBeUndefined();
+    expect(patternRegExp("^😀?\\-$")).toBeUndefined();
+  });
+
+  it("is the pattern without the flag where the two halves stay together", () => {
+    // In a row, the halves are found exactly where the character is.
+    const plain = patternRegExp("^😀\\-a$");
+
+    expect(plain?.flags).toBe("");
+    expect(plain?.test("😀-a")).toBe(true);
+    expect(plain?.test("\uD83D-a")).toBe(false);
+    // A set with none in it, beside one outside any set.
+    expect(patternRegExp("^[a-z]\\-😀$")?.test("q-😀")).toBe(true);
+    // An escaped bracket opens no set.
+    expect(patternRegExp("^\\[😀\\]\\-$")?.test("[😀]-")).toBe(true);
+  });
 });

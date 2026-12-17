@@ -514,11 +514,13 @@ export const useNewPetVariant = (path: NewPetVariantPath): FieldHandle<string> =
   return {
     name: path,
     value: tag,
-    // Zod reports a union with no branch at the union's own path. That verdict
-    // is shown only while no branch is chosen: choosing one answers it, and
-    // the new branch's fields are then judged as they are filled in rather
-    // than all at once the moment they appear.
-    error: listChosen(path, tag) ? undefined : chosen ? tagError : (unionError ?? tagError),
+    // Zod reports a union with no branch at the union's own path, and a branch
+    // it does not recognise at the tag's. Either belongs under this control.
+    // The first is not held back once a branch is chosen: choosing one takes
+    // that verdict away (`clearErrors`, below), and what is said at the union's path
+    // after that is said of the branch that is there, by a rule of the
+    // union's own or by the server. Held back, it was shown nowhere.
+    error: listChosen(path, tag) ? undefined : (unionError ?? tagError),
     // Choosing a branch replaces the whole union with that branch's blank.
     // Keeping the old branch's fields would send them along on submit, where a
     // strict schema rejects them and a loose one silently accepts stale data.

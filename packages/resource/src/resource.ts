@@ -475,7 +475,7 @@ const untyped = (shape: FieldShape): boolean => {
  */
 const UNSTORABLE_TEXT = /\0|\p{Cs}/u;
 
-const unstorable = (value: unknown): boolean =>
+export const unstorable = (value: unknown): boolean =>
   typeof value === "string" && UNSTORABLE_TEXT.test(value);
 
 export const textRulesBrokenBy = (shape: TextShape, value: string): readonly string[] => {

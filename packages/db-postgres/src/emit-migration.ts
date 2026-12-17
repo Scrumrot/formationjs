@@ -12,6 +12,7 @@ import {
   ident,
   indexSql,
   indexesOf,
+  renamedIn,
   sameSql,
 } from "./emit-table.js";
 
@@ -779,7 +780,7 @@ const renameStatements = (
   // still has takes that check's name; one it has not keeps its old name, and
   // is dropped under it below.
   const moved = old.checks.map((check) => {
-    const expression = check.expression.split(from).join(to);
+    const expression = renamedIn(check.expression, from, to);
     const twin = renamed.checks.find((candidate) => candidate.expression === expression);
 
     return { was: check.name, check: twin ?? { name: check.name, expression } };

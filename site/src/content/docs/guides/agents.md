@@ -36,8 +36,9 @@ connect an agent to formation and read what a run returns.
   generated code back to the model would spend the tokens the generator saved. Pass
   `contents: true` when the agent does need to read a file.
 - **Nothing leaves the directory the server was started in.** A schema, an output
-  directory, a project's directory, and every path a project's config names are refused
-  when they lead outside it, as written or through a link.
+  directory, a project's directory, every path a project's config names, and every file a
+  run would write beneath them are refused when they lead outside it, as written or
+  through a link. A run with one that does writes nothing and says which (`run/outside`).
 - **The server cannot change directory.** When it runs above a project, pass the project's
   `directory` to `add_resource` and `sync_project`. The result of `create_project` names the
   value to pass.

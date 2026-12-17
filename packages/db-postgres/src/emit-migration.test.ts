@@ -424,6 +424,40 @@ describe("a column that may have been renamed", () => {
     ]);
   });
 
+  it("renames the column in a check and not the same characters in the text it is compared with", async () => {
+    // One value each, and that value is the column's own name in quotes:
+    // `"x" in ('"x"')`. Renamed, Postgres has `"y" in ('"x"')`, which is not
+    // the check the new column has. Every `"x"` used to be replaced, the
+    // text's too, so the two were taken for one check and the recipe renamed
+    // it: the old rule stayed, under the new rule's name, refusing every
+    // value the API now takes.
+    const only = (name: string): Version => ({
+      fields: [field(name, { kind: "enum", options: [{ value: `"${name}"`, label: name }] })],
+    });
+    const [create, change] = plan([[only("x")], [only("y")]]);
+
+    expect(recipeOf(change).split("\n")).toEqual([
+      'alter table "orders" rename column "x" to "y";',
+      'alter table "orders" drop constraint "orders_x_in";',
+      `alter table "orders" add constraint "orders_y_in" check ("y" in ('"y"'));`,
+    ]);
+
+    // And run, it leaves the table a new database would have.
+    const migrated = new PGlite();
+    const fresh = new PGlite();
+
+    try {
+      await migrated.exec(sqlOf(create));
+      await migrated.exec(recipeOf(change));
+      await fresh.exec(emitTable(resourceOf(only("y"))).content);
+
+      expect(await catalogOf(migrated)).toEqual(await catalogOf(fresh));
+    } finally {
+      await migrated.close();
+      await fresh.close();
+    }
+  });
+
   it("keeps its data when the rename is run instead, and later migrations still apply", async () => {
     // Renamed, then one of its rules moved, then a new column under the old
     // name: the two things a rename that left the checks under their old

@@ -246,6 +246,24 @@ describe("printModule", () => {
     expect(printModule(module, imports)).not.toContain('from "./controls"');
   });
 
+  it("takes a local with the name of something every object has for a local", () => {
+    // `known["toString"]` is a function and not an import, and the printer
+    // stopped on it: "Cannot read properties of undefined (reading 'replace')".
+    const named: ComponentIR = {
+      ...sample,
+      setup: [
+        ...sample.setup,
+        { name: "text", init: call(ref("toString"), [ref("constructor"), ref("valueOf")]) },
+      ],
+    };
+    const source = printModule({ name: "controls", components: [named] }, imports);
+
+    expect(source).toContain("const text = toString(constructor, valueOf);");
+    expect(source.match(/^import .*$/gm)).toEqual(
+      printModule(module, imports).match(/^import .*$/gm),
+    );
+  });
+
   it("orders packages before relative modules", () => {
     const source = printModule(module, imports);
 

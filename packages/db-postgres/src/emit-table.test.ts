@@ -389,6 +389,53 @@ describe("constraint names", () => {
     ]);
   });
 
+  it("keeps a field apart from a key too long for Postgres that folds as it does", () => {
+    // Past 63 bytes the key's column is its fold, cut, and a fingerprint of
+    // the fold. A field whose own name is that fold had the same fingerprint
+    // taken of it: one column twice, in a `create table` Postgres refuses,
+    // and not a word about it.
+    const key = "myVeryLongFieldNameThatExceedsTheSixtyThreeBytePostgresLimitHere";
+    const folded = "my_very_long_field_name_that_exceeds_the_sixty_three_byte_postgres_limit_here";
+    const resource = resourceOf([field(key, text), field(folded, text), field("name", text)], {
+      key,
+    });
+    const table = tableDefinition(resource);
+    const names = table.columns.map((column) => column.name);
+
+    // The key's column is what it has always been: it is in tables that exist.
+    expect(names[0]).toBe("my_very_long_field_name_that_exceeds_the_sixty_three_b_ffdf6317");
+    expect(new Set(names).size).toBe(3);
+    expect(names.every((name) => Buffer.byteLength(name) <= 63)).toBe(true);
+    expect(emitTable(resource).content.match(/"my_very_long_field_name[^"]*"/g)).toEqual([
+      `"${names[0]}"`,
+      `"${names[1]}"`,
+    ]);
+    // And it is said, as it is of any field that folds onto the key.
+    expect(
+      emitTable(resource)
+        .diagnostics.filter((diagnostic) => diagnostic.code === "resource/column-name-shared")
+        .map((diagnostic) => diagnostic.message),
+    ).toEqual([
+      `"${folded}" and the key "${key}" fold to one column name, "${folded}". The key's column is "${names[0]}". So that no column can pass from one field to another when a field is added, removed or moved, the field's column is named with a fingerprint of the field's own name: "${names[1]}". Rename a field to give it a plain column name.`,
+    ]);
+  });
+
+  it("names a field that folds onto a long key as it always has, where the two do not meet", () => {
+    // A field whose name is not the key's fold has a fingerprint of its own
+    // already, and keeps the column it has.
+    const key = "myVeryLongFieldNameThatExceedsTheSixtyThreeBytePostgresLimitHere";
+    const other = "MyVeryLongFieldNameThatExceedsTheSixtyThreeBytePostgresLimitHere";
+    const names = tableDefinition(
+      resourceOf([field(key, text), field(other, text)], { key }),
+    ).columns.map((column) => column.name);
+
+    expect(names).toEqual([
+      "my_very_long_field_name_that_exceeds_the_sixty_three_b_ffdf6317",
+      expect.stringMatching(/^my_very_long_field_name_that_exceeds_the_sixty_three_b_[0-9a-f]{8}$/),
+    ]);
+    expect(names[1]).not.toBe(names[0]);
+  });
+
   it("keeps two long names apart where Postgres would have cut them to the same 63 bytes", () => {
     const long = "aVeryLongFieldNameThatGoesOnAndOnWellPastWhatAnIdentifierCanHold";
     const table = tableDefinition(
