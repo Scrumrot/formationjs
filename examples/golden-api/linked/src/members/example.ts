@@ -23,16 +23,12 @@ export const memberExample: Readonly<{
   create: {
     name: "first name",
     teamId: "11111111-1111-4111-8111-000000000002",
-    mentorId: "11111111-1111-4111-8111-000000000003",
-    badgeCode: "first badgeCode",
-    deskNumber: 5,
+    mentorId: null,
   },
   replace: {
     name: "second name",
     teamId: "22222222-2222-4222-8222-000000000002",
-    mentorId: "22222222-2222-4222-8222-000000000003",
-    badgeCode: "second badgeCode",
-    deskNumber: 12,
+    mentorId: null,
   },
 };
 

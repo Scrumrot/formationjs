@@ -134,6 +134,38 @@ const customer = `${JSON.stringify(
   2,
 )}\n`;
 
+// Two resources whose records point: a card is on a board, which every card
+// has, and may be held up by another card, or by none.
+const board = `${JSON.stringify(
+  {
+    title: "Board",
+    type: "object",
+    required: ["name"],
+    properties: { name: { type: "string", minLength: 1 } },
+  },
+  null,
+  2,
+)}\n`;
+
+const card = `${JSON.stringify(
+  {
+    title: "Card",
+    type: "object",
+    required: ["title", "boardId"],
+    properties: {
+      title: { type: "string", minLength: 1 },
+      boardId: { type: "string", format: "uuid", "x-formation-references": "Board" },
+      blockedBy: {
+        type: ["string", "null"],
+        format: "uuid",
+        "x-formation-references": "Card",
+      },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
 const rewriteJson = (path, change) =>
   writeFileSync(
     path,
@@ -270,6 +302,25 @@ const variants = [
     steps: (project) => {
       writeFileSync(join(project.copy, "schemas", "customer.json"), customer);
       project.formation("add", "schemas/customer.json", "--operations", "read,create");
+      project.typecheck();
+      project.test();
+    },
+  },
+  {
+    // Records that point at each other. A card's example cannot be sent until
+    // there is a board for it to be on, so the app publishes it apart
+    // (`linked`), and the project's tests make the board first. They then ask
+    // what a foreign key keeps, of the repositories in memory and of the
+    // tables its own migration makes: a card on no board is refused, with the
+    // field, and a board with a card on it is not deleted. No other golden
+    // app has a record that points, so without this nothing committed would
+    // run those tests on anything.
+    name: "linked",
+    steps: (project) => {
+      writeFileSync(join(project.copy, "schemas", "board.json"), board);
+      writeFileSync(join(project.copy, "schemas", "card.json"), card);
+      project.formation("add", "schemas/board.json");
+      project.formation("add", "schemas/card.json");
       project.typecheck();
       project.test();
     },

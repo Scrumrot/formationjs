@@ -68,7 +68,7 @@ export {
   supports,
   targetFromForm,
 } from "./resource.js";
-export type { ExampleBodies, Exampled, JsonValue } from "./example.js";
+export type { ExampleBodies, ExampleNeed, Exampled, JsonValue } from "./example.js";
 export { exampleOf } from "./example.js";
 export type { Refused } from "./refused.js";
 export { changedBy, refusedOf } from "./refused.js";

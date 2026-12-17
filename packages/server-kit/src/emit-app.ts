@@ -224,25 +224,63 @@ const examples = (mounted: readonly Mounted[]): readonly string[] => [
   " * are now. A resource is not in here when its schema did not say enough to",
   " * make a record from: the run that generated it said which field, and that an",
   " * example stated in the schema is used as written.",
+  " *",
+  " * Nor is one whose example cannot be sent as it stands, because a field of it",
+  " * holds the key of another resource's record: those are in `linked`.",
   " */",
   "export const examples: readonly ResourceExample[] = [",
   ...mounted.flatMap((entry) =>
-    entry.example === undefined
-      ? []
-      : [
-          "{",
-          `resource: ${tsString(entry.slug)},`,
-          `key: ${jsonText(entry.example.key)},`,
-          `operations: [${entry.example.operations.map((operation) => tsString(operation)).join(", ")}],`,
-          `bodies: ${entry.example.bodies},`,
-          `refused: ${entry.example.refused},`,
-          `accepted: (body) => ${entry.example.inputSchema}.parseAsync(body),`,
-          "},",
-        ],
+    entry.example === undefined || needsOf(entry, mounted).length > 0 ? [] : exampleOf(entry),
   ),
   "];",
   "",
+  "/**",
+  " * The examples that need another record first. In each, a field in `needs`",
+  " * holds the key of a record of the resource beside it, and the value written",
+  " * there is a key of the right kind and of no record: sent as it stands, the",
+  " * body is refused for that field. A test makes a record of each resource",
+  " * needed, puts its key in the field of both bodies, and then goes on as it",
+  " * does for any other.",
+  " */",
+  "export const linked: readonly (ResourceExample &",
+  "  Readonly<{",
+  "    needs: readonly Readonly<{ field: string; of: (typeof resources)[number] }>[];",
+  "  }>)[] = [",
+  ...mounted.flatMap((entry) => {
+    const needs = needsOf(entry, mounted);
+
+    return entry.example === undefined || needs.length === 0
+      ? []
+      : exampleOf(entry, [
+          `needs: [${needs.map((need) => `{ field: ${tsString(need.field)}, of: ${tsString(need.of)} }`).join(", ")}],`,
+        ]);
+  }),
+  "];",
+  "",
 ];
+
+/** What an example says it needs of the resources that are mounted beside it. */
+const needsOf = (
+  entry: Mounted,
+  mounted: readonly Mounted[],
+): readonly Readonly<{ field: string; of: string }>[] =>
+  (entry.example?.needs ?? []).filter((need) => mounted.some((one) => one.slug === need.of));
+
+/** One resource's example, as an entry of either list. */
+const exampleOf = (entry: Mounted, more: readonly string[] = []): readonly string[] =>
+  entry.example === undefined
+    ? []
+    : [
+        "{",
+        `resource: ${tsString(entry.slug)},`,
+        `key: ${jsonText(entry.example.key)},`,
+        `operations: [${entry.example.operations.map((operation) => tsString(operation)).join(", ")}],`,
+        `bodies: ${entry.example.bodies},`,
+        `refused: ${entry.example.refused},`,
+        `accepted: (body) => ${entry.example.inputSchema}.parseAsync(body),`,
+        ...more,
+        "},",
+      ];
 
 /** Whether a resource's routes ask who is calling, and so take the app's `identify`. */
 const guarded = (entry: Mounted): boolean => entry.access !== undefined && isGuarded(entry.access);

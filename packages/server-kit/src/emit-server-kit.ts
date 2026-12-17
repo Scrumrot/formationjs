@@ -108,14 +108,24 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
   const guard = settledGuard(input);
 
   return {
-    binding: bindingOf(
-      input.resource,
-      names,
-      input.openapi === true,
-      exampled.kind === "made",
-      guard,
-      input.audited,
-    ),
+    binding: {
+      ...bindingOf(
+        input.resource,
+        names,
+        input.openapi === true,
+        exampled.kind === "made",
+        guard,
+        input.audited,
+      ),
+      ...(exampled.kind === "made" && exampled.needs.length > 0
+        ? {
+            exampleNeeds: exampled.needs.map((need) => ({
+              field: need.field,
+              of: need.to.slug,
+            })),
+          }
+        : {}),
+    },
     files: [
       { path: `${MODEL_MODULE}.ts`, content: emitModel(input, names) },
       { path: `${REPOSITORY_MODULE}.ts`, content: emitRepository(input.resource, names) },

@@ -84,6 +84,12 @@ export type ServerBinding = Readonly<{
   openapiModule?: string;
   /** The module that holds an example of the resource, when one could be made. */
   exampleModule?: string;
+  /**
+   * The fields of that example that hold the key of another resource's
+   * record, with the path that resource is mounted under: what has to be made
+   * first. Left out where the example can be sent as it stands.
+   */
+  exampleNeeds?: readonly Readonly<{ field: string; of: string }>[];
   /** What the resource folder's `index` re-exports from each module. */
   publicValues: Readonly<Record<string, readonly string[]>>;
   publicTypes: Readonly<Record<string, readonly string[]>>;
@@ -356,6 +362,12 @@ export type Mounted = Readonly<{
     /** The property a record is identified by. */
     key: string;
     operations: readonly Operation[];
+    /**
+     * The fields of the bodies that hold the key of another resource's record,
+     * and the path that resource is mounted under. An example with any is
+     * published apart (`linked`): it cannot be sent until those are made.
+     */
+    needs?: readonly Readonly<{ field: string; of: string }>[];
   }>;
 }>;
 

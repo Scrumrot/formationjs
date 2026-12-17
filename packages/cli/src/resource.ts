@@ -594,6 +594,9 @@ const emitServed = (
               inputSchema: kit.binding.names.inputSchema,
               key: resource.key.name,
               operations: resource.operations,
+              ...(kit.binding.exampleNeeds === undefined
+                ? {}
+                : { needs: kit.binding.exampleNeeds }),
             },
           }),
       ...(stored?.repository === undefined ? {} : { database: stored.repository }),
