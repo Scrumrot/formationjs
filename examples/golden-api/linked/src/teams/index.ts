@@ -42,6 +42,7 @@ export type {
   TeamWire,
   TeamFailure,
   TeamListReply,
+  TeamListCsvReply,
   TeamReadReply,
   TeamCreateReply,
   TeamUpdateReply,

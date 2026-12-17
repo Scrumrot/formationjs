@@ -395,6 +395,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
       id: componentName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(),
       problem: handle("problem"),
       reload: handle("reload"),
+      ...(can.export ? { export: { label: "Export", handler: handle("exportList") } } : {}),
       ...(can.create && editor !== undefined
         ? { create: { label: `New ${input.noun}`, handler: handle("create") } }
         : {}),

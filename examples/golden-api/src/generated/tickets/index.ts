@@ -41,6 +41,7 @@ export type {
   TicketWire,
   TicketFailure,
   TicketListReply,
+  TicketListCsvReply,
   TicketReadReply,
   TicketCreateReply,
   TicketUpdateReply,

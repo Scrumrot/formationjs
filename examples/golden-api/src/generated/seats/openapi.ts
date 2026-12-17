@@ -194,9 +194,21 @@ export const seatOpenApi = (mount = "/seats") => {
           ],
           responses: {
             "200": {
-              description: "A page of seats.",
+              description:
+                "A page of seats, or, where `Accept` names `text/csv`, the same list as CSV: up to 10000 of them, and that many where `limit` is not given. The file starts with a byte order mark and a row of the fields' names, and its rows end with CR LF. Text that would start a formula in a spreadsheet (`=`, `+`, `-`, `@`, a tab or a carriage return) has a `'` put before it.",
+              headers: {
+                "X-Total-Count": {
+                  description: "How many seats the list has as it was narrowed. Sent with CSV.",
+                  schema: { type: "integer", minimum: 0 },
+                },
+                Vary: {
+                  description: "`Accept`: the answer depends on it.",
+                  schema: { type: "string" },
+                },
+              },
               content: {
                 "application/json": { schema: { $ref: "#/components/schemas/SeatPage" } },
+                "text/csv": { schema: { type: "string" } },
               },
             },
             "422": {

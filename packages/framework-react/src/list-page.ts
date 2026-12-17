@@ -224,6 +224,16 @@ export type ListPageStateInput = Readonly<{
    * and then each key in view that was not among them.
    */
   related?: Readonly<{ fields: readonly ListPageRelated[]; limit: number }>;
+  /**
+   * The client's method that asks for the list as CSV, where it has one. It
+   * takes what `list` takes, and its `done` reply carries `csv`, `rows` and
+   * `total`. Given, the page has an Export button, which asks for the list as
+   * it is narrowed and sorted in view, from its start and with no `limit`, and
+   * hands the browser the file it is answered with to save as `filename`.
+   * `plural` is what the records are called together, mid-sentence (`tasks`),
+   * for what is said where the file holds fewer than the list has.
+   */
+  exported?: Readonly<{ call: ListPageCall; filename: string; plural: string }>;
 }>;
 
 export type ListPageState = Readonly<{
@@ -473,10 +483,14 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const create = form === undefined ? undefined : calls.create;
   const update = form === undefined ? undefined : calls.update;
   const remove = calls.delete;
+  const exported = input.exported;
   const can = {
     create: create !== undefined,
     edit: update !== undefined,
     remove: remove !== undefined,
+    // Whoever may see the list may have it as a file: the routes answer the
+    // two alike, and refuse them alike.
+    export: exported !== undefined,
   };
   const edits = can.create || can.edit;
   const guarded = edits || can.remove;
@@ -486,6 +500,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const told = saves.some((call) => call.others.includes(INVALID));
   const refused = inOrder([
     ...calls.list.others,
+    ...(exported?.call.others ?? []),
     ...saves.flatMap((call) => call.others.filter((kind) => kind !== INVALID)),
     ...(remove?.others ?? []),
   ]);
@@ -1087,7 +1102,29 @@ ${when(
 `,
   )}}>;
 
-const START: View = {
+${when(
+  can.export,
+  `/** What the file of the list is saved as. */
+const FILENAME = ${quoted(exported?.filename ?? "")};
+
+/**
+ * Hands the browser a file to save: a link to it, made, pressed and let go
+ * of. Here, at the edge, and never while the page is drawn: it is the one
+ * thing the page does to the document itself.
+ *
+ * What the link points at is let go of a while after it is pressed, and not
+ * at once: a browser may start reading it only after the press has returned,
+ * and one let go of by then is a download of nothing.
+ */
+const saveFile = (text: string, name: string): void => {
+  const address = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+
+  Object.assign(document.createElement("a"), { href: address, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(address), 10_000);
+};
+
+`,
+)}const START: View = {
   asked: { offset: 0${when(narrows, ", narrowed: UNNARROWED")}${when(sorts, ", sorted: undefined")} },
   loading: true,
   rows: [],
@@ -1394,6 +1431,43 @@ ${
   };
 `,
   )}${when(
+    can.export,
+    `
+  /**
+   * Asks for the list as it is in view, narrowed and in the order it is in, as
+   * CSV: from its start, and with no \`limit\`, so that it is as much of the
+   * list as the routes give at once. The browser is handed the file to save.
+   * Where it holds fewer records than the list has, the page says so with the
+   * numbers, over the list; a refusal is said there as a failed load is.
+   */
+  const exportList = (): void => {
+    const now = shown(view);
+
+    void client.${exported?.call.name ?? ""}(${when(
+      narrows || sorts,
+      `{${when(narrows, " filter: filterOf(now.narrowed)")}${when(narrows && sorts, ",")}${when(
+        sorts,
+        // Left out, and not sent as `undefined`, as with the list itself.
+        " ...(now.sorted === undefined ? {} : { sort: now.sorted })",
+      )} }`,
+    )}).then((reply) => {
+      if (reply.kind !== ${quoted(exported?.call.done ?? "")}) {
+        change({ problem: SAID[reply.kind] });
+
+        return;
+      }
+
+      saveFile(reply.csv, FILENAME);
+      change({
+        problem:
+          reply.rows < reply.total
+            ? \`The file holds the first \${reply.rows} of the \${reply.total} ${exported?.plural ?? ""}. Narrow the list to have the rest.\`
+            : undefined,
+      });
+    });
+  };
+`,
+  )}${when(
     views && can.edit,
     `
   const { record: viewed } = view.viewing;
@@ -1503,10 +1577,14 @@ ${when(
         ? undefined
         : (): void => ask(view.offset + view.rows.length),
 ${when(
-  guarded,
-  `    // \`undefined\` for someone who may not, which is how a button is left out.
+  can.export,
+  // Whoever may see the list may have it as a file: `may` does not withhold it.
+  "    /** Asks for the list in view as a file, and hands it to the browser to save. */\n    exportList,\n",
+)}${when(
+    guarded,
+    `    // \`undefined\` for someone who may not, which is how a button is left out.
 `,
-)}${when(can.create, "    create: may.create === false ? undefined : create,\n")}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}  };
+  )}${when(can.create, "    create: may.create === false ? undefined : create,\n")}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}  };
 };
 `;
 

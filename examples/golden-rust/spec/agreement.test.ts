@@ -1607,6 +1607,452 @@ describe("the Rust service answers as the TypeScript one does", () => {
         ).toEqual(pinned);
       });
 
+      it("to a list asked for as CSV, byte for byte, narrowed, sorted, paged and empty", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const first = example.create as Readonly<Record<string, Json>>;
+        const mintsKey = made.includes(key);
+
+        // Text a CSV writer has to quote, double, guard or leave alone, put in
+        // each text property of the example in turn; and numbers it has to
+        // write as JSON does, in each number property. A body either refuses
+        // is refused by both (that is held elsewhere), and lists nothing.
+        const texts = [
+          "a,b",
+          'a"b',
+          "a\r\nb",
+          "a\nb",
+          "=1+1",
+          "+1",
+          "-1",
+          "@x",
+          "\t=1",
+          " a ",
+          "",
+          "Café ☕ 😀",
+        ];
+        const numbers = [-1.5, 0.1, 1e21, 1e-7, 123456789012, 9007199254740991, MINUS_ZERO];
+        const csvBodies = Object.entries(first).flatMap(([name, value]) =>
+          typeof value === "string"
+            ? texts.map((text) => ({ [name]: text }))
+            : typeof value === "number"
+              ? numbers.map((number) => ({ [name]: number }))
+              : [],
+        );
+        const bodies = [first, ...[...ordered, ...csvBodies].map((put) => putIn(first, put))];
+
+        type Exported = Readonly<{
+          status: number;
+          headers: readonly (string | null)[];
+          /** The file, with what a server made for itself written as `(made)`, or the refusal. */
+          text: string;
+          rows: number;
+        }>;
+
+        /**
+         * The cells of a CSV, each as the text it was written as, quotes and
+         * all. Every row ends in CR LF, so each cell is followed by a comma or
+         * by one; anything that is not a cell is left out of the matches, and
+         * the cells are then put back together to show nothing was.
+         */
+        const cellsOf = (text: string): readonly (readonly string[])[] =>
+          [...text.matchAll(/("(?:[^"]|"")*"|[^,\r\n"]*)(,|\r\n)/g)]
+            .reduce<readonly (readonly string[])[]>(
+              (rows, [, cell = "", after]) => {
+                const open = rows.at(-1) ?? [];
+                const done = rows.slice(0, -1);
+                const row = [...open, cell];
+
+                return after === "\r\n" ? [...done, row, []] : [...done, row];
+              },
+              [[]],
+            )
+            .filter((row) => row.length > 0);
+
+        const exportedBy = async (
+          ask: Ask,
+          query: string,
+          accept = "text/csv",
+        ): Promise<Exported> => {
+          const response = await ask(`/${slug}${query === "" ? "" : `?${query}`}`, {
+            headers: { accept },
+          });
+          const bytes = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+            await response.arrayBuffer(),
+          );
+          const headers = [
+            response.headers.get("content-type"),
+            response.headers.get("content-disposition"),
+            response.headers.get("x-total-count"),
+            response.headers.get("vary"),
+          ];
+
+          if (response.status !== 200 || !bytes.startsWith("﻿"))
+            return { status: response.status, headers, text: bytes, rows: 0 };
+
+          const rows = cellsOf(bytes.slice(1));
+          const [header = [], ...records] = rows;
+          const madeAt = header.flatMap((name, index) => (made.includes(name) ? [index] : []));
+          const written = records.map(
+            (row) =>
+              `${row.map((cell, index) => (madeAt.includes(index) ? "(made)" : cell)).join(",")}\r\n`,
+          );
+          const whole = rows.map((row) => `${row.join(",")}\r\n`).join("");
+
+          // Every byte after the BOM is in a cell or between two.
+          expect(whole).toBe(bytes.slice(1));
+
+          // A key a server mints is its own, and a list is in key order: which
+          // record comes first is not the two servers' to agree on, and the
+          // rows are compared as a set.
+          return {
+            status: 200,
+            headers,
+            text: `${header.join(",")}\r\n${(mintsKey ? [...written].sort() : written).join("")}`,
+            rows: records.length,
+          };
+        };
+
+        const names = namesTried(first, key);
+        const scalars = Object.entries(first).flatMap(([name, value]) =>
+          typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+            ? [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`]
+            : [],
+        );
+        const queries = [
+          "",
+          "limit=2",
+          "limit=2&offset=1",
+          "offset=100000",
+          "limit=0",
+          "limit=10001",
+          ...names.map((name) => `sort=-${encodeURIComponent(name)}`),
+          ...scalars.map((narrowed) => `${narrowed}&sort=${encodeURIComponent(key)}`),
+          // A list refuses what it does not have, as CSV as well.
+          "colour=red",
+        ];
+        const accepts = [
+          "TEXT/CSV",
+          "text/csv; charset=utf-8",
+          "application/json;q=0.9, text/csv",
+          "text/csv;q=0",
+          "text/csv;q=0.000",
+          "*/*",
+          "text/*",
+          "application/json",
+          "text/csvx",
+        ];
+
+        const asked = async (): Promise<readonly Readonly<Record<string, unknown>>[]> => {
+          const answers = await queries.reduce<
+            Promise<readonly Readonly<Record<string, unknown>>[]>
+          >(async (previous, query) => {
+            const before = await previous;
+            const [fromTs, fromRust] = [await exportedBy(ts, query), await exportedBy(rust, query)];
+            // A page is compared whole, row order and all, only where the
+            // two can agree on which records are on it.
+            const paged = mintsKey && /limit|offset/.test(query);
+            const kept = (answer: Exported) =>
+              paged ? { ...answer, text: `${answer.rows} rows` } : answer;
+
+            return [...before, { query, typescript: kept(fromTs), rust: kept(fromRust) }];
+          }, Promise.resolve([]));
+
+          return answers;
+        };
+
+        // Nothing stored yet: a header row alone.
+        const empty = await asked();
+
+        expect(empty.filter((one) => spelled(one["typescript"]) !== spelled(one["rust"]))).toEqual(
+          [],
+        );
+        expect(empty[0]?.["typescript"]).toMatchObject({ status: 200, rows: 0 });
+
+        // One at a time and a moment apart, so that the moments a server
+        // stamps are in the order the records were made in, on both.
+        const statuses = await bodies.reduce<Promise<readonly (readonly number[])[]>>(
+          async (previous, body) => {
+            const before = await previous;
+
+            await aMoment();
+
+            return [
+              ...before,
+              [
+                (await send(ts, "POST", `/${slug}`, sentAs(body))).status,
+                (await send(rust, "POST", `/${slug}`, sentAs(body))).status,
+              ],
+            ];
+          },
+          Promise.resolve([]),
+        );
+
+        expect(statuses.filter(([fromTs, fromRust]) => fromTs !== fromRust)).toEqual([]);
+
+        const full = await asked();
+        const differences = full.filter(
+          (one) => spelled(one["typescript"]) !== spelled(one["rust"]),
+        );
+
+        reported(
+          slug,
+          "csv",
+          differences.map((one) => ({
+            sent: one["query"],
+            typescript: spelled(one["typescript"]),
+            rust: spelled(one["rust"]),
+          })),
+        );
+        expect(differences).toEqual([]);
+        // The whole list was written, and more than the example alone.
+        expect(full[0]?.["typescript"]).toMatchObject({ status: 200 });
+        expect((full[0]?.["typescript"] as Exported).rows).toBeGreaterThan(1);
+
+        // What is taken for asking for CSV, and what is not, alike.
+        const kinds = async (ask: Ask): Promise<readonly (string | null)[]> =>
+          accepts.reduce<Promise<readonly (string | null)[]>>(async (previous, accept) => {
+            const before = await previous;
+            const response = await ask(`/${slug}?limit=1`, { headers: { accept } });
+
+            await response.arrayBuffer();
+
+            return [...before, `${response.status} ${response.headers.get("content-type")}`];
+          }, Promise.resolve([]));
+
+        expect(await kinds(rust)).toEqual(await kinds(ts));
+      });
+
+      it("to a list asked for as CSV, byte for byte, narrowed, sorted, paged and empty", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const first = example.create as Readonly<Record<string, Json>>;
+        const mintsKey = made.includes(key);
+
+        // Text a CSV writer has to quote, double, guard or leave alone, put in
+        // each text property of the example in turn; and numbers it has to
+        // write as JSON does, in each number property. A body either refuses
+        // is refused by both (that is held elsewhere), and lists nothing.
+        const texts = [
+          "a,b",
+          'a"b',
+          "a\r\nb",
+          "a\nb",
+          "=1+1",
+          "+1",
+          "-1",
+          "@x",
+          "\t=1",
+          " a ",
+          "",
+          "Café ☕ 😀",
+        ];
+        const numbers = [-1.5, 0.1, 1e21, 1e-7, 123456789012, 9007199254740991, MINUS_ZERO];
+        const csvBodies = Object.entries(first).flatMap(([name, value]) =>
+          typeof value === "string"
+            ? texts.map((text) => ({ [name]: text }))
+            : typeof value === "number"
+              ? numbers.map((number) => ({ [name]: number }))
+              : [],
+        );
+        const bodies = [first, ...[...ordered, ...csvBodies].map((put) => putIn(first, put))];
+
+        type Exported = Readonly<{
+          status: number;
+          headers: readonly (string | null)[];
+          /** The file, with what a server made for itself written as `(made)`, or the refusal. */
+          text: string;
+          rows: number;
+        }>;
+
+        /**
+         * The cells of a CSV, each as the text it was written as, quotes and
+         * all. Every row ends in CR LF, so each cell is followed by a comma or
+         * by one; anything that is not a cell is left out of the matches, and
+         * the cells are then put back together to show nothing was.
+         */
+        const cellsOf = (text: string): readonly (readonly string[])[] =>
+          [...text.matchAll(/("(?:[^"]|"")*"|[^,\r\n"]*)(,|\r\n)/g)]
+            .reduce<readonly (readonly string[])[]>(
+              (rows, [, cell = "", after]) => {
+                const open = rows.at(-1) ?? [];
+                const done = rows.slice(0, -1);
+                const row = [...open, cell];
+
+                return after === "\r\n" ? [...done, row, []] : [...done, row];
+              },
+              [[]],
+            )
+            .filter((row) => row.length > 0);
+
+        const exportedBy = async (
+          ask: Ask,
+          query: string,
+          accept = "text/csv",
+        ): Promise<Exported> => {
+          const response = await ask(`/${slug}${query === "" ? "" : `?${query}`}`, {
+            headers: { accept },
+          });
+          const bytes = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+            await response.arrayBuffer(),
+          );
+          // A JSON answer's type is each framework's own spelling of it, and
+          // its body is compared as what it says (the refusals are held to
+          // each other elsewhere): what is compared here is that it is one.
+          const type = response.headers.get("content-type") ?? "";
+          const headers = [
+            type.startsWith("application/json") ? "JSON" : type,
+            response.headers.get("content-disposition"),
+            response.headers.get("x-total-count"),
+            response.headers.get("vary"),
+          ];
+
+          if (type.startsWith("application/json"))
+            return {
+              status: response.status,
+              headers,
+              text: spelled(JSON.parse(bytes) as unknown),
+              rows: 0,
+            };
+          if (response.status !== 200 || !bytes.startsWith("\uFEFF"))
+            return { status: response.status, headers, text: bytes, rows: 0 };
+
+          const rows = cellsOf(bytes.slice(1));
+          const [header = [], ...records] = rows;
+          const madeAt = header.flatMap((name, index) => (made.includes(name) ? [index] : []));
+          const written = records.map(
+            (row) =>
+              `${row.map((cell, index) => (madeAt.includes(index) ? "(made)" : cell)).join(",")}\r\n`,
+          );
+          const whole = rows.map((row) => `${row.join(",")}\r\n`).join("");
+
+          // Every byte after the BOM is in a cell or between two.
+          expect(whole).toBe(bytes.slice(1));
+
+          // A key a server mints is its own, and a list is in key order: which
+          // record comes first is not the two servers' to agree on, and the
+          // rows are compared as a set.
+          return {
+            status: 200,
+            headers,
+            text: `${header.join(",")}\r\n${(mintsKey ? [...written].sort() : written).join("")}`,
+            rows: records.length,
+          };
+        };
+
+        const names = namesTried(first, key);
+        const scalars = Object.entries(first).flatMap(([name, value]) =>
+          typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+            ? [`${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`]
+            : [],
+        );
+        const queries = [
+          "",
+          "limit=2",
+          "limit=2&offset=1",
+          "offset=100000",
+          "limit=0",
+          "limit=10001",
+          ...names.map((name) => `sort=-${encodeURIComponent(name)}`),
+          ...scalars.map((narrowed) => `${narrowed}&sort=${encodeURIComponent(key)}`),
+          // A list refuses what it does not have, as CSV as well.
+          "colour=red",
+        ];
+        const accepts = [
+          "TEXT/CSV",
+          "text/csv; charset=utf-8",
+          "application/json;q=0.9, text/csv",
+          "text/csv;q=0",
+          "text/csv;q=0.000",
+          "*/*",
+          "text/*",
+          "application/json",
+          "text/csvx",
+        ];
+
+        const asked = async (): Promise<readonly Readonly<Record<string, unknown>>[]> => {
+          const answers = await queries.reduce<
+            Promise<readonly Readonly<Record<string, unknown>>[]>
+          >(async (previous, query) => {
+            const before = await previous;
+            const [fromTs, fromRust] = [await exportedBy(ts, query), await exportedBy(rust, query)];
+            // A page is compared whole, row order and all, only where the
+            // two can agree on which records are on it.
+            const paged = mintsKey && /limit|offset/.test(query);
+            const kept = (answer: Exported) =>
+              paged ? { ...answer, text: `${answer.rows} rows` } : answer;
+
+            return [...before, { query, typescript: kept(fromTs), rust: kept(fromRust) }];
+          }, Promise.resolve([]));
+
+          return answers;
+        };
+
+        // Nothing stored yet: a header row alone.
+        const empty = await asked();
+
+        expect(empty.filter((one) => spelled(one["typescript"]) !== spelled(one["rust"]))).toEqual(
+          [],
+        );
+        expect(empty[0]?.["typescript"]).toMatchObject({ status: 200, rows: 0 });
+
+        // One at a time and a moment apart, so that the moments a server
+        // stamps are in the order the records were made in, on both.
+        const statuses = await bodies.reduce<Promise<readonly (readonly number[])[]>>(
+          async (previous, body) => {
+            const before = await previous;
+
+            await aMoment();
+
+            return [
+              ...before,
+              [
+                (await send(ts, "POST", `/${slug}`, sentAs(body))).status,
+                (await send(rust, "POST", `/${slug}`, sentAs(body))).status,
+              ],
+            ];
+          },
+          Promise.resolve([]),
+        );
+
+        expect(statuses.filter(([fromTs, fromRust]) => fromTs !== fromRust)).toEqual([]);
+
+        const full = await asked();
+        const differences = full.filter(
+          (one) => spelled(one["typescript"]) !== spelled(one["rust"]),
+        );
+
+        reported(
+          slug,
+          "csv",
+          differences.map((one) => ({
+            sent: one["query"],
+            typescript: spelled(one["typescript"]),
+            rust: spelled(one["rust"]),
+          })),
+        );
+        expect(differences).toEqual([]);
+        // The whole list was written, and more than the example alone.
+        expect(full[0]?.["typescript"]).toMatchObject({ status: 200 });
+        expect((full[0]?.["typescript"] as Exported).rows).toBeGreaterThan(1);
+
+        // What is taken for asking for CSV, and what is not, alike.
+        const kinds = async (ask: Ask): Promise<readonly (string | null)[]> =>
+          accepts.reduce<Promise<readonly (string | null)[]>>(async (previous, accept) => {
+            const before = await previous;
+            const response = await ask(`/${slug}?limit=1`, { headers: { accept } });
+
+            await response.arrayBuffer();
+
+            return [
+              ...before,
+              `${response.status} ${String(response.headers.get("content-type")?.startsWith("text/csv"))}`,
+            ];
+          }, Promise.resolve([]));
+
+        expect(await kinds(rust)).toEqual(await kinds(ts));
+      });
+
       it("to a list narrowed to a range of each of its fields, at either end, and of what has none", async () => {
         const rust = await storage.service();
         const ts = typescript();

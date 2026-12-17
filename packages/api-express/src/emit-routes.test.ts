@@ -127,7 +127,9 @@ describe("the operations decide what is emitted", () => {
 
     // `request.query` is Express's reading, in which `a[b]=1` is an object and
     // a parameter given twice a list. The handlers read the text.
-    expect(source).toContain("await handlers.list(request.originalUrl),");
+    // And the `Accept` it was sent with, which may ask for the list as CSV.
+    expect(source).toContain('await handlers.list(request.originalUrl, request.get("Accept"))');
+    expect(source).toContain('response.vary("Accept");');
     expect(source).not.toContain("request.query");
   });
 
@@ -286,10 +288,12 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     );
     expect(source).toContain("identify((name) => sentOnce(request.rawHeaders, name));");
     expect(source).toContain("const HEADER_LINES = 100;");
-    // The one header read as Express has it is the version a write is held to
-    // (`If-Match`): a list, which two lines make one of, and nothing about who
-    // is calling.
-    expect(source.replaceAll('request.get("If-Match")', "")).not.toContain("request.get(");
+    // The headers read as Express has them are the version a write is held to
+    // (`If-Match`) and what a list may be answered as (`Accept`): lists, which
+    // two lines make one of, and nothing about who is calling.
+    expect(
+      source.replaceAll('request.get("If-Match")', "").replaceAll('request.get("Accept")', ""),
+    ).not.toContain("request.get(");
     expect(source).not.toContain("request.headers[");
   });
 
@@ -453,9 +457,9 @@ describe("how a request arrived, as the routes find it out", () => {
     // where reads are kept.
     expect(writes.split(", arrival(request, response))").length).toBe(5);
     expect(reads.split(", arrival(request, response))").length).toBe(7);
-    expect(writes).toContain("await handlers.list(request.originalUrl),");
+    expect(writes).toContain('await handlers.list(request.originalUrl, request.get("Accept")),');
     expect(reads).toContain(
-      "await handlers.list(request.originalUrl, arrival(request, response)),",
+      'await handlers.list(request.originalUrl, request.get("Accept"), arrival(request, response)),',
     );
   });
 
@@ -472,5 +476,23 @@ describe("how a request arrived, as the routes find it out", () => {
     expect(source).not.toContain("Arrived");
     expect(source).not.toContain("randomUUID");
     expect(source).not.toContain("X-Request-Id");
+  });
+});
+
+describe("a list asked for as CSV", () => {
+  const listed = routes([field("total", text)], { operations: ["list"] });
+  const unlisted = routes([field("total", text)], { operations: ["read"] });
+
+  it("is sent as a file, with its type, its name and the total, and the list says it varies by Accept", () => {
+    expect(listed).toContain('if ("csv" in answer)');
+    expect(listed).toContain('"Content-Type": "text/csv; charset=utf-8"');
+    expect(listed).toContain('"X-Total-Count": String(answer.total)');
+    expect(listed).toContain('filename=\"${answer.filename}\"');
+    expect(listed).toContain('response.vary("Accept");');
+  });
+
+  it("is nowhere in routes that list nothing", () => {
+    expect(unlisted).not.toContain("csv");
+    expect(unlisted).not.toContain('response.vary("Accept");');
   });
 });

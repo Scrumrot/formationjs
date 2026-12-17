@@ -1349,6 +1349,24 @@ method, `query(text, values)` resolving `{ rows }`, which a node-postgres `Pool`
 and a PGlite instance already have. Tests can hand the same routes
 `createMemoryOrderRepository()` instead and need no database at all.
 
+A list is also a file. `GET /orders` with an `Accept` that names `text/csv` (in any case,
+with any parameters, and not with `q=0`) is answered with the same records as CSV:
+narrowed, sorted and refused by the same code, with `offset` as before and a `limit` of up
+to 10,000, which is also what it is when none is given. Anything else is answered JSON, as
+it always was, and `*/*` is anything else. The answer is `text/csv; charset=utf-8`, saved
+as `orders.csv` (`Content-Disposition`), with the number of records the list has in
+`X-Total-Count`, so a file cut short by the limit says so. Every list answer carries
+`Vary: Accept`. The file starts with a UTF-8 byte order mark, then a row of the record's
+top-level fields in the order its JSON has them, and every row ends with CR LF, the last
+one too. A cell is empty for null or nothing, and `""` for empty text. A number and true
+or false are written as the JSON writes them, and a group or a list is its JSON text.
+Text is quoted where it holds a quote (doubled), a comma or a line break, starts or ends
+with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage
+return is one a spreadsheet would run as a formula (OWASP's CSV injection): it is written
+with a `'` before it, and quoted. `-5` held as a number is a number and is left alone. The
+client has `listCsv(query)` beside `list`: it takes what `list` takes, and answers the
+file, how many rows it holds and the total. A file is not taken back in yet.
+
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |
 | `--api <id>`    | what answers HTTP: `hono`, `express`, `fastify`, or `axum` for Rust (below)             |
@@ -1505,6 +1523,12 @@ const orders = createOrderClient({ url: "/orders" });
   and so has every column of a resource whose table shows no field the routes sort by:
   that page holds no order at all. Like what the list is narrowed to, the order is the
   page's own state, and is gone when the page is loaded again.
+- **Export hands over the list as a file.** Beside New, where the client has `listCsv`,
+  is a button that asks for the list as it is narrowed and in the order it is in, from its
+  start and with no `limit`, and hands the browser `<plural>.csv` to save. Where the file
+  holds fewer records than the list has, the page says so with the two numbers, over the
+  list. A refusal is said there as a failed load is. `may` does not withhold it: whoever
+  can see the list can have it.
 - **View opens a row's record** in a dialog, drawn by `<Name>Details.tsx`: each field's
   name beside its value, written as the table writes it, with a group under its own name
   and a list item by item, which is what a table has no column for. It is the row the
@@ -1578,6 +1602,10 @@ orders/
   table.sql       with --db postgres: the same table the TypeScript output has
   postgres.rs     with --db postgres: the storage trait, implemented on it with sqlx
 ```
+
+A list asked for as CSV is answered by the Rust service with the same bytes the TypeScript
+one writes, numbers among them: a fraction that holds a whole number is `12`, as JavaScript
+writes it, and not serde's `12.0`.
 
 ```rust
 let app = Router::new().nest(

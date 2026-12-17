@@ -8,6 +8,15 @@ import type { OrderRepository } from "./repository";
 
 /** Hono's response for an answer. Everything it says was decided in `./handlers`. */
 const send = (c: Context, answer: OrderAnswer): Response => {
+  // A list as a file: what to save it as, and how many records the list has in
+  // all, which the file cannot say of itself.
+  if ("csv" in answer)
+    return c.body(answer.csv, 200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${answer.filename}"`,
+      "X-Total-Count": String(answer.total),
+    });
+
   return c.json(answer.body, answer.status);
 };
 
@@ -16,7 +25,7 @@ const send = (c: Context, answer: OrderAnswer): Response => {
  *
  *     app.route("/orders", createOrderRoutes(repository));
  *
- *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+ *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.
  * This module hands it a request's parts and sends back what it says.
@@ -25,7 +34,13 @@ export const createOrderRoutes = (repository: OrderRepository): Hono => {
   const app = new Hono();
   const handlers = createOrderHandlers(repository);
 
-  app.get("/", async (c) => send(c, await handlers.list(c.req.url)));
+  app.get("/", async (c) => {
+    // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+    // keeps answers must keep them apart by it.
+    c.header("Vary", "Accept");
+
+    return send(c, await handlers.list(c.req.url, c.req.header("Accept")));
+  });
 
   return app;
 };

@@ -56,6 +56,8 @@ export {
   pointingFields,
 } from "./emit-repository.js";
 export {
+  CSV_LIMIT,
+  CSV_MEDIA_TYPE,
   DECIMAL_PATTERN,
   DEFAULT_LIMIT,
   MAX_BODY_BYTES,
@@ -71,6 +73,8 @@ export {
   refusesRequests,
   answersRecord,
   conditional,
+  csvColumns,
+  csvFilename,
 } from "./emit-handlers.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";
 export { SECURITY_SCHEME, describeResource, emitOpenApi, pathItems } from "./emit-openapi.js";

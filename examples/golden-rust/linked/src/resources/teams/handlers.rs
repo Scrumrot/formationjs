@@ -38,6 +38,17 @@ pub enum TeamProblem {
 pub enum TeamAnswer {
     /// 200, with a page of records.
     Listed(TeamPage),
+    /// 200, with the list as CSV, for a request whose `Accept` asked for it.
+    /// `text` is the file, `filename` what a browser saves it as (the
+    /// `Content-Disposition`), `rows` how many records it holds, and `total` how
+    /// many the list has as it was narrowed (the `X-Total-Count`), which the file
+    /// cannot say of itself.
+    Exported {
+        text: String,
+        filename: &'static str,
+        rows: usize,
+        total: usize,
+    },
     /// 200, with the record.
     Found(Team),
     /// 201. `location` is the new record's key, as the last segment of its address.
@@ -51,7 +62,7 @@ pub enum TeamAnswer {
 impl TeamAnswer {
     pub fn status(&self) -> u16 {
         match self {
-            TeamAnswer::Listed(_) | TeamAnswer::Found(_) => 200,
+            TeamAnswer::Listed(_) | TeamAnswer::Exported { .. } | TeamAnswer::Found(_) => 200,
             TeamAnswer::Created { .. } => 201,
             TeamAnswer::Removed => 204,
             TeamAnswer::Refused(TeamProblem::Malformed) => 400,
@@ -128,6 +139,190 @@ fn whole_number(raw: Option<&str>, fallback: usize) -> usize {
     parsed
         .filter(|parsed| parsed.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER).contains(parsed))
         .map_or(fallback, |parsed| parsed as usize)
+}
+
+/// How many records a list answered as CSV holds when it is not told, and the
+/// most it will. Far past a page: a file of the records is asked for to have all
+/// of them, and one cut at 50 would look whole and not be. Bounded all the same,
+/// so that one request cannot have a table of any size written out at once. A
+/// list longer than this says so in `X-Total-Count`, and is had in parts with
+/// `offset`.
+const CSV_LIMIT: usize = 10_000;
+
+/// The columns of the CSV: a record's fields, in the order its JSON has them.
+const COLUMNS: &[&str] = &["id", "name"];
+
+/// Whether a request's `Accept` header asks for the list as CSV: whether any of
+/// its entries names `text/csv`, in any case and whatever parameters it has,
+/// unless one of them is a weight of nothing (`weighs_nothing`), which is how a
+/// client says "anything but this". Nothing else is CSV, a type with a
+/// wildcard in it among it: a client that has always been answered JSON goes
+/// on being answered JSON.
+///
+/// `accept` is every line of the header, joined with commas, or `None` where
+/// none was sent or one was not text: such a header is read as none, as the
+/// TypeScript output reads it.
+fn asks_for_csv(accept: Option<&str>) -> bool {
+    accept.is_some_and(|accept| {
+        accept.split(',').any(|entry| {
+            let mut parts = entry.split(';').map(|part| part.trim_matches([' ', '\t']));
+
+            parts
+                .next()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("text/csv"))
+                && !parts.any(weighs_nothing)
+        })
+    })
+}
+
+/// Whether a parameter of an entry in `Accept` is a weight of nothing: `q=0`,
+/// or `q=0.` with up to three zeros after it, and `Q` as much as `q`.
+fn weighs_nothing(parameter: &str) -> bool {
+    let Some(weight) = parameter
+        .strip_prefix("q=")
+        .or_else(|| parameter.strip_prefix("Q="))
+    else {
+        return false;
+    };
+
+    match weight.strip_prefix('0') {
+        Some("") => true,
+        Some(rest) => rest
+            .strip_prefix('.')
+            .is_some_and(|zeros| zeros.len() <= 3 && zeros.bytes().all(|digit| digit == b'0')),
+        None => false,
+    }
+}
+
+/// What a spreadsheet takes a cell for a formula by, where the cell starts with
+/// it: `=`, `+`, `-` and `@`, and a tab or a carriage return before one. Such a
+/// cell, made from text, has a `'` put before it and is quoted, so that a
+/// spreadsheet shows it and runs nothing: OWASP's defence against CSV
+/// injection, for a value somebody typed that a person who opens the file did
+/// not. A number or a true or false is never one, `-5` among them: it is
+/// written as it is.
+///
+/// Whatever reads such a file back in as records has to take that quote off
+/// again, from text that starts with it and one of these after it.
+const FORMULA: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
+
+/// Text as a cell: guarded where it would be a formula, and quoted where it has
+/// to be to be read back as itself. That is text that holds a quote, a comma or
+/// a line break, that starts or ends with a space, which a reader may trim, and
+/// none at all, which would be read as nothing.
+fn text_cell(text: &str) -> String {
+    let guarded = text.starts_with(FORMULA);
+    let text = if guarded {
+        format!("'{text}")
+    } else {
+        text.to_string()
+    };
+
+    if guarded
+        || text.is_empty()
+        || text.contains(['"', ',', '\r', '\n'])
+        || text.starts_with(' ')
+        || text.ends_with(' ')
+    {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
+}
+
+/// A value as a cell, as the record's JSON holds it. Nothing (null, or no value
+/// at all) is an empty cell, and empty text is `""`, so the two are told apart.
+/// A number and a true or false are written as JavaScript writes them, unquoted.
+/// A list or an object is its JSON, as text.
+fn cell(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::Bool(value)) => value.to_string(),
+        Some(Value::Number(number)) => number_text(number),
+        Some(Value::String(text)) => text_cell(text),
+        Some(value) => text_cell(&json_text(value)),
+    }
+}
+
+/// A number as JavaScript writes one, which is how the TypeScript output's JSON
+/// writes it, so that a file is the same file whichever service wrote it. A
+/// whole number held as one is written as it is. One held as a fraction is
+/// written with the fewest digits that read back as it, as both languages
+/// write it, and without the `.0` serde_json would put after a whole one.
+/// From 10^21 up and under 10^-6 JavaScript writes the power of ten, with a
+/// sign before a positive one, and so does this. Nought is `0`, with no sign.
+fn number_text(number: &serde_json::Number) -> String {
+    match number.as_f64() {
+        Some(value) if number.is_f64() => {
+            if value == 0.0 {
+                return "0".to_string();
+            }
+
+            if (1e-6..1e21).contains(&value.abs()) {
+                return value.to_string();
+            }
+
+            let written = format!("{value:e}");
+
+            match written.split_once('e') {
+                Some((digits, power)) if !power.starts_with('-') => format!("{digits}e+{power}"),
+                _ => written,
+            }
+        }
+        _ => number.to_string(),
+    }
+}
+
+/// A value's JSON, as JavaScript writes it: numbers by `number_text`, and the
+/// rest as serde_json writes it, which is as JavaScript does. It goes as deep
+/// as a record does, which is no deeper than a body may nest.
+fn json_text(value: &Value) -> String {
+    match value {
+        Value::Number(number) => number_text(number),
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(json_text).collect::<Vec<_>>().join(",")
+        ),
+        Value::Object(fields) => format!(
+            "{{{}}}",
+            fields
+                .iter()
+                .map(|(name, value)| format!("{}:{}", Value::from(name.as_str()), json_text(value)))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        value => value.to_string(),
+    }
+}
+
+/// The records as CSV: a byte order mark, which is how a spreadsheet knows the
+/// file is UTF-8, then a row naming the columns, then a row for each record.
+/// Every row ends with CR LF, the last one too. Each record is read as its JSON,
+/// and each cell looked up in that by its column.
+fn csv_of(records: &[Team]) -> String {
+    let header = COLUMNS
+        .iter()
+        .copied()
+        .map(text_cell)
+        .collect::<Vec<_>>()
+        .join(",");
+    let rows = records.iter().map(|record| {
+        let written = serde_json::to_value(record).unwrap_or_default();
+
+        COLUMNS
+            .iter()
+            .map(|column| cell(written.get(column)))
+            .collect::<Vec<_>>()
+            .join(",")
+    });
+
+    std::iter::once(header)
+        .chain(rows)
+        .fold(String::from("\u{FEFF}"), |mut text, row| {
+            text.push_str(&row);
+            text.push_str("\r\n");
+            text
+        })
 }
 
 /// A query parameter as text. Given more than once, the first is the one that counts.
@@ -499,7 +694,7 @@ fn revised_by(current: &Team, body: &Value) -> Value {
 
 // What each operation on a team answers, with no web framework in it:
 //
-//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for; 422 for a parameter it does not have
+//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
 //   read     200 with the record, or 404
 //   create   201 with the record and its location, or 422 with issues
 //   update   replaces: 200 with the record, 422 with issues, 404, or 412
@@ -526,9 +721,15 @@ fn revised_by(current: &Team, body: &Value) -> Value {
 /// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.
 /// `sort` names one of the fields in `TeamSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
+///
+/// `accept` is what the request's `Accept` header held: one that asks for `text/csv`
+/// (`asks_for_csv`) is answered with the same records as CSV, narrowed and
+/// sorted alike and refused alike, in JSON. Its `limit` is up to `CSV_LIMIT`,
+/// and that when none is given.
 pub async fn list<R: TeamRepository>(
     repository: &R,
     query: &[(String, String)],
+    accept: Option<&str>,
 ) -> Result<TeamAnswer, TeamStorageError> {
     let (filter, mut issues) = narrowed(query);
     // What is wrong with what narrows the list, then what is wrong with its order.
@@ -541,14 +742,31 @@ pub async fn list<R: TeamRepository>(
         return Ok(TeamAnswer::Refused(TeamProblem::Invalid { issues }));
     }
 
+    let csv = asks_for_csv(accept);
+    // The same list either way, narrowed and sorted by the same lines. Only how
+    // long it may be differs: see `CSV_LIMIT`.
+    let (fallback, most) = if csv {
+        (CSV_LIMIT, CSV_LIMIT)
+    } else {
+        (DEFAULT_LIMIT, MAX_LIMIT)
+    };
     let page = repository
         .list(TeamListQuery {
-            limit: whole_number(first(query, "limit"), DEFAULT_LIMIT).clamp(1, MAX_LIMIT),
+            limit: whole_number(first(query, "limit"), fallback).clamp(1, most),
             offset: whole_number(first(query, "offset"), 0),
             filter,
             sort,
         })
         .await?;
+
+    if csv {
+        return Ok(TeamAnswer::Exported {
+            text: csv_of(&page.items),
+            filename: "teams.csv",
+            rows: page.items.len(),
+            total: page.total,
+        });
+    }
 
     Ok(TeamAnswer::Listed(page))
 }
@@ -720,4 +938,88 @@ pub async fn recorded<A: Audit>(
         .await?;
 
     attempt
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use serde_json::{Value, json};
+
+    use super::{asks_for_csv, cell, text_cell};
+
+    /// Text is quoted where it holds what a reader would split it at, and
+    /// guarded where a spreadsheet would run it.
+    #[test]
+    fn writes_text_as_the_typescript_output_does() {
+        assert_eq!(text_cell("plain"), "plain");
+        assert_eq!(text_cell("Café ☕ 😀"), "Café ☕ 😀");
+        assert_eq!(text_cell("a,b"), "\"a,b\"");
+        assert_eq!(text_cell("5\" bolt"), "\"5\"\" bolt\"");
+        assert_eq!(text_cell("a\r\nb"), "\"a\r\nb\"");
+        assert_eq!(text_cell(" a"), "\" a\"");
+        assert_eq!(text_cell("a "), "\"a \"");
+        assert_eq!(text_cell(""), "\"\"");
+        assert_eq!(text_cell("=1+1"), "\"'=1+1\"");
+        assert_eq!(text_cell("+1"), "\"'+1\"");
+        assert_eq!(text_cell("-1"), "\"'-1\"");
+        assert_eq!(text_cell("@x"), "\"'@x\"");
+        assert_eq!(text_cell("\t=1"), "\"'\t=1\"");
+        assert_eq!(text_cell("a=b"), "a=b");
+    }
+
+    /// Numbers as JavaScript writes them, a negative one unguarded, and
+    /// nothing apart from empty text.
+    #[test]
+    fn writes_values_as_the_typescript_output_does() {
+        let written = |value: Value| cell(Some(&value));
+
+        assert_eq!(written(json!(-5)), "-5");
+        assert_eq!(written(json!(12.0)), "12");
+        assert_eq!(written(json!(0.1)), "0.1");
+        assert_eq!(written(json!(-0.0)), "0");
+        assert_eq!(written(json!(1e21)), "1e+21");
+        assert_eq!(written(json!(-1e21)), "-1e+21");
+        assert_eq!(written(json!(1e20)), "100000000000000000000");
+        assert_eq!(written(json!(1e-7)), "1e-7");
+        assert_eq!(written(json!(1.5e-6)), "0.0000015");
+        assert_eq!(written(json!(123_456_789_012.0)), "123456789012");
+        assert_eq!(
+            written(json!(4_503_599_627_370_496_i64)),
+            "4503599627370496"
+        );
+        assert_eq!(written(json!(false)), "false");
+        assert_eq!(written(Value::Null), "");
+        assert_eq!(cell(None), "");
+        assert_eq!(written(json!("")), "\"\"");
+        assert_eq!(
+            written(json!([1.0, {"n": -1.5, "at": null}])),
+            "\"[1,{\"\"n\"\":-1.5,\"\"at\"\":null}]\""
+        );
+    }
+
+    /// CSV where an entry of Accept names it, and JSON for everything else.
+    #[test]
+    fn reads_accept_as_the_typescript_output_does() {
+        for accept in [
+            "text/csv",
+            "TEXT/CSV",
+            "text/csv; charset=utf-8",
+            "application/json;q=0.9, text/csv",
+            "text/csv;q=0.1",
+            " \ttext/csv \t",
+        ] {
+            assert!(asks_for_csv(Some(accept)), "{accept}");
+        }
+        for accept in [
+            "",
+            "*/*",
+            "text/*",
+            "application/json",
+            "text/csv;q=0",
+            "text/csv; Q=0.000",
+            "text/csvx",
+        ] {
+            assert!(!asks_for_csv(Some(accept)), "{accept}");
+        }
+        assert!(!asks_for_csv(None));
+    }
 }

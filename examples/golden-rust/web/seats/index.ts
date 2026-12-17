@@ -12,6 +12,7 @@ export type {
   SeatWire,
   SeatFailure,
   SeatListReply,
+  SeatListCsvReply,
   SeatReadReply,
   SeatCreateReply,
   SeatUpdateReply,

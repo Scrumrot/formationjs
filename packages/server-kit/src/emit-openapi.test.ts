@@ -104,8 +104,9 @@ describe("the paths follow the operations", () => {
     expect(headersOf(one, "put", "200")).toEqual(["ETag"]);
     expect(headersOf(one, "patch", "200")).toEqual(["ETag"]);
     expect(headersOf(collection, "post", "201")).toEqual(["Location", "ETag"]);
-    // A page is many records and has no one version.
-    expect(headersOf(collection, "get", "200")).toEqual([]);
+    // A page is many records and has no one version. It says how many the list
+    // has, which a CSV has no other place for, and that it is answered by `Accept`.
+    expect(headersOf(collection, "get", "200")).toEqual(["X-Total-Count", "Vary"]);
     expect(["put", "patch", "delete"].map((method) => asked(method))).toEqual(
       ["put", "patch", "delete"].map(() => [
         expect.objectContaining({ name: "If-Match", in: "header", required: false }),

@@ -373,6 +373,102 @@ describe("the answers the routes are designed to give", () => {
   });
 });
 
+describe("a list as a file", () => {
+  it("asks for the list as CSV, and hands over the file, its rows and the total", async () => {
+    const { client } = products();
+
+    await client.create({ ...validProduct, name: "Two\r\nlines" });
+    await client.create({ ...validProduct, sku: "ABC-2", name: "=1+1" });
+
+    const exported = await client.listCsv();
+
+    expect(exported.kind === "ok" && { rows: exported.rows, total: exported.total }).toEqual({
+      rows: 2,
+      total: 2,
+    });
+    // The BOM is kept: it is what tells a spreadsheet the file is UTF-8.
+    expect(exported.kind === "ok" && exported.csv.split("\r\n").slice(0, 1)).toEqual([
+      "\uFEFFsku,name,price,stock,status,tags,releasedOn,createdAt,updatedAt",
+    ]);
+    expect(exported.kind === "ok" && exported.csv).toContain(`ABC-2,"'=1+1",9.5,0,live,`);
+  });
+
+  it("asks for the list as narrowed, sorted and paged as list does, and counts past a limit", async () => {
+    const { client } = products();
+
+    await client.create({ ...validProduct, name: "b", stock: 3 });
+    await client.create({ ...validProduct, sku: "ABC-2", name: "a", stock: 9 });
+    await client.create({ ...validProduct, sku: "ABC-3", name: "c", stock: 9 });
+
+    const exported = await client.listCsv({
+      filter: { stock: 9 },
+      sort: { by: "name", descending: true },
+      limit: 1,
+    });
+
+    expect(exported.kind === "ok" && exported.rows).toBe(1);
+    expect(exported.kind === "ok" && exported.total).toBe(2);
+    expect(exported.kind === "ok" && exported.csv.split("\r\n")[1]?.split(",")[0]).toBe("ABC-3");
+  });
+
+  it("is told, as issues, of what the list refuses, as list is", async () => {
+    const { client } = products();
+
+    expect(await client.listCsv({ filter: { stock: 1.5 } })).toEqual({
+      kind: "invalid",
+      issues: [{ path: "stock", message: "Must be a whole number" }],
+    });
+  });
+
+  it("takes nothing for a file but CSV with a count beside it", async () => {
+    // A server that answered JSON, as one that never heard of CSV would.
+    const json = createProductClient({
+      url: "/products",
+      fetch: async () =>
+        new Response('{"items":[],"total":0}', {
+          status: 200,
+          headers: { "content-type": "application/json", "x-total-count": "0" },
+        }),
+    });
+    // CSV, with no count: what a proxy that drops headers would hand over.
+    const uncounted = createProductClient({
+      url: "/products",
+      fetch: async () =>
+        new Response("sku\r\n", { status: 200, headers: { "content-type": "text/csv" } }),
+    });
+    const cause = new TypeError("fetch failed");
+    const unreachable = createProductClient({
+      url: "/products",
+      fetch: () => Promise.reject(cause),
+    });
+
+    expect(await json.listCsv()).toEqual({ kind: "unexpected", status: 200 });
+    expect(await uncounted.listCsv()).toEqual({ kind: "unexpected", status: 200 });
+    expect(await unreachable.listCsv()).toEqual({ kind: "unreachable", cause });
+  });
+
+  it("sends Accept: text/csv, and the caller's headers beside it", async () => {
+    const sent: Headers[] = [];
+    const client = createProductClient({
+      url: "/products",
+      headers: () => ({ authorization: "Bearer t" }),
+      fetch: async (_url, init) => {
+        sent.push(new Headers(init?.headers));
+
+        return new Response("\uFEFFsku\r\n", {
+          status: 200,
+          headers: { "content-type": "text/csv; charset=utf-8", "x-total-count": "0" },
+        });
+      },
+    });
+
+    expect(await client.listCsv()).toEqual({ kind: "ok", csv: "\uFEFFsku\r\n", rows: 0, total: 0 });
+    expect(sent.map((headers) => [headers.get("accept"), headers.get("authorization")])).toEqual([
+      ["text/csv", "Bearer t"],
+    ]);
+  });
+});
+
 describe("the outcomes no route chose", () => {
   it("resolves a network failure as a reply, with what went wrong", async () => {
     const cause = new TypeError("fetch failed");

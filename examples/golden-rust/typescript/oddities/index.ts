@@ -40,6 +40,7 @@ export type {
   OddityWire,
   OddityFailure,
   OddityListReply,
+  OddityListCsvReply,
   OddityReadReply,
   OddityCreateReply,
   OddityUpdateReply,

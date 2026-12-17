@@ -903,6 +903,302 @@ async fn held_to(app: &Router, linked: &LinkedExample) {
     }
 }
 
+/// A number as JavaScript writes it, which is how a list's CSV writes one: the
+/// TypeScript and the Rust output write the same file. A whole number held as
+/// a fraction has no `.0`; from 10^21 up and under 10^-6 the power of ten is
+/// written, with a sign before a positive one; nought is `0`.
+fn javascript_number(number: &serde_json::Number) -> String {
+    match number.as_f64() {
+        Some(value) if number.is_f64() => {
+            if value == 0.0 {
+                return String::from("0");
+            }
+            if (1e-6..1e21).contains(&value.abs()) {
+                return value.to_string();
+            }
+
+            let written = format!("{value:e}");
+
+            match written.split_once('e') {
+                Some((digits, power)) if !power.starts_with('-') => format!("{digits}e+{power}"),
+                _ => written,
+            }
+        }
+        _ => number.to_string(),
+    }
+}
+
+/// A value's JSON, with its numbers as JavaScript writes them.
+fn javascript_json(value: &Value) -> String {
+    match value {
+        Value::Number(number) => javascript_number(number),
+        Value::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(javascript_json)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        Value::Object(fields) => format!(
+            "{{{}}}",
+            fields
+                .iter()
+                .map(|(name, value)| format!(
+                    "{}:{}",
+                    Value::from(name.as_str()),
+                    javascript_json(value)
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        value => value.to_string(),
+    }
+}
+
+/// A value as a cell of the CSV a list is answered with, written here from the
+/// rules and not taken from the app, which is what is held to them. Nothing is
+/// an empty cell and empty text is `""`; a number and a true or false are
+/// written bare; a list or an object is its JSON. Text a spreadsheet would run
+/// as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage
+/// return) has a `'` put before it, and text is quoted where it holds a quote,
+/// a comma or a line break, starts or ends with a space, or is empty.
+fn csv_cell(value: &Value) -> String {
+    let text = match value {
+        Value::Null => return String::new(),
+        Value::Bool(held) => return held.to_string(),
+        Value::Number(number) => return javascript_number(number),
+        Value::String(text) => text.clone(),
+        value => javascript_json(value),
+    };
+    let guarded = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let text = if guarded { format!("'{text}") } else { text };
+
+    if guarded
+        || text.is_empty()
+        || text.contains(['"', ',', '\r', '\n'])
+        || text.starts_with(' ')
+        || text.ends_with(' ')
+    {
+        format!("\"{}\"", text.replace('"', "\"\""))
+    } else {
+        text
+    }
+}
+
+/// The cells of a CSV, a row at a time, each as the text it was written as,
+/// quotes and all. Every row ends with CR LF, the last one too.
+fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut characters = text.chars().peekable();
+
+    while let Some(character) = characters.next() {
+        if quoted {
+            cell.push(character);
+            if character == '"' {
+                match characters.next_if_eq(&'"') {
+                    Some(doubled) => cell.push(doubled),
+                    None => quoted = false,
+                }
+            }
+            continue;
+        }
+        match character {
+            '"' => {
+                quoted = true;
+                cell.push(character);
+            }
+            ',' => row.push(std::mem::take(&mut cell)),
+            '\r' if characters.next_if_eq(&'\n').is_some() => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            character => cell.push(character),
+        }
+    }
+    assert!(
+        cell.is_empty() && row.is_empty() && !quoted,
+        "a CSV whose last row does not end in CR LF: {text:?}"
+    );
+
+    rows
+}
+
+/// What a request for a list as CSV is answered with: the status, the headers
+/// and the file.
+async fn exported(app: &Router, path: &str) -> (StatusCode, HeaderMap, String) {
+    let request = Request::builder()
+        .method("GET")
+        .uri(path)
+        .header(header::ACCEPT, "text/csv")
+        .body(Body::empty())
+        .expect("a request that can be built");
+    let response = app
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("an app that answers");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a body that can be read");
+
+    (
+        status,
+        headers,
+        String::from_utf8(bytes.to_vec()).expect("a CSV that is UTF-8"),
+    )
+}
+
+/// A header's value as text, or nothing.
+fn said<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+}
+
+/// A resource's list asked for as CSV, beside the same list as JSON: the
+/// example's record, and as many again as its text fields have, each with one
+/// of them holding what a spreadsheet would run. The file has to be the JSON
+/// list written as CSV, row for row and cell for cell, for the whole list,
+/// for the list narrowed by each field that narrows it and put in order by
+/// each that orders it, and for a page of it.
+async fn export_of(app: &Router, example: &ResourceExample) {
+    let collection = format!("/{}", example.resource);
+    let created = send(app, "POST", &collection, Some(&example.create)).await;
+
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+
+    // A field of the example's that is text, holding a formula. One that is
+    // the record's key, or that the schema holds to a pattern or a list of
+    // values, may refuse it: such a body lists nothing, and is passed over.
+    let mut guarded = 0;
+
+    if let Value::Object(fields) = &example.create {
+        for (name, value) in fields {
+            if !value.is_string() {
+                continue;
+            }
+
+            let mut body = fields.clone();
+
+            body.insert(name.clone(), json!("=SUM(1,2)"));
+            if send(app, "POST", &collection, Some(&Value::Object(body)))
+                .await
+                .status
+                == StatusCode::CREATED
+            {
+                guarded += 1;
+            }
+        }
+    }
+
+    let Value::Object(record) = &created.body else {
+        panic!("a record: {}", created.body);
+    };
+    let mut queries = vec![String::new(), String::from("limit=1")];
+
+    for (name, value) in record {
+        queries.push(format!("sort=-{}", encoded(name)));
+
+        // Narrowed to the example's own value of each plain field, which
+        // leaves out a record whose text was changed for a formula. Refused by
+        // name where the field does not narrow the list, as JSON and as CSV.
+        let text = match value {
+            Value::String(text) => text.clone(),
+            Value::Bool(held) => held.to_string(),
+            Value::Number(number) if number.is_i64() => number.to_string(),
+            _ => continue,
+        };
+
+        if !matches!(name.as_str(), "limit" | "offset" | "sort") {
+            queries.push(format!("{}={}", encoded(name), encoded(&text)));
+        }
+    }
+
+    for query in &queries {
+        let path = if query.is_empty() {
+            collection.clone()
+        } else {
+            format!("{collection}?{query}")
+        };
+        let listed = send(app, "GET", &path, None).await;
+        let (status, headers, text) = exported(app, &path).await;
+
+        assert_eq!(status, listed.status, "{path} as CSV: {text}");
+        if listed.status != StatusCode::OK {
+            // Refused as CSV in the words it is refused in as JSON.
+            assert_eq!(
+                serde_json::from_str::<Value>(&text).ok(),
+                Some(listed.body.clone()),
+                "{path} as CSV"
+            );
+            continue;
+        }
+
+        assert_eq!(
+            said(&headers, header::CONTENT_TYPE.as_str()),
+            "text/csv; charset=utf-8",
+            "{path}"
+        );
+        assert_eq!(
+            said(&headers, header::CONTENT_DISPOSITION.as_str()),
+            format!("attachment; filename=\"{}.csv\"", example.resource),
+            "{path}"
+        );
+        assert_eq!(
+            said(&headers, "x-total-count"),
+            listed.body["total"].to_string(),
+            "{path}"
+        );
+        assert!(
+            said(&headers, header::VARY.as_str()).eq_ignore_ascii_case("accept"),
+            "{path}"
+        );
+
+        let file = text
+            .strip_prefix('\u{FEFF}')
+            .unwrap_or_else(|| panic!("{path} as CSV, after a BOM: {text:?}"));
+        let rows = csv_rows(file);
+        let (columns, cells) = rows.split_first().expect("a header row");
+        let items = listed.body["items"].as_array().cloned().unwrap_or_default();
+
+        // A column for every field a record shows, and the rows those records.
+        for item in &items {
+            if let Value::Object(fields) = item {
+                for name in fields.keys() {
+                    assert!(columns.contains(name), "{path}: no column for {name}");
+                }
+            }
+        }
+
+        let expected: Vec<Vec<String>> = items
+            .iter()
+            .map(|item| {
+                columns
+                    .iter()
+                    .map(|column| csv_cell(item.get(column).unwrap_or(&Value::Null)))
+                    .collect()
+            })
+            .collect();
+
+        assert_eq!(cells, expected.as_slice(), "{path} as CSV");
+    }
+
+    // The whole list holds every record that was made, the guarded ones too.
+    let (_, headers, text) = exported(app, &collection).await;
+
+    assert_eq!(said(&headers, "x-total-count"), (1 + guarded).to_string());
+    if guarded > 0 {
+        assert!(text.contains("\"'=SUM(1,2)\""), "{text}");
+    }
+}
+
 /// A pool on a schema of its own in the database `TEST_DATABASE_URL` names,
 /// set up by the project's migrations, with the pool it was made from, to drop
 /// it with: `None` where no database is named. One for each test that asks,
@@ -1025,6 +1321,41 @@ async fn every_resource_has_an_example_to_be_tested_with() {
 async fn every_resource_lives_a_whole_life_in_memory() {
     for example in app::examples() {
         life_of(&served(), &example).await;
+    }
+}
+
+/// The resources that can be listed and written to, whose list is asked for
+/// as a file.
+fn exporting() -> Vec<ResourceExample> {
+    app::examples()
+        .into_iter()
+        .filter(|example| {
+            example.operations.contains(&"list") && example.operations.contains(&"create")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn every_list_is_answered_as_csv_in_memory() {
+    for example in exporting() {
+        export_of(&served(), &example).await;
+    }
+}
+
+#[tokio::test]
+async fn every_list_is_answered_as_csv_in_postgres() {
+    for (index, example) in exporting().iter().enumerate() {
+        let Some((outside, pool, schema)) = migrated(&format!("csv_{index}")).await else {
+            eprintln!("TEST_DATABASE_URL is not set: a list as CSV was not tested in Postgres");
+            return;
+        };
+
+        export_of(
+            &app::postgres_app_with(pool.clone(), Unrecorded, every_role()),
+            example,
+        )
+        .await;
+        dropped(outside, pool, &schema).await;
     }
 }
 

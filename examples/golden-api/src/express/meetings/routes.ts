@@ -10,6 +10,19 @@ import type { MeetingRepository } from "./repository";
 
 /** Express's response for an answer. Everything it says was decided in `./handlers`. */
 const send = (response: Response, answer: MeetingAnswer): void => {
+  // A list as a file: what to save it as, and how many records the list has in
+  // all, which the file cannot say of itself.
+  if ("csv" in answer) {
+    response
+      .status(200)
+      .set({
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${answer.filename}"`,
+        "X-Total-Count": String(answer.total),
+      })
+      .send(answer.csv);
+    return;
+  }
   if (answer.status === 204) {
     response.status(204).end();
     return;
@@ -393,7 +406,7 @@ const arrival = (request: Request, response: Response): Arrived => {
  *
  *     app.use("/meetings", createMeetingRoutes(repository, audit));
  *
- *   GET    /             a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+ *   GET    /             a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:meetingKey  one record, with its version as its ETag, or 404
  *   POST   /             create from a JSON body: 201 with a Location, or 422 with issues
  *   PUT    /:meetingKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
@@ -423,7 +436,10 @@ export const createMeetingRoutes = (repository: MeetingRepository, audit?: Audit
   });
 
   router.get("/", async (request, response) => {
-    send(response, await handlers.list(request.originalUrl));
+    // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+    // keeps answers must keep them apart by it.
+    response.vary("Accept");
+    send(response, await handlers.list(request.originalUrl, request.get("Accept")));
   });
   router.get("/:meetingKey", async (request, response) => {
     send(response, await handlers.read(request.params.meetingKey));

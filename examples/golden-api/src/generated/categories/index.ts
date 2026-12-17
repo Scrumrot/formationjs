@@ -40,6 +40,7 @@ export type {
   CategoryWire,
   CategoryFailure,
   CategoryListReply,
+  CategoryListCsvReply,
   CategoryReadReply,
   CategoryCreateReply,
   CategoryUpdateReply,

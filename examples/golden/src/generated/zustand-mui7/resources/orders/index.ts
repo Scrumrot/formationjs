@@ -37,6 +37,7 @@ export type {
   OrderWire,
   OrderFailure,
   OrderListReply,
+  OrderListCsvReply,
   OrderReadReply,
   OrderCreateReply,
   OrderUpdateReply,

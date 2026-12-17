@@ -323,6 +323,25 @@ type View = Readonly<{
   viewing: Readonly<{ open: boolean; record: OrderWire | undefined }>;
 }>;
 
+/** What the file of the list is saved as. */
+const FILENAME = "orders.csv";
+
+/**
+ * Hands the browser a file to save: a link to it, made, pressed and let go
+ * of. Here, at the edge, and never while the page is drawn: it is the one
+ * thing the page does to the document itself.
+ *
+ * What the link points at is let go of a while after it is pressed, and not
+ * at once: a browser may start reading it only after the press has returned,
+ * and one let go of by then is a download of nothing.
+ */
+const saveFile = (text: string, name: string): void => {
+  const address = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+
+  Object.assign(document.createElement("a"), { href: address, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(address), 10_000);
+};
+
 const START: View = {
   asked: { offset: 0, narrowed: UNNARROWED, sorted: undefined },
   loading: true,
@@ -471,6 +490,38 @@ export const useOrderListPage = ({ client, pageSize }: OrderListPageOptions) => 
   const closeDetails = (): void =>
     setView((held) => ({ ...held, viewing: { ...held.viewing, open: false } }));
 
+  /**
+   * Asks for the list as it is in view, narrowed and in the order it is in, as
+   * CSV: from its start, and with no `limit`, so that it is as much of the
+   * list as the routes give at once. The browser is handed the file to save.
+   * Where it holds fewer records than the list has, the page says so with the
+   * numbers, over the list; a refusal is said there as a failed load is.
+   */
+  const exportList = (): void => {
+    const now = shown(view);
+
+    void client
+      .listCsv({
+        filter: filterOf(now.narrowed),
+        ...(now.sorted === undefined ? {} : { sort: now.sorted }),
+      })
+      .then((reply) => {
+        if (reply.kind !== "ok") {
+          change({ problem: SAID[reply.kind] });
+
+          return;
+        }
+
+        saveFile(reply.csv, FILENAME);
+        change({
+          problem:
+            reply.rows < reply.total
+              ? `The file holds the first ${reply.rows} of the ${reply.total} orders. Narrow the list to have the rest.`
+              : undefined,
+        });
+      });
+  };
+
   return {
     rows: view.rows,
     loading: view.loading,
@@ -567,5 +618,7 @@ export const useOrderListPage = ({ client, pageSize }: OrderListPageOptions) => 
       view.loading || view.offset + view.rows.length >= view.total
         ? undefined
         : (): void => ask(view.offset + view.rows.length),
+    /** Asks for the list in view as a file, and hands it to the browser to save. */
+    exportList,
   };
 };

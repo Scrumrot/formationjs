@@ -215,10 +215,15 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     expect(source).toContain("const HEADER_LINES = 100;");
     // Hono's own reading, which has already joined two values into one, is
     // the fallback and nothing else, and goes through the same reader.
-    // The one header read as Hono has it is the version a write is held to
-    // (`If-Match`): a list, which two lines make one of, and nothing about who
-    // is calling.
-    expect(source.replaceAll('c.req.header("If-Match")', "").split("c.req.header(").length).toBe(2);
+    // The headers read as Hono has them are the version a write is held to
+    // (`If-Match`) and what a list may be answered as (`Accept`): lists, which
+    // two lines make one of, and nothing about who is calling.
+    expect(
+      source
+        .replaceAll('c.req.header("If-Match")', "")
+        .replaceAll('c.req.header("Accept")', "")
+        .split("c.req.header(").length,
+    ).toBe(2);
     expect(source).not.toContain("c.req.header(name)");
   });
 
@@ -400,8 +405,10 @@ describe("how a request arrived, as the routes find it out", () => {
     // where reads are kept.
     expect(writes.split(", arrival(c))").length).toBe(5);
     expect(reads.split(", arrival(c))").length).toBe(7);
-    expect(writes).toContain("send(c, await handlers.list(c.req.url)),");
-    expect(reads).toContain("send(c, await handlers.list(c.req.url, arrival(c))),");
+    expect(writes).toContain('send(c, await handlers.list(c.req.url, c.req.header("Accept")))');
+    expect(reads).toContain(
+      'send(c, await handlers.list(c.req.url, c.req.header("Accept"), arrival(c)))',
+    );
   });
 
   it("comes after the caller and everything else a handler takes", () => {
@@ -417,5 +424,23 @@ describe("how a request arrived, as the routes find it out", () => {
     expect(source).not.toContain("Arrived");
     expect(source).not.toContain("randomUUID");
     expect(source).not.toContain("X-Request-Id");
+  });
+});
+
+describe("a list asked for as CSV", () => {
+  const listed = routes([field("total", text)], { operations: ["list"] });
+  const unlisted = routes([field("total", text)], { operations: ["read"] });
+
+  it("is sent as a file, with its type, its name and the total, and the list says it varies by Accept", () => {
+    expect(listed).toContain('if ("csv" in answer)');
+    expect(listed).toContain('"Content-Type": "text/csv; charset=utf-8"');
+    expect(listed).toContain('"X-Total-Count": String(answer.total)');
+    expect(listed).toContain('filename=\"${answer.filename}\"');
+    expect(listed).toContain('c.header("Vary", "Accept");');
+  });
+
+  it("is nowhere in routes that list nothing", () => {
+    expect(unlisted).not.toContain("csv");
+    expect(unlisted).not.toContain('c.header("Vary", "Accept");');
   });
 });

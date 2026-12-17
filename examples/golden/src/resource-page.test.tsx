@@ -18,7 +18,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 /**
  * A resource's page, with everything it is made of: the table it draws, the
@@ -1697,5 +1697,172 @@ describe("a resource's page, shown to someone who may do less", () => {
     expect(screen.getByRole("button", { name: "New order" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Edit / })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Remove / })).toBeNull();
+  });
+});
+
+describe("a resource's page, the list handed over as a file", () => {
+  /**
+   * What the browser was handed to save, each as the name it is saved under and
+   * what it holds. jsdom has no object URLs and saves nothing, so a link's
+   * address is made here for the file it is made of, and pressing the link is
+   * kept as a note of which file it was. The addresses are never let go of
+   * here: a page lets go of one a while after the press, and these stay
+   * answerable to it for as long as the run lasts.
+   */
+  /** What a file holds, read as jsdom reads one: its Blob has no `text()`. */
+  const textOf = (blob: Blob | undefined): Promise<string> =>
+    blob === undefined
+      ? Promise.resolve("(no file)")
+      : new Promise((resolve) => {
+          const reader = new FileReader();
+
+          reader.addEventListener("load", () => resolve(String(reader.result)));
+          reader.readAsText(blob);
+        });
+
+  const savedFiles = (): (() => Promise<readonly Readonly<{ name: string; text: string }>[]>) => {
+    const made = new Map<string, Blob>();
+
+    Object.assign(URL, {
+      createObjectURL: (blob: Blob): string => {
+        const address = `blob:http://orders.example/${made.size}`;
+
+        made.set(address, blob);
+
+        return address;
+      },
+      revokeObjectURL: (): void => undefined,
+    });
+
+    const pressed = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    onTestFinished(() => pressed.mockRestore());
+
+    return () =>
+      Promise.all(
+        pressed.mock.contexts.map(async (link) => ({
+          name: (link as HTMLAnchorElement).download,
+          text: await textOf(made.get((link as HTMLAnchorElement).href)),
+        })),
+      );
+  };
+
+  /** The routes, and every request for the list as CSV, with what it asked for. */
+  const exporting = (
+    answer: (sent: Promise<Response>) => Promise<Response> = (sent) => sent,
+  ): Readonly<{ client: OrderClient; asked: () => readonly URL[] }> => {
+    const asked = vi.fn<(url: string) => void>();
+    const client = serving((url, init, routes) => {
+      if (new Headers(init?.headers).get("accept") !== "text/csv") return routes(url, init);
+
+      asked(url);
+
+      return answer(routes(url, init));
+    });
+
+    return {
+      client,
+      asked: () => asked.mock.calls.map(([url]) => new URL(url, "http://orders.example")),
+    };
+  };
+
+  it("hands over the list as it is narrowed and in the order it is in, from its start", async () => {
+    const user = userEvent.setup();
+    const files = savedFiles();
+    const { client, asked } = exporting();
+
+    await stored(client, { ...orderFor("Ada Lovelace", "PO 1"), currency: "USD" });
+    await stored(client, orderFor("Grace Hopper", "PO 2"));
+    await stored(client, orderFor("Edsger Dijkstra", "PO 3"));
+    render(<OrderListPage client={client} pageSize={1} />);
+    await waitFor(() => expect(rangeShown()).toBe("1 to 1 of 3"));
+
+    await choose(user, /Currency/, "Euro");
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(rangeShown()).toBe("1 to 1 of 2"));
+    await user.click(
+      within(screen.getByRole("columnheader", { name: "Reference" })).getByRole("button"),
+    );
+    await user.click(
+      within(screen.getByRole("columnheader", { name: "Reference" })).getByRole("button"),
+    );
+    await user.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(rangeShown()).toBe("2 to 2 of 2"));
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+
+    const [saved] = await waitFor(async () => {
+      const found = await files();
+
+      expect(found).toHaveLength(1);
+
+      return found;
+    });
+    const rows = saved?.text.split("\r\n") ?? [];
+
+    expect(saved?.name).toBe("orders.csv");
+    // A header, both orders in euros from the last reference, and the end of
+    // the last row: not the one page in view, and not the order in dollars.
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatch(/^id,customer,currency,/);
+    expect(rows[1]).toContain("Edsger Dijkstra");
+    expect(rows[2]).toContain("Grace Hopper");
+    expect(asked().map((url) => [...url.searchParams.entries()])).toEqual([
+      [
+        ["currency", "EUR"],
+        ["sort", "-reference"],
+      ],
+    ]);
+    // Nothing left to say about a file that holds the whole list.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says so, with the numbers, where the file holds fewer records than the list has", async () => {
+    const user = userEvent.setup();
+    const files = savedFiles();
+    // The list grew past what one file holds while it was being written: the
+    // routes count every record, and write only as many as a file takes.
+    const { client } = exporting(async (sent) => {
+      const answer = await sent;
+      const headers = new Headers(answer.headers);
+
+      headers.set("x-total-count", "25000");
+
+      return new Response(await answer.arrayBuffer(), { status: answer.status, headers });
+    });
+
+    await storedAll(client, ["Ada Lovelace", "Grace Hopper"]);
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(rangeShown()).toBe("1 to 2 of 2"));
+    await user.click(screen.getByRole("button", { name: "Export" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The file holds the first 2 of the 25000 orders. Narrow the list to have the rest.",
+    );
+    expect(await files()).toHaveLength(1);
+  });
+
+  it("says what went wrong over the list, as a load that failed does, and hands over nothing", async () => {
+    const user = userEvent.setup();
+    const files = savedFiles();
+    const { client } = exporting(() => Promise.reject(new Error("offline")));
+
+    await storedAll(client, ["Ada Lovelace"]);
+    render(<OrderListPage client={client} />);
+    await waitFor(() => expect(namesShown()).toEqual(["Ada Lovelace"]));
+    await user.click(screen.getByRole("button", { name: "Export" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The server could not be reached",
+    );
+    expect(await files()).toEqual([]);
+  });
+
+  it("is there for someone who may do nothing else: whoever sees the list may have it", async () => {
+    const client = serving();
+
+    render(<OrderListPage client={client} may={{ create: false, edit: false, remove: false }} />);
+
+    expect(await screen.findByRole("button", { name: "Export" })).toBeTruthy();
   });
 });

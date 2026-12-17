@@ -458,6 +458,153 @@ const inDatabase = async (body: (database: Database) => Promise<void>): Promise<
   await body(database);
 };
 
+/**
+ * A value as a cell of the CSV a list is answered with, written here from the
+ * rules and not taken from the app, which is what is held to them. Nothing is
+ * an empty cell and empty text is `""`; a number and a true or false are as
+ * the JSON has them; a list or an object is its JSON. Text a spreadsheet would
+ * run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage
+ * return) has a `'` put before it, and text is quoted where it holds a quote,
+ * a comma or a line break, starts or ends with a space, or is empty.
+ */
+const csvCell = (value: unknown): string => {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+
+  return guarded !== text || /[",\r\n]|^ | $|^$/.test(guarded)
+    ? `"${guarded.replaceAll('"', '""')}"`
+    : guarded;
+};
+
+/**
+ * The cells of a CSV, a row at a time, each as the text it was written as:
+ * every row ends with CR LF, the last one too, so each cell is followed by a
+ * comma or by that. What is not a cell is matched by nothing, and is found
+ * when the rows are put back together and compared with the file.
+ */
+const csvRows = (text: string): readonly (readonly string[])[] =>
+  [...text.matchAll(/("(?:[^"]|"")*"|[^,\r\n"]*)(,|\r\n)/g)]
+    .reduce<readonly (readonly string[])[]>(
+      (rows, [, cell = "", after]) => {
+        const row = [...(rows.at(-1) ?? []), cell];
+
+        return after === "\r\n" ? [...rows.slice(0, -1), row, []] : [...rows.slice(0, -1), row];
+      },
+      [[]],
+    )
+    .filter((row) => row.length > 0);
+
+/** What a request for the list as CSV is answered with: the file and what is said of it. */
+const exported = async (ask: Ask, path: string) => {
+  const response = await ask(path, { headers: { accept: "text/csv" } });
+  // As it came: `text()` would take the BOM off.
+  const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());
+
+  return {
+    status: response.status,
+    type: response.headers.get("content-type"),
+    disposition: response.headers.get("content-disposition"),
+    total: response.headers.get("x-total-count"),
+    vary: response.headers.get("vary"),
+    text,
+  };
+};
+
+/**
+ * A resource's list asked for as CSV, beside the same list as JSON: the
+ * example's record, and as many again as its text fields have, each with one
+ * of them holding what a spreadsheet would run. The file has to be the JSON
+ * list written as CSV, row for row and cell for cell, for the whole list,
+ * for the list narrowed by each field that narrows it and put in order by
+ * each that orders it, and for a list narrowed to nothing.
+ */
+const exportOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
+  const at = `/${example.resource}`;
+  const body = example.bodies.create as Readonly<Record<string, unknown>>;
+  const created = await send(ask, "POST", at, body);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  // A field of the example's that is text, holding a formula. One that is
+  // the record's key, or that the schema holds to a pattern or a list of
+  // values, may refuse it: such a body lists nothing, and is passed over.
+  const guarded = await Object.entries(body)
+    .filter(([, value]) => typeof value === "string")
+    .reduce<Promise<number>>(async (previous, [name]) => {
+      const before = await previous;
+      const answer = await send(ask, "POST", at, { ...body, [name]: "=SUM(1,2)" });
+
+      return answer.status === 201 ? before + 1 : before;
+    }, Promise.resolve(0));
+
+  const record = created.body as Readonly<Record<string, unknown>>;
+  const queries = [
+    "",
+    // Narrowed to the example's own value of each plain field, which leaves
+    // out a record whose text was changed for a formula. Refused by name
+    // where the field does not narrow the list, as JSON and as CSV alike.
+    ...Object.entries(record)
+      .filter(([name]) => name !== "limit" && name !== "offset" && name !== "sort")
+      .filter(
+        ([, value]) =>
+          typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value),
+      )
+      .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`),
+    ...Object.keys(record).map((name) => `sort=-${encodeURIComponent(name)}`),
+    "limit=1",
+  ];
+
+  await queries.reduce<Promise<void>>(async (previous, query) => {
+    await previous;
+
+    const path = query === "" ? at : `${at}?${query}`;
+    const listed = await send(ask, "GET", path);
+    const file = await exported(ask, path);
+
+    if (listed.status !== 200) {
+      // Refused as CSV in the words it is refused in as JSON.
+      expect({ status: file.status, body: read(file.text) }, `${path} as CSV`).toEqual(listed);
+      return;
+    }
+
+    const page = listed.body as Readonly<{
+      items: readonly Readonly<Record<string, unknown>>[];
+      total: number;
+    }>;
+
+    expect(file, `${path} as CSV`).toMatchObject({
+      status: 200,
+      type: "text/csv; charset=utf-8",
+      disposition: `attachment; filename="${example.resource}.csv"`,
+      total: String(page.total),
+      vary: expect.stringMatching(/accept/i) as unknown,
+    });
+    expect(file.text.startsWith("\uFEFF"), `${path} as CSV, after a BOM`).toBe(true);
+
+    const rows = csvRows(file.text.slice(1));
+    const [columns = [], ...cells] = rows;
+
+    // Every byte is in a cell, or between two.
+    expect(rows.map((row) => `${row.join(",")}\r\n`).join("")).toBe(file.text.slice(1));
+    // A column for every field a record shows, and the rows those records.
+    expect(
+      page.items.flatMap((item) => Object.keys(item).filter((name) => !columns.includes(name))),
+    ).toEqual([]);
+    expect(cells, `${path} as CSV`).toEqual(
+      page.items.map((item) => columns.map((column) => csvCell(item[column]))),
+    );
+  }, Promise.resolve());
+
+  // The whole list holds every record that was made, the guarded ones too.
+  const whole = await exported(ask, at);
+
+  expect(whole.total).toBe(String(1 + guarded));
+  if (guarded > 0) expect(whole.text).toContain(`"'=SUM(1,2)"`);
+};
+
 type Linked = (typeof linked)[number];
 
 /**
@@ -725,6 +872,25 @@ describe("the app", () => {
       inDatabase(async (database) => {
         await migrate(database, "migrations");
         await lifeOf(await serving(postgresRepositories(database.client)), example);
+      }),
+  );
+
+  // The list as a file, beside the list as JSON, for each resource that can be
+  // listed and written to.
+  const exporting = examples.filter(
+    (example) => example.operations.includes("list") && example.operations.includes("create"),
+  );
+
+  it.each(exporting)("answers the list of $resource as CSV, in memory", async (example) =>
+    exportOf(await serving(memoryRepositories()), example),
+  );
+
+  it.each(exporting)(
+    "answers the list of $resource as CSV, in a Postgres its own migrations set up",
+    (example) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await exportOf(await serving(postgresRepositories(database.client)), example);
       }),
   );
 

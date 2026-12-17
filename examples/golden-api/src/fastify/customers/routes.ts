@@ -20,6 +20,17 @@ const send = (
   reply: FastifyReply,
   answer: CustomerAnswer,
 ): FastifyReply => {
+  // A list as a file: what to save it as, and how many records the list has in
+  // all, which the file cannot say of itself.
+  if ("csv" in answer)
+    return reply
+      .code(200)
+      .headers({
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="${answer.filename}"`,
+        "x-total-count": String(answer.total),
+      })
+      .send(answer.csv);
   if (answer.status === 204) return reply.code(204).send();
   if (answer.status === 201) {
     // The path the request came to is the path these routes are registered
@@ -363,7 +374,7 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  *     app.register(createCustomerRoutes(repository, audit), { prefix: "/customers" });
  *
- *   GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+ *   GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:customerKey  one record, with its version as its ETag, or 404
  *   POST   /              create from a JSON body: 201 with a Location, or 422 with issues
  *   PUT    /:customerKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
@@ -404,7 +415,13 @@ export const createCustomerRoutes =
       },
     );
 
-    app.get("/", async (request, reply) => send(request, reply, await handlers.list(request.url)));
+    app.get("/", async (request, reply) => {
+      // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+      // keeps answers must keep them apart by it.
+      void reply.header("vary", "Accept");
+
+      return send(request, reply, await handlers.list(request.url, request.headers.accept));
+    });
     app.get<{ Params: Readonly<{ customerKey: string }> }>(
       "/:customerKey",
       async (request, reply) =>

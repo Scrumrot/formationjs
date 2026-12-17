@@ -1308,14 +1308,29 @@ const listPage: UiAdapter["listPage"] = ({
   problem,
   reload,
   create,
+  export: exported,
   filters,
   table: records,
   pager,
   details: viewer,
   editor,
   removal,
-}) =>
-  element(
+}) => {
+  const creating =
+    create === undefined
+      ? []
+      : [
+          when(
+            isDefined(create.handler),
+            element(
+              "Button",
+              [staticProp("type", "button"), eventProp("click", create.handler)],
+              [text(create.label)],
+            ),
+          ),
+        ];
+
+  return element(
     "div",
     [staticProp("className", "flex flex-col gap-4")],
     [
@@ -1328,16 +1343,26 @@ const listPage: UiAdapter["listPage"] = ({
             [staticProp("className", "text-2xl font-semibold tracking-tight")],
             [text(title)],
           ),
-          ...(create === undefined
-            ? []
+          // The file beside the new record, and quieter: it changes nothing. One
+          // group, so that the heading keeps the other side of the row to itself.
+          ...(exported === undefined
+            ? creating
             : [
-                when(
-                  isDefined(create.handler),
-                  element(
-                    "Button",
-                    [staticProp("type", "button"), eventProp("click", create.handler)],
-                    [text(create.label)],
-                  ),
+                element(
+                  "div",
+                  [staticProp("className", "flex items-center gap-2")],
+                  [
+                    element(
+                      "Button",
+                      [
+                        staticProp("type", "button"),
+                        staticProp("variant", "outline"),
+                        eventProp("click", exported.handler),
+                      ],
+                      [text(exported.label)],
+                    ),
+                    ...creating,
+                  ],
                 ),
               ]),
         ],
@@ -1492,6 +1517,7 @@ const listPage: UiAdapter["listPage"] = ({
           ]),
     ],
   );
+};
 
 export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS }): UiAdapter => ({
   imports: importsFor(options.ui),

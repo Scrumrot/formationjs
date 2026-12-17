@@ -40,6 +40,7 @@ export type {
   BookWire,
   BookFailure,
   BookListReply,
+  BookListCsvReply,
   BookReadReply,
   BookCreateReply,
   BookUpdateReply,

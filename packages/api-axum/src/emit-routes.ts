@@ -158,7 +158,26 @@ const send = (
     "",
     "match answer {",
     ...(supports(resource, "list")
-      ? [`${names.answer}::Listed(page) => (status, Json(page)).into_response(),`]
+      ? [
+          `${names.answer}::Listed(page) => (status, Json(page)).into_response(),`,
+          "// A list as a file: what to save it as, and how many records the list has in",
+          "// all, which the file cannot say of itself.",
+          `${names.answer}::Exported {`,
+          "text,",
+          "filename,",
+          "total,",
+          "..",
+          "} => (",
+          "status,",
+          "[",
+          `(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),`,
+          `(header::CONTENT_DISPOSITION, format!("attachment; filename=\\"{filename}\\"")),`,
+          "(TOTAL_COUNT, total.to_string()),",
+          "],",
+          "text,",
+          ")",
+          ".into_response(),",
+        ]
       : []),
     ...(found
       ? [
@@ -284,6 +303,46 @@ const bodyOf = (names: RustNames): readonly string[] => [
   "}",
   "",
   "false",
+  "}",
+  "",
+];
+
+/**
+ * What a list reads of a request beside its query, and what it says beside
+ * its answer: the `Accept` a CSV is asked for by, and that the answer depends
+ * on it.
+ */
+const listing: readonly string[] = [
+  "/// The header a list answered as CSV says how many records the list has in.",
+  'const TOTAL_COUNT: HeaderName = HeaderName::from_static("x-total-count");',
+  "",
+  "/// What a request's `Accept` header holds: every line of it, joined with",
+  "/// commas, which is what several lines of a list mean (RFC 9110, section 5.3).",
+  "/// `None` where none was sent, and where a line of it is not text: the",
+  "/// TypeScript output reads such a header as none, and the two answer one",
+  "/// request alike.",
+  "fn accept_of(headers: &HeaderMap) -> Option<String> {",
+  "let lines = headers",
+  ".get_all(header::ACCEPT)",
+  ".iter()",
+  ".map(|line| line.to_str().ok())",
+  ".collect::<Option<Vec<_>>>()?;",
+  "",
+  "if lines.is_empty() {",
+  "None",
+  "} else {",
+  'Some(lines.join(","))',
+  "}",
+  "}",
+  "",
+  "/// A list's answer, saying that it depends on `Accept`: one address has two",
+  "/// answers, JSON and CSV, and whatever keeps answers must keep them apart by it.",
+  "fn varied(mut response: Response) -> Response {",
+  "response",
+  ".headers_mut()",
+  '.insert(header::VARY, HeaderValue::from_static("Accept"));',
+  "",
+  "response",
   "}",
   "",
 ];
@@ -419,7 +478,8 @@ const handlersFor = (
     list: [
       `async fn list${generic}(`,
       state,
-      ...(reads ? arriving : headers),
+      // The headers whatever else it does with them: `Accept` is read from them.
+      ...(reads ? arriving : ["headers: HeaderMap,"]),
       "query: Result<Query<Vec<(String, String)>>, QueryRejection>,",
       ") -> Response {",
       ...identifying,
@@ -429,17 +489,21 @@ const handlersFor = (
       "// each parameter as often as it was given: which of them the list has is the",
       "// handlers' to say.",
       "let query = query.map(|Query(query)| query).unwrap_or_default();",
+      "let accept = accept_of(&headers);",
       ...(reads
         ? [
-            `let answer = handlers::list(${caller}&*repository, &query).await;`,
+            `let answer = handlers::list(${caller}&*repository, &query, accept.as_deref()).await;`,
             // A list names no record. How many it handed over is read off the
             // answer by what records it, and nothing else of what it answered
             // with: an entry holds nothing of what the records hold.
             `let answer = handlers::recorded(&audit, AuditOperation::List, ${caller}None, &arrived, answer).await;`,
             "",
-            "naming(&arrived, send(answer))",
+            "varied(naming(&arrived, send(answer)))",
           ]
-        : ["", `send(handlers::list(${caller}&*repository, &query).await)`]),
+        : [
+            "",
+            `varied(send(handlers::list(${caller}&*repository, &query, accept.as_deref()).await))`,
+          ]),
       "}",
       "",
     ],
@@ -554,7 +618,7 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
   const collection = "/".padEnd(one.length);
 
   return {
-    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv`,
     read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken.
@@ -650,7 +714,7 @@ export const emitRoutes = (
     ...(reads ? ["use axum::body::Body;"] : []),
     ...(lists ? ["use axum::extract::rejection::QueryRejection;"] : []),
     `use axum::extract::{${extract.join(", ")}};`,
-    `use axum::http::{${[...(guarded || records ? ["HeaderMap"] : []), ...(records ? ["HeaderName"] : []), ...(creates || records ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded || addressesOne(resource) ? ["header"] : [])].join(", ")}};`,
+    `use axum::http::{${[...(guarded || records || lists ? ["HeaderMap"] : []), ...(records || lists ? ["HeaderName"] : []), ...(creates || records || lists ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded || addressesOne(resource) || lists ? ["header"] : [])].join(", ")}};`,
     "use axum::response::{IntoResponse, Response};",
     `use axum::routing::${routing.length === 1 ? (routing[0] ?? "") : `{${routing.join(", ")}}`};`,
     `use axum::{${[...(records ? ["Extension"] : []), "Json", "Router"].join(", ")}};`,
@@ -665,6 +729,7 @@ export const emitRoutes = (
     ...(guarded ? who(resource, logs) : []),
     ...(records ? arriving : []),
     ...(reads ? bodyOf(names) : []),
+    ...(lists ? listing : []),
     ...(addressesOne(resource) ? keyIn : []),
     ...(conditional(resource) ? ifMatchOf : []),
     ...resource.operations.flatMap((operation) => emitted[operation]),

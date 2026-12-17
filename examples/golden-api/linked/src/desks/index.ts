@@ -42,6 +42,7 @@ export type {
   DeskWire,
   DeskFailure,
   DeskListReply,
+  DeskListCsvReply,
   DeskReadReply,
   DeskCreateReply,
   DeskUpdateReply,

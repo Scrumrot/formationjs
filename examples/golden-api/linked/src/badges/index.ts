@@ -42,6 +42,7 @@ export type {
   BadgeWire,
   BadgeFailure,
   BadgeListReply,
+  BadgeListCsvReply,
   BadgeReadReply,
   BadgeCreateReply,
   BadgeUpdateReply,

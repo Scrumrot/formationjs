@@ -138,6 +138,21 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   "reply: FastifyReply,",
   `answer: ${server.names.answerType},`,
   "): FastifyReply => {",
+  ...(supports(resource, "list")
+    ? [
+        "// A list as a file: what to save it as, and how many records the list has in",
+        "// all, which the file cannot say of itself.",
+        `if ("csv" in answer)`,
+        "return reply",
+        ".code(200)",
+        ".headers({",
+        `"content-type": "text/csv; charset=utf-8",`,
+        `"content-disposition": \`attachment; filename="\${answer.filename}"\`,`,
+        `"x-total-count": String(answer.total),`,
+        "})",
+        ".send(answer.csv);",
+      ]
+    : []),
   ...(supports(resource, "delete")
     ? ["if (answer.status === 204) return reply.code(204).send();"]
     : []),
@@ -296,15 +311,19 @@ const routes = (
 
   return {
     list: [
-      `app.get("/", async (request, reply) =>`,
-      "send(",
+      `app.get("/", async (request, reply) => {`,
+      "// One address with two answers, JSON and CSV, chosen by `Accept`: whatever",
+      "// keeps answers must keep them apart by it.",
+      `void reply.header("vary", "Accept");`,
+      "",
+      "return send(",
       "request,",
       "reply,",
       // The URL as it was sent, and not `request.query`: the handlers read the
       // query themselves, so that every binding's list was asked the same thing.
-      `await handlers.list(${who}request.url${how("list")}),`,
-      "),",
+      `await handlers.list(${who}request.url, request.headers.accept${how("list")}),`,
       ");",
+      "});",
     ],
     read: [
       `app.get<${params}>("/:${key}", async (request, reply) =>`,
@@ -343,7 +362,7 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
   const collection = "/".padEnd(one.length);
 
   return {
-    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv`,
     read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken. It is what the API's

@@ -120,6 +120,9 @@ export const RESERVED_NAMES: readonly string[] = [
   "SORTS",
   "OnTheWire",
   "UNDECODED",
+  // What a list answered as CSV is written with.
+  "FORMULA",
+  "UNQUOTED",
   // Not used themselves: a name *derived* from them is. A resource called
   // `Sql` would have a client type `SqlClient`, which the Postgres repository
   // module exports from the same folder; one called `OnThe` a wire type

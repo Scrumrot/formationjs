@@ -43,6 +43,15 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
         <Typography variant="h5" component="h1">
           Orders
         </Typography>
+        <Stack
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "center", justifyContent: "flex-end" }}
+        >
+          <Button variant="outlined" onClick={page.exportList}>
+            Export
+          </Button>
+        </Stack>
       </Stack>
       <Stack
         component="form"

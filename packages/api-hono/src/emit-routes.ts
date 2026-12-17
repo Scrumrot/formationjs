@@ -183,6 +183,21 @@ const arrival: readonly string[] = [
 ];
 
 /**
+ * A list answered as CSV: the file as it is, with what the handlers said to
+ * send with it. Ahead of the rest, which send a body as JSON.
+ */
+const csvSent: readonly string[] = [
+  "// A list as a file: what to save it as, and how many records the list has in",
+  "// all, which the file cannot say of itself.",
+  `if ("csv" in answer)`,
+  "return c.body(answer.csv, 200, {",
+  `"Content-Type": "text/csv; charset=utf-8",`,
+  `"Content-Disposition": \`attachment; filename="\${answer.filename}"\`,`,
+  `"X-Total-Count": String(answer.total),`,
+  "});",
+];
+
+/**
  * Turning an answer into a response. Each branch is emitted only when the
  * resource has the operation that produces it: comparing a status the answer
  * type does not have is a compile error in the project the code lands in.
@@ -190,6 +205,7 @@ const arrival: readonly string[] = [
 const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   "/** Hono's response for an answer. Everything it says was decided in `./handlers`. */",
   `const send = (c: Context, answer: ${server.names.answerType}): Response => {`,
+  ...(supports(resource, "list") ? csvSent : []),
   ...(supports(resource, "delete") ? ["if (answer.status === 204) return c.body(null, 204);"] : []),
   ...(supports(resource, "create")
     ? [
@@ -311,11 +327,15 @@ const routes = (
   how: (operation: Operation) => string,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
-    `app.get("/", async (c) =>`,
+    `app.get("/", async (c) => {`,
+    "// One address with two answers, JSON and CSV, chosen by `Accept`: whatever",
+    "// keeps answers must keep them apart by it.",
+    `c.header("Vary", "Accept");`,
+    "",
     // The URL and not Hono's reading of its query: the handlers read the query
     // themselves, so that every binding's list was asked the same thing.
-    `send(c, await handlers.list(${who}c.req.url${how("list")})),`,
-    ");",
+    `return send(c, await handlers.list(${who}c.req.url, c.req.header("Accept")${how("list")}));`,
+    "});",
   ],
   read: [
     `app.get("/:${key}", async (c) => send(c, await handlers.read(${who}c.req.param("${key}")${how("read")})));`,
@@ -349,7 +369,7 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
   const collection = "/".padEnd(one.length);
 
   return {
-    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv`,
     read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken. It is what the API's

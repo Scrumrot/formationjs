@@ -40,6 +40,7 @@ export type {
   DeviceWire,
   DeviceFailure,
   DeviceListReply,
+  DeviceListCsvReply,
   DeviceReadReply,
   DeviceCreateReply,
   DeviceUpdateReply,

@@ -102,6 +102,33 @@ export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
 
 /**
+ * How many records a list answered as CSV holds when it is not told, and the
+ * most it will. One number for both, and far past a page: a file of records is
+ * asked for to have all of them, and one cut at 50 would look whole and not
+ * be. Bounded all the same, so that one request cannot have a table of any
+ * size written out at once; a list longer than this says so, with its total,
+ * and is had in parts with `offset`.
+ */
+export const CSV_LIMIT = 10_000;
+
+/** The media type a list is asked for as CSV by, and answered in. */
+export const CSV_MEDIA_TYPE = "text/csv";
+
+/**
+ * The columns of a list answered as CSV: a record's top-level fields, in the
+ * order its JSON has them. A key formation adds comes first, as it does in a
+ * record. Each is looked up by name in a record, so a record that leaves a
+ * field out still has its cell, empty.
+ */
+export const csvColumns = (resource: Resource): readonly string[] => [
+  ...(resource.key.origin === "added" ? [resource.key.name] : []),
+  ...resource.fields.map(fieldName),
+];
+
+/** What a list answered as CSV is saved as: the resource's plural, as its address has it. */
+export const csvFilename = (resource: Resource): string => `${resource.slug}.csv`;
+
+/**
  * The most bytes a request body may be: 100 kB.
  *
  * The handlers do not read a body themselves, so they cannot count it. A
@@ -317,7 +344,18 @@ const answerType = (
         `  | Readonly<{ status: 200; body: ${names.recordType}; etag: string }>`,
       ]
     : []),
-  ...(supports(resource, "list") ? [`  | Readonly<{ status: 200; body: ${names.pageType} }>`] : []),
+  ...(supports(resource, "list")
+    ? [
+        `  | Readonly<{ status: 200; body: ${names.pageType} }>`,
+        "  /**",
+        "   * The list as CSV, for a request whose `Accept` asked for it. `csv` is the",
+        "   * file, `filename` what a browser saves it as (the `Content-Disposition`),",
+        "   * `rows` how many records it holds, and `total` how many the list has as it",
+        "   * was narrowed (the `X-Total-Count`), which the file cannot say of itself.",
+        "   */",
+        "  | Readonly<{ status: 200; csv: string; filename: string; rows: number; total: number }>",
+      ]
+    : []),
   ...(supports(resource, "create")
     ? [
         "  /**",
@@ -1081,6 +1119,123 @@ const unheld = (resource: Resource): string => {
     : `[${checks.map((check) => `...${check}`).join(", ")}]`;
 };
 
+/**
+ * What answers a list as CSV: whether a request asked for it, and the file.
+ *
+ * The Rust output writes the same bytes for the same records (`emit-handlers`
+ * in `@formationjs/api-axum`), and `examples/golden-rust` holds the two to
+ * each other. Every rule here is written so that it can be written there too:
+ * a header read as ASCII or not at all, a number as the JSON answer writes it.
+ *
+ * A record is written out as its JSON first and its cells read off that, so a
+ * cell says what the JSON answer says of the same field and nothing else: a
+ * `Date` a validator made is the text it is sent as, and a field left out is
+ * an empty cell.
+ */
+/**
+ * What the handlers module answers a list asked for as CSV with: whether it was
+ * asked for (`asksForCsv`) and the file (`csvOf`), with what they stand on.
+ * Exported so that its tests can run it, as no assertion about its text could
+ * show what it writes.
+ */
+export const csvHelpers = (resource: Resource, names: ServerNames): readonly string[] => [
+  "/**",
+  " * How many records a list answered as CSV holds when it is not told, and the",
+  " * most it will. Far past a page: a file of the records is asked for to have all",
+  " * of them, and one cut at 50 would look whole and not be. Bounded all the same,",
+  " * so that one request cannot have a table of any size written out at once. A",
+  " * list longer than this says so in `X-Total-Count`, and is had in parts with",
+  " * `offset`.",
+  " */",
+  `const CSV_LIMIT = ${CSV_LIMIT};`,
+  "",
+  "/** The columns of the CSV: a record's fields, in the order its JSON has them. */",
+  `const COLUMNS: readonly string[] = [${csvColumns(resource).map(tsString).join(", ")}];`,
+  "",
+  "/**",
+  ` * Whether a request's \`Accept\` header asks for the list as CSV: whether any of`,
+  ` * its entries names \`${CSV_MEDIA_TYPE}\`, in any case and whatever parameters it has,`,
+  ' * unless one of them is `q=0`, which is how a client says "anything but this".',
+  " * Nothing else is CSV, a type with a wildcard in it among it: a client that",
+  " * has always been answered JSON goes on being answered JSON.",
+  " *",
+  " * A header that holds anything but printable ASCII, spaces and tabs is read as",
+  " * none. The Rust output cannot read such a header as text at all, and the two",
+  " * must not answer one request in two ways.",
+  " */",
+  "const asksForCsv = (accept: string | undefined): boolean =>",
+  "accept !== undefined &&",
+  "/^[\\t\\x20-\\x7e]*$/.test(accept) &&",
+  `accept.split(",").some((entry) => {`,
+  `const [type = "", ...parameters] = entry.split(";").map((part) => part.replace(/^[ \\t]+|[ \\t]+$/g, ""));`,
+  "",
+  `return type.toLowerCase() === ${tsString(CSV_MEDIA_TYPE)} && !parameters.some((parameter) => /^q=0(?:\\.0{0,3})?$/i.test(parameter));`,
+  "});",
+  "",
+  "/**",
+  " * What a spreadsheet takes a cell for a formula by, where the cell starts with",
+  " * it: `=`, `+`, `-` and `@`, and a tab or a carriage return before one. Such a",
+  " * cell, made from text, has a `'` put before it and is quoted, so that a",
+  " * spreadsheet shows it and runs nothing: OWASP's defence against CSV",
+  " * injection, for a value somebody typed that a person who opens the file did",
+  " * not. A number or a true or false is never one, `-5` among them: it is",
+  " * written as it is.",
+  " *",
+  " * Whatever reads such a file back in as records has to take that quote off",
+  " * again, from text that starts with it and one of these after it.",
+  " */",
+  "const FORMULA = /^[=+\\-@\\t\\r]/;",
+  "",
+  "/**",
+  " * Text that is read back as something else unless it is quoted: one that holds",
+  " * a quote, a comma or a line break, one that starts or ends with a space, which",
+  " * a reader may trim, and none at all, which would be read as nothing.",
+  " */",
+  'const UNQUOTED = /[",\\r\\n]|^ | $|^$/;',
+  "",
+  "/** Text as a cell: guarded where it would be a formula, and quoted where it has to be. */",
+  "const textCell = (text: string): string => {",
+  "const guarded = FORMULA.test(text) ? `'${text}` : text;",
+  "",
+  'return guarded !== text || UNQUOTED.test(guarded) ? `"${guarded.replace(/"/g, \'""\')}"` : guarded;',
+  "};",
+  "",
+  "/**",
+  " * A value as a cell, as the record's JSON holds it. Nothing (null, or no value",
+  ' * at all) is an empty cell, and empty text is `""`, so the two are told apart.',
+  " * A number and a true or false are written as the JSON writes them, unquoted.",
+  " * A list or an object is its JSON, as text.",
+  " */",
+  "const cell = (value: unknown): string =>",
+  "value === undefined || value === null",
+  `? ""`,
+  `: typeof value === "number" || typeof value === "boolean"`,
+  "? String(value)",
+  `: textCell(typeof value === "string" ? value : JSON.stringify(value));`,
+  "",
+  "/**",
+  " * The records as CSV: a byte order mark, which is how a spreadsheet knows the",
+  " * file is UTF-8, then a row naming the columns, then a row for each record.",
+  " * Every row ends with CR LF, the last one too.",
+  " *",
+  " * Each record is read as its JSON, and each cell is looked up by its column in",
+  " * a `Map`, so that a column named `constructor` is looked for among the",
+  " * record's fields and nowhere else.",
+  " */",
+  `const csvOf = (records: readonly ${names.recordType}[]): string =>`,
+  "`\\uFEFF${[",
+  "COLUMNS.map(textCell),",
+  "...records.map((record) => {",
+  "const written = new Map(Object.entries(JSON.parse(JSON.stringify(record)) as object));",
+  "",
+  "return COLUMNS.map((column) => cell(written.get(column)));",
+  "}),",
+  "]",
+  '.map((row) => `${row.join(",")}\\r\\n`)',
+  `.join("")}\`;`,
+  "",
+];
+
 const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
   ...(supports(resource, "list")
     ? [
@@ -1095,6 +1250,7 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         "};",
         "",
         ...queryHelpers(resource, names),
+        ...csvHelpers(resource, names),
       ]
     : []),
   ...(refusesRequests(resource)
@@ -1553,7 +1709,7 @@ const auditing = (
     // in `recorded`. Which they were is not said, nor what was asked of the
     // list: an entry holds nothing of what the records hold, and a filter's
     // value is a record's value.
-    list: one("list", "undefined", ["url"]),
+    list: one("list", "undefined", ["url", "accept"]),
     read: one("read", "raw", ["raw"]),
     // A create names no record: the one it made is read off its answer below.
     create: one("create", "undefined", ["sent"]),
@@ -1653,11 +1809,12 @@ const auditing = (
     "answer.status,",
     ...(counts
       ? [
-          "// How many records a list handed over. A list's 200 is a page and nothing",
-          "// else: no handler above answers one with anything but. The answer's type",
-          "// cannot say so, a 200 being what a record is answered with too, so it is",
-          "// said here.",
-          `operation === "list" && answer.status === 200 ? (answer.body as ${names.pageType}).items.length : undefined,`,
+          "// How many records a list handed over: the rows of its file where it was",
+          "// asked for as CSV, and otherwise the items of its page. A list's 200 is",
+          "// one of those two and nothing else: no handler above answers one with",
+          "// anything but. The answer's type cannot say so, a 200 being what a record",
+          "// is answered with too, so it is said here.",
+          `operation === "list" && answer.status === 200 ? ("csv" in answer ? answer.rows : (answer.body as ${names.pageType}).items.length) : undefined,`,
         ]
       : []),
     "),",
@@ -1769,7 +1926,7 @@ const signatures = (
     `${name}: (${parameters(guarded, [...own, ...(recorded(operation) ? [`arrived: ${ARRIVED_TYPE}`] : [])])}) => Promise<${names.answerType}>;`;
 
   return {
-    list: one("list", "list", ["url: string"]),
+    list: one("list", "list", ["url: string", "accept: string | undefined"]),
     read: one("read", "read", ["id: string"]),
     create: one("create", "create", [`sent: ${SENT}`]),
     update: [
@@ -1804,7 +1961,7 @@ const bodies = (
   guarded: boolean,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
-    `list: async (${taking(guarded, ["url"])}) => {`,
+    `list: async (${taking(guarded, ["url", "accept"])}) => {`,
     ...mayOrRefuse(guarded, "list"),
     "const query = new URLSearchParams(queryOf(url));",
     ...(!narrowsList(resource)
@@ -1816,17 +1973,30 @@ const bodies = (
     "",
     "if (issues.length > 0) return rejected(issues);",
     "",
-    "return {",
-    "status: 200,",
-    "body: await repository.list({",
-    `limit: Math.min(Math.max(wholeNumber(query.get("limit"), DEFAULT_LIMIT), 1), MAX_LIMIT),`,
+    // Asked after the query is read, so that a list asked for as CSV is refused
+    // for what it is refused for as JSON, and in JSON: a problem is a problem.
+    "const csv = asksForCsv(accept);",
+    "// The same list either way, narrowed and sorted by the same lines. Only how",
+    "// long it may be differs: see `CSV_LIMIT`.",
+    "const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];",
+    "const page = await repository.list({",
+    `limit: Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most),`,
     `offset: wholeNumber(query.get("offset"), 0),`,
     ...(narrowsList(resource) ? ["filter,"] : []),
     "// Only where one was asked for: a list with no `sort` is in the repository's",
     "// own order, and is told nothing about order at all.",
     "...(sort === undefined ? {} : { sort }),",
-    "}),",
-    "};",
+    "});",
+    "",
+    "return csv",
+    "? {",
+    "status: 200,",
+    "csv: csvOf(page.items),",
+    `filename: ${tsString(csvFilename(resource))},`,
+    "rows: page.items.length,",
+    "total: page.total,",
+    "}",
+    ": { status: 200, body: page };",
     "},",
   ],
   read: [
@@ -2025,7 +2195,7 @@ const narrowedBy = (resource: Resource): readonly string[] => {
 const summaries = (resource: Resource): Readonly<Record<Operation, string>> => ({
   list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}) and offset${
     narrowsList(resource) ? ", narrowed by its filters" : ""
-  }, in the order \`${SORT_PARAMETER}\` asks for; 422 for a parameter it does not have`,
+  }, in the order \`${SORT_PARAMETER}\` asks for, or as CSV where \`Accept\` asks (limit up to ${CSV_LIMIT}, the default); 422 for a parameter it does not have`,
   read: "read     200 with the record and its version, or 404",
   // A 409 is said of a create only where one can be answered: where the
   // client mints the key and may send one that is taken. A revise can come to
@@ -2063,7 +2233,8 @@ export const emitHandlers = (
   const signature = signatures(names, guarded, (operation) => onRecord(operation, audited));
   const body = bodies(resource, names, guarded);
   const modelTypes = [
-    ...(versions(resource) ? [names.recordType] : []),
+    // A list answered as CSV writes records, and names their type to.
+    ...(versions(resource) || supports(resource, "list") ? [names.recordType] : []),
     // Only the year check is written in terms of the input's own type.
     ...(readsBody(resource) && storedDates(resource).length > 0 ? [names.inputType] : []),
     ...(addressesOne(resource) ? [names.keyType] : []),
@@ -2167,6 +2338,11 @@ export const emitHandlers = (
           ...narrowedBy(resource),
           " * `sort` names one of `SORTS`, with a `-` before it for the largest first, and",
           " * is a 422 where it names anything else.",
+          " *",
+          " * A list also takes what the request's `Accept` header held, or nothing where",
+          ` * none was sent. One that asks for \`${CSV_MEDIA_TYPE}\` (\`asksForCsv\`) is answered with the`,
+          " * same records as CSV: narrowed and sorted alike, and refused alike, in JSON.",
+          ` * Its \`limit\` is up to ${CSV_LIMIT}, and that when none is given.`,
         ]
       : []),
     ...(readsBody(resource)

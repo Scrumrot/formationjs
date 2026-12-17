@@ -353,8 +353,9 @@ export type ListPageBinding = Readonly<{
    * Which of its parts the page has, decided once from what the resource can
    * do and read by both halves: the state has no `create` to call where this
    * says there is none, and the markup must not draw a button for one.
+   * `export` is the list as a file: the handle has `exportList` where it holds.
    */
-  can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
+  can: Readonly<{ create: boolean; edit: boolean; remove: boolean; export: boolean }>;
   /**
    * The fields the state holds a control's text for, in the order it was
    * given them: the page's handle has one under `narrowing` for each, and
@@ -457,6 +458,14 @@ export type ListPageSite = Readonly<{
    * where the resource cannot be created at all.
    */
   create?: Readonly<{ label: string; handler: Expr }>;
+  /**
+   * The button that asks for the list as a file, as it is narrowed and in the
+   * order it is in, and hands it to the browser to save. Drawn before
+   * `create`, and less loud than it: it changes nothing. Whatever is said of
+   * it afterwards (a refusal, a file that holds fewer records than the list
+   * has) is said in `problem`. Absent where the client cannot ask for one.
+   */
+  export?: Readonly<{ label: string; handler: Expr }>;
   /**
    * The controls the list is narrowed with, over the table. Nothing is asked
    * for as they change: `apply` asks for the list as they now stand, and is

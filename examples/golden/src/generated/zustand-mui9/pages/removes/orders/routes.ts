@@ -10,6 +10,14 @@ import type { OrderRepository } from "./repository";
 
 /** Hono's response for an answer. Everything it says was decided in `./handlers`. */
 const send = (c: Context, answer: OrderAnswer): Response => {
+  // A list as a file: what to save it as, and how many records the list has in
+  // all, which the file cannot say of itself.
+  if ("csv" in answer)
+    return c.body(answer.csv, 200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${answer.filename}"`,
+      "X-Total-Count": String(answer.total),
+    });
   if (answer.status === 204) return c.body(null, 204);
   if (answer.status === 201) {
     c.header("Location", `${c.req.path.replace(/\/$/, "")}/${answer.location}`);
@@ -377,7 +385,7 @@ const arrival = (c: Context): Arrived => {
  *
  *     app.route("/orders", createOrderRoutes(repository, audit));
  *
- *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+ *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   POST   /           create from a JSON body: 201 with a Location, or 422 with issues
  *   DELETE /:orderKey  204, 404, 409, or 412
  *
@@ -392,7 +400,13 @@ export const createOrderRoutes = (repository: OrderRepository, audit?: Audit): H
   const app = new Hono();
   const handlers = createOrderHandlers(repository, audit);
 
-  app.get("/", async (c) => send(c, await handlers.list(c.req.url)));
+  app.get("/", async (c) => {
+    // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+    // keeps answers must keep them apart by it.
+    c.header("Vary", "Accept");
+
+    return send(c, await handlers.list(c.req.url, c.req.header("Accept")));
+  });
   app.post("/", async (c) => send(c, await handlers.create(() => bodyOf(c), arrival(c))));
   app.delete("/:orderKey", async (c) =>
     send(c, await handlers.remove(c.req.param("orderKey"), c.req.header("If-Match"), arrival(c))),

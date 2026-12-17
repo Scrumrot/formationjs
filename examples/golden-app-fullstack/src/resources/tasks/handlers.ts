@@ -33,6 +33,13 @@ export type TaskAnswer =
   | Readonly<{ status: 200; body: Task; etag: string }>
   | Readonly<{ status: 200; body: TaskPage }>
   /**
+   * The list as CSV, for a request whose `Accept` asked for it. `csv` is the
+   * file, `filename` what a browser saves it as (the `Content-Disposition`),
+   * `rows` how many records it holds, and `total` how many the list has as it
+   * was narrowed (the `X-Total-Count`), which the file cannot say of itself.
+   */
+  | Readonly<{ status: 200; csv: string; filename: string; rows: number; total: number }>
+  /**
    * Created. `location` is the new record's key, as the last segment of its
    * address, and `etag` its version.
    */
@@ -150,7 +157,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
 /**
  * What each operation on a task answers, with no web framework in it:
  *
- *   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for; 422 for a parameter it does not have
+ *   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
  *   read     200 with the record and its version, or 404
  *   create   201 with the record and its location, or 422 with issues
  *   update   replaces: 200 with the record, 422 with issues, 404, 409, or 412
@@ -184,6 +191,11 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * `sort` names one of `SORTS`, with a `-` before it for the largest first, and
  * is a 422 where it names anything else.
  *
+ * A list also takes what the request's `Accept` header held, or nothing where
+ * none was sent. One that asks for `text/csv` (`asksForCsv`) is answered with the
+ * same records as CSV: narrowed and sorted alike, and refused alike, in JSON.
+ * Its `limit` is up to 10000, and that when none is given.
+ *
  * A body is read last, by calling `sent`: after the key is known to be one,
  * and before the repository is asked anything. Whatever refuses a request
  * without its body does so with the body unread. One that could not be
@@ -197,7 +209,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * write either happens whole or does not happen.
  */
 export type TaskHandlers = Readonly<{
-  list: (url: string) => Promise<TaskAnswer>;
+  list: (url: string, accept: string | undefined) => Promise<TaskAnswer>;
   read: (id: string) => Promise<TaskAnswer>;
   create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<TaskAnswer>;
   update: (
@@ -430,6 +442,115 @@ const narrowed = (
   };
 };
 
+/**
+ * How many records a list answered as CSV holds when it is not told, and the
+ * most it will. Far past a page: a file of the records is asked for to have all
+ * of them, and one cut at 50 would look whole and not be. Bounded all the same,
+ * so that one request cannot have a table of any size written out at once. A
+ * list longer than this says so in `X-Total-Count`, and is had in parts with
+ * `offset`.
+ */
+const CSV_LIMIT = 10000;
+
+/** The columns of the CSV: a record's fields, in the order its JSON has them. */
+const COLUMNS: readonly string[] = [
+  "id",
+  "title",
+  "notes",
+  "done",
+  "priority",
+  "dueOn",
+  "createdAt",
+  "updatedAt",
+];
+
+/**
+ * Whether a request's `Accept` header asks for the list as CSV: whether any of
+ * its entries names `text/csv`, in any case and whatever parameters it has,
+ * unless one of them is `q=0`, which is how a client says "anything but this".
+ * Nothing else is CSV, a type with a wildcard in it among it: a client that
+ * has always been answered JSON goes on being answered JSON.
+ *
+ * A header that holds anything but printable ASCII, spaces and tabs is read as
+ * none. The Rust output cannot read such a header as text at all, and the two
+ * must not answer one request in two ways.
+ */
+const asksForCsv = (accept: string | undefined): boolean =>
+  accept !== undefined &&
+  /^[\t\x20-\x7e]*$/.test(accept) &&
+  accept.split(",").some((entry) => {
+    const [type = "", ...parameters] = entry
+      .split(";")
+      .map((part) => part.replace(/^[ \t]+|[ \t]+$/g, ""));
+
+    return (
+      type.toLowerCase() === "text/csv" &&
+      !parameters.some((parameter) => /^q=0(?:\.0{0,3})?$/i.test(parameter))
+    );
+  });
+
+/**
+ * What a spreadsheet takes a cell for a formula by, where the cell starts with
+ * it: `=`, `+`, `-` and `@`, and a tab or a carriage return before one. Such a
+ * cell, made from text, has a `'` put before it and is quoted, so that a
+ * spreadsheet shows it and runs nothing: OWASP's defence against CSV
+ * injection, for a value somebody typed that a person who opens the file did
+ * not. A number or a true or false is never one, `-5` among them: it is
+ * written as it is.
+ *
+ * Whatever reads such a file back in as records has to take that quote off
+ * again, from text that starts with it and one of these after it.
+ */
+const FORMULA = /^[=+\-@\t\r]/;
+
+/**
+ * Text that is read back as something else unless it is quoted: one that holds
+ * a quote, a comma or a line break, one that starts or ends with a space, which
+ * a reader may trim, and none at all, which would be read as nothing.
+ */
+const UNQUOTED = /[",\r\n]|^ | $|^$/;
+
+/** Text as a cell: guarded where it would be a formula, and quoted where it has to be. */
+const textCell = (text: string): string => {
+  const guarded = FORMULA.test(text) ? `'${text}` : text;
+
+  return guarded !== text || UNQUOTED.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded;
+};
+
+/**
+ * A value as a cell, as the record's JSON holds it. Nothing (null, or no value
+ * at all) is an empty cell, and empty text is `""`, so the two are told apart.
+ * A number and a true or false are written as the JSON writes them, unquoted.
+ * A list or an object is its JSON, as text.
+ */
+const cell = (value: unknown): string =>
+  value === undefined || value === null
+    ? ""
+    : typeof value === "number" || typeof value === "boolean"
+      ? String(value)
+      : textCell(typeof value === "string" ? value : JSON.stringify(value));
+
+/**
+ * The records as CSV: a byte order mark, which is how a spreadsheet knows the
+ * file is UTF-8, then a row naming the columns, then a row for each record.
+ * Every row ends with CR LF, the last one too.
+ *
+ * Each record is read as its JSON, and each cell is looked up by its column in
+ * a `Map`, so that a column named `constructor` is looked for among the
+ * record's fields and nowhere else.
+ */
+const csvOf = (records: readonly Task[]): string =>
+  `\uFEFF${[
+    COLUMNS.map(textCell),
+    ...records.map((record) => {
+      const written = new Map(Object.entries(JSON.parse(JSON.stringify(record)) as object));
+
+      return COLUMNS.map((column) => cell(written.get(column)));
+    }),
+  ]
+    .map((row) => `${row.join(",")}\r\n`)
+    .join("")}`;
+
 const rejected = (issues: readonly TaskIssue[]): TaskAnswer => ({
   status: 422,
   body: { error: "invalid", issues },
@@ -656,7 +777,7 @@ const revisedAs = (revision: TaskRevision<TaskAnswer>): TaskAnswer => {
 
 /** What each operation answers, with nothing put on record of it. */
 const answering = (repository: TaskRepository): TaskHandlers => ({
-  list: async (url) => {
+  list: async (url, accept) => {
     const query = new URLSearchParams(queryOf(url));
     const { filter, issues: unread } = narrowed(query);
     const { sort, issues: unsorted } = sortOf(query);
@@ -665,17 +786,28 @@ const answering = (repository: TaskRepository): TaskHandlers => ({
 
     if (issues.length > 0) return rejected(issues);
 
-    return {
-      status: 200,
-      body: await repository.list({
-        limit: Math.min(Math.max(wholeNumber(query.get("limit"), DEFAULT_LIMIT), 1), MAX_LIMIT),
-        offset: wholeNumber(query.get("offset"), 0),
-        filter,
-        // Only where one was asked for: a list with no `sort` is in the repository's
-        // own order, and is told nothing about order at all.
-        ...(sort === undefined ? {} : { sort }),
-      }),
-    };
+    const csv = asksForCsv(accept);
+    // The same list either way, narrowed and sorted by the same lines. Only how
+    // long it may be differs: see `CSV_LIMIT`.
+    const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];
+    const page = await repository.list({
+      limit: Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most),
+      offset: wholeNumber(query.get("offset"), 0),
+      filter,
+      // Only where one was asked for: a list with no `sort` is in the repository's
+      // own order, and is told nothing about order at all.
+      ...(sort === undefined ? {} : { sort }),
+    });
+
+    return csv
+      ? {
+          status: 200,
+          csv: csvOf(page.items),
+          filename: "tasks.csv",
+          rows: page.items.length,
+          total: page.total,
+        }
+      : { status: 200, body: page };
   },
   read: async (raw) => {
     const id = keyOf(raw);

@@ -570,7 +570,7 @@ describe("--audit, held against the rest of the command", () => {
       expect((await ran("axum", "writes")).files).toEqual(rust.files);
       // Asked for, the same entries by the same path in both languages.
       expect(contentOfRun(typescriptReads, "src/products/handlers.ts")).toContain(
-        "handlers.list(url, arrived)",
+        "handlers.list(url, accept, arrived)",
       );
       expect(contentOfRun(typescriptReads, "src/products/handlers.ts")).toContain(
         "handlers.read(raw, arrived)",
@@ -1373,7 +1373,7 @@ describe("a resource's page", () => {
       // What whoever mounts the page has to know of it: what to call it, the
       // buttons it can draw, and how to make the client it takes.
       title: "Products",
-      can: { create: true, edit: true, remove: true },
+      can: { create: true, edit: true, remove: true, export: true },
       client: { module: "client", factory: "createProductClient" },
       // And, for whatever routes an app, the page for one record and the
       // property an address for one is made from.
