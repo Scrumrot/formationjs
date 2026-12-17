@@ -1,0 +1,225 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import { executeAdd, executeCreate } from "./project.js";
+import type { RunResult } from "./run.js";
+import { MOST_BYTES, executeSchemas } from "./schemas.js";
+
+// `formation schemas`, the command: what it writes, what it refuses to, and
+// that what it writes is what `formation add` takes. What it reads of a dump
+// is dump-schema.test.ts's.
+
+const dump = (name: string): string => fileURLToPath(new URL(`./dumps/${name}`, import.meta.url));
+
+const inDirectory = async (body: (directory: string) => Promise<void>): Promise<void> => {
+  const directory = await mkdtemp(join(tmpdir(), "formation-schemas-"));
+
+  try {
+    await body(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+const options = { out: "schemas", tables: [], force: false, dryRun: false };
+
+const errors = (result: RunResult): readonly string[] =>
+  result.diagnostics
+    .filter((each) => each.severity === "error")
+    .map((each) => `${each.code}: ${each.message}`);
+
+describe("formation schemas", () => {
+  it("writes a schema for each table it can, says what it could not, and what to type next", async () => {
+    await inDirectory(async (directory) => {
+      const result = await executeSchemas(dump("handmade.sql"), options, directory);
+
+      expect(errors(result)).toEqual([]);
+      expect(result).toMatchObject({ ok: true, command: "schemas", name: "handmade.sql" });
+      expect(result.files.map((file) => `${file.status} ${file.path}`)).toEqual([
+        "written schemas/bin.json",
+        "written schemas/escape.json",
+        "written schemas/order-archive.json",
+        "written schemas/customer.json",
+        "written schemas/country.json",
+        "written schemas/employee.json",
+        "written schemas/order.json",
+        "written schemas/people.json",
+        "written schemas/shipment.json",
+        "written schemas/status.json",
+      ]);
+      expect((await readdir(join(directory, "schemas"))).sort()).toEqual(
+        result.files.map((file) => file.path.slice("schemas/".length)).sort(),
+      );
+      // Formatted as the rest of a project is, and ending in a newline.
+      const status = await readFile(join(directory, "schemas/status.json"), "utf8");
+
+      expect(status).toContain('"required": ["code", "label"],');
+      expect(status.endsWith("}\n")).toBe(true);
+      // A resource another points at comes before the one that points at it.
+      expect(result.next).toEqual([
+        "formation add schemas/bin.json",
+        "formation add schemas/escape.json",
+        "formation add schemas/order-archive.json --key Id",
+        "formation add schemas/customer.json",
+        "formation add schemas/country.json --key code",
+        "formation add schemas/employee.json",
+        "formation add schemas/people.json --plural People",
+        "formation add schemas/status.json --key code",
+        "formation add schemas/order.json",
+        "formation add schemas/shipment.json",
+      ]);
+    });
+  });
+
+  it("writes nothing on a dry run, and plans what it would", async () => {
+    await inDirectory(async (directory) => {
+      const result = await executeSchemas(
+        dump("golden.sql"),
+        { ...options, dryRun: true },
+        directory,
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.files.every((file) => file.status === "planned")).toBe(true);
+      expect(await readdir(directory)).toEqual([]);
+    });
+  });
+
+  it("never replaces a schema that is there, unless forced, and writes nothing when it would", async () => {
+    await inDirectory(async (directory) => {
+      await mkdir(join(directory, "schemas"));
+      await writeFile(join(directory, "schemas/tag.json"), "{}\n");
+
+      const refused = await executeSchemas(dump("golden.sql"), options, directory);
+
+      expect(refused).toMatchObject({ ok: false, problem: "usage" });
+      expect(errors(refused)).toEqual([
+        expect.stringMatching(/^dump\/schema-exists: schemas\/tag\.json is there/),
+      ]);
+      expect(await readdir(join(directory, "schemas"))).toEqual(["tag.json"]);
+
+      const forced = await executeSchemas(
+        dump("golden.sql"),
+        { ...options, force: true },
+        directory,
+      );
+
+      expect(forced.ok).toBe(true);
+      expect(await readFile(join(directory, "schemas/tag.json"), "utf8")).toContain(
+        '"title": "Tag"',
+      );
+
+      // Run again: every file is as it would write it, and none is refused.
+      const again = await executeSchemas(dump("golden.sql"), options, directory);
+
+      expect(again.ok).toBe(true);
+      expect(again.files.every((file) => file.status === "unchanged")).toBe(true);
+    });
+  });
+
+  it("refuses a file that is not there, one too large to be a schema, and one with no table", async () => {
+    await inDirectory(async (directory) => {
+      await writeFile(join(directory, "empty.sql"), "-- nothing\nSELECT 1;\n");
+      await writeFile(join(directory, "big.sql"), "");
+      await writeFile(join(directory, "big.sql"), Buffer.alloc(MOST_BYTES + 1, 0x20));
+      await writeFile(join(directory, "binary.sql"), Buffer.from([0, 159, 146, 150]));
+
+      const missing = await executeSchemas("nope.sql", options, directory);
+      const big = await executeSchemas("big.sql", options, directory);
+      const empty = await executeSchemas("empty.sql", options, directory);
+      const binary = await executeSchemas("binary.sql", options, directory);
+
+      expect(missing).toMatchObject({ ok: false, problem: "usage" });
+      expect(big).toMatchObject({ ok: false, problem: "input" });
+      expect(errors(big)[0]).toContain("at most 32 MiB");
+      expect(empty).toMatchObject({ ok: false, problem: "input" });
+      expect(errors(empty)[0]).toContain("describes no table");
+      expect(binary.ok).toBe(false);
+      expect(await readdir(directory)).not.toContain("schemas");
+    });
+  });
+
+  it("refuses a table name that is no table's, and writes nothing", async () => {
+    await inDirectory(async (directory) => {
+      const result = await executeSchemas(
+        dump("golden.sql"),
+        { ...options, tables: ["tags", "nope"] },
+        directory,
+      );
+
+      expect(result).toMatchObject({ ok: false, problem: "usage" });
+      expect(errors(result)).toEqual([expect.stringMatching(/^dump\/table-unknown: /)]);
+      expect(await readdir(directory)).toEqual([]);
+    });
+  });
+});
+
+describe("what formation add makes of it", () => {
+  it("adds every schema written, in the order it says, to a project, and refuses none", async () => {
+    await inDirectory(async (directory) => {
+      const root = join(directory, "app");
+      const created = await executeCreate(
+        "app",
+        { force: false, dryRun: false, template: "service", cli: "^0.0.0" },
+        directory,
+      );
+
+      // The template's own task.json is in the folder too, and is left be.
+      expect(errors(created)).toEqual([]);
+
+      const written = await executeSchemas(dump("handmade.sql"), options, root);
+
+      expect(errors(written)).toEqual([]);
+
+      // Each `formation add` it named, run as it named it. One at a time,
+      // and each on the project the last one left: a reference is only
+      // taken where what it points at is in the project already.
+      const added = await (written.next ?? []).reduce<Promise<readonly RunResult[]>>(
+        async (before, line) => {
+          const done = await before;
+          const [, , path, ...flags] = line.split(" ");
+          const flag = (name: string): string | undefined => {
+            const at = flags.indexOf(name);
+
+            return at === -1 ? undefined : flags[at + 1];
+          };
+          const key = flag("--key");
+          const plural = flag("--plural");
+          const result = await executeAdd(
+            path ?? "",
+            {
+              force: false,
+              dryRun: false,
+              operations: [],
+              ...(key === undefined ? {} : { key }),
+              ...(plural === undefined ? {} : { plural }),
+            },
+            root,
+          );
+
+          return [...done, result];
+        },
+        Promise.resolve([]),
+      );
+
+      expect(added.flatMap(errors)).toEqual([]);
+      expect(added.every((result) => result.ok)).toBe(true);
+
+      const config = JSON.parse(
+        await readFile(join(root, "formation.config.json"), "utf8"),
+      ) as Readonly<{
+        resources: readonly Readonly<{ schema: string }>[];
+      }>;
+
+      expect(config.resources.map((resource) => resource.schema)).toHaveLength(11);
+      // The foreign key a dump stated is one formation writes too.
+      expect(await readFile(join(root, "src/resources/orders/table.sql"), "utf8")).toContain(
+        'foreign key ("customer_id") references "customers" ("id")',
+      );
+    });
+  }, 120_000);
+});

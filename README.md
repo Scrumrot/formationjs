@@ -286,6 +286,43 @@ which stays the same line as resources are added. After that it is a project lik
 A Rust crate needs the 2021 edition or later, and gets its routes; its front end is adopted in
 its own package. A project that is JavaScript is told that what is written is TypeScript.
 
+#### Schemas from a database that is already there
+
+From 0.5.0, `schemas` reads a dump of a Postgres database's schema and writes a JSON Schema
+for each table, ready for `add`:
+
+```bash
+pg_dump --schema-only mydb > schema.sql
+npx @formationjs/cli schemas schema.sql --dry-run     # what it would write, and what it could not carry
+npx @formationjs/cli schemas schema.sql --out schemas --table customers,orders
+```
+
+It reads the file and nothing else: formation is never given a way into the database, and the
+dump holds no rows. Under the files it prints the `formation add` line for each schema, with
+the `--key` and `--plural` it needs, a table that points at others after them.
+
+- **What a schema holds is what the dump states:** each column's type, NOT NULL (a nullable
+  column is `["string", "null"]`), a default that is a value, the checks a schema can say
+  (a length, a bound, an `IN` list, a pattern), enum types, the primary key, `COMMENT ON` as a
+  description, and a foreign key to another table of the same run as
+  `x-formation-references`. A key or a stamp the database fills is `readOnly`.
+- **Everything else is said, and not guessed:** a check, a default or a type that cannot be
+  carried over, an `ON DELETE` other than formation's `restrict`, a name formation would
+  store under another name. A column called `email`, `website`, `phone`, `password_hash` or
+  `notes` is asked about (`dump/question-email` and the rest) with the line to write if the
+  answer is yes; the type alone does not say it.
+- **Left out, with the reason:** a table with no primary key or a composite one, a
+  partition, an inherited table, and a column of a type JSON Schema has no word for here
+  (`jsonb`, an array, `bytea`, `inet`). Write those fields by hand if they are wanted.
+- **Written once.** A schema is yours from then on, and a file that is there already is
+  never replaced without `--force` (with `--diff`, what it would lose is shown first).
+- **The migrations formation then writes create the tables**, for a new database. They do not
+  reconcile with the one the dump came from: point the project at a fresh database, or
+  move the data across yourself.
+
+Plain SQL only (pg_dump's default format, not `-Fc`), up to 32 MiB and 1,000 tables. Views,
+functions, triggers and indexes are passed over.
+
 #### A web side for an API that is somebody else's
 
 From 0.4.0. Leave `api` out of the config and keep `client`, and the client calls the routes
@@ -1026,7 +1063,7 @@ npx @formationjs/cli@latest upgrade
 ```
 
 `--diff` is a dry run that shows its work, on every command that writes over files
-(`generate`, `resource`, `add`, `sync`, `adopt`, `upgrade`): under the list of files,
+(`generate`, `resource`, `add`, `sync`, `adopt`, `schemas`, `upgrade`): under the list of files,
 what each one would lose and gain, as `diff -u` writes it. SQL comes first, and a new
 file of it (a migration) is shown whole, since that is what will run against a database
 and cannot be taken back; any other new file is only named. With `--json` the same lines

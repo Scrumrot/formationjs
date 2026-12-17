@@ -1051,11 +1051,31 @@ doing:
   first run would be thousands of lines; that is the one call here somebody may want made
   the other way. Not built: `create` has no `--diff`, there being nothing to set a new
   project beside.
-- **Schemas from a database that exists.** `adopt` is for an app that exists, and beside most
-  of those is a database whose tables are the one true account of its records. Read from a
-  dump of the schema (`pg_dump --schema-only`) and not over a connection, so formation is
-  never given a way into it. What a column's type does not say (a format, a meaning) the run
-  lists as questions.
+- **Schemas from a database that exists. Built.** `adopt` is for an app that exists, and
+  beside most of those is a database whose tables are the one true account of its records.
+  `formation schemas <dump.sql>` reads a dump of the schema (`pg_dump --schema-only`, plain
+  SQL) and not a connection, so formation is never given a way into it, and writes a JSON
+  Schema for each table for `add`. The reader is formation's own (a tokenizer, a reader of
+  the statements pg_dump writes, a reader of the checks it prints) and not a dependency: a
+  SQL parser that knows all of Postgres is a large thing to take on to read a few statement
+  shapes. It reads to the end of any file in time that grows with it, and never fails on
+  one; a file is at most 32 MiB and 1,000 tables. What is carried: types, NOT NULL, a
+  default that is a value, a length, a bound, an `IN` list and a pattern from a check, enum
+  types, the key (and `--key` where it is not `id`), `COMMENT ON`, and a foreign key to
+  another table of the run. What a type does not say (a format, a meaning) is asked, by the
+  column's name. Everything else is said: each check, default and type that cannot be
+  carried, each `ON DELETE` formation does not write, each name formation would store under
+  another. A schema is written once and is its owner's: not in the manifest, never replaced
+  without `--force`. Held to formation's own tables: every golden table dumped and read
+  back gives the same table again, but for the columns a table cannot describe. Decisions
+  that could be made the other way: a NOT NULL column with a default is required, as
+  formation writes such a column itself; a column the database fills with an expression is
+  written as optional and not as read-only; a domain is its base type. Not built: a table
+  with a composite key or none, a partition and an inherited table are left out; `jsonb`,
+  arrays and the types with no JSON Schema word are left out; a foreign key to a column that
+  is not the key is a plain field; only Postgres, and only plain SQL. The migrations
+  formation then writes create the tables, for a new database; reconciling them with the
+  database the dump came from is not built.
 - **Records in and out as a file.** A prototype replaces a spreadsheet more often than it
   replaces an app. A list answered as CSV, narrowed as the list is, and a file of records
   taken in with each row held to the same validator and its issues said by row. A cell a

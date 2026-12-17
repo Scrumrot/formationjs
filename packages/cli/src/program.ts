@@ -13,6 +13,7 @@ import { executeAdopt } from "./adopt.js";
 import { executeAdd, executeCreate, executeSync } from "./project.js";
 import type { RunResult } from "./run.js";
 import { crashedRun, failedRun, printRun, printRunJson } from "./run.js";
+import { executeSchemas } from "./schemas.js";
 import { withChanges } from "./shown.js";
 import { reserveStdout } from "./stdout.js";
 import { KEY_VARIABLE, executeSuggest } from "./suggest.js";
@@ -354,6 +355,38 @@ export const buildProgram = (): Command => {
     });
 
   program
+    .command("schemas")
+    .argument(
+      "<dump>",
+      "what pg_dump --schema-only printed, as plain SQL: a dump of a database's tables, never a connection to it",
+    )
+    .description(
+      "write a JSON Schema for each table of a database that exists, from a dump of its schema, ready for formation add. Each holds only what the dump states (types, NOT NULL, defaults, checks, the key, foreign keys, comments), and every run says what the dump did not say or what could not be carried over, with what to write if the answer is yes. Reads the file and nothing else: no database is connected to. A schema it writes is yours from then on, and is not replaced without --force",
+    )
+    .option("--out <dir>", "the directory the schemas are written in", "schemas")
+    .option(
+      "--table <list>",
+      "comma-separated tables to write a schema for, each by its name or schema.name. Default every table",
+      list,
+      [],
+    )
+    .option("--force", "replace schemas that are there already", false)
+    .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
+    .option("--json", JSON_HELP, false)
+    .action(async (dump: string, options: Record<string, unknown>) => {
+      process.exitCode = await render(
+        await executeSchemas(dump, {
+          out: String(options["out"]),
+          tables: options["table"] as readonly string[],
+          force: options["force"] === true,
+          dryRun: dry(options),
+        }),
+        options,
+      );
+    });
+
+  program
     .command("upgrade")
     .description(
       "carry what has changed in the template a project was created from into the project, then sync. A file nobody edited is replaced, one edited here and changed there is merged, and one that cannot be merged is left as it is with the template's version put beside it",
@@ -553,6 +586,7 @@ const NAMED: Readonly<Record<Exclude<RunResult["command"], "formation">, true>> 
   adopt: true,
   "check-template": true,
   suggest: true,
+  schemas: true,
 };
 
 const isNamed = (name: string | undefined): name is keyof typeof NAMED =>
