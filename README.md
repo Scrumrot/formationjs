@@ -1400,7 +1400,9 @@ or false are written as the JSON writes them, and a group or a list is its JSON 
 Text is quoted where it holds a quote (doubled), a comma or a line break, starts or ends
 with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage
 return is one a spreadsheet would run as a formula (OWASP's CSV injection): it is written
-with a `'` before it, and quoted. `-5` held as a number is a number and is left alone. The
+with a `'` before it, and quoted. So is text with quotes of its own before one of those
+(`'=1` is written `''=1`), so that taking one quote off a guarded cell gives back what
+was written. `-5` held as a number is a number and is left alone. The
 client has `listCsv(query)` beside `list`: it takes what `list` takes, and answers the
 file, how many rows it holds and the total. A file is not taken back in yet.
 

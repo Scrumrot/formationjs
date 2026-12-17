@@ -448,9 +448,10 @@ const OF_THE_BODYS_END = ["content-length"];
 /**
  * What every project's service is sent, whoever is calling and whatever the
  * deployment adds: the two headers that say what a request's body is, the
- * one that says which version of a record a write may go over, and that is
- * all. The body goes on untouched, so what describes it goes with it, and
- * each is read by something a project is created with:
+ * one that says which version of a record a write may go over, the one that
+ * says what an answer is wanted as, and that is all. The body goes on
+ * untouched, so what describes it goes with it, and each is read by something
+ * a project is created with:
  *
  *   - `content-type`: what the body is. The generated client says it of
  *     every body it sends, and a server may read a body by it: Express's
@@ -466,13 +467,19 @@ const OF_THE_BODYS_END = ["content-length"];
  *     to prevent. It says nothing of who is calling and decides nothing but
  *     whether this caller's own write goes through, so one that was made up
  *     names a version the record is not, and is refused.
+ *   - `accept`: what the answer is wanted as. The generated routes answer a
+ *     list as CSV where it names `text/csv`, and as JSON for anything else,
+ *     and the generated page's Export asks by it. Stopped here, the page
+ *     would ask for a file and be handed JSON. It says nothing of who is
+ *     calling, and chooses between two writings of what the caller may read
+ *     either way.
  *
  * How long the body is goes on too, and is not here because it is not a
  * list's to give or take away: `framed` writes it, for every request.
  *
  * Nothing else is, because nothing else is read. The generated routes answer
- * JSON whatever `Accept` says, in one language whatever `Accept-Language`
- * says, and compress nothing whatever `Accept-Encoding` says. They read no
+ * in one language whatever `Accept-Language` says, and compress nothing
+ * whatever `Accept-Encoding` says. They read no
  * cookie, no `Origin` (the app and the service are one origin to a browser,
  * which is what `/api` is for), no `If-None-Match` nor the rest of
  * `If-Match`'s kin, and no `User-Agent`. A header that nothing reads is one only an attacker has a
@@ -494,7 +501,12 @@ const OF_THE_BODYS_END = ["content-length"];
  * deployment of it. What says who is calling is not here either. It is
  * `src/front-settings.ts`'s to name, by how the project asks.
  */
-export const SENT_ON: readonly string[] = ["content-type", "content-encoding", "if-match"];
+export const SENT_ON: readonly string[] = [
+  "content-type",
+  "content-encoding",
+  "if-match",
+  "accept",
+];
 
 /** A header somebody named to be sent on, and who did: the setting it was read from, or the file. */
 export type Named = Readonly<{ name: string; by: string }>;

@@ -557,8 +557,11 @@ fn weighs_nothing(parameter: &str) -> bool {
 /// not. A number or a true or false is never one, `-5` among them: it is
 /// written as it is.
 ///
-/// Whatever reads such a file back in as records has to take that quote off
-/// again, from text that starts with it and one of these after it.
+/// Text that has quotes of its own before one of them is guarded as well,
+/// though no spreadsheet would run it. Whatever reads such a file back in as
+/// records takes one quote off text that starts so, and has what was written:
+/// left unguarded, `'=1` in the file would be read back as `=1`, whether it
+/// was written as that or as `'=1`.
 const FORMULA: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
 /// Text as a cell: guarded where it would be a formula, and quoted where it has
@@ -566,7 +569,7 @@ const FORMULA: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 /// a line break, that starts or ends with a space, which a reader may trim, and
 /// none at all, which would be read as nothing.
 fn text_cell(text: &str) -> String {
-    let guarded = text.starts_with(FORMULA);
+    let guarded = text.trim_start_matches('\'').starts_with(FORMULA);
     let text = if guarded {
         format!("'{text}")
     } else {
@@ -1345,6 +1348,10 @@ mod csv_tests {
         assert_eq!(text_cell("@x"), "\"'@x\"");
         assert_eq!(text_cell("\t=1"), "\"'\t=1\"");
         assert_eq!(text_cell("a=b"), "a=b");
+        assert_eq!(text_cell("'=1"), "\"''=1\"");
+        assert_eq!(text_cell("''-1"), "\"'''-1\"");
+        assert_eq!(text_cell("'a"), "'a");
+        assert_eq!(text_cell("'"), "'");
     }
 
     /// Numbers as JavaScript writes them, a negative one unguarded, and

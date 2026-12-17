@@ -476,10 +476,13 @@ const asksForCsv = (accept: string | undefined): boolean =>
  * not. A number or a true or false is never one, `-5` among them: it is
  * written as it is.
  *
- * Whatever reads such a file back in as records has to take that quote off
- * again, from text that starts with it and one of these after it.
+ * Text that has quotes of its own before one of them is guarded as well,
+ * though no spreadsheet would run it. Whatever reads such a file back in as
+ * records takes one quote off text that starts as this says, and has what was
+ * written: left unguarded, `'=1` in the file would be read back as `=1`,
+ * whether it was written as that or as `'=1`.
  */
-const FORMULA = /^[=+\-@\t\r]/;
+const FORMULA = /^'*[=+\-@\t\r]/;
 
 /**
  * Text that is read back as something else unless it is quoted: one that holds

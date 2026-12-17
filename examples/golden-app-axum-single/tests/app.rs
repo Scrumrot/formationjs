@@ -961,8 +961,9 @@ fn javascript_json(value: &Value) -> String {
 /// an empty cell and empty text is `""`; a number and a true or false are
 /// written bare; a list or an object is its JSON. Text a spreadsheet would run
 /// as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage
-/// return) has a `'` put before it, and text is quoted where it holds a quote,
-/// a comma or a line break, starts or ends with a space, or is empty.
+/// return, with or without quotes of its own before that) has a `'` put
+/// before it, and text is quoted where it holds a quote, a comma or a line
+/// break, starts or ends with a space, or is empty.
 fn csv_cell(value: &Value) -> String {
     let text = match value {
         Value::Null => return String::new(),
@@ -971,7 +972,9 @@ fn csv_cell(value: &Value) -> String {
         Value::String(text) => text.clone(),
         value => javascript_json(value),
     };
-    let guarded = text.starts_with(['=', '+', '-', '@', '\t', '\r']);
+    let guarded = text
+        .trim_start_matches('\'')
+        .starts_with(['=', '+', '-', '@', '\t', '\r']);
     let text = if guarded { format!("'{text}") } else { text };
 
     if guarded

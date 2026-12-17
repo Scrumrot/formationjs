@@ -216,10 +216,11 @@ fn accept_of(headers: &HeaderMap) -> Option<String> {
 
 /// A list's answer, saying that it depends on `Accept`: one address has two
 /// answers, JSON and CSV, and whatever keeps answers must keep them apart by it.
+/// Added as a line of its own, beside whatever the answer varies by already.
 fn varied(mut response: Response) -> Response {
     response
         .headers_mut()
-        .insert(header::VARY, HeaderValue::from_static("Accept"));
+        .append(header::VARY, HeaderValue::from_static("Accept"));
 
     response
 }

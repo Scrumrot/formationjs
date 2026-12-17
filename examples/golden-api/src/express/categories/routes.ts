@@ -443,7 +443,8 @@ export const createCategoryRoutes = (repository: CategoryRepository, audit?: Aud
 
   router.get("/", async (request, response) => {
     // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
-    // keeps answers must keep them apart by it.
+    // keeps answers must keep them apart by it. `vary` adds to what the answer
+    // varies by already, and takes nothing off.
     response.vary("Accept");
     send(response, await handlers.list(request.originalUrl, request.get("Accept")));
   });

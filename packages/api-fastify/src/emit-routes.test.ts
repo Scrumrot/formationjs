@@ -68,7 +68,7 @@ describe("the operations decide what is emitted", () => {
     expect(readOnly).toContain('app.get("/", async (request, reply) =>');
     expect(readOnly).toContain("await handlers.list(request.url, request.headers.accept)");
     // A list answers JSON or CSV by `Accept`, so every answer says it varies by it.
-    expect(readOnly).toContain('void reply.header("vary", "Accept");');
+    expect(readOnly).toContain('const varies = reply.getHeader("vary");');
     expect(readOnly).not.toContain("request.query");
     expect(readOnly).toContain(
       'app.get<{ Params: Readonly<{ orderKey: string }> }>("/:orderKey", ',
@@ -494,11 +494,11 @@ describe("a list asked for as CSV", () => {
     expect(listed).toContain('"content-type": "text/csv; charset=utf-8"');
     expect(listed).toContain('"x-total-count": String(answer.total)');
     expect(listed).toContain('filename=\"${answer.filename}\"');
-    expect(listed).toContain('void reply.header("vary", "Accept");');
+    expect(listed).toContain('const varies = reply.getHeader("vary");');
   });
 
   it("is nowhere in routes that list nothing", () => {
     expect(unlisted).not.toContain("csv");
-    expect(unlisted).not.toContain('void reply.header("vary", "Accept");');
+    expect(unlisted).not.toContain('const varies = reply.getHeader("vary");');
   });
 });

@@ -436,11 +436,11 @@ describe("a list asked for as CSV", () => {
     expect(listed).toContain('"Content-Type": "text/csv; charset=utf-8"');
     expect(listed).toContain('"X-Total-Count": String(answer.total)');
     expect(listed).toContain('filename=\"${answer.filename}\"');
-    expect(listed).toContain('c.header("Vary", "Accept");');
+    expect(listed).toContain('c.header("Vary", "Accept", { append: true });');
   });
 
   it("is nowhere in routes that list nothing", () => {
     expect(unlisted).not.toContain("csv");
-    expect(unlisted).not.toContain('c.header("Vary", "Accept");');
+    expect(unlisted).not.toContain('c.header("Vary", "Accept", { append: true });');
   });
 });

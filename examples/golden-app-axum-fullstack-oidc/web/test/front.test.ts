@@ -720,9 +720,10 @@ describe("the front, asked over HTTP", () => {
     expect(reached.headers.authorization).toBe("Bearer a-token");
     expect(reached.headers["if-none-match"]).toBe('"3"');
     expect(reached.headers["content-type"]).toBe("application/json");
-    // And nothing of what `fetch` says of itself, which nobody named.
+    // What it would take as an answer, which a list is answered by.
+    expect(reached.headers.accept).toBe("*/*");
+    // And nothing else of what `fetch` says of itself, which nobody named.
     expect(reached.headers["user-agent"]).toBeUndefined();
-    expect(reached.headers.accept).toBeUndefined();
     expect(reached.headers["accept-language"]).toBeUndefined();
     expect(reached.headers["sec-fetch-mode"]).toBeUndefined();
     // Addressed to the service, and told who asked and what they asked for.
@@ -752,12 +753,14 @@ describe("the front, asked over HTTP", () => {
     const reached = JSON.parse(answer.body) as Reached;
 
     expect(answer.status).toBe(200);
-    // All of what the service was sent: what says what the body is, between
-    // the front's own lines, and not one line more.
+    // All of what the service was sent: what says what the body is and what
+    // an answer is wanted as, between the front's own lines, and not one line
+    // more.
     expect(linesOf(reached.raw)).toEqual([
       `Host: ${to}`,
       "Content-Length: 0",
       "Content-Type: application/json",
+      "Accept: */*",
       "X-Forwarded-For: 127.0.0.1",
       "X-Forwarded-Host: app.test",
       "X-Forwarded-Proto: http",
@@ -1412,8 +1415,8 @@ describe("which headers the service is sent", () => {
   const named = (...names: readonly string[]) =>
     sendingOn(names.map((name) => ({ name, by: A_TEST })));
 
-  it("is what says what a request's body is and which version a write may go over, and nothing else, until something is named", () => {
-    expect(SENT_ON).toEqual(["content-type", "content-encoding", "if-match"]);
+  it("is what says what a request's body is, which version a write may go over and what an answer is wanted as, and nothing else, until something is named", () => {
+    expect(SENT_ON).toEqual(["content-type", "content-encoding", "if-match", "accept"]);
     expect(named()).toEqual({ kind: "valid", names: SENT_ON });
   });
 
@@ -1433,6 +1436,21 @@ describe("which headers the service is sent", () => {
 
     // Every line of it, as one list: half of it would be another question.
     expect(reached.headers["if-match"]).toBe('"b894c9e978966eae", W/"0000000000000000"');
+  });
+
+  it("hands on what an answer is wanted as with nothing named: stopped here, a list asked for as a file would come back as JSON", async () => {
+    const { at } = await staged({ sendsOn: SENT_ON });
+    const answer = await fetch(`${at}/api/tasks?done=true`, {
+      // Twice over, as a header that is a list may be sent.
+      headers: [
+        ["accept", "text/csv"],
+        ["accept", "application/json;q=0.5"],
+      ],
+    });
+    const reached = (await answer.json()) as Reached;
+
+    // Every line of it, as one list: the service reads all of it.
+    expect(reached.headers.accept).toBe("text/csv, application/json;q=0.5");
   });
 
   it("is also each header that was named, in lower case, once", () => {
@@ -1503,9 +1521,11 @@ describe("which headers the service is sent", () => {
   it("is, from the settings, those few and what the deployment adds with commas between", () => {
     expect(from({})).toEqual(expect.arrayContaining([...SENT_ON]));
     // Nothing a deployment did not name, and nothing a browser sends of itself.
-    ["cookie", "accept", "origin", "user-agent", "x-anything", "if-none-match"].forEach((name) => {
-      expect(from({})).not.toContain(name);
-    });
+    ["cookie", "accept-language", "origin", "user-agent", "x-anything", "if-none-match"].forEach(
+      (name) => {
+        expect(from({})).not.toContain(name);
+      },
+    );
     // There and empty is unset, as for every other setting.
     expect(from({ API_FORWARD_HEADERS: " \t" })).toEqual(from({}));
     expect(

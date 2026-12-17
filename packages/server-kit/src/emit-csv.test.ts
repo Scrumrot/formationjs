@@ -117,6 +117,15 @@ describe("a list as CSV", () => {
     expect(row({ name: "a=b" })).toBe("p-1,a=b,2,[],,true\r\n");
   });
 
+  // What reads a file back takes one quote off a guarded cell. Text written
+  // with quotes of its own before a formula has to come back with all of them.
+  it("puts one more quote before text that has its own before a formula, and before no other", () => {
+    expect(row({ name: "'=1" })).toBe("p-1,\"''=1\",2,[],,true\r\n");
+    expect(row({ name: "''-1" })).toBe("p-1,\"'''-1\",2,[],,true\r\n");
+    expect(row({ name: "'a" })).toBe("p-1,'a,2,[],,true\r\n");
+    expect(row({ name: "'" })).toBe("p-1,',2,[],,true\r\n");
+  });
+
   it("writes a list or an object as its JSON, quoted like any text", () => {
     expect(row({ tags: ["a", "b,c"] })).toBe('p-1,Widget,2,"[""a"",""b,c""]",,true\r\n');
     expect(row({ tags: [{ n: -1.5, at: null }] })).toBe(

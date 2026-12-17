@@ -407,8 +407,15 @@ export const createTagRoutes =
 
     app.get("/", async (request, reply) => {
       // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
-      // keeps answers must keep them apart by it.
-      void reply.header("vary", "Accept");
+      // keeps answers must keep them apart by it. Added to what the answer varies
+      // by already, where a hook before this route said so: taken off, a
+      // `Vary: Origin` would be an answer for one origin kept for every other.
+      const varies = reply.getHeader("vary");
+
+      void reply.header(
+        "vary",
+        varies === undefined ? "Accept" : `${[varies].flat().join(", ")}, Accept`,
+      );
 
       return send(request, reply, await handlers.list(request.url, request.headers.accept));
     });

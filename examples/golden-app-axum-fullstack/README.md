@@ -59,6 +59,15 @@ number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range a
 answered 422 with its name, so a filter that was misspelled is not answered with every
 record. `/openapi.json` lists each resource's filters.
 
+A list is also a file. Asked with `Accept: text/csv`, it is answered with the same
+records as CSV, narrowed, sorted and refused as the JSON list is: up to 10,000 of them,
+which is also how many when no `limit` is given, with `offset` for the rest and the
+list's total in `X-Total-Count`. The file starts with a UTF-8 byte order mark and a row
+of the fields' names, and its rows end with CR LF. Text that a spreadsheet would run as a
+formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) is written
+with a `'` before it, so the file is safe to open, and whatever reads one back has to
+take that off again.
+
 A list is narrowed to a range by two more parameters, named for a field that holds a
 number or a date: `?total.from=10` for the records that hold at least 10 there, and
 `?total.to=20` for the ones that hold at most 20. Either is given without the other, and
@@ -396,11 +405,11 @@ and no line of any other. The list is short on purpose. What serves the app is t
 thing a request from outside meets, and whatever it hands on, the service may one day
 come to believe: so it hands on what it knows the service to read, and a header nobody
 named stops here. As created that is the two that say what a request's body is
-(`Content-Type` and `Content-Encoding`), `If-Match`, the version of a record a save was made from, which the generated routes hold the save to,
+(`Content-Type` and `Content-Encoding`), `If-Match`, the version of a record a save was made from, which the generated routes hold the save to, `Accept`, which a list is asked for as CSV by,
 and nothing that says who is calling, since this
 project's service asks nobody: no `Authorization`, no header of a proxy's, no cookie.
 `SENT_ON` in `web/src/front.ts` is that list, with why each is on it and what was left off
-(no `Accept`, no `Origin`, no `User-Agent`: nothing the project is created with reads
+(no `Origin`, no `User-Agent`: nothing the project is created with reads
 one). Where the body ends is not on a list at all. What serves the app says it to the
 service itself, for every request, from how the body arrived: in chunks, or by its
 length. Left to what a request says of itself, a body can reach the service as a second

@@ -411,7 +411,7 @@ const faults = [
   {
     name: "a CSV that lets a spreadsheet run a cell that starts with = + - or @",
     file: HANDLERS,
-    from: "const FORMULA = /^[=+\\-@\\t\\r]/;",
+    from: "const FORMULA = /^'*[=+\\-@\\t\\r]/;",
     to: "const FORMULA = /^[\\t\\r]/;",
   },
   {

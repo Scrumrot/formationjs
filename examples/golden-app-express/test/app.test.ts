@@ -464,15 +464,16 @@ const inDatabase = async (body: (database: Database) => Promise<void>): Promise<
  * an empty cell and empty text is `""`; a number and a true or false are as
  * the JSON has them; a list or an object is its JSON. Text a spreadsheet would
  * run as a formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage
- * return) has a `'` put before it, and text is quoted where it holds a quote,
- * a comma or a line break, starts or ends with a space, or is empty.
+ * return, with or without quotes of its own before that) has a `'` put
+ * before it, and text is quoted where it holds a quote, a comma or a line
+ * break, starts or ends with a space, or is empty.
  */
 const csvCell = (value: unknown): string => {
   if (value === undefined || value === null) return "";
   if (typeof value === "number" || typeof value === "boolean") return String(value);
 
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  const guarded = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const guarded = /^'*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
 
   return guarded !== text || /[",\r\n]|^ | $|^$/.test(guarded)
     ? `"${guarded.replaceAll('"', '""')}"`

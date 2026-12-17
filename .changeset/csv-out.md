@@ -20,7 +20,10 @@ narrowed, sorted and refused by the same code, with `offset` as before and a `li
 to 10,000, which is also its default. Any other `Accept`, `*/*` among them, is answered
 JSON as before. The answer is `text/csv; charset=utf-8` with `Content-Disposition:
 attachment; filename="<plural>.csv"` and the list's total in `X-Total-Count`, and every
-list answer now carries `Vary: Accept`.
+list answer now carries `Vary: Accept`. What serves a full-stack project's app hands
+`Accept` on to the service (`SENT_ON`, in `src/front.ts`), which it did not before: a
+project created earlier takes that with `formation upgrade`, or by adding `accept` to
+`API_FORWARD_HEADERS`, and until it does its Export button is answered JSON and says so.
 
 The file starts with a UTF-8 byte order mark, then a header row of the record's top-level
 fields, and every row ends with CR LF. Null or nothing is an empty cell and empty text is
@@ -28,7 +31,8 @@ fields, and every row ends with CR LF. Null or nothing is an empty cell and empt
 is its JSON text. Text is quoted where it holds a quote, a comma or a line break, starts or
 ends with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a
 carriage return has a `'` put before it and is quoted, so that a spreadsheet does not run
-it. Hono, Express, Fastify and axum write the same bytes; the Rust service writes numbers
+it. So has text with quotes of its own before one of those (`'=1` is written `''=1`), so
+that taking one quote off a guarded cell gives back what was written. Hono, Express, Fastify and axum write the same bytes; the Rust service writes numbers
 as JavaScript does (`12`, not `12.0`). The OpenAPI description of a list's 200 has
 `text/csv` beside `application/json`, and its two headers.
 

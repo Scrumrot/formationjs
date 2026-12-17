@@ -53,6 +53,15 @@ number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range a
 answered 422 with its name, so a filter that was misspelled is not answered with every
 record. `/openapi.json` lists each resource's filters.
 
+A list is also a file. Asked with `Accept: text/csv`, it is answered with the same
+records as CSV, narrowed, sorted and refused as the JSON list is: up to 10,000 of them,
+which is also how many when no `limit` is given, with `offset` for the rest and the
+list's total in `X-Total-Count`. The file starts with a UTF-8 byte order mark and a row
+of the fields' names, and its rows end with CR LF. Text that a spreadsheet would run as a
+formula (it starts with `=`, `+`, `-`, `@`, a tab or a carriage return) is written
+with a `'` before it, so the file is safe to open, and whatever reads one back has to
+take that off again.
+
 A list is narrowed to a range by two more parameters, named for a field that holds a
 number or a date: `?total.from=10` for the records that hold at least 10 there, and
 `?total.to=20` for the ones that hold at most 20. Either is given without the other, and
@@ -1189,11 +1198,11 @@ is the only thing that needs to be: the service is reached through here.
 and no line of any other. The list is short on purpose. What serves the app is the first
 thing a request from outside meets, and whatever it hands on, the service may one day
 come to believe: so it hands on what it knows the service to read, and a header nobody
-named stops here. Four things make the list.
+named stops here. Five things make the list.
 
 - **What says what a request's body is**, in every project: `Content-Type` and
   `Content-Encoding`. `SENT_ON` in `src/front.ts` is those, with why each is on it and
-  what was left off: no `Accept`, no `Origin`, no cookie, no `User-Agent`, since nothing
+  what was left off: no `Origin`, no cookie, no `User-Agent`, since nothing
   the project is created with reads one. Where the body ends is not on a list at all.
   What serves the app says it to the service itself, for every request, from how the body
   arrived: in chunks, or by its length. Left to what a request says of itself, a body can
@@ -1205,6 +1214,11 @@ named stops here. Four things make the list.
   none and go over whatever is there, which is somebody else's work undone and nobody
   told. It says nothing of who is calling, and one that was made up names a version the
   record is not.
+- **What says what an answer is wanted as**, in every project: `Accept`. The generated
+  routes answer a list as CSV where it names `text/csv`, and the generated page's Export
+  asks by it. Stopped here, the page would ask for a file and be handed JSON. It says
+  nothing of who is calling, and chooses between two writings of what the caller may read
+  either way.
 - **What says who is calling**, by how the project asks (`sentOnFrom`, in
   `src/front-settings.ts`). In a project that asks nobody, nothing: no `Authorization` and
   no header of a proxy's reaches the service. With `--auth oidc`, `Authorization`, which

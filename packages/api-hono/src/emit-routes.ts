@@ -329,8 +329,10 @@ const routes = (
   list: [
     `app.get("/", async (c) => {`,
     "// One address with two answers, JSON and CSV, chosen by `Accept`: whatever",
-    "// keeps answers must keep them apart by it.",
-    `c.header("Vary", "Accept");`,
+    "// keeps answers must keep them apart by it. Added to what the answer varies",
+    "// by already, where something before this route said so: taken off, a",
+    "// `Vary: Origin` would be an answer for one origin kept for every other.",
+    `c.header("Vary", "Accept", { append: true });`,
     "",
     // The URL and not Hono's reading of its query: the handlers read the query
     // themselves, so that every binding's list was asked the same thing.
