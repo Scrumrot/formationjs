@@ -69,6 +69,7 @@ document.
 | `--name <Name>`              | base name; `Profile` gives `ProfileForm`. Default: derived from the schema         |
 | `--out <dir>`                | where the form's folder goes, default `./src/components/forms`                     |
 | `--dry-run`                  | run everything, report, write nothing                                              |
+| `--diff`                     | a dry run that also shows the lines each file would lose and gain                  |
 | `--force`                    | overwrite files edited since formation wrote them                                  |
 
 ## What you get
@@ -1020,8 +1021,17 @@ A project is created once, and a fix to its template reaches it afterwards all t
 
 ```bash
 npx @formationjs/cli@latest upgrade --dry-run    # what would change, and what would not
+npx @formationjs/cli@latest upgrade --diff       # and the lines of it
 npx @formationjs/cli@latest upgrade
 ```
+
+`--diff` is a dry run that shows its work, on every command that writes over files
+(`generate`, `resource`, `add`, `sync`, `adopt`, `upgrade`): under the list of files,
+what each one would lose and gain, as `diff -u` writes it. SQL comes first, and a new
+file of it (a migration) is shown whole, since that is what will run against a database
+and cannot be taken back; any other new file is only named. With `--json` the same lines
+are each file's `diff`. With `--force` it shows what forcing would discard of a file
+somebody edited, before anything is discarded.
 
 `upgrade` carries the template as that version has it into the project, and then syncs. A
 file nobody edited is replaced. One edited here and changed there is merged, a
