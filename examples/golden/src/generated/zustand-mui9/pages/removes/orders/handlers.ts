@@ -18,7 +18,8 @@ export type OrderProblem =
   | Readonly<{ error: "too_large" }>
   | Readonly<{ error: "invalid"; issues: readonly OrderIssue[] }>
   | Readonly<{ error: "not_found" }>
-  | Readonly<{ error: "conflict" }>;
+  | Readonly<{ error: "conflict" }>
+  | Readonly<{ error: "changed" }>;
 
 /**
  * An HTTP answer, as data. A binding for a web framework turns this into that
@@ -26,9 +27,12 @@ export type OrderProblem =
  */
 export type OrderAnswer =
   | Readonly<{ status: 200; body: OrderPage }>
-  /** Created. `location` is the new record's key, as the last segment of its address. */
-  | Readonly<{ status: 201; body: Order; location: string }>
-  | Readonly<{ status: 400 | 404 | 408 | 409 | 413 | 422; body: OrderProblem }>
+  /**
+   * Created. `location` is the new record's key, as the last segment of its
+   * address, and `etag` its version.
+   */
+  | Readonly<{ status: 201; body: Order; location: string; etag: string }>
+  | Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: OrderProblem }>
   /** Done, with nothing to say. */
   | Readonly<{ status: 204 }>;
 
@@ -143,7 +147,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  *
  *   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for; 422 for a parameter it does not have
  *   create   201 with the record and its location, or 422 with issues
- *   remove   204, or 404
+ *   remove   204, 404, 409, or 412
  *
  * Each takes a request's parts as plain values (a key as the text in the URL)
  * and resolves an answer. A body is taken as a function that reads it and
@@ -154,6 +158,13 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * which request it was and where it came from, as whatever binds these to a
  * web framework found out. It decides nothing about the answer, and is here
  * to go on record.
+ *
+ * Each that writes over a record takes what the request's `If-Match` header
+ * held, or nothing where none was sent. Nothing: it writes over whatever is
+ * there. A version (the `etag` a record was answered with): it writes only
+ * over that record as it was, and answers 412 where someone has written to
+ * it since, with nothing written. A 409 is a record written to every time
+ * this was about to write: the request can be sent again as it is.
  *
  * A list takes the request's URL, or its path and query, as the framework has
  * it, and reads the query itself: every framework parses one differently, and
@@ -180,7 +191,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
 export type OrderHandlers = Readonly<{
   list: (url: string) => Promise<OrderAnswer>;
   create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;
-  remove: (id: string, arrived: Arrived) => Promise<OrderAnswer>;
+  remove: (id: string, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;
 }>;
 
 const DEFAULT_LIMIT = 50;
@@ -422,6 +433,44 @@ const keyOf = (raw: string): OrderKey | undefined =>
 const NOT_FOUND: OrderAnswer = { status: 404, body: { error: "not_found" } };
 
 /**
+ * A record's version: a tag made from the record as it is answered, which goes
+ * out as its `ETag`. Two answers carry one tag exactly when they carry one
+ * record, so a client that sends a tag back is saying which record it read.
+ * It is made from the record and held nowhere, so it is the same whichever
+ * repository the record came from. (FNV-1a over the record's JSON, 64 bits:
+ * enough to tell a record from what it was, and not a secret.)
+ */
+const versionOf = (record: Order): string =>
+  `"${new TextEncoder()
+    .encode(JSON.stringify(record))
+    .reduce(
+      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
+      0xcbf29ce484222325n,
+    )
+    .toString(16)
+    .padStart(16, "0")}"`;
+
+/**
+ * Whether what a request's `If-Match` held names the record as it is held now.
+ * `*` names any record there is. A tag is compared without the `W/` that a
+ * proxy which compresses an answer puts before it: that changes how the
+ * record was written out, and not the record.
+ */
+const matches = (ifMatch: string, record: Order): boolean =>
+  ifMatch
+    .split(",")
+    .map((tag) => tag.trim().replace(/^W\//, ""))
+    .some((tag) => tag === "*" || tag === versionOf(record));
+
+// The record is not the one the request says was read: someone has written to it
+// since. Nothing was written, and what is held now is a read away.
+const CHANGED: OrderAnswer = { status: 412, body: { error: "changed" } };
+
+// A record written to, by someone else, every time a write was about to go over
+// it. Nothing was written, and the request can be sent again as it is.
+const CONTENDED: OrderAnswer = { status: 409, body: { error: "conflict" } };
+
+/**
  * What a binding passes in place of a body that was not JSON. A value to test
  * for, so that a bad request is an ordinary answer and never an exception.
  */
@@ -591,15 +640,36 @@ const answering = (repository: OrderRepository): OrderHandlers => ({
       : {
           status: 201,
           body: result.record,
+          etag: versionOf(result.record),
           location: encodeURIComponent(String(result.record.id)),
         };
   },
-  remove: async (raw) => {
+  remove: async (raw, ifMatch) => {
     const id = keyOf(raw);
 
     if (id === undefined) return NOT_FOUND;
 
-    return (await repository.remove(id)) ? { status: 204 } : NOT_FOUND;
+    // Told which record it may remove, the repository shows this the record as it
+    // is held, and removes that one and no other.
+    const removal = await repository.remove(
+      id,
+      ifMatch === undefined
+        ? undefined
+        : async (current) =>
+            matches(ifMatch, current) ? { kind: "remove" } : { kind: "refuse", refusal: CHANGED },
+    );
+
+    // No `default`: a new way for a remove to end has to be answered here.
+    switch (removal.kind) {
+      case "removed":
+        return { status: 204 };
+      case "refused":
+        return removal.refusal;
+      case "missing":
+        return NOT_FOUND;
+      case "contended":
+        return CONTENDED;
+    }
   },
 });
 
@@ -659,6 +729,7 @@ export const createOrderHandlers = (repository: OrderRepository, audit?: Audit):
     ...handlers,
     create: (sent, arrived) =>
       recorded("create", undefined, arrived, handlers.create(sent, arrived)),
-    remove: (raw, arrived) => recorded("remove", raw, arrived, handlers.remove(raw, arrived)),
+    remove: (raw, ifMatch, arrived) =>
+      recorded("remove", raw, arrived, handlers.remove(raw, ifMatch, arrived)),
   };
 };

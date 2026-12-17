@@ -70,7 +70,7 @@ describe("the answers the routes are designed to give", () => {
     expect(created.kind).toBe("created");
     // The default the body left out, applied on the server and typed here.
     expect(record?.stock).toBe(0);
-    expect(await client.read("ABC-1")).toEqual({ kind: "found", record });
+    expect(await client.read("ABC-1")).toMatchObject({ kind: "found", record });
     expect(await client.list()).toEqual({ kind: "ok", page: { items: [record], total: 1 } });
 
     const replaced = await client.update("ABC-1", { ...validProduct, name: "Gadget" });
@@ -80,6 +80,65 @@ describe("the answers the routes are designed to give", () => {
     expect(await client.read("ABC-1")).toEqual({ kind: "not_found" });
     expect(await client.remove("ABC-1")).toEqual({ kind: "not_found" });
     expect(await client.update("ABC-1", validProduct)).toEqual({ kind: "not_found" });
+  });
+
+  it("hands over the version of each record it is answered with, and holds a write to one", async () => {
+    const { client } = products();
+    const created = await client.create(validProduct);
+    const read = await client.read("ABC-1");
+    const first = created.kind === "created" ? created.version : undefined;
+
+    expect(first).toMatch(/^"[0-9a-f]{16}"$/);
+    expect(read.kind === "found" && read.version).toBe(first);
+
+    // Somebody else's save, from the same version. Then this one's.
+    const theirs = await client.update("ABC-1", { ...validProduct, name: "Theirs" }, first);
+    const second = theirs.kind === "replaced" ? theirs.version : undefined;
+
+    expect(theirs.kind).toBe("replaced");
+    expect(second).not.toBe(first);
+    expect(await client.update("ABC-1", { ...validProduct, name: "Mine" }, first)).toEqual({
+      kind: "changed",
+    });
+    expect(await client.revise("ABC-1", { name: "Mine" }, first)).toEqual({ kind: "changed" });
+    expect(await client.remove("ABC-1", first)).toEqual({ kind: "changed" });
+    // Nothing of the three was written.
+    expect(await client.read("ABC-1")).toMatchObject({
+      kind: "found",
+      record: { name: "Theirs" },
+      version: second,
+    });
+
+    const revised = await client.revise("ABC-1", { name: "Mine" }, second);
+
+    expect(revised.kind === "revised" && revised.record.name).toBe("Mine");
+    expect(
+      await client.remove("ABC-1", revised.kind === "revised" ? revised.version : undefined),
+    ).toEqual({ kind: "removed" });
+  });
+
+  it("hands over no version where the answer did not say one, and then holds a write to none", async () => {
+    const app = new Hono().route("/products", createProductRoutes(createMemoryProductRepository()));
+    // Something on the way that takes the header off, as a proxy can.
+    const client = createProductClient({
+      url: "/products",
+      fetch: async (url, init) => {
+        const answer = await app.request(url, init);
+        const headers = new Headers(answer.headers);
+
+        headers.delete("etag");
+
+        return new Response(answer.body, { status: answer.status, headers });
+      },
+    });
+    const created = await client.create(validProduct);
+
+    expect(created.kind).toBe("created");
+    // Left out, and not there as `undefined`: a reply is spread into state.
+    expect("version" in created).toBe(false);
+    expect((await client.update("ABC-1", { ...validProduct, name: "Gadget" })).kind).toBe(
+      "replaced",
+    );
   });
 
   it("hands back a rejected body's issues at the paths a form binds by", async () => {
@@ -310,7 +369,7 @@ describe("the answers the routes are designed to give", () => {
     expect(listed.kind === "ok" && listed.page.items.map((item) => item.startsAt)).toEqual([
       "2026-11-27T22:30:00.000Z",
     ]);
-    expect(await client.read(record?.id ?? "")).toEqual({ kind: "found", record });
+    expect(await client.read(record?.id ?? "")).toMatchObject({ kind: "found", record });
   });
 });
 
@@ -487,8 +546,8 @@ describe("a key no address can end in", () => {
     ).toEqual(["invalid", "invalid", "invalid"]);
     // A key with dots in it that a URL keeps is asked for like any other.
     expect((await client.create({ slug: "..." })).kind).toBe("created");
-    expect(await client.read("...")).toEqual({ kind: "found", record: { slug: "..." } });
-    expect(await client.read("red")).toEqual({ kind: "found", record: { slug: "red" } });
+    expect(await client.read("...")).toMatchObject({ kind: "found", record: { slug: "..." } });
+    expect(await client.read("red")).toMatchObject({ kind: "found", record: { slug: "red" } });
     expect(asked.slice(-3)).toEqual([
       "POST /api/v1/tags",
       "GET /api/v1/tags/...",

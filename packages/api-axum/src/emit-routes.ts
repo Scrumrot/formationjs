@@ -9,7 +9,7 @@ import {
 import type { AccessSource } from "./emit-access.js";
 import { guards, sentOnce } from "./emit-access.js";
 import { keepsReads, putsOnRecord } from "./emit-audit.js";
-import { addressesOne, conflicts, refuses } from "./emit-handlers.js";
+import { addressesOne, conditional, conflicts, refuses } from "./emit-handlers.js";
 import { readsBody } from "./emit-model.js";
 import type { AxumLogs } from "./logs.js";
 import { DEFAULT_AXUM_LOGS, sayFailed } from "./logs.js";
@@ -160,12 +160,28 @@ const send = (
     ...(supports(resource, "list")
       ? [`${names.answer}::Listed(page) => (status, Json(page)).into_response(),`]
       : []),
-    ...(found ? [`${names.answer}::Found(record) => (status, Json(record)).into_response(),`] : []),
+    ...(found
+      ? [
+          "// A record goes out with its version, for whoever means to write over it",
+          "// to send back.",
+          `${names.answer}::Found(record) => (`,
+          "status,",
+          "[(header::ETAG, handlers::version_of(&record))],",
+          "Json(record),",
+          ")",
+          ".into_response(),",
+        ]
+      : []),
     ...(supports(resource, "create")
       ? [
           "// Where the record now lives is added by the route that created it,",
           "// which is the one that knows what address it was asked at.",
-          `${names.answer}::Created { record, .. } => (status, Json(record)).into_response(),`,
+          `${names.answer}::Created { record, .. } => (`,
+          "status,",
+          "[(header::ETAG, handlers::version_of(&record))],",
+          "Json(record),",
+          ")",
+          ".into_response(),",
         ]
       : []),
     ...(supports(resource, "delete")
@@ -191,6 +207,33 @@ const send = (
     "",
   ];
 };
+
+/**
+ * The reading of `If-Match`. Every line of it, and not the one line that
+ * other headers are read as (`sent_once`): a header sent twice and then
+ * passed over would be a write held to a version going through held to none,
+ * which is the one way this must not fail.
+ */
+const ifMatchOf: readonly string[] = [
+  "/// The versions a write names as the ones it may go over: every `If-Match`",
+  "/// line there is, as the one list they spell, or `None` where there is none.",
+  "/// A line that is not text names no version, and so a write that sent one is",
+  "/// held to a version the record cannot be.",
+  "fn if_match_of(headers: &HeaderMap) -> Option<String> {",
+  "let named: Vec<&str> = headers",
+  ".get_all(header::IF_MATCH)",
+  ".iter()",
+  '.map(|line| line.to_str().unwrap_or(""))',
+  ".collect();",
+  "",
+  "if named.is_empty() {",
+  "None",
+  "} else {",
+  'Some(named.join(","))',
+  "}",
+  "}",
+  "",
+];
 
 const bodyOf = (names: RustNames): readonly string[] => [
   "/// A request body as the handlers take one: read up to the limit they declare",
@@ -461,8 +504,9 @@ const handlersFor = (
       ...identifying,
       arrived,
       "let key = key_in(request.uri());",
+      "let if_match = if_match_of(&headers);",
       "let body = body_of(request.into_body());",
-      `let answer = handlers::update(${caller}&*repository, &key, body).await;`,
+      `let answer = handlers::update(${caller}&*repository, &key, body, if_match.as_deref()).await;`,
       `let answer = handlers::recorded(&audit, AuditOperation::Update, ${caller}Some(&key), &arrived, answer).await;`,
       "",
       "naming(&arrived, send(answer))",
@@ -476,8 +520,9 @@ const handlersFor = (
       ...identifying,
       arrived,
       "let key = key_in(request.uri());",
+      "let if_match = if_match_of(&headers);",
       "let body = body_of(request.into_body());",
-      `let answer = handlers::revise(${caller}&*repository, &key, body).await;`,
+      `let answer = handlers::revise(${caller}&*repository, &key, body, if_match.as_deref()).await;`,
       `let answer = handlers::recorded(&audit, AuditOperation::Revise, ${caller}Some(&key), &arrived, answer).await;`,
       "",
       "naming(&arrived, send(answer))",
@@ -489,7 +534,8 @@ const handlersFor = (
       ...identifying,
       arrived,
       "let key = key_in(&uri);",
-      `let answer = handlers::remove(${caller}&*repository, &key).await;`,
+      "let if_match = if_match_of(&headers);",
+      `let answer = handlers::remove(${caller}&*repository, &key, if_match.as_deref()).await;`,
       `let answer = handlers::recorded(&audit, AuditOperation::Remove, ${caller}Some(&key), &arrived, answer).await;`,
       "",
       "naming(&arrived, send(answer))",
@@ -509,17 +555,17 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
 
   return {
     list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
-    read: `GET    ${one}  one record, or 404`,
+    read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken.
     create: conflicts(resource)
       ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
       : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
     update: [
-      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, or 404`,
-      `/// PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, or 404`,
+      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, or 412`,
+      `/// PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, or 412`,
     ].join("\n"),
-    delete: `DELETE ${one}  204, or 404`,
+    delete: `DELETE ${one}  204, 404, or 412`,
   };
 };
 
@@ -604,7 +650,7 @@ export const emitRoutes = (
     ...(reads ? ["use axum::body::Body;"] : []),
     ...(lists ? ["use axum::extract::rejection::QueryRejection;"] : []),
     `use axum::extract::{${extract.join(", ")}};`,
-    `use axum::http::{${[...(guarded || records ? ["HeaderMap"] : []), ...(records ? ["HeaderName"] : []), ...(creates || records ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded ? ["header"] : [])].join(", ")}};`,
+    `use axum::http::{${[...(guarded || records ? ["HeaderMap"] : []), ...(records ? ["HeaderName"] : []), ...(creates || records ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded || addressesOne(resource) ? ["header"] : [])].join(", ")}};`,
     "use axum::response::{IntoResponse, Response};",
     `use axum::routing::${routing.length === 1 ? (routing[0] ?? "") : `{${routing.join(", ")}}`};`,
     `use axum::{${[...(records ? ["Extension"] : []), "Json", "Router"].join(", ")}};`,
@@ -620,6 +666,7 @@ export const emitRoutes = (
     ...(records ? arriving : []),
     ...(reads ? bodyOf(names) : []),
     ...(addressesOne(resource) ? keyIn : []),
+    ...(conditional(resource) ? ifMatchOf : []),
     ...resource.operations.flatMap((operation) => emitted[operation]),
     `/// The ${names.noun} routes, to nest under the resource's own path:`,
     "///",

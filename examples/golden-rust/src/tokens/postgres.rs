@@ -4,8 +4,8 @@ use sqlx::types::Json;
 
 use super::model::{Token, TokenInput, TokenKey};
 use super::repository::{
-    TokenCreated, TokenListQuery, TokenPage, TokenRepository, TokenRevised, TokenSort, TokenSortBy,
-    TokenStorageError,
+    TokenCreated, TokenListQuery, TokenPage, TokenRemoved, TokenRepository, TokenRevised,
+    TokenSort, TokenSortBy, TokenStorageError,
 };
 
 // Every statement reads a row as one JSON document, built in SQL with the name
@@ -67,6 +67,13 @@ select jsonb_build_object(
   'id', "id"
 )
 from "row""#;
+
+const HELD: &str = r#"select jsonb_build_object(
+  'id', "id"
+)
+from "tokens"
+where "id" = $1::uuid
+for update"#;
 
 const REMOVE: &str = r#"delete from "tokens" where "id" = $1::uuid returning 1"#;
 
@@ -158,5 +165,35 @@ impl TokenRepository for PostgresTokenRepository {
             .await?;
 
         Ok(removed.is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Token) -> Result<(), E> + Send>(
+        &self,
+        key: TokenKey,
+        parting: F,
+    ) -> Result<TokenRemoved<E>, TokenStorageError> {
+        // One transaction, and the row locked in it from the read to the delete: what
+        // `parting` is shown is what is removed. A write to the same record that
+        // arrives meanwhile waits here, and finds it gone.
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Token>> = sqlx::query_scalar(HELD)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        let Some(Json(current)) = row else {
+            return Ok(TokenRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(&current) {
+            return Ok(TokenRemoved::Refused(refusal));
+        }
+
+        let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        transaction.commit().await?;
+        Ok(TokenRemoved::Removed)
     }
 }

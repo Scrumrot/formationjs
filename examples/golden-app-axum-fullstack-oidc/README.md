@@ -60,6 +60,12 @@ sent it with a token, in `Authorization: Bearer …`.
 and a field sent as null is blanked. Two of them sent to one record at the same moment
 are applied one after the other, so neither undoes the other.
 
+A record is answered with its version, as an `ETag`. Send that back as `If-Match` with a
+`PUT`, a `PATCH` or a `DELETE`, and the write goes through only while the record is still
+that version: where somebody has written to it since, the answer is 412
+`{ "error": "changed" }` and nothing is written. A write that sends no `If-Match` goes
+over whatever is there.
+
 A list is narrowed by a query parameter named for a field, to the records that hold
 exactly that value: the fields a client sends that are text, true or false, or a whole
 number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range apart, is
@@ -504,7 +510,8 @@ and no line of any other. The list is short on purpose. What serves the app is t
 thing a request from outside meets, and whatever it hands on, the service may one day
 come to believe: so it hands on what it knows the service to read, and a header nobody
 named stops here. As created that is the two that say what a request's body is
-(`Content-Type` and `Content-Encoding`) and `Authorization`, which is
+(`Content-Type` and `Content-Encoding`), `If-Match`, the version of a record a save was made from, which the generated routes hold the save to,
+and `Authorization`, which is
 where the app sends the token and the one place the service reads who is calling. It is
 on the list by what this project is and not by a setting (`sentOnFrom`, in
 `web/src/front-settings.ts`): the service checks a token against the provider's keys, so
@@ -518,7 +525,7 @@ a second request that nothing here read (`framed`, in `web/src/front.ts`, says w
 tried). And an answer that begins before a request's body has arrived closes the connection it was asked on, so that what is left of the body is never taken for the next caller's request (`closesEarly`, in the same file).
 
 `API_FORWARD_HEADERS` adds to the list where the app is deployed, with commas between
-(`API_FORWARD_HEADERS=if-match,x-request-id`), for routes of your own that come to read
+(`API_FORWARD_HEADERS=if-none-match,x-request-id`), for routes of your own that come to read
 a header. To add one for every deployment, write it in `sentOnFrom`, in
 `web/src/front-settings.ts`. The process says what it hands on, in a line of its own,
 each time it starts. A name that could never be handed on stops it instead, with a line

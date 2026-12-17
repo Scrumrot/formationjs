@@ -60,32 +60,41 @@ export type SeatListReply =
   | SeatFailure;
 
 export type SeatReadReply =
-  Readonly<{ kind: "found"; record: SeatWire }> | Readonly<{ kind: "not_found" }> | SeatFailure;
+  | Readonly<{ kind: "found"; record: SeatWire; version?: string }>
+  | Readonly<{ kind: "not_found" }>
+  | SeatFailure;
 
 export type SeatCreateReply =
-  | Readonly<{ kind: "created"; record: SeatWire }>
+  | Readonly<{ kind: "created"; record: SeatWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly SeatIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | Readonly<{ kind: "conflict" }>
   | SeatFailure;
 
 export type SeatUpdateReply =
-  | Readonly<{ kind: "replaced"; record: SeatWire }>
-  | Readonly<{ kind: "invalid"; issues: readonly SeatIssue[] }>
-  | Readonly<{ kind: "too_large" }>
-  | Readonly<{ kind: "not_found" }>
-  | SeatFailure;
-
-export type SeatReviseReply =
-  | Readonly<{ kind: "revised"; record: SeatWire }>
+  | Readonly<{ kind: "replaced"; record: SeatWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly SeatIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | Readonly<{ kind: "not_found" }>
   | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | SeatFailure;
+
+export type SeatReviseReply =
+  | Readonly<{ kind: "revised"; record: SeatWire; version?: string }>
+  | Readonly<{ kind: "invalid"; issues: readonly SeatIssue[] }>
+  | Readonly<{ kind: "too_large" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
   | SeatFailure;
 
 export type SeatRemoveReply =
-  Readonly<{ kind: "removed" }> | Readonly<{ kind: "not_found" }> | SeatFailure;
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | SeatFailure;
 
 /**
  * The seat routes, called. Every method resolves to a reply to switch on;
@@ -97,9 +106,9 @@ export type SeatClient = Readonly<{
   ) => Promise<SeatListReply>;
   read: (id: SeatKey) => Promise<SeatReadReply>;
   create: (body: SeatBody) => Promise<SeatCreateReply>;
-  update: (id: SeatKey, body: SeatBody) => Promise<SeatUpdateReply>;
-  revise: (id: SeatKey, changes: SeatPatch) => Promise<SeatReviseReply>;
-  remove: (id: SeatKey) => Promise<SeatRemoveReply>;
+  update: (id: SeatKey, body: SeatBody, version?: string) => Promise<SeatUpdateReply>;
+  revise: (id: SeatKey, changes: SeatPatch, version?: string) => Promise<SeatReviseReply>;
+  remove: (id: SeatKey, version?: string) => Promise<SeatRemoveReply>;
 }>;
 
 // A body that is not JSON is not something these routes send, so it is a
@@ -132,6 +141,19 @@ const recordIn = async (response: Response): Promise<SeatWire | typeof UNDECODED
   const value = await decode(response);
 
   return isObject(value) ? typed<SeatWire>(value) : UNDECODED;
+};
+
+/**
+ * The version a record was answered with, to be spread into its reply: its
+ * `ETag`, as it stands. Nothing where the answer had none, which is what a
+ * proxy that takes the header away leaves, or a page on another origin whose
+ * server does not let it be read. A write then names no version, and goes
+ * over whatever is there, as it did before there were versions.
+ */
+const versionIn = (response: Response): { version?: string } => {
+  const version = response.headers.get("etag");
+
+  return version === null ? {} : { version };
 };
 
 /**
@@ -192,6 +214,8 @@ export const createSeatClient = (options: SeatClientOptions): SeatClient => {
     address: () => string,
     method: string,
     body?: unknown,
+    // The version a write may go over, as the record was read with it.
+    version?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -202,6 +226,7 @@ export const createSeatClient = (options: SeatClientOptions): SeatClient => {
         headers: {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(version === undefined ? {} : { "if-match": version }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -258,7 +283,9 @@ export const createSeatClient = (options: SeatClientOptions): SeatClient => {
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "found", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "found", record, ...versionIn(reply.response) };
     },
     create: async (body) => {
       const reply = await call(() => collection, "POST", body);
@@ -275,27 +302,12 @@ export const createSeatClient = (options: SeatClientOptions): SeatClient => {
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "created", record, ...versionIn(reply.response) };
     },
-    update: async (id, body) => {
-      const reply = await call(() => one(id), "PUT", body);
-
-      if (reply.kind === "unreachable") return reply;
-      if (reply.response.status === 413) return { kind: "too_large" };
-      if (reply.response.status === 422) {
-        const issues = await issuesIn(reply.response);
-
-        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
-      }
-      if (reply.response.status === 404) return { kind: "not_found" };
-      if (reply.response.status !== 200) return unexpected(reply.response);
-
-      const record = await recordIn(reply.response);
-
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "replaced", record };
-    },
-    revise: async (id, changes) => {
-      const reply = await call(() => one(id), "PATCH", changes);
+    update: async (id, body, version) => {
+      const reply = await call(() => one(id), "PUT", body, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 413) return { kind: "too_large" };
@@ -306,17 +318,43 @@ export const createSeatClient = (options: SeatClientOptions): SeatClient => {
       }
       if (reply.response.status === 404) return { kind: "not_found" };
       if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
       if (reply.response.status !== 200) return unexpected(reply.response);
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "revised", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "replaced", record, ...versionIn(reply.response) };
     },
-    remove: async (id) => {
-      const reply = await call(() => one(id), "DELETE");
+    revise: async (id, changes, version) => {
+      const reply = await call(() => one(id), "PATCH", changes, version);
+
+      if (reply.kind === "unreachable") return reply;
+      if (reply.response.status === 413) return { kind: "too_large" };
+      if (reply.response.status === 422) {
+        const issues = await issuesIn(reply.response);
+
+        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
+      }
+      if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
+      if (reply.response.status !== 200) return unexpected(reply.response);
+
+      const record = await recordIn(reply.response);
+
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "revised", record, ...versionIn(reply.response) };
+    },
+    remove: async (id, version) => {
+      const reply = await call(() => one(id), "DELETE", undefined, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
 
       return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);
     },

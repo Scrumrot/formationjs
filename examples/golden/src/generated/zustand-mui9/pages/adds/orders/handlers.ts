@@ -25,8 +25,11 @@ export type OrderProblem =
  */
 export type OrderAnswer =
   | Readonly<{ status: 200; body: OrderPage }>
-  /** Created. `location` is the new record's key, as the last segment of its address. */
-  | Readonly<{ status: 201; body: Order; location: string }>
+  /**
+   * Created. `location` is the new record's key, as the last segment of its
+   * address, and `etag` its version.
+   */
+  | Readonly<{ status: 201; body: Order; location: string; etag: string }>
   | Readonly<{ status: 400 | 408 | 409 | 413 | 422; body: OrderProblem }>;
 
 /**
@@ -407,6 +410,24 @@ const rejected = (issues: readonly OrderIssue[]): OrderAnswer => ({
 });
 
 /**
+ * A record's version: a tag made from the record as it is answered, which goes
+ * out as its `ETag`. Two answers carry one tag exactly when they carry one
+ * record, so a client that sends a tag back is saying which record it read.
+ * It is made from the record and held nowhere, so it is the same whichever
+ * repository the record came from. (FNV-1a over the record's JSON, 64 bits:
+ * enough to tell a record from what it was, and not a secret.)
+ */
+const versionOf = (record: Order): string =>
+  `"${new TextEncoder()
+    .encode(JSON.stringify(record))
+    .reduce(
+      (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
+      0xcbf29ce484222325n,
+    )
+    .toString(16)
+    .padStart(16, "0")}"`;
+
+/**
  * What a binding passes in place of a body that was not JSON. A value to test
  * for, so that a bad request is an ordinary answer and never an exception.
  */
@@ -576,6 +597,7 @@ const answering = (repository: OrderRepository): OrderHandlers => ({
       : {
           status: 201,
           body: result.record,
+          etag: versionOf(result.record),
           location: encodeURIComponent(String(result.record.id)),
         };
   },

@@ -447,9 +447,10 @@ const OF_THE_BODYS_END = ["content-length"];
 
 /**
  * What every project's service is sent, whoever is calling and whatever the
- * deployment adds: the two headers that say what a request's body is, and
- * that is all. The body goes on untouched, so what describes it goes with
- * it, and each is read by something a project is created with:
+ * deployment adds: the two headers that say what a request's body is, the
+ * one that says which version of a record a write may go over, and that is
+ * all. The body goes on untouched, so what describes it goes with it, and
+ * each is read by something a project is created with:
  *
  *   - `content-type`: what the body is. The generated client says it of
  *     every body it sends, and a server may read a body by it: Express's
@@ -457,6 +458,14 @@ const OF_THE_BODYS_END = ["content-length"];
  *   - `content-encoding`: whether the body is compressed. Express's reader
  *     undoes that, and without the header a compressed body would arrive
  *     saying it is not one.
+ *   - `if-match`: the version of a record a save or a delete was made from.
+ *     The generated routes write only over that version where one is named,
+ *     and the generated page names one with every edit. Stopped here, the
+ *     save would arrive naming none and go over whatever is there: somebody
+ *     else's work undone, and nobody told, which is what the header is sent
+ *     to prevent. It says nothing of who is calling and decides nothing but
+ *     whether this caller's own write goes through, so one that was made up
+ *     names a version the record is not, and is refused.
  *
  * How long the body is goes on too, and is not here because it is not a
  * list's to give or take away: `framed` writes it, for every request.
@@ -465,8 +474,8 @@ const OF_THE_BODYS_END = ["content-length"];
  * JSON whatever `Accept` says, in one language whatever `Accept-Language`
  * says, and compress nothing whatever `Accept-Encoding` says. They read no
  * cookie, no `Origin` (the app and the service are one origin to a browser,
- * which is what `/api` is for), no `If-Match` and none of its kin, and no
- * `User-Agent`. A header that nothing reads is one only an attacker has a
+ * which is what `/api` is for), no `If-None-Match` nor the rest of
+ * `If-Match`'s kin, and no `User-Agent`. A header that nothing reads is one only an attacker has a
  * use for.
  *
  * Two that the routes do read are left off on purpose: `X-Request-Id` and
@@ -485,7 +494,7 @@ const OF_THE_BODYS_END = ["content-length"];
  * deployment of it. What says who is calling is not here either. It is
  * `src/front-settings.ts`'s to name, by how the project asks.
  */
-export const SENT_ON: readonly string[] = ["content-type", "content-encoding"];
+export const SENT_ON: readonly string[] = ["content-type", "content-encoding", "if-match"];
 
 /** A header somebody named to be sent on, and who did: the setting it was read from, or the file. */
 export type Named = Readonly<{ name: string; by: string }>;

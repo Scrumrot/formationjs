@@ -117,7 +117,9 @@ describe("the operations decide what is emitted", () => {
     expect(source).toContain('router.delete("/:orderKey", ');
     expect(source).not.toContain('"/:id"');
     expect(source).not.toContain("params.id");
-    expect(source).toContain(" *   GET    /:orderKey  one record, or 404");
+    expect(source).toContain(
+      " *   GET    /:orderKey  one record, with its version as its ETag, or 404",
+    );
   });
 
   it("hands a list the URL as it was sent, and reads no query itself", () => {
@@ -284,7 +286,10 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     );
     expect(source).toContain("identify((name) => sentOnce(request.rawHeaders, name));");
     expect(source).toContain("const HEADER_LINES = 100;");
-    expect(source).not.toContain("request.get(");
+    // The one header read as Express has it is the version a write is held to
+    // (`If-Match`): a list, which two lines make one of, and nothing about who
+    // is calling.
+    expect(source.replaceAll('request.get("If-Match")', "")).not.toContain("request.get(");
     expect(source).not.toContain("request.headers[");
   });
 
@@ -308,7 +313,7 @@ describe("a revise", () => {
 
     expect(source).toContain('router.patch("/:orderKey", async (request, response) => {');
     expect(source).toContain(
-      "await handlers.revise(request.params.orderKey, () => bodyOf(request, response), arrival(request, response)),",
+      'await handlers.revise(request.params.orderKey, () => bodyOf(request, response), request.get("If-Match"), arrival(request, response)),',
     );
     expect(source).toContain("PATCH  /:orderKey  replace the fields a JSON body names");
     expect(without).not.toContain("patch");
@@ -456,7 +461,7 @@ describe("how a request arrived, as the routes find it out", () => {
 
   it("comes after the caller and everything else a handler takes", () => {
     expect(written({}, SIGNED_IN)).toContain(
-      "send(response, await handlers.remove(await caller(request), request.params.orderKey, arrival(request, response)));",
+      'await handlers.remove(await caller(request), request.params.orderKey, request.get("If-Match"), arrival(request, response)),',
     );
   });
 

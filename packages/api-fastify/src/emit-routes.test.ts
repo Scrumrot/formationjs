@@ -297,7 +297,10 @@ describe("the routes of a resource that asks who is calling, as written", () => 
     );
     expect(source).toContain("identify((name) => sentOnce(request.raw.rawHeaders, name));");
     expect(source).toContain("const HEADER_LINES = 100;");
-    expect(source).not.toContain("request.headers[");
+    // The one header read as Fastify has it is the version a write is held to
+    // (`If-Match`): a list, which two lines make one of, and nothing about who
+    // is calling.
+    expect(source.replaceAll('request.headers["if-match"]', "")).not.toContain("request.headers[");
   });
 
   it("ask nobody, and declare nothing to ask with, where every route is open", () => {
@@ -322,7 +325,7 @@ describe("a revise", () => {
       'app.patch<{ Params: Readonly<{ orderKey: string }> }>("/:orderKey", async (request, reply) =>',
     );
     expect(source).toContain(
-      "send(request, reply, await handlers.revise(request.params.orderKey, () => bodyOf(request.raw), arrival(request, reply))),",
+      'send(request, reply, await handlers.revise(request.params.orderKey, () => bodyOf(request.raw), request.headers["if-match"], arrival(request, reply))),',
     );
     expect(source).toContain("PATCH  /:orderKey  replace the fields a JSON body names");
     expect(without).not.toContain("patch");
@@ -464,7 +467,7 @@ describe("how a request arrived, as the routes find it out", () => {
 
   it("comes after the caller and everything else a handler takes", () => {
     expect(written({}, SIGNED_IN)).toContain(
-      "send(request, reply, await handlers.remove(await caller(request), request.params.orderKey, arrival(request, reply))),",
+      'send(request, reply, await handlers.remove(await caller(request), request.params.orderKey, request.headers["if-match"], arrival(request, reply))),',
     );
   });
 

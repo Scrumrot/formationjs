@@ -11,6 +11,8 @@ export type {
   SeatCreateResult,
   SeatChange,
   SeatRevision,
+  SeatParting,
+  SeatRemoval,
   SeatRepository,
 } from "./repository";
 export { createSeatHandlers } from "./handlers";

@@ -9,6 +9,8 @@ export type {
   OrderListQuery,
   OrderPage,
   OrderCreateResult,
+  OrderParting,
+  OrderRemoval,
   OrderRepository,
 } from "./repository";
 export { createOrderHandlers } from "./handlers";

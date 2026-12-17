@@ -103,6 +103,15 @@ pub enum VisitRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VisitRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type VisitStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -113,7 +122,9 @@ pub type VisitStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole visit and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was a visit to remove.
+/// `remove` resolves whether there was a visit to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait VisitRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -139,6 +150,11 @@ pub trait VisitRepository: Send + Sync + 'static {
     ) -> impl Future<Output = Result<VisitRevised<E>, VisitStorageError>> + Send;
     fn remove(&self, key: VisitKey)
     -> impl Future<Output = Result<bool, VisitStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Visit) -> Result<(), E> + Send>(
+        &self,
+        key: VisitKey,
+        parting: F,
+    ) -> impl Future<Output = Result<VisitRemoved<E>, VisitStorageError>> + Send;
 }
 
 /// This moment as ISO text in UTC, to the millisecond: the spelling every
@@ -401,5 +417,25 @@ impl VisitRepository for MemoryVisitRepository {
 
     async fn remove(&self, key: VisitKey) -> Result<bool, VisitStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Visit) -> Result<(), E> + Send>(
+        &self,
+        key: VisitKey,
+        parting: F,
+    ) -> Result<VisitRemoved<E>, VisitStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(VisitRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(VisitRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(VisitRemoved::Removed)
     }
 }

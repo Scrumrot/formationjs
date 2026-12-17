@@ -225,6 +225,53 @@ const refusals = (guard: Guard | undefined, operation: Operation): PathItem =>
           : {}),
       };
 
+/**
+ * A record as it is answered, with its version beside it: the `ETag` a caller
+ * sends back as `If-Match`.
+ */
+const versioned = (description: string, names: ServerNames, more: PathItem = {}): Json => ({
+  description,
+  headers: {
+    ...more,
+    ETag: {
+      description:
+        "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+      schema: { type: "string" },
+    },
+  },
+  content: { "application/json": { schema: ref(names.recordType) } },
+});
+
+/** The header a write is held to a version by. It is a parameter of each operation that reads it. */
+const IF_MATCH: Json = {
+  name: "If-Match",
+  in: "header",
+  required: false,
+  description:
+    "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+  schema: { type: "string" },
+};
+
+const changed = (resource: Resource): Json =>
+  problem(
+    `The ${nounOf(resource)} is not the one If-Match names: it has been written to since it was read. Nothing was written.`,
+    "changed",
+  );
+
+/**
+ * A record written to every time a write that was held to a version was about
+ * to go over it: only where the server can lose that race (`Described`).
+ */
+const contended = (resource: Resource, described: Described): PathItem =>
+  described.reviseConflicts
+    ? {
+        "409": problem(
+          `The ${nounOf(resource)} was written to each time this was about to write. Nothing was written, and the request can be sent again.`,
+          "conflict",
+        ),
+      }
+    : {};
+
 const requestBody = (names: ServerNames): Json => ({
   required: true,
   content: { "application/json": { schema: ref(names.inputType) } },
@@ -235,6 +282,7 @@ const operation = (
   resource: Resource,
   names: ServerNames,
   guard: Guard | undefined,
+  described: Described,
 ): Readonly<Record<Operation, PathItem>> => {
   const noun = nounOf(resource);
   const tags = [resource.slug];
@@ -305,7 +353,7 @@ const operation = (
       tags,
       ...secured(guard, "read"),
       responses: {
-        "200": body(`The ${noun}.`, ref(names.recordType)),
+        "200": versioned(`The ${noun}.`, names),
         ...refusals(guard, "read"),
         "404": notFound(resource),
       },
@@ -318,13 +366,9 @@ const operation = (
       ...secured(guard, "create"),
       responses: {
         ...refusals(guard, "create"),
-        "201": {
-          description: `The ${noun}, as stored.`,
-          headers: {
-            Location: { description: "Where it now lives.", schema: { type: "string" } },
-          },
-          content: { "application/json": { schema: ref(names.recordType) } },
-        },
+        "201": versioned(`The ${noun}, as stored.`, names, {
+          Location: { description: "Where it now lives.", schema: { type: "string" } },
+        }),
         "400": malformed,
         ...(canConflict(resource)
           ? {
@@ -343,13 +387,16 @@ const operation = (
       summary: `Replace ${article(noun)} ${noun}`,
       description: "Replaces the whole record: a field the body leaves out is gone, not kept.",
       tags,
+      parameters: [IF_MATCH],
       requestBody: requestBody(names),
       ...secured(guard, "update"),
       responses: {
-        "200": body(`The ${noun}, as stored.`, ref(names.recordType)),
+        "200": versioned(`The ${noun}, as stored.`, names),
         "400": malformed,
         ...refusals(guard, "update"),
         "404": notFound(resource),
+        ...contended(resource, described),
+        "412": changed(resource),
         "413": tooLarge,
         "422": invalid(names),
       },
@@ -358,11 +405,14 @@ const operation = (
       operationId: `delete${resource.name}`,
       summary: `Delete ${article(noun)} ${noun}`,
       tags,
+      parameters: [IF_MATCH],
       ...secured(guard, "delete"),
       responses: {
         "204": { description: "Deleted." },
         ...refusals(guard, "delete"),
         "404": notFound(resource),
+        ...contended(resource, described),
+        "412": changed(resource),
       },
     },
   };
@@ -384,10 +434,11 @@ const METHODS: Readonly<Record<Operation, Readonly<{ on: "collection" | "one"; m
  */
 export type Described = Readonly<{
   /**
-   * Whether a revise can answer 409. A TypeScript repository reads, decides
-   * and writes, and gives up when the record was written to each time it was
-   * about to. The Rust one holds the record while it decides, so a revise
-   * there waits its turn and has no such answer. A status no route gives is
+   * Whether a revise can answer 409, and with it a replace or a delete that
+   * is held to a version. A TypeScript repository reads, decides and writes,
+   * and gives up when the record was written to each time it was about to.
+   * The Rust one holds the record while it decides, so a write there waits
+   * its turn and has no such answer. A status no route gives is
    * not left in a description to be handled.
    */
   reviseConflicts: boolean;
@@ -415,6 +466,7 @@ const revise = (
     description:
       "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
     tags: [resource.slug],
+    parameters: [IF_MATCH],
     requestBody: {
       required: true,
       content: { "application/json": { schema: ref(names.patchType) } },
@@ -422,18 +474,12 @@ const revise = (
     // A revise is an update, to whoever wrote the rules: one rule covers both.
     ...secured(guard, "update"),
     responses: {
-      "200": body(`The ${noun}, as stored.`, ref(names.recordType)),
+      "200": versioned(`The ${noun}, as stored.`, names),
       "400": malformed,
       ...refusals(guard, "update"),
       "404": notFound(resource),
-      ...(described.reviseConflicts
-        ? {
-            "409": problem(
-              `The ${noun} was written to each time this was about to write. Nothing was written, and the request can be sent again.`,
-              "conflict",
-            ),
-          }
-        : {}),
+      ...contended(resource, described),
+      "412": changed(resource),
       "413": tooLarge,
       "422": invalid(names),
     },
@@ -447,7 +493,7 @@ const methodsOn = (
   guard: Guard | undefined,
   described: Described,
 ): PathItem => {
-  const operations = operation(resource, names, guard);
+  const operations = operation(resource, names, guard, described);
 
   return Object.fromEntries(
     resource.operations

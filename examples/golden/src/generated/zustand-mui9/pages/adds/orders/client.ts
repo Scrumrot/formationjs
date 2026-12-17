@@ -54,7 +54,7 @@ export type OrderListReply =
   | OrderFailure;
 
 export type OrderCreateReply =
-  | Readonly<{ kind: "created"; record: OrderWire }>
+  | Readonly<{ kind: "created"; record: OrderWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly OrderIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | OrderFailure;
@@ -100,6 +100,19 @@ const recordIn = async (response: Response): Promise<OrderWire | typeof UNDECODE
   const value = await decode(response);
 
   return isObject(value) ? typed<OrderWire>(value) : UNDECODED;
+};
+
+/**
+ * The version a record was answered with, to be spread into its reply: its
+ * `ETag`, as it stands. Nothing where the answer had none, which is what a
+ * proxy that takes the header away leaves, or a page on another origin whose
+ * server does not let it be read. A write then names no version, and goes
+ * over whatever is there, as it did before there were versions.
+ */
+const versionIn = (response: Response): { version?: string } => {
+  const version = response.headers.get("etag");
+
+  return version === null ? {} : { version };
 };
 
 /**
@@ -159,6 +172,8 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
     address: () => string,
     method: string,
     body?: unknown,
+    // The version a write may go over, as the record was read with it.
+    version?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -169,6 +184,7 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
         headers: {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(version === undefined ? {} : { "if-match": version }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -230,7 +246,9 @@ export const createOrderClient = (options: OrderClientOptions): OrderClient => {
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "created", record, ...versionIn(reply.response) };
     },
   };
 };

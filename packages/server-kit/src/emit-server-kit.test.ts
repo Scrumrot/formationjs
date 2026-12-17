@@ -1182,7 +1182,7 @@ describe("a revise in the repository", () => {
   it("writes in memory only over the record it showed, and asks again when that one is gone", () => {
     const source = repository();
 
-    expect(source).toContain("const REVISE_ATTEMPTS = 5;");
+    expect(source).toContain("const ATTEMPTS = 5;");
     expect(source).toContain(
       'if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };',
     );

@@ -13,8 +13,8 @@ use time::macros::format_description;
 
 use super::model::{Order, OrderInput, OrderIssue, OrderKey, parse_order_input};
 use super::repository::{
-    OrderCreated, OrderFilter, OrderListQuery, OrderPage, OrderRanges, OrderRepository,
-    OrderRevised, OrderSort, OrderSortBy, OrderStorageError,
+    OrderCreated, OrderFilter, OrderListQuery, OrderPage, OrderRanges, OrderRemoved,
+    OrderRepository, OrderRevised, OrderSort, OrderSortBy, OrderStorageError,
 };
 
 /// How a request arrived: which request it was, and where it came from. The
@@ -382,6 +382,7 @@ pub enum OrderProblem {
     TooLarge,
     Invalid { issues: Vec<OrderIssue> },
     NotFound,
+    Changed,
 }
 
 /// An HTTP answer, as data. A binding for a web framework turns this into that
@@ -414,6 +415,7 @@ impl OrderAnswer {
             OrderAnswer::Refused(OrderProblem::Malformed) => 400,
             OrderAnswer::Refused(OrderProblem::NotFound) => 404,
             OrderAnswer::Refused(OrderProblem::TimedOut) => 408,
+            OrderAnswer::Refused(OrderProblem::Changed) => 412,
             OrderAnswer::Refused(OrderProblem::TooLarge) => 413,
             OrderAnswer::Refused(OrderProblem::Invalid { .. }) => 422,
         }
@@ -753,6 +755,46 @@ fn key_of(raw: &str) -> Option<OrderKey> {
 
 const NOT_FOUND: OrderAnswer = OrderAnswer::Refused(OrderProblem::NotFound);
 
+/// Which version an order is: a tag that is the same exactly when the record is,
+/// as an `ETag` writes one. A binding sends it with every record, and a caller
+/// sends it back as `If-Match` to write over that record and no other.
+pub fn version_of(record: &Order) -> String {
+    // FNV-1a, 64 bits. A record that could not be written as JSON could not be
+    // answered either, so the empty text it would be tagged as is never sent.
+    let hash = serde_json::to_vec(record)
+        .unwrap_or_default()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+
+    format!("\"{hash:016x}\"")
+}
+
+/// Whether a record is a version `If-Match` names. The header is a list, `*`
+/// is any record there is, and a tag marked weak (`W/`) is read as the tag it
+/// marks: something between a client and here may mark one, and it is still
+/// the version that was read.
+fn matches(if_match: &str, record: &Order) -> bool {
+    let version = version_of(record);
+
+    if_match
+        .split(',')
+        .map(str::trim)
+        .map(|tag| tag.strip_prefix("W/").unwrap_or(tag))
+        .any(|tag| tag == "*" || tag == version)
+}
+
+/// What a revise came to, as an answer. A replace that was held to a version
+/// is a revise to the repository, and is answered the same way.
+fn revised_as(revised: OrderRevised<OrderProblem>) -> OrderAnswer {
+    match revised {
+        OrderRevised::Revised(record) => OrderAnswer::Found(record),
+        OrderRevised::Refused(problem) => OrderAnswer::Refused(problem),
+        OrderRevised::Missing => NOT_FOUND,
+    }
+}
+
 /// A key as the last segment of an address: every byte a URL does not take as
 /// it is, percent-encoded.
 fn encoded(key: &str) -> String {
@@ -940,9 +982,14 @@ fn revised_by(current: &Order, body: &Value) -> Value {
 //   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for; 422 for a parameter it does not have
 //   read     200 with the record, or 404
 //   create   201 with the record and its location, or 422 with issues
-//   update   replaces: 200 with the record, 422 with issues, or 404
-//   revise   replaces the fields a body names: 200 with the record, 422 with issues, or 404
-//   remove   204, or 404
+//   update   replaces: 200 with the record, 422 with issues, 404, or 412
+//   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 412
+//   remove   204, 404, or 412
+//
+// A record is answered with its version (`version_of`), for a binding to send as its `ETag`.
+// A write over a record takes the `If-Match` it was sent with, or `None`. With
+// one, it writes only over a version the header names, and answers 412 where
+// the record is another. With none, it writes over whatever is there.
 //
 // Each takes a request's parts as plain values (a key as the text in the URL,
 // a body as a `OrderBody` still to be read) and resolves an answer. An `Err`
@@ -1024,6 +1071,7 @@ pub async fn update<R: OrderRepository>(
     repository: &R,
     raw: &str,
     body: impl Future<Output = OrderBody>,
+    if_match: Option<&str>,
 ) -> Result<OrderAnswer, OrderStorageError> {
     let Some(key) = key_of(raw) else {
         return Ok(NOT_FOUND);
@@ -1033,16 +1081,33 @@ pub async fn update<R: OrderRepository>(
         Err(problem) => return Ok(OrderAnswer::Refused(problem)),
     };
 
-    Ok(repository
-        .update(key, input)
-        .await?
-        .map_or(NOT_FOUND, OrderAnswer::Found))
+    // A replace that names no version writes over whatever is there.
+    let Some(if_match) = if_match else {
+        return Ok(repository
+            .update(key, input)
+            .await?
+            .map_or(NOT_FOUND, OrderAnswer::Found));
+    };
+    // One that names a version is shown the record as it is held, and writes
+    // over it only where it is that version.
+    let revised = repository
+        .revise(key, |current| {
+            if matches(if_match, current) {
+                Ok(input.clone())
+            } else {
+                Err(OrderProblem::Changed)
+            }
+        })
+        .await?;
+
+    Ok(revised_as(revised))
 }
 
 pub async fn revise<R: OrderRepository>(
     repository: &R,
     raw: &str,
     body: impl Future<Output = OrderBody>,
+    if_match: Option<&str>,
 ) -> Result<OrderAnswer, OrderStorageError> {
     let Some(key) = key_of(raw) else {
         return Ok(NOT_FOUND);
@@ -1059,29 +1124,51 @@ pub async fn revise<R: OrderRepository>(
     // makes over that record and no other.
     let revised = repository
         .revise(key, |current| {
+            // Which version it is comes first: what the body would make of a record
+            // is not said of a record the caller has not seen.
+            if if_match.is_some_and(|named| !matches(named, current)) {
+                return Err(OrderProblem::Changed);
+            }
+
             accepted(OrderBody::Json(revised_by(current, &body)))
         })
         .await?;
 
-    Ok(match revised {
-        OrderRevised::Revised(record) => OrderAnswer::Found(record),
-        OrderRevised::Refused(problem) => OrderAnswer::Refused(problem),
-        OrderRevised::Missing => NOT_FOUND,
-    })
+    Ok(revised_as(revised))
 }
 
 pub async fn remove<R: OrderRepository>(
     repository: &R,
     raw: &str,
+    if_match: Option<&str>,
 ) -> Result<OrderAnswer, OrderStorageError> {
     let Some(key) = key_of(raw) else {
         return Ok(NOT_FOUND);
     };
+    // A delete that names no version removes whatever is there.
+    let Some(if_match) = if_match else {
+        return Ok(if repository.remove(key).await? {
+            OrderAnswer::Removed
+        } else {
+            NOT_FOUND
+        });
+    };
+    // One that names a version is shown the record as it is held, and removes
+    // it only where it is that version.
+    let removed = repository
+        .remove_if(key, |current| {
+            if matches(if_match, current) {
+                Ok(())
+            } else {
+                Err(OrderProblem::Changed)
+            }
+        })
+        .await?;
 
-    Ok(if repository.remove(key).await? {
-        OrderAnswer::Removed
-    } else {
-        NOT_FOUND
+    Ok(match removed {
+        OrderRemoved::Removed => OrderAnswer::Removed,
+        OrderRemoved::Refused(problem) => OrderAnswer::Refused(problem),
+        OrderRemoved::Missing => NOT_FOUND,
     })
 }
 

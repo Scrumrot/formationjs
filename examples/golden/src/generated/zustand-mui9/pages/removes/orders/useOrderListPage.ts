@@ -31,7 +31,7 @@ export type OrderListPageOptions = Readonly<{
 }>;
 
 /** Every way a call made here can end other than with what it was made for. */
-type Refused = "invalid" | "not_found" | "unreachable" | "unexpected";
+type Refused = "invalid" | "not_found" | "conflict" | "changed" | "unreachable" | "unexpected";
 
 /**
  * What is said for each. In one place, so that the same refusal reads the
@@ -42,6 +42,9 @@ type Refused = "invalid" | "not_found" | "unreachable" | "unexpected";
 const SAID: Readonly<Record<Refused, string>> = {
   invalid: "The server did not take what this page asked it for.",
   not_found: "That order is not there any more. Someone else may have removed it.",
+  conflict: "That order was changed while this was on its way, so nothing was done. Try again.",
+  changed:
+    "Someone else has changed that order since this was opened, so nothing was saved. Close this and open it again to see it as it is now.",
   unreachable: "The server could not be reached. Check your connection and try again.",
   unexpected: "The server answered with something this page does not know what to do with.",
 };

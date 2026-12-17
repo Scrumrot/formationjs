@@ -1,6 +1,7 @@
 import type { Operation, Resource } from "@formationjs/resource";
 import { supports } from "@formationjs/resource";
 import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
+import { answersRecord } from "@formationjs/server-kit";
 import {
   ARRIVAL_OF,
   ARRIVED_TYPE,
@@ -133,6 +134,12 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
     ? [
         "// `baseUrl` is the path these routes were mounted under.",
         "if (answer.status === 201) response.location(`${response.req.baseUrl}/${answer.location}`);",
+      ]
+    : []),
+  ...(answersRecord(resource)
+    ? [
+        "// A record's version, for a caller to send back as `If-Match`.",
+        `if ("etag" in answer) response.set("ETag", answer.etag);`,
       ]
     : []),
   ...(server.guard === undefined
@@ -337,19 +344,22 @@ const routes = (
     `router.put("/:${key}", async (request, response) => {`,
     "send(",
     "response,",
-    `await handlers.update(${who}${access("request.params", key)}, () => bodyOf(request, response)${how("update")}),`,
+    `await handlers.update(${who}${access("request.params", key)}, () => bodyOf(request, response), request.get("If-Match")${how("update")}),`,
     ");",
     "});",
     `router.patch("/:${key}", async (request, response) => {`,
     "send(",
     "response,",
-    `await handlers.revise(${who}${access("request.params", key)}, () => bodyOf(request, response)${how("update")}),`,
+    `await handlers.revise(${who}${access("request.params", key)}, () => bodyOf(request, response), request.get("If-Match")${how("update")}),`,
     ");",
     "});",
   ],
   delete: [
     `router.delete("/:${key}", async (request, response) => {`,
-    `send(response, await handlers.remove(${who}${access("request.params", key)}${how("delete")}));`,
+    "send(",
+    "response,",
+    `await handlers.remove(${who}${access("request.params", key)}, request.get("If-Match")${how("delete")}),`,
+    ");",
     "});",
   ],
 });
@@ -364,7 +374,7 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
 
   return {
     list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters`,
-    read: `GET    ${one}  one record, or 404`,
+    read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken. It is what the API's
     // description says, too.
@@ -373,10 +383,10 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
         ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
         : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
     update: [
-      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, or 404`,
-      ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, or 409`,
+      `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
+      ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
     ].join("\n"),
-    delete: `DELETE ${one}  204, or 404`,
+    delete: `DELETE ${one}  204, 404, 409, or 412`,
   };
 };
 

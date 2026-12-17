@@ -11,6 +11,8 @@ export type {
   TagCreateResult,
   TagChange,
   TagRevision,
+  TagParting,
+  TagRemoval,
   TagRepository,
 } from "./repository";
 export { createTagHandlers } from "./handlers";

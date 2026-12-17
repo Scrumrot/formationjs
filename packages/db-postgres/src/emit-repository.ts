@@ -218,15 +218,14 @@ const suppliedColumns = (
 // ---- Statements -------------------------------------------------------------
 
 /**
- * Whether any operation hands back a record, and so reads a row's columns.
- * Every one but a delete does: that answers only whether the row was there,
- * and its statement returns the key alone. A resource that can only be
- * deleted from therefore has no use for the column list, the function that
- * builds a record from a row, the cast it makes or the record's type, and
- * each of them declared and unused is a compile error where this code lands.
+ * Whether any operation reads a row's columns, and so needs the column list,
+ * the function that builds a record from a row and the record's type. Every
+ * one does: a delete answers with no record, but one that is asked whether it
+ * may is asked about the record it is about to remove. A resource with no
+ * operation has no use for any of them, and each declared and unused is a
+ * compile error where this code lands.
  */
-const returnsRecord = (resource: Resource): boolean =>
-  resource.operations.some((operation) => operation !== "delete");
+const returnsRecord = (resource: Resource): boolean => resource.operations.length > 0;
 
 /**
  * The order a list is in, as what follows `order by`: oldest first where
@@ -514,6 +513,8 @@ const statements = (resource: Resource, sortName: string): Statements => {
   const sliced = `limit $${paged + 1} offset $${paged + 2}`;
   const orders = sortOrders(resource, columns);
 
+  const held = `const HELD = ${template(`select \${COLUMNS}, xmin::text as "xmin" from ${table} where ${keyColumn} = $1`)};`;
+
   const byOperation: Readonly<Record<Operation, readonly string[]>> = {
     list: [
       `const LIST = ${template(`${picked} ${order} ${sliced}`)};`,
@@ -570,13 +571,18 @@ const statements = (resource: Resource, sortName: string): Statements => {
             // No column can be called `xmin`, so the name is free in a row:
             // Postgres allows no such column, and a field of that name is
             // given another (see `SYSTEM_COLUMNS` where columns are named).
-            `const HELD = ${template(`select \${COLUMNS}, xmin::text as "xmin" from ${table} where ${keyColumn} = $1`)};`,
+            held,
             `const REVISE = ${template(
               `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1 and xmin::text = $${replaced.length + 2}\nreturning \${COLUMNS}`,
             )};`,
           ],
     delete: [
       `const REMOVE = ${template(`delete from ${table} where ${keyColumn} = $1 returning ${keyColumn}`)};`,
+      // A remove that is asked whether it may reads the row and removes that
+      // row and no other, by the version a revise goes by. The statement that
+      // reads is the revise's own where there is one.
+      ...(supports(resource, "update") && assignments.length > 0 ? [] : [held]),
+      `const REMOVE_HELD = ${template(`delete from ${table} where ${keyColumn} = $1 and xmin::text = $2 returning ${keyColumn}`)};`,
     ],
   };
   const reads =
@@ -697,7 +703,7 @@ const methods = (
         `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
         "};",
         "",
-        "return attempt(REVISE_ATTEMPTS);",
+        "return attempt(ATTEMPTS);",
         "},",
       ]
     : [
@@ -723,7 +729,35 @@ const methods = (
         `: { kind: "revised", record };`,
         "},",
       ],
-  delete: ["remove: async (id) => (await rows(REMOVE, [id])).length > 0,"],
+  delete: [
+    `remove: async <Refusal>(id: ${server.names.keyType}, parting?: ${server.names.partingType}<Refusal>) => {`,
+    "// With nothing to ask, one statement: it finds the row or it does not.",
+    "if (parting === undefined)",
+    `return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };`,
+    "",
+    `const attempt = async (left: number): Promise<${server.names.removalType}<Refusal>> => {`,
+    "const [held] = await rows(HELD, [id]);",
+    "",
+    `if (held === undefined) return { kind: "missing" };`,
+    "",
+    "const parted = await parting(toRecord(held));",
+    "",
+    `if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };`,
+    "",
+    "// Removed only if it is still the row `parting` was shown: the delete asks for",
+    "// the version that was read, and finds no row when another write came between.",
+    `const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]]);`,
+    "",
+    `if (gone !== undefined) return { kind: "removed" };`,
+    "",
+    "// The row changed or went while `parting` was deciding. It is asked again,",
+    "// about what is held now; a row that went is then missing.",
+    `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+    "};",
+    "",
+    "return attempt(ATTEMPTS);",
+    "},",
+  ],
 });
 
 export const emitPostgresRepository = (resource: Resource, server: ServerBinding): string => {
@@ -744,10 +778,11 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
 
   const reads = returnsRecord(resource);
   const revises = supports(resource, "update");
+  const removes = supports(resource, "delete");
   const modelTypes = [
     ...(reads ? [server.names.recordType] : []),
     ...(managed ? [server.names.inputType] : []),
-    ...(revises ? [server.names.keyType] : []),
+    ...(revises || removes ? [server.names.keyType] : []),
   ];
 
   return [
@@ -756,7 +791,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
       : []),
     // The revision is named only where a revise tries again, and has to say
     // what each try comes to.
-    `import type { ${[...(revises ? [server.names.changeType] : []), ...(managed ? [server.names.managedType] : []), server.names.repositoryType, ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
     "",
     "/**",
     " * All this module asks of a Postgres client: run one statement with its",
@@ -804,11 +839,11 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
         ]
       : []),
     ...built.declarations.map(withColumns),
-    ...(revises && built.updates
+    ...((revises && built.updates) || removes
       ? [
           "",
-          "// How many times a revise asks `change` before it gives up: see the repository type.",
-          `const REVISE_ATTEMPTS = ${REVISE_ATTEMPTS};`,
+          "// How many times a revise or a remove asks before it gives up: see the repository type.",
+          `const ATTEMPTS = ${REVISE_ATTEMPTS};`,
         ]
       : []),
     "",

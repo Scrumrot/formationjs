@@ -74,6 +74,25 @@ export type DeviceRevision<Refusal> =
   | Readonly<{ kind: "missing" }>
   | Readonly<{ kind: "contended" }>;
 
+/**
+ * What a remove may be handed to decide with: a function from the record as it
+ * is held to whether it goes, or to why it stays. It can be asked more than
+ * once, so it must decide from what it is shown and nothing it remembers.
+ */
+export type DeviceParting<Refusal> = (
+  current: Device,
+) => Promise<Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>>;
+
+/**
+ * What a remove came to. `contended` is a record that was written to, by
+ * someone else, every time this one was about to go: it is still there.
+ */
+export type DeviceRemoval<Refusal> =
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "refused"; refusal: Refusal }>
+  | Readonly<{ kind: "missing" }>
+  | Readonly<{ kind: "contended" }>;
+
 const SUB_SECOND = /\.\d+/;
 
 /**
@@ -251,7 +270,8 @@ const holds =
  * of one record at the same moment are applied one after the other, each to
  * what the other left.
  *
- * `remove` resolves whether there was a device to remove.
+ * `remove` removes the record with that key. Handed `parting`, it asks it first,
+ * about the record as it is held, and removes that record and no other.
  */
 export type DeviceRepository = Readonly<{
   list: (query: DeviceListQuery) => Promise<DevicePage>;
@@ -262,7 +282,10 @@ export type DeviceRepository = Readonly<{
     id: DeviceKey,
     change: DeviceChange<Refusal>,
   ) => Promise<DeviceRevision<Refusal>>;
-  remove: (id: DeviceKey) => Promise<boolean>;
+  remove: <Refusal = never>(
+    id: DeviceKey,
+    parting?: DeviceParting<Refusal>,
+  ) => Promise<DeviceRemoval<Refusal>>;
 }>;
 
 /**
@@ -280,7 +303,8 @@ export const createMemoryDeviceRepository = (
       .map((record) => [record.id, record]),
   );
 
-  const REVISE_ATTEMPTS = 5;
+  // How many times a revise or a remove asks before it gives up.
+  const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
   // revise ends in a replace and asks this repository for it.
@@ -341,9 +365,30 @@ export const createMemoryDeviceRepository = (
         return record === undefined ? { kind: "missing" } : { kind: "revised", record };
       };
 
-      return attempt(REVISE_ATTEMPTS);
+      return attempt(ATTEMPTS);
     },
-    remove: async (id) => records.delete(id),
+    remove: async <Refusal>(id: DeviceKey, parting?: DeviceParting<Refusal>) => {
+      const attempt = async (left: number): Promise<DeviceRemoval<Refusal>> => {
+        const current = records.get(id);
+
+        if (current === undefined) return { kind: "missing" };
+
+        if (parting !== undefined) {
+          const parted = await parting(current);
+
+          if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };
+          // Removed only if it is still the record `parting` was shown. Another write
+          // while it was deciding put a different object here: it is asked again.
+          if (records.get(id) !== current)
+            return left > 1 ? attempt(left - 1) : { kind: "contended" };
+        }
+
+        records.delete(id);
+        return { kind: "removed" };
+      };
+
+      return attempt(ATTEMPTS);
+    },
   };
 
   return repository;

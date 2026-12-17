@@ -1399,7 +1399,10 @@ describe("a resource's page", () => {
       'import { type ProductData, productValuesFrom, useProductForm } from "./ProductForm";',
     );
     // By the resource's own key, which is not always `id`.
-    expect(state).toContain("client.update(record.sku, data)");
+    // And with the version the record's own answer gave, which is asked for
+    // by the same key.
+    expect(state).toContain("client.update(record.sku, data, version)");
+    expect(state).toContain("void client.read(opened.sku).then((reply) => {");
     expect(state).toContain("client.remove(record.sku)");
   });
 

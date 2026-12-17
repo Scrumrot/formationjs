@@ -11,6 +11,8 @@ export type {
   CategoryCreateResult,
   CategoryChange,
   CategoryRevision,
+  CategoryParting,
+  CategoryRemoval,
   CategoryRepository,
 } from "./repository";
 export { createCategoryHandlers } from "./handlers";

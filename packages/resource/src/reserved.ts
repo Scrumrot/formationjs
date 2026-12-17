@@ -37,6 +37,7 @@ export const RESERVED_NAMES: readonly string[] = [
   // ones an emitter would reach for; a name a user could have had yesterday
   // and not today is worse than five they never could.
   "Array",
+  "BigInt",
   "Date",
   "JSON",
   "Map",
@@ -56,6 +57,7 @@ export const RESERVED_NAMES: readonly string[] = [
   "String",
   "Symbol",
   "TextDecoder",
+  "TextEncoder",
   "URLSearchParams",
   "Uint8Array",
   "Boolean",
@@ -106,6 +108,8 @@ export const RESERVED_NAMES: readonly string[] = [
   "UUID",
   "Held",
   "CONTENDED",
+  "ATTEMPTS",
+  "CHANGED",
   "HELD",
   "OWNED",
   "REVISE",

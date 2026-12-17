@@ -28,10 +28,22 @@ fn send(answer: Result<TaskAnswer, TaskStorageError>) -> Response {
 
     match answer {
         TaskAnswer::Listed(page) => (status, Json(page)).into_response(),
-        TaskAnswer::Found(record) => (status, Json(record)).into_response(),
+        // A record goes out with its version, for whoever means to write over it
+        // to send back.
+        TaskAnswer::Found(record) => (
+            status,
+            [(header::ETAG, handlers::version_of(&record))],
+            Json(record),
+        )
+            .into_response(),
         // Where the record now lives is added by the route that created it,
         // which is the one that knows what address it was asked at.
-        TaskAnswer::Created { record, .. } => (status, Json(record)).into_response(),
+        TaskAnswer::Created { record, .. } => (
+            status,
+            [(header::ETAG, handlers::version_of(&record))],
+            Json(record),
+        )
+            .into_response(),
         TaskAnswer::Removed => status.into_response(),
         TaskAnswer::Refused(problem) => (status, Json(problem)).into_response(),
     }
@@ -189,6 +201,24 @@ fn decoded(raw: &str) -> Option<String> {
     String::from_utf8(text).ok()
 }
 
+/// The versions a write names as the ones it may go over: every `If-Match`
+/// line there is, as the one list they spell, or `None` where there is none.
+/// A line that is not text names no version, and so a write that sent one is
+/// held to a version the record cannot be.
+fn if_match_of(headers: &HeaderMap) -> Option<String> {
+    let named: Vec<&str> = headers
+        .get_all(header::IF_MATCH)
+        .iter()
+        .map(|line| line.to_str().unwrap_or(""))
+        .collect();
+
+    if named.is_empty() {
+        None
+    } else {
+        Some(named.join(","))
+    }
+}
+
 async fn list<R: TaskRepository, A: Audit>(
     State((repository, _)): State<(Arc<R>, A)>,
     query: Result<Query<Vec<(String, String)>>, QueryRejection>,
@@ -244,8 +274,9 @@ async fn update<R: TaskRepository, A: Audit>(
 ) -> Response {
     let arrived = arrived_of(&headers, peer);
     let key = key_in(request.uri());
+    let if_match = if_match_of(&headers);
     let body = body_of(request.into_body());
-    let answer = handlers::update(&*repository, &key, body).await;
+    let answer = handlers::update(&*repository, &key, body, if_match.as_deref()).await;
     let answer =
         handlers::recorded(&audit, AuditOperation::Update, Some(&key), &arrived, answer).await;
 
@@ -260,8 +291,9 @@ async fn revise<R: TaskRepository, A: Audit>(
 ) -> Response {
     let arrived = arrived_of(&headers, peer);
     let key = key_in(request.uri());
+    let if_match = if_match_of(&headers);
     let body = body_of(request.into_body());
-    let answer = handlers::revise(&*repository, &key, body).await;
+    let answer = handlers::revise(&*repository, &key, body, if_match.as_deref()).await;
     let answer =
         handlers::recorded(&audit, AuditOperation::Revise, Some(&key), &arrived, answer).await;
 
@@ -276,7 +308,8 @@ async fn remove<R: TaskRepository, A: Audit>(
 ) -> Response {
     let arrived = arrived_of(&headers, peer);
     let key = key_in(&uri);
-    let answer = handlers::remove(&*repository, &key).await;
+    let if_match = if_match_of(&headers);
+    let answer = handlers::remove(&*repository, &key, if_match.as_deref()).await;
     let answer =
         handlers::recorded(&audit, AuditOperation::Remove, Some(&key), &arrived, answer).await;
 
@@ -289,11 +322,11 @@ async fn remove<R: TaskRepository, A: Audit>(
 /// Router::new().nest("/tasks", task_routes(repository, audit))
 ///
 /// GET    /            a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
-/// GET    /{task_key}  one record, or 404
+/// GET    /{task_key}  one record, with its version as its ETag, or 404
 /// POST   /            create from a JSON body: 201 with a Location, or 422 with issues
-/// PUT    /{task_key}  replace from a JSON body: 200, 422 with issues, or 404
-/// PATCH  /{task_key}  replace the fields a JSON body names: 200, 422 with issues, or 404
-/// DELETE /{task_key}  204, or 404
+/// PUT    /{task_key}  replace from a JSON body: 200, 422 with issues, 404, or 412
+/// PATCH  /{task_key}  replace the fields a JSON body names: 200, 422 with issues, 404, or 412
+/// DELETE /{task_key}  204, 404, or 412
 /// ```
 ///
 /// What each one answers is decided in `handlers`, which has no axum in it.

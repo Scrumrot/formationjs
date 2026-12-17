@@ -257,7 +257,8 @@ describe("a resource's form, opened on a record the routes hold", () => {
 
     const found = await client.read(record.id);
 
-    expect(found).toEqual({
+    // With the version it now is, which is the routes' own to say.
+    expect(found).toMatchObject({
       kind: "found",
       record: { ...record, notes: "Leave with a neighbour" },
     });

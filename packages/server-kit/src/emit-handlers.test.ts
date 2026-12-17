@@ -76,8 +76,17 @@ describe("the operations decide what is emitted", () => {
     expect(noCreate).toContain('Readonly<{ error: "not_found" }>');
     // A revise can find its record written to each time it was about to write.
     expect(noCreate).toContain('Readonly<{ error: "conflict" }>');
-    expect(handlers([field("total", text)], { operations: ["read", "delete"] })).not.toContain(
+    // And so can a remove that is asked whether it may.
+    expect(handlers([field("total", text)], { operations: ["delete"] })).toContain(
+      'Readonly<{ error: "conflict" }>',
+    );
+    expect(handlers([field("total", text)], { operations: ["list", "read"] })).not.toContain(
       "conflict",
+    );
+    // What is told which version it may write over can find another there.
+    expect(noCreate).toContain('Readonly<{ error: "changed" }>');
+    expect(handlers([field("total", text)], { operations: ["read", "create"] })).not.toContain(
+      'error: "changed"',
     );
   });
 });
@@ -89,10 +98,15 @@ describe("the answer type", () => {
   it("has one variant per kind of answer when every operation is there", () => {
     const all = handlers([field("total", text)]);
 
-    expect(all).toContain("| Readonly<{ status: 200; body: Order | OrderPage }>");
-    expect(all).toContain("| Readonly<{ status: 201; body: Order; location: string }>");
+    // A record and a page are both a 200, and two variants: only a record has
+    // a version to send with it.
+    expect(all).toContain("| Readonly<{ status: 200; body: Order; etag: string }>");
+    expect(all).toContain("| Readonly<{ status: 200; body: OrderPage }>");
     expect(all).toContain(
-      "| Readonly<{ status: 400 | 404 | 408 | 409 | 413 | 422; body: OrderProblem }>",
+      "| Readonly<{ status: 201; body: Order; location: string; etag: string }>",
+    );
+    expect(all).toContain(
+      "| Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: OrderProblem }>",
     );
     expect(all).toContain("| Readonly<{ status: 204 }>");
   });
@@ -106,7 +120,7 @@ describe("the answer type", () => {
     expect(listOnly).toContain(
       "export type OrderAnswer =\n  | Readonly<{ status: 200; body: OrderPage }>\n  | Readonly<{ status: 422; body: OrderProblem }>\n;",
     );
-    expect(readOnly).toContain("| Readonly<{ status: 200; body: Order }>");
+    expect(readOnly).toContain("| Readonly<{ status: 200; body: Order; etag: string }>");
     expect(readOnly).toContain("| Readonly<{ status: 404; body: OrderProblem }>");
     expect(readOnly).not.toContain("status: 201");
     expect(readOnly).not.toContain("status: 204");
@@ -115,7 +129,7 @@ describe("the answer type", () => {
       "| Readonly<{ status: 400 | 408 | 409 | 413 | 422; body: OrderProblem }>",
     );
     expect(deleteOnly).not.toContain("status: 200");
-    expect(deleteOnly).toContain("| Readonly<{ status: 404; body: OrderProblem }>");
+    expect(deleteOnly).toContain("| Readonly<{ status: 404 | 409 | 412; body: OrderProblem }>");
   });
 
   it("imports only the types those answers name", () => {
@@ -137,8 +151,9 @@ describe("the answer type", () => {
       'import type { OrderFilter, OrderPage, OrderSort, OrderRepository } from "./repository";',
     );
     expect(listOnly).not.toContain('from "./model"');
-    // A delete answers with no record, but still reads a key out of the URL.
-    expect(deleteOnly).toContain('import type { OrderKey } from "./model";');
+    // A delete answers with no record, but reads a key out of the URL, and is
+    // held to a version of the record it removes.
+    expect(deleteOnly).toContain('import type { Order, OrderKey } from "./model";');
   });
 });
 
@@ -501,7 +516,7 @@ describe("the key decides how a URL is read", () => {
     expect(source).toContain("const keyOf = (raw: string): OrderKey | undefined =>");
     expect(source).toContain('raw.includes("\\u0000") ? undefined : raw;');
     expect(source).toContain("read: async (raw) => {");
-    expect(source).toContain("remove: async (raw) => {");
+    expect(source).toContain("remove: async (raw, ifMatch) => {");
     expect(source).toContain('import type { Order, OrderKey } from "./model";');
     // Written as an escape. A real U+0000 in a source file is its own problem.
     expect(source).not.toContain("\u0000");
@@ -540,7 +555,7 @@ describe("the key decides how a URL is read", () => {
       "create   201 with the record and its location, 422 with issues, or 409",
     );
     // A revise can come to one whoever mints the key.
-    expect(minted).toContain("422 with issues, 404, or 409");
+    expect(minted).toContain("422 with issues, 404, 409, or 412");
   });
 
   it("writes a client-minted key into the body from the URL before validating a replace", () => {
@@ -833,9 +848,12 @@ describe("a revise", () => {
     const source = handlers([field("total", text)]);
 
     expect(source).toContain(
-      "revise: (id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+      "revise: (id: string, sent: () => Promise<unknown>, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
     );
-    expect(source).toContain("const revision = await repository.revise(id, async (current) => {");
+    expect(source).toContain("await repository.revise(id, async (current) => {");
+    expect(source).toContain(
+      "const revisedAs = (revision: OrderRevision<OrderAnswer>): OrderAnswer => {",
+    );
     expect(source).toContain(
       ['case "missing":', "return NOT_FOUND;", 'case "contended":', "return CONTENDED;"].join("\n"),
     );
@@ -843,7 +861,7 @@ describe("a revise", () => {
       'const CONTENDED: OrderAnswer = { status: 409, body: { error: "conflict" } };',
     );
     expect(source).toContain(
-      "| Readonly<{ status: 400 | 404 | 408 | 409 | 413 | 422; body: OrderProblem }>",
+      "| Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: OrderProblem }>",
     );
   });
 
@@ -909,7 +927,7 @@ describe("who may", () => {
     expect(emitted).toContain("list: (caller: Caller, url: string) => Promise<OrderAnswer>;");
     // And how the request arrived last, where the operation is put on record.
     expect(emitted).toContain(
-      "revise: (caller: Caller, id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+      "revise: (caller: Caller, id: string, sent: () => Promise<unknown>, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
     );
     expect(emitted).toContain("create: async (caller, sent) => {");
     // Before the body is read at all, and not only before it is looked at: a
@@ -1048,7 +1066,7 @@ describe("who may", () => {
       'recorded("create", caller, undefined, arrived, handlers.create(caller, sent, arrived))',
     );
     expect(emitted).toContain(
-      'recorded("remove", caller, raw, arrived, handlers.remove(caller, raw, arrived))',
+      'recorded("remove", caller, raw, arrived, handlers.remove(caller, raw, ifMatch, arrived))',
     );
   });
 });
@@ -1065,13 +1083,13 @@ describe("what is put on record", () => {
       'create: (sent, arrived) => recorded("create", undefined, arrived, handlers.create(sent, arrived)),',
     );
     expect(all).toContain(
-      'update: (raw, sent, arrived) => recorded("update", raw, arrived, handlers.update(raw, sent, arrived)),',
+      'recorded("update", raw, arrived, handlers.update(raw, sent, ifMatch, arrived)),',
     );
     expect(all).toContain(
-      'revise: (raw, sent, arrived) => recorded("revise", raw, arrived, handlers.revise(raw, sent, arrived)),',
+      'recorded("revise", raw, arrived, handlers.revise(raw, sent, ifMatch, arrived)),',
     );
     expect(all).toContain(
-      'remove: (raw, arrived) => recorded("remove", raw, arrived, handlers.remove(raw, arrived)),',
+      'recorded("remove", raw, arrived, handlers.remove(raw, ifMatch, arrived)),',
     );
     expect(all).not.toContain('recorded("list"');
     expect(all).not.toContain('recorded("read"');
@@ -1192,7 +1210,7 @@ describe("what is put on record where the project keeps reads too", () => {
       'create: (sent, arrived) => recorded("create", undefined, arrived, handlers.create(sent, arrived)),',
     );
     expect(all).toContain(
-      'remove: (raw, arrived) => recorded("remove", raw, arrived, handlers.remove(raw, arrived)),',
+      'recorded("remove", raw, arrived, handlers.remove(raw, ifMatch, arrived)),',
     );
     // Read off the answer, like any other: a refused read is on record as refused.
     expect(all).toContain("answer.status,");
@@ -1347,9 +1365,11 @@ describe("how a request arrived, in what is put on record", () => {
       "create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
     );
     expect(writes).toContain(
-      "update: (id: string, sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
+      "update: (id: string, sent: () => Promise<unknown>, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
     );
-    expect(writes).toContain("remove: (id: string, arrived: Arrived) => Promise<OrderAnswer>;");
+    expect(writes).toContain(
+      "remove: (id: string, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
     // And one that keeps its reads too.
     expect(reads).toContain("list: (url: string, arrived: Arrived) => Promise<OrderAnswer>;");
     expect(reads).toContain("read: (id: string, arrived: Arrived) => Promise<OrderAnswer>;");
@@ -1357,7 +1377,7 @@ describe("how a request arrived, in what is put on record", () => {
 
   it("comes after the caller and everything else, where the resource asks who is calling", () => {
     expect(handlersOf(kit(undefined, {}, asking))).toContain(
-      "remove: (caller: Caller, id: string, arrived: Arrived) => Promise<OrderAnswer>;",
+      "remove: (caller: Caller, id: string, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
     );
   });
 

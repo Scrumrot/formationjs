@@ -197,9 +197,13 @@ describe("the operations decide what is emitted", () => {
     expect(listed).not.toContain("const READ");
     expect(listed).toContain("use super::model::{Order};");
 
-    // A delete returns no record, so it reads none and names no JSON.
-    expect(removed).toContain("use super::model::{OrderKey};");
-    expect(removed).not.toContain("use sqlx::types::Json;");
+    // A delete returns no record, and reads one all the same: a remove that is
+    // asked about first is shown the record it would remove.
+    expect(removed).toContain("use super::model::{Order, OrderKey};");
+    expect(removed).toContain("use sqlx::types::Json;");
+    expect(removed).toContain(
+      "use super::repository::{OrderRemoved, OrderRepository, OrderStorageError};",
+    );
     expect(removed).toContain('returning 1"#');
   });
 });
@@ -407,8 +411,29 @@ describe("a revise in Postgres", () => {
     expect(source).toContain('where "id" = $1::uuid\nfor update"#;');
     expect(source).toContain("let mut transaction = self.pool.begin().await?;");
     expect(source).toContain("sqlx::query_scalar(HELD)");
-    expect(source.match(/\.fetch_optional\(&mut \*transaction\)/g)).toHaveLength(2);
+    // The read and the write of a revise, and of a remove that is asked first.
+    expect(source.match(/\.fetch_optional\(&mut \*transaction\)/g)).toHaveLength(4);
     expect(source).toContain("transaction.commit().await?;");
+  });
+
+  it("locks the row a remove is asked about until it is removed, with no update at all", () => {
+    const source = postgres([field("status", { kind: "string" })], { operations: ["delete"] });
+
+    // Declared once, by whichever of the two there is.
+    expect(source.match(/const HELD: &str/g)).toHaveLength(1);
+    expect(postgres([field("status", { kind: "string" })]).match(/const HELD: &str/g)).toHaveLength(
+      1,
+    );
+    expect(source).toContain("if let Err(refusal) = parting(&current) {");
+    expect(source).toContain("return Ok(OrderRemoved::Refused(refusal));");
+    // In the transaction the row was read in, so that what was shown is what goes.
+    expect(source).toContain(
+      [
+        "let _removed: Option<i32> = sqlx::query_scalar(REMOVE)",
+        ".bind(&key)",
+        ".fetch_optional(&mut *transaction)",
+      ].join("\n"),
+    );
   });
 
   it("has no lock to take without an update", () => {

@@ -67,6 +67,25 @@ export type TagRevision<Refusal> =
   | Readonly<{ kind: "contended" }>;
 
 /**
+ * What a remove may be handed to decide with: a function from the record as it
+ * is held to whether it goes, or to why it stays. It can be asked more than
+ * once, so it must decide from what it is shown and nothing it remembers.
+ */
+export type TagParting<Refusal> = (
+  current: Tag,
+) => Promise<Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>>;
+
+/**
+ * What a remove came to. `contended` is a record that was written to, by
+ * someone else, every time this one was about to go: it is still there.
+ */
+export type TagRemoval<Refusal> =
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "refused"; refusal: Refusal }>
+  | Readonly<{ kind: "missing" }>
+  | Readonly<{ kind: "contended" }>;
+
+/**
  * Text in the order of its code points, which is the order a database gives it
  * under `collate "C"`. Comparing with `<` would go by UTF-16 units, and those
  * put an emoji before some characters it comes after.
@@ -154,7 +173,8 @@ const holds =
  * of one record at the same moment are applied one after the other, each to
  * what the other left.
  *
- * `remove` resolves whether there was a tag to remove.
+ * `remove` removes the record with that key. Handed `parting`, it asks it first,
+ * about the record as it is held, and removes that record and no other.
  */
 export type TagRepository = Readonly<{
   list: (query: TagListQuery) => Promise<TagPage>;
@@ -162,7 +182,10 @@ export type TagRepository = Readonly<{
   create: (input: TagInput) => Promise<TagCreateResult>;
   update: (id: TagKey, input: TagInput) => Promise<Tag | undefined>;
   revise: <Refusal>(id: TagKey, change: TagChange<Refusal>) => Promise<TagRevision<Refusal>>;
-  remove: (id: TagKey) => Promise<boolean>;
+  remove: <Refusal = never>(
+    id: TagKey,
+    parting?: TagParting<Refusal>,
+  ) => Promise<TagRemoval<Refusal>>;
 }>;
 
 /**
@@ -175,7 +198,8 @@ export const createMemoryTagRepository = (
   // The one mutable thing in this module, on purpose: this map is the storage.
   const records = new Map<TagKey, Tag>((options.seed ?? []).map((record) => [record.slug, record]));
 
-  const REVISE_ATTEMPTS = 5;
+  // How many times a revise or a remove asks before it gives up.
+  const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
   // revise ends in a replace and asks this repository for it.
@@ -231,9 +255,30 @@ export const createMemoryTagRepository = (
         return record === undefined ? { kind: "missing" } : { kind: "revised", record };
       };
 
-      return attempt(REVISE_ATTEMPTS);
+      return attempt(ATTEMPTS);
     },
-    remove: async (id) => records.delete(id),
+    remove: async <Refusal>(id: TagKey, parting?: TagParting<Refusal>) => {
+      const attempt = async (left: number): Promise<TagRemoval<Refusal>> => {
+        const current = records.get(id);
+
+        if (current === undefined) return { kind: "missing" };
+
+        if (parting !== undefined) {
+          const parted = await parting(current);
+
+          if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };
+          // Removed only if it is still the record `parting` was shown. Another write
+          // while it was deciding put a different object here: it is asked again.
+          if (records.get(id) !== current)
+            return left > 1 ? attempt(left - 1) : { kind: "contended" };
+        }
+
+        records.delete(id);
+        return { kind: "removed" };
+      };
+
+      return attempt(ATTEMPTS);
+    },
   };
 
   return repository;

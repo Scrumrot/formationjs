@@ -469,19 +469,37 @@ describe("statements", () => {
     expect(source).not.toContain("const json");
   });
 
-  it("declares nothing for reading a row where no operation returns one", () => {
+  it("reads a row for a remove that is asked whether it may, where nothing else reads one", () => {
     const source = repository([field("total", whole)], { operations: ["delete"] });
 
-    // A delete returns whether it found the row, and its statement returns
-    // only the key. The column list, the row reader, its cast and the record's
-    // type were declared all the same, and each is an unused declaration.
-    expect(source).toContain("const REMOVE = ");
-    expect(source).toContain("remove: async (id) => (await rows(REMOVE, [id])).length > 0,");
-    expect(source).not.toContain("COLUMNS");
-    expect(source).not.toContain("toRecord");
-    expect(source).not.toContain("typed");
-    expect(source).not.toContain('from "./model"');
-    expect(source).toContain('import type { OrderRepository } from "./repository";');
+    // With nothing to ask, a delete is one statement that returns only the
+    // key. Asked whether it may, it is shown the record it is about to
+    // remove, so a resource that can only be deleted from reads rows too: by
+    // the version a revise goes by, and with a statement of its own to read
+    // one, there being no revise to share it with.
+    expect(source).toContain(
+      'return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };',
+    );
+    expect(source).toContain(
+      'const HELD = `select ${COLUMNS}, xmin::text as "xmin" from "orders" where "id" = $1`;',
+    );
+    expect(source).toContain(
+      'const REMOVE_HELD = `delete from "orders" where "id" = $1 and xmin::text = $2 returning "id"`;',
+    );
+    expect(source).toContain("const parted = await parting(toRecord(held));");
+    expect(source).toContain('const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]]);');
+    expect(source).toContain('return left > 1 ? attempt(left - 1) : { kind: "contended" };');
+    expect(source).toContain("const ATTEMPTS = 5;");
+    expect(source).toContain('import type { Order, OrderKey } from "./model";');
+    expect(source).toContain(
+      'import type { OrderParting, OrderRemoval, OrderRepository } from "./repository";',
+    );
+  });
+
+  it("reads a row for a remove with the statement a revise reads one with", () => {
+    const source = repository([field("total", whole)]);
+
+    expect(source.split("const HELD = ").length).toBe(2);
   });
 
   it("declares all of it as soon as one does", () => {
@@ -489,7 +507,7 @@ describe("statements", () => {
 
     expect(source).toContain("const COLUMNS = ");
     expect(source).toContain("const toRecord = (row: Row): Order => ({");
-    expect(source).toContain('import type { Order } from "./model";');
+    expect(source).toContain('import type { Order, OrderKey } from "./model";');
   });
 });
 
@@ -663,7 +681,7 @@ describe("a revise", () => {
       'const [row] = await rows(REVISE, [id, input.total, input.note, held["xmin"]]);',
     );
     expect(source).toContain('return left > 1 ? attempt(left - 1) : { kind: "contended" };');
-    expect(source).toContain("const REVISE_ATTEMPTS = 5;");
+    expect(source).toContain("const ATTEMPTS = 5;");
   });
 
   it("reads the version beside a field called xmin without either being taken for the other", () => {
@@ -690,9 +708,12 @@ describe("a revise", () => {
   });
 
   it("has nothing to write over where no field is a client's, and still asks what is refused", () => {
-    const source = repository([
-      field("id", { kind: "string", format: "uuid" }, { readOnly: true }),
-    ]);
+    // Without a delete: a remove that is asked whether it may reads a row by
+    // its version whatever a revise does.
+    const source = repository(
+      [field("id", { kind: "string", format: "uuid" }, { readOnly: true })],
+      { operations: ["list", "read", "create", "update"] },
+    );
 
     expect(source).not.toContain("HELD");
     expect(source).not.toContain("REVISE");

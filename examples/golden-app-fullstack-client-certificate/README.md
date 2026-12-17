@@ -41,6 +41,12 @@ curl localhost:3000/openapi.json     # the API, described: OpenAPI 3.1
 and a field sent as null is blanked. Two of them sent to one record at the same moment
 are applied one after the other, so neither undoes the other.
 
+A record is answered with its version, as an `ETag`. Send that back as `If-Match` with a
+`PUT`, a `PATCH` or a `DELETE`, and the write goes through only while the record is still
+that version: where somebody has written to it since, the answer is 412
+`{ "error": "changed" }` and nothing is written. A write that sends no `If-Match` goes
+over whatever is there.
+
 A list is narrowed by a query parameter named for a field, to the records that hold
 exactly that value: the fields a client sends that are text, true or false, or a whole
 number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range apart, is
@@ -1183,7 +1189,7 @@ is the only thing that needs to be: the service is reached through here.
 and no line of any other. The list is short on purpose. What serves the app is the first
 thing a request from outside meets, and whatever it hands on, the service may one day
 come to believe: so it hands on what it knows the service to read, and a header nobody
-named stops here. Three things make the list.
+named stops here. Four things make the list.
 
 - **What says what a request's body is**, in every project: `Content-Type` and
   `Content-Encoding`. `SENT_ON` in `src/front.ts` is those, with why each is on it and
@@ -1193,6 +1199,12 @@ named stops here. Three things make the list.
   arrived: in chunks, or by its length. Left to what a request says of itself, a body can
   reach the service as a second request that nothing here read (`framed`, in
   `src/front.ts`, says what was tried). And an answer that begins before a request's body has arrived closes the connection it was asked on, so that what is left of the body is never taken for the next caller's request (`closesEarly`, in the same file).
+- **What says which version of a record a write may go over**, in every project:
+  `If-Match`. The generated page sends it with every edit, and the generated routes write
+  only over the version it names. Stopped here, a save would reach the service naming
+  none and go over whatever is there, which is somebody else's work undone and nobody
+  told. It says nothing of who is calling, and one that was made up names a version the
+  record is not.
 - **What says who is calling**, by how the project asks (`sentOnFrom`, in
   `src/front-settings.ts`). In a project that asks nobody, nothing: no `Authorization` and
   no header of a proxy's reaches the service. With `--auth oidc`, `Authorization`, which
@@ -1213,7 +1225,7 @@ named stops here. Three things make the list.
   for the two to disagree: a header the service was told of and this was not is a header
   the service is never sent.
 - **What the deployment adds**: `API_FORWARD_HEADERS`, with commas between
-  (`API_FORWARD_HEADERS=if-match,x-request-id`), for routes of your own that come to
+  (`API_FORWARD_HEADERS=if-none-match,x-request-id`), for routes of your own that come to
   read a header. To add one for every deployment, write it in `src/front-settings.ts`.
 
 The process says what it hands on, in a line of its own, each time it starts. A name

@@ -835,6 +835,7 @@ const listPageOf = (
         record: client.recordType,
         calls: {
           list,
+          ...(calls.methods.read === undefined ? {} : { read: calls.methods.read }),
           ...(calls.methods.create === undefined ? {} : { create: calls.methods.create }),
           ...(calls.methods.update === undefined ? {} : { update: calls.methods.update }),
           ...(calls.methods.delete === undefined ? {} : { delete: calls.methods.delete }),

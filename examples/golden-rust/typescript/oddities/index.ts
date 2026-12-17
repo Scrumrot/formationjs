@@ -11,6 +11,8 @@ export type {
   OddityCreateResult,
   OddityChange,
   OddityRevision,
+  OddityParting,
+  OddityRemoval,
   OddityRepository,
 } from "./repository";
 export { createOddityHandlers } from "./handlers";

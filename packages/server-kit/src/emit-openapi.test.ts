@@ -82,10 +82,36 @@ describe("the paths follow the operations", () => {
     expect(statusesOf(collection, "get")).toEqual(["200", "422"]);
     expect(statusesOf(collection, "post")).toEqual(["201", "400", "413", "422"]);
     expect(statusesOf(one, "get")).toEqual(["200", "404"]);
-    expect(statusesOf(one, "put")).toEqual(["200", "400", "404", "413", "422"]);
-    // A revise answers what a replace does, and 409 where it could not write.
-    expect(statusesOf(one, "patch")).toEqual(["200", "400", "404", "409", "413", "422"]);
-    expect(statusesOf(one, "delete")).toEqual(["204", "404"]);
+    // What writes over a record can be held to a version of it: 412 where it
+    // is not that one, and 409 where it was written to each time.
+    expect(statusesOf(one, "put")).toEqual(["200", "400", "404", "409", "412", "413", "422"]);
+    expect(statusesOf(one, "patch")).toEqual(["200", "400", "404", "409", "412", "413", "422"]);
+    expect(statusesOf(one, "delete")).toEqual(["204", "404", "409", "412"]);
+  });
+
+  it("says which version a record is, and where one is sent back", () => {
+    const { collection, one } = paths([field("total", text)]);
+    const headersOf = (item: unknown, method: string, status: string): readonly string[] =>
+      Object.keys(
+        (item as Record<string, { responses: Record<string, { headers?: object }> }>)[method]
+          ?.responses[status]?.headers ?? {},
+      );
+    const asked = (method: string): unknown =>
+      (one as Record<string, { parameters?: readonly { name: string; in: string }[] }>)[method]
+        ?.parameters;
+
+    expect(headersOf(one, "get", "200")).toEqual(["ETag"]);
+    expect(headersOf(one, "put", "200")).toEqual(["ETag"]);
+    expect(headersOf(one, "patch", "200")).toEqual(["ETag"]);
+    expect(headersOf(collection, "post", "201")).toEqual(["Location", "ETag"]);
+    // A page is many records and has no one version.
+    expect(headersOf(collection, "get", "200")).toEqual([]);
+    expect(["put", "patch", "delete"].map((method) => asked(method))).toEqual(
+      ["put", "patch", "delete"].map(() => [
+        expect.objectContaining({ name: "If-Match", in: "header", required: false }),
+      ]),
+    );
+    expect(asked("get")).toBeUndefined();
   });
 
   it("leaves out a path none of the operations uses", () => {

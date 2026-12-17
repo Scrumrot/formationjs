@@ -253,6 +253,11 @@ export const bookOpenApi = (mount = "/books") => {
               description: "The book, as stored.",
               headers: {
                 Location: { description: "Where it now lives.", schema: { type: "string" } },
+                ETag: {
+                  description:
+                    "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                  schema: { type: "string" },
+                },
               },
               content: { "application/json": { schema: { $ref: "#/components/schemas/Book" } } },
             },
@@ -316,6 +321,13 @@ export const bookOpenApi = (mount = "/books") => {
           responses: {
             "200": {
               description: "The book.",
+              headers: {
+                ETag: {
+                  description:
+                    "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                  schema: { type: "string" },
+                },
+              },
               content: { "application/json": { schema: { $ref: "#/components/schemas/Book" } } },
             },
             "404": {
@@ -337,6 +349,16 @@ export const bookOpenApi = (mount = "/books") => {
           summary: "Replace a book",
           description: "Replaces the whole record: a field the body leaves out is gone, not kept.",
           tags: ["books"],
+          parameters: [
+            {
+              name: "If-Match",
+              in: "header",
+              required: false,
+              description:
+                "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+              schema: { type: "string" },
+            },
+          ],
           requestBody: {
             required: true,
             content: { "application/json": { schema: { $ref: "#/components/schemas/BookInput" } } },
@@ -344,6 +366,13 @@ export const bookOpenApi = (mount = "/books") => {
           responses: {
             "200": {
               description: "The book, as stored.",
+              headers: {
+                ETag: {
+                  description:
+                    "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                  schema: { type: "string" },
+                },
+              },
               content: { "application/json": { schema: { $ref: "#/components/schemas/Book" } } },
             },
             "400": {
@@ -365,6 +394,32 @@ export const bookOpenApi = (mount = "/books") => {
                   schema: {
                     type: "object",
                     properties: { error: { const: "not_found" } },
+                    required: ["error"],
+                  },
+                },
+              },
+            },
+            "409": {
+              description:
+                "The book was written to each time this was about to write. Nothing was written, and the request can be sent again.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { error: { const: "conflict" } },
+                    required: ["error"],
+                  },
+                },
+              },
+            },
+            "412": {
+              description:
+                "The book is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { error: { const: "changed" } },
                     required: ["error"],
                   },
                 },
@@ -406,6 +461,16 @@ export const bookOpenApi = (mount = "/books") => {
           description:
             "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
           tags: ["books"],
+          parameters: [
+            {
+              name: "If-Match",
+              in: "header",
+              required: false,
+              description:
+                "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+              schema: { type: "string" },
+            },
+          ],
           requestBody: {
             required: true,
             content: { "application/json": { schema: { $ref: "#/components/schemas/BookPatch" } } },
@@ -413,6 +478,13 @@ export const bookOpenApi = (mount = "/books") => {
           responses: {
             "200": {
               description: "The book, as stored.",
+              headers: {
+                ETag: {
+                  description:
+                    "The record's version: a tag that is the same exactly when the record is. Send it back as If-Match to write over this record and no other.",
+                  schema: { type: "string" },
+                },
+              },
               content: { "application/json": { schema: { $ref: "#/components/schemas/Book" } } },
             },
             "400": {
@@ -452,6 +524,19 @@ export const bookOpenApi = (mount = "/books") => {
                 },
               },
             },
+            "412": {
+              description:
+                "The book is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { error: { const: "changed" } },
+                    required: ["error"],
+                  },
+                },
+              },
+            },
             "413": {
               description: "The body was over 102400 bytes, and was not read.",
               content: {
@@ -486,6 +571,16 @@ export const bookOpenApi = (mount = "/books") => {
           operationId: "deleteBook",
           summary: "Delete a book",
           tags: ["books"],
+          parameters: [
+            {
+              name: "If-Match",
+              in: "header",
+              required: false,
+              description:
+                "The version of the record this may write over: the ETag it was read with. Left out, it writes over whatever is there. `*` is any record there is.",
+              schema: { type: "string" },
+            },
+          ],
           responses: {
             "204": { description: "Deleted." },
             "404": {
@@ -495,6 +590,32 @@ export const bookOpenApi = (mount = "/books") => {
                   schema: {
                     type: "object",
                     properties: { error: { const: "not_found" } },
+                    required: ["error"],
+                  },
+                },
+              },
+            },
+            "409": {
+              description:
+                "The book was written to each time this was about to write. Nothing was written, and the request can be sent again.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { error: { const: "conflict" } },
+                    required: ["error"],
+                  },
+                },
+              },
+            },
+            "412": {
+              description:
+                "The book is not the one If-Match names: it has been written to since it was read. Nothing was written.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: { error: { const: "changed" } },
                     required: ["error"],
                   },
                 },

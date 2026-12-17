@@ -4,8 +4,8 @@ use sqlx::types::Json;
 
 use super::model::{Task, TaskInput, TaskKey};
 use super::repository::{
-    TaskCreated, TaskListQuery, TaskPage, TaskRepository, TaskRevised, TaskSort, TaskSortBy,
-    TaskStorageError,
+    TaskCreated, TaskListQuery, TaskPage, TaskRemoved, TaskRepository, TaskRevised, TaskSort,
+    TaskSortBy, TaskStorageError,
 };
 
 // Every statement reads a row as one JSON document, built in SQL with the name
@@ -285,5 +285,35 @@ impl TaskRepository for PostgresTaskRepository {
             .await?;
 
         Ok(removed.is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Task) -> Result<(), E> + Send>(
+        &self,
+        key: TaskKey,
+        parting: F,
+    ) -> Result<TaskRemoved<E>, TaskStorageError> {
+        // One transaction, and the row locked in it from the read to the delete: what
+        // `parting` is shown is what is removed. A write to the same record that
+        // arrives meanwhile waits here, and finds it gone.
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Task>> = sqlx::query_scalar(HELD)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        let Some(Json(current)) = row else {
+            return Ok(TaskRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(&current) {
+            return Ok(TaskRemoved::Refused(refusal));
+        }
+
+        let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        transaction.commit().await?;
+        Ok(TaskRemoved::Removed)
     }
 }

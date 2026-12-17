@@ -49,6 +49,7 @@ import {
   isBuilt,
   rustService,
   send,
+  sendHeld,
 } from "./serving";
 
 // The same schema, generated twice: once as a TypeScript service, once as a
@@ -2084,6 +2085,124 @@ describe.each(STORAGES)("revises of one record at the same moment, $name", (stor
 
     expect(rounds.map((round) => round.statuses)).toEqual(rounds.map(() => [200, 200, 200, 200]));
     expect(rounds.map((round) => round.held)).toEqual(rounds.map((round) => round.sent));
+  });
+});
+
+describe.each(STORAGES)("a write that names the version it may go over, $name", (storage) => {
+  const products = RESOURCES.find((resource) => resource.slug === "products");
+
+  if (products === undefined) throw new Error("the fixtures are missing");
+
+  afterAll(() => (DATABASE_URL === undefined ? undefined : dropSchemas(DATABASE_URL)));
+
+  const shelved = products.example.create as Readonly<Record<string, Json>>;
+  const body = (name: string): string => JSON.stringify({ ...shelved, name });
+  /** A version as either server writes one: sixteen hex digits, quoted. */
+  const TAG = /^"[0-9a-f]{16}"$/;
+
+  /**
+   * One record, saved from a version that somebody else has since saved over,
+   * and then written to by every spelling of `If-Match` that names what is
+   * there. What comes back is what a client could tell: statuses, what the
+   * refusals said, and how the versions relate. Never a tag itself, which is
+   * each server's own and is handed back to the server that gave it.
+   */
+  const journey = async (ask: Ask) => {
+    const created = await sendHeld(ask, "POST", "/products", JSON.stringify(shelved));
+    const at = `/products/${keyOf(created, "sku")}`;
+    const first = created.etag ?? "";
+    const read = await sendHeld(ask, "GET", at);
+    const theirs = await sendHeld(ask, "PUT", at, body("Theirs"), first);
+    const stale = [
+      await sendHeld(ask, "PUT", at, body("Mine"), first),
+      await sendHeld(ask, "PATCH", at, JSON.stringify({ name: "Mine" }), first),
+      await sendHeld(ask, "DELETE", at, undefined, first),
+    ];
+    const held = await sendHeld(ask, "GET", at);
+    const any = await sendHeld(ask, "PATCH", at, JSON.stringify({ name: "Any" }), "*");
+    const weak = await sendHeld(
+      ask,
+      "PATCH",
+      at,
+      JSON.stringify({ name: "Weak" }),
+      `W/${any.etag ?? ""}`,
+    );
+    const several = await sendHeld(
+      ask,
+      "PATCH",
+      at,
+      JSON.stringify({ name: "Several" }),
+      `"0000000000000000", ${weak.etag ?? ""}`,
+    );
+    const unnamed = await sendHeld(ask, "PUT", at, body("Unnamed"));
+    const nowhere = [
+      await sendHeld(ask, "PUT", `/products/${products.missing}`, body("Nowhere"), "*"),
+      await sendHeld(ask, "DELETE", `/products/${products.missing}`, undefined, "*"),
+    ];
+    const removed = await sendHeld(ask, "DELETE", at, undefined, unnamed.etag ?? "");
+    const listed = await sendHeld(ask, "GET", "/products");
+
+    return {
+      statuses: [created, read, theirs, ...stale, held, any, weak, several, unnamed]
+        .concat(nowhere, [removed, await sendHeld(ask, "GET", at)])
+        .map((answer) => answer.status),
+      refusals: stale.map((answer) => answer.body),
+      tagged: [created, read, theirs, any, weak, several, unnamed].map((answer) =>
+        TAG.test(answer.etag ?? ""),
+      ),
+      // A record is one version wherever it is answered, and another once written to.
+      sameWhereRead: read.etag === first,
+      anotherOnceSaved: theirs.etag !== first,
+      // What was refused wrote nothing: their save stands, as the version it was.
+      untouched:
+        JSON.stringify(held.body) === JSON.stringify(theirs.body) && held.etag === theirs.etag,
+      // A page is many records, and no one version.
+      pageTagged: TAG.test(listed.etag ?? ""),
+    };
+  };
+
+  it("is answered by the Rust service as by the TypeScript one, version for version", async () => {
+    const fromRust = await journey(await storage.service());
+    const fromTypeScript = await journey(products.typescript());
+
+    expect(fromRust).toEqual({
+      statuses: [201, 200, 200, 412, 412, 412, 200, 200, 200, 200, 200, 404, 404, 204, 404],
+      refusals: [{ error: "changed" }, { error: "changed" }, { error: "changed" }],
+      tagged: [true, true, true, true, true, true, true],
+      sameWhereRead: true,
+      anotherOnceSaved: true,
+      untouched: true,
+      pageTagged: false,
+    });
+    expect(fromTypeScript).toEqual(fromRust);
+  });
+
+  it("lets one of two saves from the same version through, sent at the same moment", async () => {
+    const rust = await storage.service();
+    const created = await sendHeld(rust, "POST", "/products", JSON.stringify(shelved));
+    const at = `/products/${keyOf(created, "sku")}`;
+
+    // Twenty rounds, each from the version the last one left: a race that is
+    // lost one time in ten is won nine, and one round would mostly pass.
+    const rounds = await Array.from({ length: 20 }, (_, round) => round).reduce<
+      Promise<Readonly<{ version: string; statuses: readonly (readonly number[])[] }>>
+    >(
+      async (previous, round) => {
+        const { version, statuses } = await previous;
+        const answers = await Promise.all(
+          ["one", "two"].map((who) => sendHeld(rust, "PUT", at, body(`${who} ${round}`), version)),
+        );
+        const kept = answers.find((answer) => answer.status === 200);
+
+        return {
+          version: kept?.etag ?? "",
+          statuses: [...statuses, answers.map((answer) => answer.status).sort()],
+        };
+      },
+      Promise.resolve({ version: created.etag ?? "", statuses: [] }),
+    );
+
+    expect(rounds.statuses).toEqual(rounds.statuses.map(() => [200, 412]));
   });
 });
 

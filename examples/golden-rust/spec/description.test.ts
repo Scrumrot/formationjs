@@ -78,8 +78,15 @@ const withoutStatus = (operation: Json, status: string): Json => {
 };
 
 /**
- * A part without the answer a revise gives when it lost a race every time it
- * tried: the 409 of a `PATCH`.
+ * What can lose a race: a revise, and a replace or a delete that was held to
+ * a version. A create's 409 is another thing, a key that is taken, and both
+ * services give it.
+ */
+const RACED = ["patch", "put", "delete"];
+
+/**
+ * A part without the answer a write over a record gives when it lost a race
+ * every time it tried: the 409 of a `PATCH`, a `PUT` and a `DELETE`.
  */
 const withoutLostRace = (part: Part): Part => ({
   ...part,
@@ -89,7 +96,7 @@ const withoutLostRace = (part: Part): Part => ({
       Object.fromEntries(
         Object.entries(item).map(([method, operation]) => [
           method,
-          method === "patch" ? withoutStatus(operation, "409") : operation,
+          RACED.includes(method) ? withoutStatus(operation, "409") : operation,
         ]),
       ),
     ]),
@@ -137,7 +144,10 @@ describe.runIf(isBuilt())("where the Rust description differs, by name", () => {
   // holds the record while it decides, so a revise waits its turn and is
   // never told it lost (`agreement.test.ts` sends the revises that show it).
   // A status no route gives is not in the description of the routes.
-  it("a revise that lost a race: a 409 to one, and no such answer from the other", async () => {
+  //
+  // A replace or a delete that names the version it may go over is the same
+  // read, decision and write, and loses or waits the same way.
+  it("a write that lost a race: a 409 to one, and no such answer from the other", async () => {
     const rust = await described();
     const revised = Object.keys(TYPESCRIPT).filter((slug) =>
       answers(asJson(TYPESCRIPT[slug]?.(`/${slug}`)), "patch", "200"),
@@ -150,5 +160,24 @@ describe.runIf(isBuilt())("where the Rust description differs, by name", () => {
     ).toEqual([]);
     expect(revised.filter((slug) => answers(rust[slug] ?? NOTHING, "patch", "409"))).toEqual([]);
     expect(revised.filter((slug) => !answers(rust[slug] ?? NOTHING, "patch", "200"))).toEqual([]);
+    // The other two writes over a record, wherever a resource has them.
+    expect(
+      ["put", "delete"].flatMap((method) =>
+        Object.keys(TYPESCRIPT)
+          .filter((slug) => answers(asJson(TYPESCRIPT[slug]?.(`/${slug}`)), method, "412"))
+          .flatMap((slug) => [
+            answers(asJson(TYPESCRIPT[slug]?.(`/${slug}`)), method, "409"),
+            answers(rust[slug] ?? NOTHING, method, "409"),
+            // What the version did not match is answered by both.
+            answers(rust[slug] ?? NOTHING, method, "412"),
+          ]),
+      ),
+    ).toEqual(
+      ["put", "delete"].flatMap((method) =>
+        Object.keys(TYPESCRIPT)
+          .filter((slug) => answers(asJson(TYPESCRIPT[slug]?.(`/${slug}`)), method, "412"))
+          .flatMap(() => [true, false, true]),
+      ),
+    );
   });
 });

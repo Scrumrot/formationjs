@@ -252,10 +252,19 @@ const repliesOf = (
   };
   // Only a method that sends a body can be told it sent too much of one.
   const tooLarge = bare("too_large");
+  // With the record, its version where the answer said it: what to hand back to
+  // a write that is to go over this record and no other. Left out where the
+  // answer had none, which is an API that does not say, or one behind something
+  // that takes the header away.
+  // Only of formation's own routes: an API that is not its has said nothing of
+  // versions, and a reply does not offer what nothing would ever fill in.
   const holding = (kind: string): Reply => ({
     kind,
-    type: `Readonly<{ kind: "${kind}"; record: ${record} }>`,
+    type: `Readonly<{ kind: "${kind}"; record: ${record}${isOurs(input) ? "; version?: string" : ""} }>`,
   });
+  // What a write that was held to a version can be told: the record is not the
+  // one that was read, or it was written to every time this was about to write.
+  const held = isOurs(input) ? [bare("conflict"), bare("changed")] : [];
 
   return {
     list: {
@@ -292,7 +301,8 @@ const repliesOf = (
         invalid,
         tooLarge,
         bare("not_found"),
-        ...(isOurs(input) ? [] : [bare("conflict")]),
+        // An API with rules of its own can refuse a replace by them.
+        ...(isOurs(input) ? held : [bare("conflict")]),
       ],
     },
     revise: {
@@ -304,12 +314,12 @@ const repliesOf = (
         bare("not_found"),
         // The record was written to every time the routes were about to write:
         // nothing was written, and the same call can be made again.
-        bare("conflict"),
+        ...held,
       ],
     },
     delete: {
       done: bare("removed"),
-      others: [...refused("delete"), bare("not_found")],
+      others: [...refused("delete"), bare("not_found"), ...held],
     },
   };
 };
@@ -345,6 +355,9 @@ const members = (
   names: ClientNames,
 ): Readonly<Record<Operation, string>> => {
   const { server } = input;
+  // The version a write may go over: asked for last, and only of formation's
+  // own routes, which are the ones that read it.
+  const held = isOurs(input) ? ", version?: string" : "";
 
   return {
     list: `list: (query?: Readonly<{ limit?: number; offset?: number${
@@ -353,14 +366,14 @@ const members = (
     read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
     create: `create: (body: ${names.bodyType}) => Promise<${names.replies.create}>;`,
     update: [
-      `update: (id: ${server.names.keyType}, body: ${names.bodyType}) => Promise<${names.replies.update}>;`,
+      `update: (id: ${server.names.keyType}, body: ${names.bodyType}${held}) => Promise<${names.replies.update}>;`,
       ...(isOurs(input)
         ? [
-            `revise: (id: ${server.names.keyType}, changes: ${names.changesType}) => Promise<${names.reviseReply}>;`,
+            `revise: (id: ${server.names.keyType}, changes: ${names.changesType}, version?: string) => Promise<${names.reviseReply}>;`,
           ]
         : []),
     ].join("\n"),
-    delete: `remove: (id: ${server.names.keyType}) => Promise<${names.replies.delete}>;`,
+    delete: `remove: (id: ${server.names.keyType}${held}) => Promise<${names.replies.delete}>;`,
   };
 };
 
@@ -425,6 +438,19 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly string
           `return isObject(value) ? typed<${names.wireType}>(value) : UNDECODED;`,
           "};",
           "",
+          "/**",
+          " * The version a record was answered with, to be spread into its reply: its",
+          " * `ETag`, as it stands. Nothing where the answer had none, which is what a",
+          " * proxy that takes the header away leaves, or a page on another origin whose",
+          " * server does not let it be read. A write then names no version, and goes",
+          " * over whatever is there, as it did before there were versions.",
+          " */",
+          "const versionIn = (response: Response): { version?: string } => {",
+          `const version = response.headers.get("etag");`,
+          "",
+          "return version === null ? {} : { version };",
+          "};",
+          "",
         ])
       : []),
     ...(supports(resource, "list")
@@ -484,6 +510,16 @@ const invalidReply: readonly string[] = [
   "",
   `return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };`,
   "}",
+];
+
+/**
+ * What a write that named a version can be told besides: 412 where the record
+ * is not that one, and 409 where it was written to every time the routes were
+ * about to write. A write that named none is told neither.
+ */
+const heldReplies: readonly string[] = [
+  `if (reply.response.status === 409) return { kind: "conflict" };`,
+  `if (reply.response.status === 412) return { kind: "changed" };`,
 ];
 
 const bodyReplies: readonly string[] = [
@@ -605,7 +641,9 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       "",
       "const record = await recordIn(reply.response);",
       "",
-      `return record === UNDECODED ? unexpected(reply.response) : { kind: "found", record };`,
+      "return record === UNDECODED",
+      "  ? unexpected(reply.response)",
+      `  : { kind: "found", record, ...versionIn(reply.response) };`,
       "},",
     ],
     create: [
@@ -622,49 +660,57 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       "",
       "const record = await recordIn(reply.response);",
       "",
-      `return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };`,
+      "return record === UNDECODED",
+      "  ? unexpected(reply.response)",
+      `  : { kind: "created", record, ...versionIn(reply.response) };`,
       "},",
     ],
     update: [
-      "update: async (id, body) => {",
+      "update: async (id, body, version) => {",
       ...keyGuard(resource),
-      `const reply = await call(() => one(id), "PUT", body);`,
+      `const reply = await call(() => one(id), "PUT", body, version);`,
       "",
       `if (reply.kind === "unreachable") return reply;`,
       ...refusalReplies(server, "update"),
       ...bodyReplies,
       `if (reply.response.status === 404) return { kind: "not_found" };`,
+      ...heldReplies,
       "if (reply.response.status !== 200) return unexpected(reply.response);",
       "",
       "const record = await recordIn(reply.response);",
       "",
-      `return record === UNDECODED ? unexpected(reply.response) : { kind: "replaced", record };`,
+      "return record === UNDECODED",
+      "  ? unexpected(reply.response)",
+      `  : { kind: "replaced", record, ...versionIn(reply.response) };`,
       "},",
-      "revise: async (id, changes) => {",
+      "revise: async (id, changes, version) => {",
       ...keyGuard(resource),
-      `const reply = await call(() => one(id), "PATCH", changes);`,
+      `const reply = await call(() => one(id), "PATCH", changes, version);`,
       "",
       `if (reply.kind === "unreachable") return reply;`,
       // A revise is an update to whoever wrote the rules, as it is to the handlers.
       ...refusalReplies(server, "update"),
       ...bodyReplies,
       `if (reply.response.status === 404) return { kind: "not_found" };`,
-      `if (reply.response.status === 409) return { kind: "conflict" };`,
+      ...heldReplies,
       "if (reply.response.status !== 200) return unexpected(reply.response);",
       "",
       "const record = await recordIn(reply.response);",
       "",
-      `return record === UNDECODED ? unexpected(reply.response) : { kind: "revised", record };`,
+      "return record === UNDECODED",
+      "  ? unexpected(reply.response)",
+      `  : { kind: "revised", record, ...versionIn(reply.response) };`,
       "},",
     ],
     delete: [
-      "remove: async (id) => {",
+      "remove: async (id, version) => {",
       ...keyGuard(resource),
-      `const reply = await call(() => one(id), "DELETE");`,
+      `const reply = await call(() => one(id), "DELETE", undefined, version);`,
       "",
       `if (reply.kind === "unreachable") return reply;`,
       ...refusalReplies(server, "delete"),
       `if (reply.response.status === 404) return { kind: "not_found" };`,
+      ...heldReplies,
       "",
       `return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);`,
       "},",
@@ -831,6 +877,12 @@ export const emitClient = (input: ClientAdapterInput): string => {
     "  address: () => string,",
     "  method: string,",
     "  body?: unknown,",
+    ...(isOurs(input)
+      ? [
+          "  // The version a write may go over, as the record was read with it.",
+          "  version?: string,",
+        ]
+      : []),
     "): Promise<",
     `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
     "> => {",
@@ -840,6 +892,7 @@ export const emitClient = (input: ClientAdapterInput): string => {
     "headers: {",
     `...(typeof options.headers === "function" ? options.headers() : options.headers),`,
     `...(body === undefined ? {} : { "content-type": "application/json" }),`,
+    ...(isOurs(input) ? [`...(version === undefined ? {} : { "if-match": version }),`] : []),
     "},",
     "...(body === undefined ? {} : { body: JSON.stringify(body) }),",
     "});",

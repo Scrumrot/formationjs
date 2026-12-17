@@ -20,6 +20,8 @@ const send = (c: Context, answer: CategoryAnswer): Response => {
   if (answer.status === 201) {
     c.header("Location", `${c.req.path.replace(/\/$/, "")}/${answer.location}`);
   }
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) c.header("ETag", answer.etag);
 
   return c.json(answer.body, answer.status);
 };
@@ -382,11 +384,11 @@ const arrival = (c: Context): Arrived => {
  *     app.route("/categories", createCategoryRoutes(repository, audit));
  *
  *   GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:categoryKey  one record, or 404
+ *   GET    /:categoryKey  one record, with its version as its ETag, or 404
  *   POST   /              create from a JSON body: 201 with a Location, or 422 with issues
- *   PUT    /:categoryKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:categoryKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
- *   DELETE /:categoryKey  204, or 404
+ *   PUT    /:categoryKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:categoryKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
+ *   DELETE /:categoryKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.
  * This module hands it a request's parts and sends back what it says.
@@ -403,13 +405,32 @@ export const createCategoryRoutes = (repository: CategoryRepository, audit?: Aud
   app.get("/:categoryKey", async (c) => send(c, await handlers.read(c.req.param("categoryKey"))));
   app.post("/", async (c) => send(c, await handlers.create(() => bodyOf(c), arrival(c))));
   app.put("/:categoryKey", async (c) =>
-    send(c, await handlers.update(c.req.param("categoryKey"), () => bodyOf(c), arrival(c))),
+    send(
+      c,
+      await handlers.update(
+        c.req.param("categoryKey"),
+        () => bodyOf(c),
+        c.req.header("If-Match"),
+        arrival(c),
+      ),
+    ),
   );
   app.patch("/:categoryKey", async (c) =>
-    send(c, await handlers.revise(c.req.param("categoryKey"), () => bodyOf(c), arrival(c))),
+    send(
+      c,
+      await handlers.revise(
+        c.req.param("categoryKey"),
+        () => bodyOf(c),
+        c.req.header("If-Match"),
+        arrival(c),
+      ),
+    ),
   );
   app.delete("/:categoryKey", async (c) =>
-    send(c, await handlers.remove(c.req.param("categoryKey"), arrival(c))),
+    send(
+      c,
+      await handlers.remove(c.req.param("categoryKey"), c.req.header("If-Match"), arrival(c)),
+    ),
   );
 
   return app;

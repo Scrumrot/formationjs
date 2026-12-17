@@ -16,6 +16,8 @@ const send = (response: Response, answer: SeatAnswer): void => {
   }
   // `baseUrl` is the path these routes were mounted under.
   if (answer.status === 201) response.location(`${response.req.baseUrl}/${answer.location}`);
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) response.set("ETag", answer.etag);
 
   response.status(answer.status).json(answer.body);
 };
@@ -392,11 +394,11 @@ const arrival = (request: Request, response: Response): Arrived => {
  *     app.use("/seats", createSeatRoutes(repository, audit));
  *
  *   GET    /          a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:seatKey  one record, or 404
+ *   GET    /:seatKey  one record, with its version as its ETag, or 404
  *   POST   /          create from a JSON body: 201 with a Location, 422 with issues, or 409
- *   PUT    /:seatKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:seatKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
- *   DELETE /:seatKey  204, or 404
+ *   PUT    /:seatKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:seatKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
+ *   DELETE /:seatKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Express in it.
  * This module hands it a request's parts and sends back what it says. A
@@ -438,6 +440,7 @@ export const createSeatRoutes = (repository: SeatRepository, audit?: Audit): Rou
       await handlers.update(
         request.params.seatKey,
         () => bodyOf(request, response),
+        request.get("If-Match"),
         arrival(request, response),
       ),
     );
@@ -448,12 +451,20 @@ export const createSeatRoutes = (repository: SeatRepository, audit?: Audit): Rou
       await handlers.revise(
         request.params.seatKey,
         () => bodyOf(request, response),
+        request.get("If-Match"),
         arrival(request, response),
       ),
     );
   });
   router.delete("/:seatKey", async (request, response) => {
-    send(response, await handlers.remove(request.params.seatKey, arrival(request, response)));
+    send(
+      response,
+      await handlers.remove(
+        request.params.seatKey,
+        request.get("If-Match"),
+        arrival(request, response),
+      ),
+    );
   });
 
   return router;

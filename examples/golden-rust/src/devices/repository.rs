@@ -126,6 +126,15 @@ pub enum DeviceRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeviceRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type DeviceStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -136,7 +145,9 @@ pub type DeviceStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole device and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was a device to remove.
+/// `remove` resolves whether there was a device to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait DeviceRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -164,6 +175,11 @@ pub trait DeviceRepository: Send + Sync + 'static {
         &self,
         key: DeviceKey,
     ) -> impl Future<Output = Result<bool, DeviceStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Device) -> Result<(), E> + Send>(
+        &self,
+        key: DeviceKey,
+        parting: F,
+    ) -> impl Future<Output = Result<DeviceRemoved<E>, DeviceStorageError>> + Send;
 }
 
 fn spelled(instant: OffsetDateTime) -> String {
@@ -484,5 +500,25 @@ impl DeviceRepository for MemoryDeviceRepository {
 
     async fn remove(&self, key: DeviceKey) -> Result<bool, DeviceStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Device) -> Result<(), E> + Send>(
+        &self,
+        key: DeviceKey,
+        parting: F,
+    ) -> Result<DeviceRemoved<E>, DeviceStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(DeviceRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(DeviceRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(DeviceRemoved::Removed)
     }
 }

@@ -14,6 +14,8 @@ const send = (c: Context, answer: VisitAnswer): Response => {
   if (answer.status === 201) {
     c.header("Location", `${c.req.path.replace(/\/$/, "")}/${answer.location}`);
   }
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) c.header("ETag", answer.etag);
 
   return c.json(answer.body, answer.status);
 };
@@ -376,11 +378,11 @@ const arrival = (c: Context): Arrived => {
  *     app.route("/visits", createVisitRoutes(repository, audit));
  *
  *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:visitKey  one record, or 404
+ *   GET    /:visitKey  one record, with its version as its ETag, or 404
  *   POST   /           create from a JSON body: 201 with a Location, or 422 with issues
- *   PUT    /:visitKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:visitKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
- *   DELETE /:visitKey  204, or 404
+ *   PUT    /:visitKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:visitKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
+ *   DELETE /:visitKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.
  * This module hands it a request's parts and sends back what it says.
@@ -397,13 +399,29 @@ export const createVisitRoutes = (repository: VisitRepository, audit?: Audit): H
   app.get("/:visitKey", async (c) => send(c, await handlers.read(c.req.param("visitKey"))));
   app.post("/", async (c) => send(c, await handlers.create(() => bodyOf(c), arrival(c))));
   app.put("/:visitKey", async (c) =>
-    send(c, await handlers.update(c.req.param("visitKey"), () => bodyOf(c), arrival(c))),
+    send(
+      c,
+      await handlers.update(
+        c.req.param("visitKey"),
+        () => bodyOf(c),
+        c.req.header("If-Match"),
+        arrival(c),
+      ),
+    ),
   );
   app.patch("/:visitKey", async (c) =>
-    send(c, await handlers.revise(c.req.param("visitKey"), () => bodyOf(c), arrival(c))),
+    send(
+      c,
+      await handlers.revise(
+        c.req.param("visitKey"),
+        () => bodyOf(c),
+        c.req.header("If-Match"),
+        arrival(c),
+      ),
+    ),
   );
   app.delete("/:visitKey", async (c) =>
-    send(c, await handlers.remove(c.req.param("visitKey"), arrival(c))),
+    send(c, await handlers.remove(c.req.param("visitKey"), c.req.header("If-Match"), arrival(c))),
   );
 
   return app;

@@ -4,8 +4,8 @@ use sqlx::types::Json;
 
 use super::model::{Device, DeviceInput, DeviceKey};
 use super::repository::{
-    DeviceCreated, DeviceListQuery, DevicePage, DeviceRepository, DeviceRevised, DeviceSort,
-    DeviceSortBy, DeviceStorageError,
+    DeviceCreated, DeviceListQuery, DevicePage, DeviceRemoved, DeviceRepository, DeviceRevised,
+    DeviceSort, DeviceSortBy, DeviceStorageError,
 };
 
 // Every statement reads a row as one JSON document, built in SQL with the name
@@ -271,5 +271,35 @@ impl DeviceRepository for PostgresDeviceRepository {
             .await?;
 
         Ok(removed.is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Device) -> Result<(), E> + Send>(
+        &self,
+        key: DeviceKey,
+        parting: F,
+    ) -> Result<DeviceRemoved<E>, DeviceStorageError> {
+        // One transaction, and the row locked in it from the read to the delete: what
+        // `parting` is shown is what is removed. A write to the same record that
+        // arrives meanwhile waits here, and finds it gone.
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Device>> = sqlx::query_scalar(HELD)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        let Some(Json(current)) = row else {
+            return Ok(DeviceRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(&current) {
+            return Ok(DeviceRemoved::Refused(refusal));
+        }
+
+        let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        transaction.commit().await?;
+        Ok(DeviceRemoved::Removed)
     }
 }

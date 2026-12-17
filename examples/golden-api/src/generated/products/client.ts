@@ -61,34 +61,41 @@ export type ProductListReply =
   | ProductFailure;
 
 export type ProductReadReply =
-  | Readonly<{ kind: "found"; record: ProductWire }>
+  | Readonly<{ kind: "found"; record: ProductWire; version?: string }>
   | Readonly<{ kind: "not_found" }>
   | ProductFailure;
 
 export type ProductCreateReply =
-  | Readonly<{ kind: "created"; record: ProductWire }>
+  | Readonly<{ kind: "created"; record: ProductWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly ProductIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | Readonly<{ kind: "conflict" }>
   | ProductFailure;
 
 export type ProductUpdateReply =
-  | Readonly<{ kind: "replaced"; record: ProductWire }>
-  | Readonly<{ kind: "invalid"; issues: readonly ProductIssue[] }>
-  | Readonly<{ kind: "too_large" }>
-  | Readonly<{ kind: "not_found" }>
-  | ProductFailure;
-
-export type ProductReviseReply =
-  | Readonly<{ kind: "revised"; record: ProductWire }>
+  | Readonly<{ kind: "replaced"; record: ProductWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly ProductIssue[] }>
   | Readonly<{ kind: "too_large" }>
   | Readonly<{ kind: "not_found" }>
   | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | ProductFailure;
+
+export type ProductReviseReply =
+  | Readonly<{ kind: "revised"; record: ProductWire; version?: string }>
+  | Readonly<{ kind: "invalid"; issues: readonly ProductIssue[] }>
+  | Readonly<{ kind: "too_large" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
   | ProductFailure;
 
 export type ProductRemoveReply =
-  Readonly<{ kind: "removed" }> | Readonly<{ kind: "not_found" }> | ProductFailure;
+  | Readonly<{ kind: "removed" }>
+  | Readonly<{ kind: "not_found" }>
+  | Readonly<{ kind: "conflict" }>
+  | Readonly<{ kind: "changed" }>
+  | ProductFailure;
 
 /**
  * The product routes, called. Every method resolves to a reply to switch on;
@@ -105,9 +112,9 @@ export type ProductClient = Readonly<{
   ) => Promise<ProductListReply>;
   read: (id: ProductKey) => Promise<ProductReadReply>;
   create: (body: ProductBody) => Promise<ProductCreateReply>;
-  update: (id: ProductKey, body: ProductBody) => Promise<ProductUpdateReply>;
-  revise: (id: ProductKey, changes: ProductPatch) => Promise<ProductReviseReply>;
-  remove: (id: ProductKey) => Promise<ProductRemoveReply>;
+  update: (id: ProductKey, body: ProductBody, version?: string) => Promise<ProductUpdateReply>;
+  revise: (id: ProductKey, changes: ProductPatch, version?: string) => Promise<ProductReviseReply>;
+  remove: (id: ProductKey, version?: string) => Promise<ProductRemoveReply>;
 }>;
 
 // A body that is not JSON is not something these routes send, so it is a
@@ -140,6 +147,19 @@ const recordIn = async (response: Response): Promise<ProductWire | typeof UNDECO
   const value = await decode(response);
 
   return isObject(value) ? typed<ProductWire>(value) : UNDECODED;
+};
+
+/**
+ * The version a record was answered with, to be spread into its reply: its
+ * `ETag`, as it stands. Nothing where the answer had none, which is what a
+ * proxy that takes the header away leaves, or a page on another origin whose
+ * server does not let it be read. A write then names no version, and goes
+ * over whatever is there, as it did before there were versions.
+ */
+const versionIn = (response: Response): { version?: string } => {
+  const version = response.headers.get("etag");
+
+  return version === null ? {} : { version };
 };
 
 /**
@@ -212,6 +232,8 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
     address: () => string,
     method: string,
     body?: unknown,
+    // The version a write may go over, as the record was read with it.
+    version?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -222,6 +244,7 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
         headers: {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(version === undefined ? {} : { "if-match": version }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -280,7 +303,9 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "found", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "found", record, ...versionIn(reply.response) };
     },
     create: async (body) => {
       const reply = await call(() => collection, "POST", body);
@@ -297,31 +322,14 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "created", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "created", record, ...versionIn(reply.response) };
     },
-    update: async (id, body) => {
+    update: async (id, body, version) => {
       if (unaddressable(id)) return { kind: "not_found" };
 
-      const reply = await call(() => one(id), "PUT", body);
-
-      if (reply.kind === "unreachable") return reply;
-      if (reply.response.status === 413) return { kind: "too_large" };
-      if (reply.response.status === 422) {
-        const issues = await issuesIn(reply.response);
-
-        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
-      }
-      if (reply.response.status === 404) return { kind: "not_found" };
-      if (reply.response.status !== 200) return unexpected(reply.response);
-
-      const record = await recordIn(reply.response);
-
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "replaced", record };
-    },
-    revise: async (id, changes) => {
-      if (unaddressable(id)) return { kind: "not_found" };
-
-      const reply = await call(() => one(id), "PATCH", changes);
+      const reply = await call(() => one(id), "PUT", body, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 413) return { kind: "too_large" };
@@ -332,19 +340,47 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
       }
       if (reply.response.status === 404) return { kind: "not_found" };
       if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
       if (reply.response.status !== 200) return unexpected(reply.response);
 
       const record = await recordIn(reply.response);
 
-      return record === UNDECODED ? unexpected(reply.response) : { kind: "revised", record };
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "replaced", record, ...versionIn(reply.response) };
     },
-    remove: async (id) => {
+    revise: async (id, changes, version) => {
       if (unaddressable(id)) return { kind: "not_found" };
 
-      const reply = await call(() => one(id), "DELETE");
+      const reply = await call(() => one(id), "PATCH", changes, version);
+
+      if (reply.kind === "unreachable") return reply;
+      if (reply.response.status === 413) return { kind: "too_large" };
+      if (reply.response.status === 422) {
+        const issues = await issuesIn(reply.response);
+
+        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
+      }
+      if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
+      if (reply.response.status !== 200) return unexpected(reply.response);
+
+      const record = await recordIn(reply.response);
+
+      return record === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "revised", record, ...versionIn(reply.response) };
+    },
+    remove: async (id, version) => {
+      if (unaddressable(id)) return { kind: "not_found" };
+
+      const reply = await call(() => one(id), "DELETE", undefined, version);
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 404) return { kind: "not_found" };
+      if (reply.response.status === 409) return { kind: "conflict" };
+      if (reply.response.status === 412) return { kind: "changed" };
 
       return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);
     },

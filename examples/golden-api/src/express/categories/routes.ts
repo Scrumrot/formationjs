@@ -22,6 +22,8 @@ const send = (response: Response, answer: CategoryAnswer): void => {
   }
   // `baseUrl` is the path these routes were mounted under.
   if (answer.status === 201) response.location(`${response.req.baseUrl}/${answer.location}`);
+  // A record's version, for a caller to send back as `If-Match`.
+  if ("etag" in answer) response.set("ETag", answer.etag);
 
   response.status(answer.status).json(answer.body);
 };
@@ -398,11 +400,11 @@ const arrival = (request: Request, response: Response): Arrived => {
  *     app.use("/categories", createCategoryRoutes(repository, audit));
  *
  *   GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
- *   GET    /:categoryKey  one record, or 404
+ *   GET    /:categoryKey  one record, with its version as its ETag, or 404
  *   POST   /              create from a JSON body: 201 with a Location, or 422 with issues
- *   PUT    /:categoryKey  replace from a JSON body: 200, 422 with issues, or 404
- *   PATCH  /:categoryKey  replace the fields a JSON body names: 200, 422 with issues, 404, or 409
- *   DELETE /:categoryKey  204, or 404
+ *   PUT    /:categoryKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
+ *   PATCH  /:categoryKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
+ *   DELETE /:categoryKey  204, 404, 409, or 412
  *
  * What each one answers is decided in `./handlers`, which has no Express in it.
  * This module hands it a request's parts and sends back what it says. A
@@ -444,6 +446,7 @@ export const createCategoryRoutes = (repository: CategoryRepository, audit?: Aud
       await handlers.update(
         request.params.categoryKey,
         () => bodyOf(request, response),
+        request.get("If-Match"),
         arrival(request, response),
       ),
     );
@@ -454,12 +457,20 @@ export const createCategoryRoutes = (repository: CategoryRepository, audit?: Aud
       await handlers.revise(
         request.params.categoryKey,
         () => bodyOf(request, response),
+        request.get("If-Match"),
         arrival(request, response),
       ),
     );
   });
   router.delete("/:categoryKey", async (request, response) => {
-    send(response, await handlers.remove(request.params.categoryKey, arrival(request, response)));
+    send(
+      response,
+      await handlers.remove(
+        request.params.categoryKey,
+        request.get("If-Match"),
+        arrival(request, response),
+      ),
+    );
   });
 
   return router;

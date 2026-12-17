@@ -201,7 +201,10 @@ const traitMembers = (names: RustNames): Readonly<Record<Operation, readonly str
       `fn update(&self, key: ${names.key}, input: ${names.input}) -> ${result(`Option<${names.record}>`)};`,
       `fn revise<E: Send, F: Fn(&${names.record}) -> Result<${names.input}, E> + Send>(&self, key: ${names.key}, change: F) -> ${result(`${names.revised}<E>`)};`,
     ],
-    delete: [`fn remove(&self, key: ${names.key}) -> ${result("bool")};`],
+    delete: [
+      `fn remove(&self, key: ${names.key}) -> ${result("bool")};`,
+      `fn remove_if<E: Send, F: Fn(&${names.record}) -> Result<(), E> + Send>(&self, key: ${names.key}, parting: F) -> ${result(`${names.removed}<E>`)};`,
+    ],
   };
 };
 
@@ -820,6 +823,24 @@ const methods = (
     "Ok(self.held().records.remove(&key).is_some())",
     "}",
     "",
+    // The same remove, with `parting` asked between finding the record and
+    // removing it, under the one lock.
+    `async fn remove_if<E: Send, F: Fn(&${names.record}) -> Result<(), E> + Send>(&self, key: ${names.key}, parting: F) -> Result<${names.removed}<E>, ${names.storageError}> {`,
+    "// Held for all of it: `parting` is shown the record, and that record is",
+    "// the one removed, with nothing between.",
+    "let mut held = self.held();",
+    "let Some(existing) = held.records.get(&key) else {",
+    `return Ok(${names.removed}::Missing);`,
+    "};",
+    "",
+    "if let Err(refusal) = parting(existing) {",
+    `return Ok(${names.removed}::Refused(refusal));`,
+    "}",
+    "",
+    "held.records.remove(&key);",
+    `Ok(${names.removed}::Removed)`,
+    "}",
+    "",
   ],
 });
 
@@ -1008,6 +1029,19 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           "",
         ]
       : []),
+    ...(supports(resource, "delete")
+      ? [
+          "/// What a remove that was asked about first came to. `E` is whatever `parting`",
+          "/// refuses with: the repository hands it back and does not look at it.",
+          "#[derive(Debug, Clone, PartialEq)]",
+          `pub enum ${names.removed}<E> {`,
+          "Removed,",
+          "Refused(E),",
+          "Missing,",
+          "}",
+          "",
+        ]
+      : []),
     "/// What storage itself got wrong: a database that is down, a query it refused.",
     "/// Never something a client sent. The routes answer it with a 500.",
     `pub type ${names.storageError} = Box<dyn std::error::Error + Send + Sync>;`,
@@ -1022,7 +1056,12 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
         ]
       : []),
     ...(supports(resource, "delete")
-      ? ["///", `/// \`remove\` resolves whether there was ${article(noun)} ${noun} to remove.`]
+      ? [
+          "///",
+          `/// \`remove\` resolves whether there was ${article(noun)} ${noun} to remove. \`remove_if\` shows`,
+          "/// `parting` the record as it is held, and removes that record and no other",
+          "/// unless it refuses.",
+        ]
       : []),
     `pub trait ${names.repository}: Send + Sync + 'static {`,
     ...resource.operations.flatMap((operation) => members[operation]),

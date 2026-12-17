@@ -1003,15 +1003,25 @@ was measured. It is not built.
   a route that refuses it and reads the refusal every time.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
-what is here before it was. None is begun. In the order they are worth doing:
+what is here before it was. The first is built and the rest are not begun. In the order
+they are worth doing:
 
-- **A save that would undo somebody else's.** The form a page edits a record with sends the
-  whole record, and the replace behind it is `where "id" = $1`: of two people who open one
-  record, the second to save puts back what the first changed, and nobody is told. A revise
-  already reads a record's version and writes only over that one, so what is missing is the
-  version leaving the service and coming back: an `ETag` on a read, `If-Match` on a replace
-  and a delete, one more reply for the client (the record has changed since), and a page that
-  says so and offers what is there now. In both languages, and held to one answer.
+- **A save that would undo somebody else's. Built.** The form a page edits a record with
+  sends the whole record, and the replace behind it was `where "id" = $1`: of two people
+  who opened one record, the second to save put back what the first changed, and nobody was
+  told. Now a record is answered with its version (`ETag`), a replace, a revise and a
+  delete take it back (`If-Match`) and answer 412 where the record is another, the client
+  hands the version over and has a `changed` reply, and the list page reads the record as
+  its form opens and sends that version with the save. In both languages, held to one
+  answer by `examples/golden-rust`. The version is a tag made of the record as answered
+  (FNV-1a over its JSON) and stored nowhere, so a repository's type says nothing of it and
+  no table has a column for it. What serves a full-stack app hands `If-Match` on by default
+  (`SENT_ON`), since a save that arrived without it would go over anything. A write that
+  names no version is the write it was: `If-Match` is not required, which is the one call
+  here somebody may want made the other way (a setting that answers 428 without it). Not
+  built: the page holds a save to a version and not a delete, and on `changed` it says so
+  and leaves reopening the record to whoever is at it, where it could show the two side by
+  side.
 - **One record that points at another.** The first gap of §10 a prototype meets (an order
   has a customer). The schema says which resource a field names, in the one place for what
   its keywords cannot say (below). Then the column has a foreign key and an index, the routes

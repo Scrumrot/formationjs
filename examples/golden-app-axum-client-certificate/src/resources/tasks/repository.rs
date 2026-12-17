@@ -134,6 +134,15 @@ pub enum TaskRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TaskRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type TaskStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -144,7 +153,9 @@ pub type TaskStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole task and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was a task to remove.
+/// `remove` resolves whether there was a task to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait TaskRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -169,6 +180,11 @@ pub trait TaskRepository: Send + Sync + 'static {
         change: F,
     ) -> impl Future<Output = Result<TaskRevised<E>, TaskStorageError>> + Send;
     fn remove(&self, key: TaskKey) -> impl Future<Output = Result<bool, TaskStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Task) -> Result<(), E> + Send>(
+        &self,
+        key: TaskKey,
+        parting: F,
+    ) -> impl Future<Output = Result<TaskRemoved<E>, TaskStorageError>> + Send;
 }
 
 /// This moment as ISO text in UTC, to the millisecond: the spelling every
@@ -467,5 +483,25 @@ impl TaskRepository for MemoryTaskRepository {
 
     async fn remove(&self, key: TaskKey) -> Result<bool, TaskStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Task) -> Result<(), E> + Send>(
+        &self,
+        key: TaskKey,
+        parting: F,
+    ) -> Result<TaskRemoved<E>, TaskStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(TaskRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(TaskRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(TaskRemoved::Removed)
     }
 }

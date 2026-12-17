@@ -107,6 +107,15 @@ pub enum BookRevised<E> {
     Missing,
 }
 
+/// What a remove that was asked about first came to. `E` is whatever `parting`
+/// refuses with: the repository hands it back and does not look at it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BookRemoved<E> {
+    Removed,
+    Refused(E),
+    Missing,
+}
+
 /// What storage itself got wrong: a database that is down, a query it refused.
 /// Never something a client sent. The routes answer it with a 500.
 pub type BookStorageError = Box<dyn std::error::Error + Send + Sync>;
@@ -117,7 +126,9 @@ pub type BookStorageError = Box<dyn std::error::Error + Send + Sync>;
 /// `update` replaces the whole book and resolves `None` when there is none
 /// with that key.
 ///
-/// `remove` resolves whether there was a book to remove.
+/// `remove` resolves whether there was a book to remove. `remove_if` shows
+/// `parting` the record as it is held, and removes that record and no other
+/// unless it refuses.
 pub trait BookRepository: Send + Sync + 'static {
     fn list(
         &self,
@@ -142,6 +153,11 @@ pub trait BookRepository: Send + Sync + 'static {
         change: F,
     ) -> impl Future<Output = Result<BookRevised<E>, BookStorageError>> + Send;
     fn remove(&self, key: BookKey) -> impl Future<Output = Result<bool, BookStorageError>> + Send;
+    fn remove_if<E: Send, F: Fn(&Book) -> Result<(), E> + Send>(
+        &self,
+        key: BookKey,
+        parting: F,
+    ) -> impl Future<Output = Result<BookRemoved<E>, BookStorageError>> + Send;
 }
 
 /// What the repository below holds. Kept in key order, which is the order a
@@ -384,5 +400,25 @@ impl BookRepository for MemoryBookRepository {
 
     async fn remove(&self, key: BookKey) -> Result<bool, BookStorageError> {
         Ok(self.held().records.remove(&key).is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Book) -> Result<(), E> + Send>(
+        &self,
+        key: BookKey,
+        parting: F,
+    ) -> Result<BookRemoved<E>, BookStorageError> {
+        // Held for all of it: `parting` is shown the record, and that record is
+        // the one removed, with nothing between.
+        let mut held = self.held();
+        let Some(existing) = held.records.get(&key) else {
+            return Ok(BookRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(existing) {
+            return Ok(BookRemoved::Refused(refusal));
+        }
+
+        held.records.remove(&key);
+        Ok(BookRemoved::Removed)
     }
 }

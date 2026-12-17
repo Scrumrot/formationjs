@@ -67,6 +67,12 @@ app as well, every one of them is under `/api` (`/api/tasks`, `/api/openapi.json
 and a field sent as null is blanked. Two of them sent to one record at the same moment
 are applied one after the other, so neither undoes the other.
 
+A record is answered with its version, as an `ETag`. Send that back as `If-Match` with a
+`PUT`, a `PATCH` or a `DELETE`, and the write goes through only while the record is still
+that version: where somebody has written to it since, the answer is 412
+`{ "error": "changed" }` and nothing is written. A write that sends no `If-Match` goes
+over whatever is there.
+
 A list is narrowed by a query parameter named for a field, to the records that hold
 exactly that value: the fields a client sends that are text, true or false, or a whole
 number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range apart, is

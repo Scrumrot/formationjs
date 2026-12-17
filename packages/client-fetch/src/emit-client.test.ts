@@ -150,7 +150,9 @@ describe("the operations decide the client's shape", () => {
     const source = output.files[0]?.content ?? "";
 
     expect(source).toContain("read: (id: OrderKey) => Promise<OrderReadReply>;");
-    expect(source).toContain("remove: (id: OrderKey) => Promise<OrderRemoveReply>;");
+    expect(source).toContain(
+      "remove: (id: OrderKey, version?: string) => Promise<OrderRemoveReply>;",
+    );
     expect(source).not.toContain("create:");
     expect(source).not.toContain("list:");
     expect(output.publicTypes).toEqual([
@@ -180,9 +182,9 @@ describe("a record is typed as it arrives, not as the server holds it", () => {
 
     expect(source).toContain("export type OrderWire = OnTheWire<Order>;");
     expect(source).toContain('Readonly<{ kind: "ok"; page: OnTheWire<OrderPage> }>');
-    expect(source).toContain('Readonly<{ kind: "found"; record: OrderWire }>');
-    expect(source).toContain('Readonly<{ kind: "created"; record: OrderWire }>');
-    expect(source).toContain('Readonly<{ kind: "replaced"; record: OrderWire }>');
+    expect(source).toContain('Readonly<{ kind: "found"; record: OrderWire; version?: string }>');
+    expect(source).toContain('Readonly<{ kind: "created"; record: OrderWire; version?: string }>');
+    expect(source).toContain('Readonly<{ kind: "replaced"; record: OrderWire; version?: string }>');
     expect(source).toContain("typed<OnTheWire<OrderPage>>(value)");
     expect(source).toContain("typed<OrderWire>(value)");
     // No reply and no cast names the server's own record type: a Date typed
@@ -267,8 +269,10 @@ describe("no method rejects", () => {
 
     // `encodeURIComponent` throws on half a surrogate pair.
     expect(source).toContain('const reply = await call(() => one(id), "GET");');
-    expect(source).toContain('const reply = await call(() => one(id), "PUT", body);');
-    expect(source).toContain('const reply = await call(() => one(id), "DELETE");');
+    expect(source).toContain('const reply = await call(() => one(id), "PUT", body, version);');
+    expect(source).toContain(
+      'const reply = await call(() => one(id), "DELETE", undefined, version);',
+    );
     expect(source).toContain('const reply = await call(() => collection, "POST", body);');
   });
 });
@@ -359,9 +363,9 @@ describe("a key no address can end in", () => {
     expect(guards(source)).toBe(4);
     // The first thing each of the four does, so nothing is built and nothing sent.
     expect(source).toContain(["read: async (id) => {", GUARD].join("\n"));
-    expect(source).toContain(["update: async (id, body) => {", GUARD].join("\n"));
-    expect(source).toContain(["revise: async (id, changes) => {", GUARD].join("\n"));
-    expect(source).toContain(["remove: async (id) => {", GUARD].join("\n"));
+    expect(source).toContain(["update: async (id, body, version) => {", GUARD].join("\n"));
+    expect(source).toContain(["revise: async (id, changes, version) => {", GUARD].join("\n"));
+    expect(source).toContain(["remove: async (id, version) => {", GUARD].join("\n"));
   });
 
   it("is asked of a uuid too, which is text to the compiler and to a URL", () => {
@@ -431,9 +435,57 @@ describe("the key decides whether a create can conflict", () => {
     expect(between(source, "export type OrderReviseReply", ";\n")).toContain(
       '| Readonly<{ kind: "conflict" }>',
     );
-    expect(between(source, "revise: async (id, changes) => {", "},\n")).toContain(
+    expect(between(source, "revise: async (id, changes, version) => {", "},\n")).toContain(
       'if (reply.response.status === 409) return { kind: "conflict" };',
     );
+  });
+});
+
+describe("a record's version", () => {
+  it("is handed over with every record that is answered, where the answer said it", () => {
+    const source = client([field("total", text)]);
+
+    expect(source).toContain('const version = response.headers.get("etag");');
+    // Spread, so that a reply without one has no `version` at all: under
+    // `exactOptionalPropertyTypes` an `undefined` there would not compile.
+    expect(source).toContain("return version === null ? {} : { version };");
+    expect(
+      ["found", "created", "replaced", "revised"].filter((kind) =>
+        source.includes(`{ kind: "${kind}", record, ...versionIn(reply.response) }`),
+      ),
+    ).toEqual(["found", "created", "replaced", "revised"]);
+  });
+
+  it("goes back as If-Match with a write that names it, and not with one that does not", () => {
+    const source = client([field("total", text)]);
+
+    expect(source).toContain('...(version === undefined ? {} : { "if-match": version }),');
+    expect(source).toContain(
+      "update: (id: OrderKey, body: OrderBody, version?: string) => Promise<OrderUpdateReply>;",
+    );
+  });
+
+  it("can be found to be another's: a write that named it is told so, and wrote nothing", () => {
+    const source = client([field("total", text)]);
+    const told = (from: string): string => between(source, from, "},\n");
+
+    expect(
+      ["OrderUpdateReply", "OrderReviseReply", "OrderRemoveReply"].map((type) =>
+        between(source, `export type ${type}`, ";\n").includes('Readonly<{ kind: "changed" }>'),
+      ),
+    ).toEqual([true, true, true]);
+    expect(
+      [
+        "update: async (id, body, version) => {",
+        "revise: async (id, changes, version) => {",
+        "remove: async (id, version) => {",
+      ].map((method) =>
+        told(method).includes('if (reply.response.status === 412) return { kind: "changed" };'),
+      ),
+    ).toEqual([true, true, true]);
+    // A create writes over nothing, and a read writes nothing.
+    expect(between(source, "export type OrderCreateReply", ";\n")).not.toContain("changed");
+    expect(between(source, "export type OrderReadReply", ";\n")).not.toContain("changed");
   });
 
   it("has one for a key the client mints", () => {
@@ -558,12 +610,20 @@ describe("what the adapter says its methods answer", () => {
     expect(methods.update).toEqual({
       name: "update",
       done: "replaced",
-      others: ["invalid", "too_large", "not_found", "unreachable", "unexpected"],
+      others: [
+        "invalid",
+        "too_large",
+        "not_found",
+        "conflict",
+        "changed",
+        "unreachable",
+        "unexpected",
+      ],
     });
     expect(methods.delete).toEqual({
       name: "remove",
       done: "removed",
-      others: ["not_found", "unreachable", "unexpected"],
+      others: ["not_found", "conflict", "changed", "unreachable", "unexpected"],
     });
   });
 
@@ -606,10 +666,10 @@ describe("a revise", () => {
       "export type OrderPatch = { readonly [Field in keyof OrderBody]?: OrderBody[Field] | null };",
     );
     expect(source).toContain(
-      "revise: (id: OrderKey, changes: OrderPatch) => Promise<OrderReviseReply>;",
+      "revise: (id: OrderKey, changes: OrderPatch, version?: string) => Promise<OrderReviseReply>;",
     );
-    expect(source).toContain('const reply = await call(() => one(id), "PATCH", changes);');
-    expect(source).toContain('{ kind: "revised", record };');
+    expect(source).toContain('const reply = await call(() => one(id), "PATCH", changes, version);');
+    expect(source).toContain('{ kind: "revised", record, ...versionIn(reply.response) };');
   });
 
   it("is there with an update and not without one", () => {

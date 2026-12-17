@@ -4,7 +4,7 @@ use sqlx::types::Json;
 
 use super::model::{Tag, TagInput, TagKey};
 use super::repository::{
-    TagCreated, TagListQuery, TagPage, TagRepository, TagRevised, TagSort, TagSortBy,
+    TagCreated, TagListQuery, TagPage, TagRemoved, TagRepository, TagRevised, TagSort, TagSortBy,
     TagStorageError,
 };
 
@@ -245,5 +245,35 @@ impl TagRepository for PostgresTagRepository {
             .await?;
 
         Ok(removed.is_some())
+    }
+
+    async fn remove_if<E: Send, F: Fn(&Tag) -> Result<(), E> + Send>(
+        &self,
+        key: TagKey,
+        parting: F,
+    ) -> Result<TagRemoved<E>, TagStorageError> {
+        // One transaction, and the row locked in it from the read to the delete: what
+        // `parting` is shown is what is removed. A write to the same record that
+        // arrives meanwhile waits here, and finds it gone.
+        let mut transaction = self.pool.begin().await?;
+        let row: Option<Json<Tag>> = sqlx::query_scalar(HELD)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+        let Some(Json(current)) = row else {
+            return Ok(TagRemoved::Missing);
+        };
+
+        if let Err(refusal) = parting(&current) {
+            return Ok(TagRemoved::Refused(refusal));
+        }
+
+        let _removed: Option<i32> = sqlx::query_scalar(REMOVE)
+            .bind(&key)
+            .fetch_optional(&mut *transaction)
+            .await?;
+
+        transaction.commit().await?;
+        Ok(TagRemoved::Removed)
     }
 }
