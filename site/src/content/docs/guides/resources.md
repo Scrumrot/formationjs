@@ -85,17 +85,19 @@ there is no router, such as a serverless function.
 | Request        | Answers                                                                               |
 | -------------- | ------------------------------------------------------------------------------------- |
 | `GET /`        | 200 with `{ items, total }`; `?limit` (1 to 200, default 50), `?offset`, filters; 422 |
-| `GET /:key`    | 200 with the record, or 404                                                           |
+| `GET /:key`    | 200 with the record and its version as `ETag`, or 404                                 |
 | `POST /`       | 201 with the record and a `Location`, 400, 413, 422, or 409 for a client's key in use |
-| `PUT /:key`    | replaces the whole record: 200, 400, 404, 413 or 422                                  |
-| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 413 or 422                    |
-| `DELETE /:key` | 204, or 404                                                                           |
+| `PUT /:key`    | replaces the whole record: 200, 400, 404, 409, 412, 413 or 422                        |
+| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 412, 413 or 422               |
+| `DELETE /:key` | 204, 404, 409 or 412                                                                  |
 
 - **422** `{ "error": "invalid", "issues": [{ "path", "message" }] }`: the body broke the
   schema's rules. Each `path` is dotted (`lines.0.sku`), the same path a generated form
   binds that field by. Nothing is stored.
 - **400** `{ "error": "malformed" }`: the body was not JSON.
 - **413** `{ "error": "too_large" }`: the body was over 100 kB.
+- **412** `{ "error": "changed" }`: the write named a version of the record, and the record
+  has been written to since. Nothing is stored.
 
 The validator, the routes and the table are read off the same fields, so the API does not
 accept what the table refuses. A field the schema marks `readOnly` is never taken from a
@@ -103,6 +105,20 @@ client: the key is made, `createdAt` and `updatedAt` are stamped.
 
 `PATCH` keeps the fields its body does not name, and blanks a field sent as `null`. Two
 `PATCH` requests to one record at the same moment are applied one after the other.
+
+## A save that does not undo somebody else's
+
+Every answer that is one record says which version of it that is, in its `ETag`. The tag
+is made of the record as it is answered and is stored nowhere, so there is no column for
+it. Send it back as `If-Match` on a `PUT`, a `PATCH` or a `DELETE` and the write goes
+through only if the record is still that version. Where somebody has written to it since,
+the answer is 412 and nothing is stored: read the record again, show what is there now,
+and let the person decide.
+
+A write with no `If-Match` goes over whatever is there, so sending one is the caller's
+choice. `If-Match: *` matches any record there is. A 409 on such a write means the
+record was written to every time the write was tried, and the same request can be made
+again; a Rust service makes the write wait its turn and never answers it.
 
 ## Narrowing, sorting and paging a list
 
@@ -149,16 +165,23 @@ switch (reply.kind) {
 
 Every method resolves to a reply and none throws, so you `switch` on `kind`:
 
-| Method              | Reply kinds, besides `unreachable` and `unexpected`                        |
-| ------------------- | -------------------------------------------------------------------------- |
-| `list(query?)`      | `ok` (with `page`); `invalid` where the list has filters                   |
-| `read(id)`          | `found` (with `record`), `not_found`                                       |
-| `create(body)`      | `created` (with `record`), `invalid`, `too_large`, `conflict`              |
-| `update(id, body)`  | `replaced` (with `record`), `invalid`, `too_large`, `not_found`            |
-| `revise(id, patch)` | `revised` (with `record`), `invalid`, `too_large`, `not_found`, `conflict` |
-| `remove(id)`        | `removed`, `not_found`                                                     |
+| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| `list(query?)`                | `ok` (with `page`); `invalid` where the list has filters                                          |
+| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                   |
+| `create(body)`                | `created` (with `record`), `invalid`, `too_large`, `conflict`                                     |
+| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed` |
+| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`  |
+| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`                                                     |
 
-`conflict` is a reply of `create` only where the client makes the key. `list` takes
+`version` is the record's `ETag`. Hand it back as the last argument of `update`, `revise`
+or `remove` and the write goes through only if the record is still that version; the
+reply is `changed` where it is not, and nothing was written. A call without one writes
+over whatever is there.
+
+`conflict` is a reply of `create` only where the client makes the key, and of `update`,
+`revise` and `remove` where the record was written to every time the write was tried:
+the same call can be made again. `list` takes
 `{ limit?, offset?, filter?, sort? }`, and `filter` is typed with only the fields the list
 can be narrowed by, so a filter the routes would refuse does not compile. A record in a
 reply is typed `<Name>Wire`: the record with every date as the text JSON carries it as. In
@@ -198,7 +221,9 @@ The page loads its rows 25 at a time, with Previous and Next. It has a control o
 table for each field the routes filter by that a person would type or pick, a "from" and a "to" for each field they take a
 range of (a day is picked from the browser's own date input), and a heading that sorts
 for each column the routes sort by. New and Edit open the form in a dialog, Remove asks
-first, and every reply the client can give has a sentence. `may` hides buttons from
+first, and every reply the client can give has a sentence. Edit asks for the record as
+its form opens and sends that version with the save, so a save made after somebody
+else's says so in the form and writes nothing. A delete is not held to a version. `may` hides buttons from
 somebody who may not use them. It is not access control: the routes' rules are.
 
 Not written yet: a range of a time of day (the page draws days), a filter or an order that
