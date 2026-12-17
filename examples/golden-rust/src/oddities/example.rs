@@ -320,6 +320,16 @@ const REFUSED: &str = r#"[
     "field": "sign",
     "that": "none of its options",
     "value": "none of these"
+  },
+  {
+    "field": "letters",
+    "that": "not a text",
+    "value": 7
+  },
+  {
+    "field": "letters",
+    "that": "not of its pattern",
+    "value": "?"
   }
 ]"#;
 

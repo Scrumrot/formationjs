@@ -48,14 +48,15 @@ macro_rules! listed {
   'modifiedAt', to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'value.from', "value_from",
   'wish', "wish",
-  'sign', "sign"
+  'sign', "sign",
+  'letters', "letters"
 )
 from "oddities"
-where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::bigint is null or "value" >= $13::bigint) and ($14::bigint is null or "value" <= $14::bigint) and ($15::double precision is null or "ratio" >= $15::double precision) and ($16::double precision is null or "ratio" <= $16::double precision) and ($17::bigint is null or "rank" >= $17::bigint) and ($18::bigint is null or "rank" <= $18::bigint) and ($19::bigint is null or "retries" >= $19::bigint) and ($20::bigint is null or "retries" <= $20::bigint) and ($21::double precision is null or "weight" >= $21::double precision) and ($22::double precision is null or "weight" <= $22::double precision) and ($23::date is null or "created_on" >= $23::date) and ($24::date is null or "created_on" <= $24::date) and ($25::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $25::timestamptz)) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $26::timestamptz))
+where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz))
 order by "#,
             $order,
             r#"
-limit $27 offset $28"#
+limit $28 offset $29"#
         )
     };
 }
@@ -63,7 +64,7 @@ limit $27 offset $28"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""created_on"::date, "id""#);
 
-const COUNT: &str = r#"select count(*) from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::bigint is null or "value" >= $13::bigint) and ($14::bigint is null or "value" <= $14::bigint) and ($15::double precision is null or "ratio" >= $15::double precision) and ($16::double precision is null or "ratio" <= $16::double precision) and ($17::bigint is null or "rank" >= $17::bigint) and ($18::bigint is null or "rank" <= $18::bigint) and ($19::bigint is null or "retries" >= $19::bigint) and ($20::bigint is null or "retries" <= $20::bigint) and ($21::double precision is null or "weight" >= $21::double precision) and ($22::double precision is null or "weight" <= $22::double precision) and ($23::date is null or "created_on" >= $23::date) and ($24::date is null or "created_on" <= $24::date) and ($25::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $25::timestamptz)) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $26::timestamptz))"#;
+const COUNT: &str = r#"select count(*) from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz))"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -122,6 +123,8 @@ fn listing(sort: Option<OdditySort>) -> &'static str {
         (OdditySortBy::Wish, true) => listed!(r#""wish" collate "C" desc nulls last, "id""#),
         (OdditySortBy::Sign, false) => listed!(r#""sign" collate "C" nulls last, "id""#),
         (OdditySortBy::Sign, true) => listed!(r#""sign" collate "C" desc nulls last, "id""#),
+        (OdditySortBy::Letters, false) => listed!(r#""letters" collate "C" nulls last, "id""#),
+        (OdditySortBy::Letters, true) => listed!(r#""letters" collate "C" desc nulls last, "id""#),
     }
 }
 
@@ -153,13 +156,14 @@ const READ: &str = r#"select jsonb_build_object(
   'modifiedAt', to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'value.from', "value_from",
   'wish', "wish",
-  'sign', "sign"
+  'sign', "sign",
+  'letters', "letters"
 )
 from "oddities"
 where "id" = $1::uuid"#;
 
 const CREATE: &str = r#"with "row" as (
-  insert into "oddities" ("type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "value_from", "wish", "sign")
+  insert into "oddities" ("type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "value_from", "wish", "sign", "letters")
   values (
     ($1->>'type')::text,
     ($1->>'path')::text,
@@ -183,7 +187,8 @@ const CREATE: &str = r#"with "row" as (
     ($1->>'active')::boolean,
     nullif($1->'value.from', 'null'::jsonb),
     ($1->>'wish')::text,
-    ($1->>'sign')::text
+    ($1->>'sign')::text,
+    ($1->>'letters')::text
   )
   returning *
 )
@@ -215,7 +220,8 @@ select jsonb_build_object(
   'modifiedAt', to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'value.from', "value_from",
   'wish', "wish",
-  'sign', "sign"
+  'sign', "sign",
+  'letters', "letters"
 )
 from "row""#;
 
@@ -245,6 +251,7 @@ const UPDATE: &str = r#"with "row" as (
     "value_from" = nullif($2->'value.from', 'null'::jsonb),
     "wish" = ($2->>'wish')::text,
     "sign" = ($2->>'sign')::text,
+    "letters" = ($2->>'letters')::text,
     "modified_at" = now()
   where "id" = $1::uuid
   returning *
@@ -277,7 +284,8 @@ select jsonb_build_object(
   'modifiedAt', to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'value.from', "value_from",
   'wish', "wish",
-  'sign', "sign"
+  'sign', "sign",
+  'letters', "letters"
 )
 from "row""#;
 
@@ -309,7 +317,8 @@ const HELD: &str = r#"select jsonb_build_object(
   'modifiedAt', to_char("modified_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
   'value.from', "value_from",
   'wish', "wish",
-  'sign', "sign"
+  'sign', "sign",
+  'letters', "letters"
 )
 from "oddities"
 where "id" = $1::uuid
@@ -350,6 +359,7 @@ impl OddityRepository for PostgresOddityRepository {
             .bind(query.filter.active)
             .bind(query.filter.wish.as_deref())
             .bind(query.filter.sign.as_deref())
+            .bind(query.filter.letters.as_deref())
             .bind(query.ranges.value.from)
             .bind(query.ranges.value.to)
             .bind(query.ranges.ratio.from)
@@ -381,6 +391,7 @@ impl OddityRepository for PostgresOddityRepository {
             .bind(query.filter.active)
             .bind(query.filter.wish.as_deref())
             .bind(query.filter.sign.as_deref())
+            .bind(query.filter.letters.as_deref())
             .bind(query.ranges.value.from)
             .bind(query.ranges.value.to)
             .bind(query.ranges.ratio.from)

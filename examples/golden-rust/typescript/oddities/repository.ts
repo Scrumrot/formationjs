@@ -24,6 +24,7 @@ export type OddityFilter = Readonly<{
   active?: boolean;
   wish?: string;
   sign?: string;
+  letters?: string;
   "value.from"?: number;
   "value.to"?: number;
   "ratio.from"?: number;
@@ -68,7 +69,8 @@ export type OdditySort = Readonly<{
     | "createdOn"
     | "modifiedAt"
     | "wish"
-    | "sign";
+    | "sign"
+    | "letters";
   descending?: boolean;
 }>;
 
@@ -259,6 +261,7 @@ const SORT_KEYS: Readonly<
   modifiedAt: (record) => momentOf(record.modifiedAt),
   wish: (record) => record.wish ?? undefined,
   sign: (record) => record.sign ?? undefined,
+  letters: (record) => record.letters ?? undefined,
 };
 
 /** Two of those, smallest first. */
@@ -332,6 +335,7 @@ const holds =
     (filter.active === undefined || record.active === filter.active) &&
     (filter.wish === undefined || record.wish === filter.wish) &&
     (filter.sign === undefined || record.sign === filter.sign) &&
+    (filter.letters === undefined || record.letters === filter.letters) &&
     within(record.value, filter["value.from"], filter["value.to"]) &&
     within(record.ratio, filter["ratio.from"], filter["ratio.to"]) &&
     within(record["-rank"], filter["-rank.from"], filter["-rank.to"]) &&

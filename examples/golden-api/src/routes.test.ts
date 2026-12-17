@@ -562,6 +562,33 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         );
 
         expect([any.status, weak.status, several.status]).toEqual([200, 200, 200]);
+
+        // A list is read as HTTP writes one, and not cut at its commas: the
+        // first of these is one tag, and cut it was three pieces with a `*`
+        // in the middle, which wrote over a record it did not name. `W/*` is
+        // no tag, a `*` in a list is not the `*` that stands alone, and a
+        // tag is in its quotes with nothing before them.
+        const held = several.etag ?? "";
+        const astray = await [
+          '"foo,*,bar"',
+          "W/*",
+          '"0000000000000000", *',
+          held.slice(1, -1),
+          `x${held}`,
+          `${held} ${held}`,
+        ].reduce<Promise<readonly number[]>>(
+          async (before, ifMatch) => [
+            ...(await before),
+            (await send(app, "PATCH", at, { express: true }, ifMatch)).status,
+          ],
+          Promise.resolve([]),
+        );
+
+        expect(astray).toEqual([412, 412, 412, 412, 412, 412]);
+        expect(
+          (await send(app, "PATCH", at, { express: true }, `"0000000000000000" ,\tW/${held}`))
+            .status,
+        ).toBe(200);
         expect((await send(app, "PATCH", at, { express: true }, '"0000000000000000"')).status).toBe(
           412,
         );
@@ -777,6 +804,36 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
           placedAt: "0001-01-01T00:00:00.000Z",
           deliverBy: "0001-01-01",
         });
+      });
+
+      it("refuses a moment that is the year 10000 once it is kept to a millionth of a second", async () => {
+        const app = await orders();
+        const at = (placedAt: string) => send(app, "POST", "/orders", { ...validOrder, placedAt });
+        // In 9999 as written, so the validator takes it. Stored, each
+        // repository spelled the year after in its own way, and the record
+        // could never be revised: the validator refused what was held.
+        const refused = [
+          await at("9999-12-31T23:59:59.9999995Z"),
+          await at("9999-12-31T23:59:59.9999999999Z"),
+        ];
+        const last = await at("9999-12-31T23:59:59.9999994Z");
+
+        expect(refused.map((answer) => [answer.status, answer.body])).toEqual(
+          refused.map(() => [
+            422,
+            {
+              error: "invalid",
+              issues: [{ path: "placedAt", message: "Must not round up into the year 10000" }],
+            },
+          ]),
+        );
+        // The last moment that is still 9999 is kept, and can be written to again.
+        expect(last.status).toBe(201);
+        expect((last.body as Order).placedAt).toBe("9999-12-31T23:59:59.999Z");
+        expect(
+          (await send(app, "PATCH", `/orders/${(last.body as Order).id}`, { express: true }))
+            .status,
+        ).toBe(200);
       });
     });
 

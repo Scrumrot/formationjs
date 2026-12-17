@@ -493,15 +493,20 @@ const versionOf = (record: Meeting): string =>
 
 /**
  * Whether what a request's `If-Match` held names the record as it is held now.
- * `*` names any record there is. A tag is compared without the `W/` that a
- * proxy which compresses an answer puts before it: that changes how the
- * record was written out, and not the record.
+ * `*`, alone, names any record there is. Anything else is a list of tags as
+ * HTTP writes one, each in its quotes, and is read as that or as nothing: a
+ * comma inside a tag's quotes is part of the tag, so text cut at every comma
+ * found a `*` in the one tag `"a,*,b"` and wrote over a record it did not
+ * name. A tag is compared without the `W/` that a proxy which compresses an
+ * answer puts before it: that changes how the record was written out, and
+ * not the record.
  */
+const TAGS = /^[ \t]*(?:W\/)?"[^"]*"[ \t]*(?:,[ \t]*(?:W\/)?"[^"]*"[ \t]*)*$/;
+
 const matches = (ifMatch: string, record: Meeting): boolean =>
-  ifMatch
-    .split(",")
-    .map((tag) => tag.trim().replace(/^W\//, ""))
-    .some((tag) => tag === "*" || tag === versionOf(record));
+  ifMatch.trim() === "*" ||
+  (TAGS.test(ifMatch) &&
+    (ifMatch.match(/"[^"]*"/g) ?? []).some((tag) => tag === versionOf(record)));
 
 // The record is not the one the request says was read: someone has written to it
 // since. Nothing was written, and what is held now is a read away.
@@ -624,7 +629,8 @@ const unstorable = (input: unknown): readonly MeetingIssue[] => {
 
 /**
  * No calendar a database keeps has a year 0000, though ISO text can spell one
- * and the validator lets it through.
+ * and the validator lets it through. Nor is there a spelling every database
+ * and driver reads alike for a moment that is kept as the year 10000.
  * A `Date` made of what was sent can be in any year at all, and one outside
  * four digits has no spelling every driver and database reads alike.
  */

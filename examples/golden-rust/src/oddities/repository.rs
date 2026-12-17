@@ -27,6 +27,7 @@ pub struct OddityFilter {
     pub active: Option<bool>,
     pub wish: Option<String>,
     pub sign: Option<String>,
+    pub letters: Option<String>,
 }
 
 /// The least and the most a field may hold, both of them in the range. An end
@@ -81,11 +82,12 @@ pub enum OdditySortBy {
     ModifiedAt,
     Wish,
     Sign,
+    Letters,
 }
 
 impl OdditySortBy {
     /// Every one of them, in the order the schema has its fields in.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Id,
         Self::Type,
         Self::Path,
@@ -107,6 +109,7 @@ impl OdditySortBy {
         Self::ModifiedAt,
         Self::Wish,
         Self::Sign,
+        Self::Letters,
     ];
 
     /// The field's name in a record as it is sent, which is the name `sort` asks
@@ -134,6 +137,7 @@ impl OdditySortBy {
             Self::ModifiedAt => "modifiedAt",
             Self::Wish => "wish",
             Self::Sign => "sign",
+            Self::Letters => "letters",
         }
     }
 }
@@ -337,6 +341,10 @@ fn holds(filter: &OddityFilter, ranges: &OddityRanges, record: &Oddity) -> bool 
             .sign
             .as_ref()
             .is_none_or(|value| held.get("sign") == Some(&Value::from(value.as_str())))
+        && filter
+            .letters
+            .as_ref()
+            .is_none_or(|value| held.get("letters") == Some(&Value::from(value.as_str())))
         && within(
             held.get("value").and_then(Value::as_i64),
             ranges.value.from,
@@ -421,7 +429,8 @@ fn compared(by: OdditySortBy, left: &Value, right: &Value) -> Ordering {
         | OdditySortBy::Status
         | OdditySortBy::Audit
         | OdditySortBy::Wish
-        | OdditySortBy::Sign => left.as_str().cmp(&right.as_str()),
+        | OdditySortBy::Sign
+        | OdditySortBy::Letters => left.as_str().cmp(&right.as_str()),
         // A number, by value. Not `total_cmp`, which tells -0 from 0, and they are
         // one value. JSON holds no number that is not finite, so two always compare.
         OdditySortBy::Value
@@ -568,6 +577,7 @@ impl OddityRepository for MemoryOddityRepository {
             value_from: input.value_from,
             wish: input.wish,
             sign: input.sign,
+            letters: input.letters,
         };
 
         held.records.insert(record.id.clone(), record.clone());
@@ -618,6 +628,7 @@ impl OddityRepository for MemoryOddityRepository {
             value_from: input.value_from,
             wish: input.wish,
             sign: input.sign,
+            letters: input.letters,
         };
 
         held.records.insert(record.id.clone(), record.clone());
@@ -674,6 +685,7 @@ impl OddityRepository for MemoryOddityRepository {
             value_from: input.value_from,
             wish: input.wish,
             sign: input.sign,
+            letters: input.letters,
         };
 
         held.records.insert(record.id.clone(), record.clone());

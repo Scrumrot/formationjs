@@ -317,4 +317,14 @@ export const oddityRefused: readonly Readonly<{ field: string; that: string; val
       that: "none of its options",
       value: "none of these",
     },
+    {
+      field: "letters",
+      that: "not a text",
+      value: 7,
+    },
+    {
+      field: "letters",
+      that: "not of its pattern",
+      value: "?",
+    },
   ];

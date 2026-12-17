@@ -802,18 +802,42 @@ pub fn version_of(record: &Product) -> String {
     format!("\"{hash:016x}\"")
 }
 
-/// Whether a record is a version `If-Match` names. The header is a list, `*`
-/// is any record there is, and a tag marked weak (`W/`) is read as the tag it
-/// marks: something between a client and here may mark one, and it is still
-/// the version that was read.
+/// The tags of a list of them as HTTP writes one, each with its quotes and
+/// without the `W/` that marks one weak, or `None` where the text is no such
+/// list. Read tag by tag and never cut at commas: a comma inside a tag's
+/// quotes is part of the tag.
+fn tags(listed: &str) -> Option<Vec<&str>> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let mut rest = listed;
+    let mut found = Vec::new();
+
+    loop {
+        let tag = rest.trim_start_matches(BLANK);
+        let tag = tag.strip_prefix("W/").unwrap_or(tag);
+        let end = tag.strip_prefix('"')?.find('"')? + 2;
+        let after = tag[end..].trim_start_matches(BLANK);
+
+        found.push(&tag[..end]);
+
+        if after.is_empty() {
+            return Some(found);
+        }
+
+        rest = after.strip_prefix(',')?;
+    }
+}
+
+/// Whether a record is a version `If-Match` names. `*`, alone, is any record
+/// there is. Anything else is a list of tags, read as one or as nothing: cut
+/// at every comma, the one tag `"a,*,b"` held a `*` and wrote over a record
+/// it did not name. A tag marked weak (`W/`) is read as the tag it marks:
+/// something between a client and here may mark one, and it is still the
+/// version that was read.
 fn matches(if_match: &str, record: &Product) -> bool {
     let version = version_of(record);
 
-    if_match
-        .split(',')
-        .map(str::trim)
-        .map(|tag| tag.strip_prefix("W/").unwrap_or(tag))
-        .any(|tag| tag == "*" || tag == version)
+    if_match.trim_matches([' ', '\t']) == "*"
+        || tags(if_match).is_some_and(|tags| tags.iter().any(|tag| *tag == version))
 }
 
 /// What a revise came to, as an answer. A replace that was held to a version
@@ -939,14 +963,30 @@ fn unstorable(input: &Value) -> Vec<ProductIssue> {
 }
 
 /// No calendar a database keeps has a year 0000, though ISO text can spell one
-/// and the validator lets it through.
+/// and the validator lets it through. Nor is the last second of 9999 kept as
+/// written where its fraction is a whole second once it is kept to a
+/// millionth: stored, it is the year 10000, which the validator refuses on
+/// every revise of the record.
 fn undatable(input: &ProductInput) -> Vec<ProductIssue> {
     [("releasedOn", input.released_on.as_deref())]
         .into_iter()
-        .filter(|(_, value)| value.is_some_and(|value| value.starts_with("0000-")))
-        .map(|(path, _)| ProductIssue {
-            path: path.to_string(),
-            message: "Must not be in the year 0000".to_string(),
+        .filter_map(|(path, value)| {
+            let value = value?;
+            let message = if value.starts_with("0000-") {
+                "Must not be in the year 0000"
+            } else if value
+                .strip_prefix("9999-12-31T23:59:59.999999")
+                .is_some_and(|rest| rest.starts_with(['5', '6', '7', '8', '9']))
+            {
+                "Must not round up into the year 10000"
+            } else {
+                return None;
+            };
+
+            Some(ProductIssue {
+                path: path.to_string(),
+                message: message.to_string(),
+            })
         })
         .collect()
 }

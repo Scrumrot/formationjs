@@ -21,7 +21,7 @@ import {
 
 import { escaped } from "./emit-openapi.js";
 import type { HelperId } from "./helpers.js";
-import { helperFieldCount, helperSource, usesPatterns } from "./helpers.js";
+import { compiledAs, helperFieldCount, helperSource, usesPatterns } from "./helpers.js";
 import type { Place, PlaceNames, RustNames } from "./names.js";
 import { placeNames, variantsOf } from "./names.js";
 import {
@@ -888,7 +888,7 @@ export const emitModel = (resource: Resource, names: RustNames, plan: ModelPlan)
           }),
           ...patterns.flatMap((declaration) => [
             // `regress` reads a pattern as JavaScript does, flags and all.
-            `static ${declaration.name}: Pattern = LazyLock::new(|| ${patternFlags(declaration.source) === "" ? `Regex::new(${quoted(declaration.source)})` : `Regex::with_flags(${quoted(declaration.source)}, ${quoted(patternFlags(declaration.source))})`}.ok());`,
+            `static ${declaration.name}: Pattern = LazyLock::new(|| ${compiledAs(quoted(declaration.source), patternFlags(declaration.source))});`,
             "",
           ]),
           "// ---- What the readers above are written in ------------------------------------",
