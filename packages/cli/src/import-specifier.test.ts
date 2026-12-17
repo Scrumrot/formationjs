@@ -41,6 +41,18 @@ describe("the path from a generated folder back to an authored schema", () => {
     expect(importSpecifier(folder, join(folder, "reading.mts"))).toBe("./reading.mjs");
   });
 
+  it("is relative for a folder or a file whose name begins with a dot", () => {
+    // `.schemas/task` began with a dot, which was taken for "already
+    // relative". To whatever resolves it, it is a package called `.schemas`.
+    expect(importSpecifier(folder, join(folder, ".schemas", "task.ts"))).toBe("./.schemas/task");
+    expect(importSpecifier(folder, join(folder, ".task.ts"))).toBe("./.task");
+    expect(importSpecifier(folder, join(folder, "..schemas", "task.ts"))).toBe("./..schemas/task");
+    // One that climbs is relative already, into such a folder or not.
+    expect(importSpecifier(folder, join(folder, "..", ".schemas", "task.ts"))).toBe(
+      "../.schemas/task",
+    );
+  });
+
   it("keeps a dot that is part of the name and not an extension to drop", () => {
     expect(importSpecifier(folder, schema("reading.schema.ts"))).toBe(
       "../../../schemas/reading.schema",
