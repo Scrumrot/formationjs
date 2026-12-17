@@ -20,6 +20,7 @@ import {
   refusesRequests,
 } from "./emit-handlers.js";
 import { defaulted } from "./emit-model.js";
+import { pinned } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, keyText, nounOf } from "./names.js";
 
@@ -272,6 +273,59 @@ const contended = (resource: Resource, described: Described): PathItem =>
       }
     : {};
 
+/** `{ "error": "referenced", "by": … }`: what points at a record that was to be deleted. */
+const referencedSchema = (resource: Resource): Json => ({
+  type: "object",
+  properties: {
+    error: { const: "referenced" },
+    by: {
+      // Each thing that can point, as the pair it is: a field alone would not
+      // say whose, and two resources may call theirs the same.
+      oneOf: resource.referencedBy.map((referrer) => ({
+        type: "object",
+        properties: {
+          resource: { const: referrer.from.name },
+          field: { const: referrer.field },
+        },
+        required: ["resource", "field"],
+      })),
+    },
+  },
+  required: ["error", "by"],
+});
+
+/**
+ * A delete's 409. Where another record can point at this one, that is one
+ * reason for it, and it has a body of its own. A status has one description,
+ * so where the server can also lose a race the two are said together.
+ */
+const unremoved = (resource: Resource, described: Described): PathItem => {
+  const noun = nounOf(resource);
+
+  return !pinned(resource)
+    ? contended(resource, described)
+    : {
+        "409": described.reviseConflicts
+          ? body(
+              `The ${noun} was not deleted. Either another record still points at it (\`referenced\`, with what points), or it was written to each time this was about to delete it (\`conflict\`), and the request can be sent again.`,
+              {
+                oneOf: [
+                  referencedSchema(resource),
+                  {
+                    type: "object",
+                    properties: { error: { const: "conflict" } },
+                    required: ["error"],
+                  },
+                ],
+              },
+            )
+          : body(
+              `Another record still points at the ${noun}, which was not deleted. The answer says what points at it.`,
+              referencedSchema(resource),
+            ),
+      };
+};
+
 const requestBody = (names: ServerNames): Json => ({
   required: true,
   content: { "application/json": { schema: ref(names.inputType) } },
@@ -411,7 +465,7 @@ const operation = (
         "204": { description: "Deleted." },
         ...refusals(guard, "delete"),
         "404": notFound(resource),
-        ...contended(resource, described),
+        ...unremoved(resource, described),
         "412": changed(resource),
       },
     },

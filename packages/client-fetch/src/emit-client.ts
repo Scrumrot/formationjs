@@ -166,6 +166,23 @@ const carriesIssues = (input: ClientAdapterInput): boolean =>
  */
 const isOurs = ({ routes }: ClientAdapterInput): boolean => routes === undefined;
 
+/**
+ * Whether a remove can be told the record is still pointed at: formation's
+ * own routes, of a resource something points at. An API that is not its has
+ * its own word for that, if it has one.
+ */
+const tellsReferrer = (input: ClientAdapterInput): boolean =>
+  isOurs(input) && supports(input.resource, "delete") && input.resource.referencedBy.length > 0;
+
+/** What can point at a record, as the type of what a refused remove says does. */
+const referrerType = (resource: Resource): string =>
+  resource.referencedBy
+    .map(
+      (referrer) =>
+        `Readonly<{ resource: ${tsString(referrer.from.name)}; field: ${tsString(referrer.field)} }>`,
+    )
+    .join(" | ");
+
 /** Whether any reply carries one record, as opposed to a page of them. */
 const carriesRecord = (resource: Resource): boolean =>
   supports(resource, "read") || writes(resource);
@@ -319,7 +336,22 @@ const repliesOf = (
     },
     delete: {
       done: bare("removed"),
-      others: [...refused("delete"), bare("not_found"), ...held],
+      others: [
+        ...refused("delete"),
+        bare("not_found"),
+        // Another record still holds its key. With what points at it, written
+        // out here and not taken from the server's module: the routes may be
+        // in another language, and this is all of the type there is.
+        ...(tellsReferrer(input)
+          ? [
+              {
+                kind: "referenced",
+                type: `Readonly<{ kind: "referenced"; by: ${referrerType(resource)} }>`,
+              },
+            ]
+          : []),
+        ...held,
+      ],
     },
   };
 };
@@ -472,6 +504,24 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly string
           "",
         ])
       : []),
+    ...(tellsReferrer(input)
+      ? [
+          "/**",
+          " * What points at a record, out of a 409 that says so, or `UNDECODED` when the",
+          " * body is not that: a 409 is also a record written to while a write was on",
+          " * its way, and whatever stands in front of the routes can answer one too.",
+          " */",
+          `const referrerIn = async (response: Response): Promise<${referrerType(resource)} | typeof UNDECODED> => {`,
+          "const value = await decode(response);",
+          `const by = isObject(value) && value["error"] === "referenced" ? value["by"] : undefined;`,
+          "",
+          `return isObject(by) && typeof by["resource"] === "string" && typeof by["field"] === "string"`,
+          `? typed<${referrerType(resource)}>(by)`,
+          ": UNDECODED;",
+          "};",
+          "",
+        ]
+      : []),
     ...(carriesIssues(input)
       ? (remote?.issues ?? [
           "const isIssue = (value: unknown): boolean =>",
@@ -517,9 +567,25 @@ const invalidReply: readonly string[] = [
  * is not that one, and 409 where it was written to every time the routes were
  * about to write. A write that named none is told neither.
  */
+const CHANGED_REPLY = `if (reply.response.status === 412) return { kind: "changed" };`;
+
 const heldReplies: readonly string[] = [
   `if (reply.response.status === 409) return { kind: "conflict" };`,
-  `if (reply.response.status === 412) return { kind: "changed" };`,
+  CHANGED_REPLY,
+];
+
+/**
+ * A remove's 409 where another record can point at this one. Two things are
+ * then said with that status, and only the body tells them apart: the routes'
+ * own `referenced`, which says what points, and anything else, which is the
+ * record written to while the remove was on its way.
+ */
+const referencedReply: readonly string[] = [
+  "if (reply.response.status === 409) {",
+  "const by = await referrerIn(reply.response);",
+  "",
+  `return by === UNDECODED ? { kind: "conflict" } : { kind: "referenced", by };`,
+  "}",
 ];
 
 const bodyReplies: readonly string[] = [
@@ -710,7 +776,8 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       `if (reply.kind === "unreachable") return reply;`,
       ...refusalReplies(server, "delete"),
       `if (reply.response.status === 404) return { kind: "not_found" };`,
-      ...heldReplies,
+      // In place of the 409 that is taken by its status alone: this one is read.
+      ...(tellsReferrer(input) ? [...referencedReply, CHANGED_REPLY] : heldReplies),
       "",
       `return reply.response.status === 204 ? { kind: "removed" } : unexpected(reply.response);`,
       "},",

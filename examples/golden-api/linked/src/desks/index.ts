@@ -33,3 +33,18 @@ export { deskExample, deskRefused } from "./example";
 export { createPostgresDeskRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createDeskRoutes } from "./routes";
+export { createDeskClient } from "./client";
+export type {
+  DeskClient,
+  DeskClientOptions,
+  DeskBody,
+  DeskPatch,
+  DeskWire,
+  DeskFailure,
+  DeskListReply,
+  DeskReadReply,
+  DeskCreateReply,
+  DeskUpdateReply,
+  DeskReviseReply,
+  DeskRemoveReply,
+} from "./client";

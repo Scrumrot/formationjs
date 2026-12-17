@@ -9,6 +9,7 @@ export type {
   MeetingListQuery,
   MeetingPage,
   MeetingCreateResult,
+  MeetingUpdateResult,
   MeetingChange,
   MeetingRevision,
   MeetingParting,

@@ -603,13 +603,36 @@ export const deskOpenApi = (mount = "/desks") => {
             },
             "409": {
               description:
-                "The desk was written to each time this was about to write. Nothing was written, and the request can be sent again.",
+                "The desk was not deleted. Either another record still points at it (`referenced`, with what points), or it was written to each time this was about to delete it (`conflict`), and the request can be sent again.",
               content: {
                 "application/json": {
                   schema: {
-                    type: "object",
-                    properties: { error: { const: "conflict" } },
-                    required: ["error"],
+                    oneOf: [
+                      {
+                        type: "object",
+                        properties: {
+                          error: { const: "referenced" },
+                          by: {
+                            oneOf: [
+                              {
+                                type: "object",
+                                properties: {
+                                  resource: { const: "Member" },
+                                  field: { const: "deskNumber" },
+                                },
+                                required: ["resource", "field"],
+                              },
+                            ],
+                          },
+                        },
+                        required: ["error", "by"],
+                      },
+                      {
+                        type: "object",
+                        properties: { error: { const: "conflict" } },
+                        required: ["error"],
+                      },
+                    ],
                   },
                 },
               },

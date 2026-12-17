@@ -124,7 +124,7 @@ export const createPostgresCustomerRepository = (client: SqlClient): CustomerRep
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [id, input.name, json(input.billing), json(input.shipping)]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: CustomerKey, change: CustomerChange<Refusal>) => {
       const attempt = async (left: number): Promise<CustomerRevision<Refusal>> => {

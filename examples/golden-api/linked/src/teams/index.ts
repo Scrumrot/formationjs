@@ -33,3 +33,18 @@ export { teamExample, teamRefused } from "./example";
 export { createPostgresTeamRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createTeamRoutes } from "./routes";
+export { createTeamClient } from "./client";
+export type {
+  TeamClient,
+  TeamClientOptions,
+  TeamBody,
+  TeamPatch,
+  TeamWire,
+  TeamFailure,
+  TeamListReply,
+  TeamReadReply,
+  TeamCreateReply,
+  TeamUpdateReply,
+  TeamReviseReply,
+  TeamRemoveReply,
+} from "./client";

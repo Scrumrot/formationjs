@@ -34,3 +34,18 @@ export { memberExample, memberRefused } from "./example";
 export { createPostgresMemberRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createMemberRoutes } from "./routes";
+export { createMemberClient } from "./client";
+export type {
+  MemberClient,
+  MemberClientOptions,
+  MemberBody,
+  MemberPatch,
+  MemberWire,
+  MemberFailure,
+  MemberListReply,
+  MemberReadReply,
+  MemberCreateReply,
+  MemberUpdateReply,
+  MemberReviseReply,
+  MemberRemoveReply,
+} from "./client";

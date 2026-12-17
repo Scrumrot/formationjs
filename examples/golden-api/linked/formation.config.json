@@ -2,6 +2,7 @@
   "server": {
     "api": "hono",
     "db": "postgres",
+    "client": "fetch",
     "out": "src",
     "app": "src/app.ts",
     "migrations": "migrations",

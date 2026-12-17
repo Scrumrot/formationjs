@@ -149,7 +149,7 @@ export const createPostgresTagRepository = (client: SqlClient): TagRepository =>
         plain(input.display_name),
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: TagKey, change: TagChange<Refusal>) => {
       const attempt = async (left: number): Promise<TagRevision<Refusal>> => {

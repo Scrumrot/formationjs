@@ -9,6 +9,7 @@ export type {
   BookListQuery,
   BookPage,
   BookCreateResult,
+  BookUpdateResult,
   BookChange,
   BookRevision,
   BookParting,

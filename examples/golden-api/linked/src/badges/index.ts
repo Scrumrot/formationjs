@@ -33,3 +33,18 @@ export { badgeExample, badgeRefused } from "./example";
 export { createPostgresBadgeRepository } from "./repository.postgres";
 export type { SqlClient } from "./repository.postgres";
 export { createBadgeRoutes } from "./routes";
+export { createBadgeClient } from "./client";
+export type {
+  BadgeClient,
+  BadgeClientOptions,
+  BadgeBody,
+  BadgePatch,
+  BadgeWire,
+  BadgeFailure,
+  BadgeListReply,
+  BadgeReadReply,
+  BadgeCreateReply,
+  BadgeUpdateReply,
+  BadgeReviseReply,
+  BadgeRemoveReply,
+} from "./client";

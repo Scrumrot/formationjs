@@ -756,11 +756,15 @@ const answering = (repository: OrderRepository): OrderHandlers => ({
         ),
       );
 
-    const record = await repository.update(id, parsed.data);
+    const result = await repository.update(id, parsed.data);
 
-    return record === undefined
-      ? NOT_FOUND
-      : { status: 200, body: record, etag: versionOf(record) };
+    // No `default`: a new way for a replace to end has to be answered here.
+    switch (result.kind) {
+      case "updated":
+        return { status: 200, body: result.record, etag: versionOf(result.record) };
+      case "missing":
+        return NOT_FOUND;
+    }
   },
   revise: async (raw, sent, ifMatch) => {
     const id = keyOf(raw);

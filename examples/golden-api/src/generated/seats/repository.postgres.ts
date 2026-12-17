@@ -125,7 +125,7 @@ export const createPostgresSeatRepository = (client: SqlClient): SeatRepository 
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [id, plain(input.label)]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: SeatKey, change: SeatChange<Refusal>) => {
       const attempt = async (left: number): Promise<SeatRevision<Refusal>> => {

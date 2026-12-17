@@ -147,7 +147,7 @@ export const createPostgresBookRepository = (client: SqlClient): BookRepository 
         json(input.shelf),
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: BookKey, change: BookChange<Refusal>) => {
       const attempt = async (left: number): Promise<BookRevision<Refusal>> => {

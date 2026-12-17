@@ -2614,7 +2614,7 @@ describe.each(FRAMEWORKS)("what only the handlers decide, through $name", (frame
       },
       update: async () => {
         asked.push("update order");
-        return undefined;
+        return { kind: "missing" };
       },
     });
     const tags = await framework.tags({

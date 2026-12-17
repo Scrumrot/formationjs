@@ -157,7 +157,7 @@ export const createPostgresTicketRepository = (
         input.email,
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: TicketKey, change: TicketChange<Refusal>) => {
       const attempt = async (left: number): Promise<TicketRevision<Refusal>> => {

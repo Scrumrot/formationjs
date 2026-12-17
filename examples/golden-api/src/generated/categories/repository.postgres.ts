@@ -121,7 +121,7 @@ export const createPostgresCategoryRepository = (client: SqlClient): CategoryRep
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [id, input.name, json(input.children)]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: CategoryKey, change: CategoryChange<Refusal>) => {
       const attempt = async (left: number): Promise<CategoryRevision<Refusal>> => {

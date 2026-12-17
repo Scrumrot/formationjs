@@ -189,7 +189,7 @@ export const createPostgresMeetingRepository = (client: SqlClient): MeetingRepos
         input.room,
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: MeetingKey, change: MeetingChange<Refusal>) => {
       const attempt = async (left: number): Promise<MeetingRevision<Refusal>> => {

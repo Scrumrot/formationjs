@@ -53,6 +53,13 @@ export type DeviceCreateResult =
   Readonly<{ kind: "created"; record: Device }> | Readonly<{ kind: "conflict" }>;
 
 /**
+ * What a replace came to. No record with that key is an ordinary answer to
+ * one, as a key already taken is to a create: callers switch on `kind`.
+ */
+export type DeviceUpdateResult =
+  Readonly<{ kind: "updated"; record: Device }> | Readonly<{ kind: "missing" }>;
+
+/**
  * What a revise is handed to decide with: a function from the record as it is
  * held to what to write in its place, or to why nothing is written. It can be
  * asked more than once, so it must decide from what it is shown and nothing
@@ -264,8 +271,8 @@ const holds =
  * Everything the routes ask of storage. A database adapter implements this
  * type; the routes never learn which one they were given.
  *
- * `update` replaces the whole device and resolves `undefined` when there is
- * none with that key. `revise` replaces it with what `change` makes of it as
+ * `update` replaces the whole device, and says so when there is none with
+ * that key. `revise` replaces it with what `change` makes of it as
  * it is held, and writes only over the record `change` was shown: two revises
  * of one record at the same moment are applied one after the other, each to
  * what the other left.
@@ -277,7 +284,7 @@ export type DeviceRepository = Readonly<{
   list: (query: DeviceListQuery) => Promise<DevicePage>;
   read: (id: DeviceKey) => Promise<Device | undefined>;
   create: (input: DeviceInput) => Promise<DeviceCreateResult>;
-  update: (id: DeviceKey, input: DeviceInput) => Promise<Device | undefined>;
+  update: (id: DeviceKey, input: DeviceInput) => Promise<DeviceUpdateResult>;
   revise: <Refusal>(
     id: DeviceKey,
     change: DeviceChange<Refusal>,
@@ -335,7 +342,7 @@ export const createMemoryDeviceRepository = (
     update: async (id, input) => {
       const existing = records.get(id);
 
-      if (existing === undefined) return undefined;
+      if (existing === undefined) return { kind: "missing" };
 
       const record: Device = {
         ...settled(input),
@@ -343,7 +350,7 @@ export const createMemoryDeviceRepository = (
       };
 
       records.set(id, record);
-      return record;
+      return { kind: "updated", record };
     },
     revise: async <Refusal>(id: DeviceKey, change: DeviceChange<Refusal>) => {
       const attempt = async (left: number): Promise<DeviceRevision<Refusal>> => {
@@ -360,9 +367,10 @@ export const createMemoryDeviceRepository = (
         if (records.get(id) !== current)
           return left > 1 ? attempt(left - 1) : { kind: "contended" };
 
-        const record = await repository.update(id, changed.input);
+        const written = await repository.update(id, changed.input);
 
-        return record === undefined ? { kind: "missing" } : { kind: "revised", record };
+        // Whatever else a replace came to, a revise came to as well.
+        return written.kind === "updated" ? { kind: "revised", record: written.record } : written;
       };
 
       return attempt(ATTEMPTS);

@@ -9,6 +9,7 @@ export type {
   DeviceListQuery,
   DevicePage,
   DeviceCreateResult,
+  DeviceUpdateResult,
   DeviceChange,
   DeviceRevision,
   DeviceParting,

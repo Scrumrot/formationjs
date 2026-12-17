@@ -183,7 +183,7 @@ export const createPostgresProductRepository = (client: SqlClient): ProductRepos
         plain(input.releasedOn),
       ]);
 
-      return row === undefined ? undefined : toRecord(row);
+      return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };
     },
     revise: async <Refusal>(id: ProductKey, change: ProductChange<Refusal>) => {
       const attempt = async (left: number): Promise<ProductRevision<Refusal>> => {

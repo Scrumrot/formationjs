@@ -134,6 +134,10 @@ export const mountedAsks = (resource: Resource): Pick<Mounted, "asks"> => {
   return holds.length + pointedAt.length === 0 ? {} : { asks: { holds, pointedAt } };
 };
 
+/** A union's variants, the last ended: the statement they are the end of. */
+const closed = (variants: readonly string[]): readonly string[] =>
+  variants.map((variant, at) => (at === variants.length - 1 ? `${variant};` : variant));
+
 /** The variant a write that points at nothing ends in, where one can. */
 const danglingVariant = (resource: Resource, names: ServerNames): readonly string[] =>
   dangles(resource) ? [`  | Readonly<{ kind: "dangling"; field: ${names.referenceType} }>`] : [];
@@ -162,11 +166,12 @@ const referenceTypes = (resource: Resource, names: ServerNames): readonly string
         " * one does, the record is not removed, and the remove ends `referenced`.",
         " */",
         `export type ${names.referrerType} =`,
-        ...resource.referencedBy.map(
-          (referrer) =>
-            `  | Readonly<{ resource: ${quote(referrer.from.name)}; field: ${quote(referrer.field)} }>`,
-        ),
-        ";",
+        ...closed([
+          ...resource.referencedBy.map(
+            (referrer) =>
+              `  | Readonly<{ resource: ${quote(referrer.from.name)}; field: ${quote(referrer.field)} }>`,
+          ),
+        ]),
         "",
       ]
     : []),
@@ -1082,12 +1087,13 @@ const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] 
         " * someone else, every time this one was about to be: nothing was written.",
         " */",
         `export type ${names.revisionType}<Refusal> =`,
-        `  | Readonly<{ kind: "revised"; record: ${names.recordType} }>`,
-        `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
-        `  | Readonly<{ kind: "missing" }>`,
-        `  | Readonly<{ kind: "contended" }>`,
-        ...danglingVariant(resource, names),
-        ";",
+        ...closed([
+          `  | Readonly<{ kind: "revised"; record: ${names.recordType} }>`,
+          `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
+          `  | Readonly<{ kind: "missing" }>`,
+          `  | Readonly<{ kind: "contended" }>`,
+          ...danglingVariant(resource, names),
+        ]),
         "",
       ]
     : [];
@@ -1117,14 +1123,15 @@ const removeTypes = (resource: Resource, names: ServerNames): readonly string[] 
         " * someone else, every time this one was about to go: it is still there.",
         " */",
         `export type ${names.removalType}<Refusal> =`,
-        `  | Readonly<{ kind: "removed" }>`,
-        `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
-        `  | Readonly<{ kind: "missing" }>`,
-        `  | Readonly<{ kind: "contended" }>`,
-        ...(pinned(resource)
-          ? [`  | Readonly<{ kind: "referenced"; by: ${names.referrerType} }>`]
-          : []),
-        ";",
+        ...closed([
+          `  | Readonly<{ kind: "removed" }>`,
+          `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
+          `  | Readonly<{ kind: "missing" }>`,
+          `  | Readonly<{ kind: "contended" }>`,
+          ...(pinned(resource)
+            ? [`  | Readonly<{ kind: "referenced"; by: ${names.referrerType} }>`]
+            : []),
+        ]),
         "",
       ]
     : [];
@@ -1400,10 +1407,11 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           " * exception: callers switch on `kind` instead of catching.",
           " */",
           `export type ${names.createResultType} =`,
-          `  | Readonly<{ kind: "created"; record: ${names.recordType} }>`,
-          `  | Readonly<{ kind: "conflict" }>`,
-          ...danglingVariant(resource, names),
-          ";",
+          ...closed([
+            `  | Readonly<{ kind: "created"; record: ${names.recordType} }>`,
+            `  | Readonly<{ kind: "conflict" }>`,
+            ...danglingVariant(resource, names),
+          ]),
           "",
         ]
       : []),
@@ -1414,10 +1422,11 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           " * one, as a key already taken is to a create: callers switch on `kind`.",
           " */",
           `export type ${names.updateResultType} =`,
-          `  | Readonly<{ kind: "updated"; record: ${names.recordType} }>`,
-          `  | Readonly<{ kind: "missing" }>`,
-          ...danglingVariant(resource, names),
-          ";",
+          ...closed([
+            `  | Readonly<{ kind: "updated"; record: ${names.recordType} }>`,
+            `  | Readonly<{ kind: "missing" }>`,
+            ...danglingVariant(resource, names),
+          ]),
           "",
         ]
       : []),

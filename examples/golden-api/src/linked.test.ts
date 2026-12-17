@@ -3,8 +3,10 @@ import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { createApp, memoryRepositories, postgresRepositories } from "../linked/src/app";
+import { createApp, memoryRepositories, openApi, postgresRepositories } from "../linked/src/app";
 import type { Audit, Repositories } from "../linked/src/app";
+import { createMemberClient } from "../linked/src/members";
+import { createTeamClient } from "../linked/src/teams";
 
 // A project whose records point at each other (linked/, made by `formation
 // sync`): a member holds the key of a team, of another member, of a badge and
@@ -269,5 +271,96 @@ describe.each([memory, postgres])("records that point at each other, $name", (ba
     expect((await ask("DELETE", `/members/${mentor}`)).status).toBe(204);
     expect((await ask("DELETE", `/members/${member}`)).status).toBe(204);
     expect((await ask("GET", "/members")).body).toEqual({ items: [], total: 0 });
+  });
+});
+
+describe.each([memory, postgres])("the client of records that point, $name", (backend) => {
+  const clients = async () => {
+    const app = createApp(await backend.repositories(), undefined, undefined, quiet);
+    // The app's own request handler in place of the network.
+    const fetch = async (url: string, init?: RequestInit): Promise<Response> =>
+      app.request(url, init);
+
+    return {
+      teams: createTeamClient({ url: "/teams", fetch }),
+      members: createMemberClient({ url: "/members", fetch }),
+    };
+  };
+
+  it("is told which field of what it sent names a record there is not", async () => {
+    const { members } = await clients();
+
+    expect(await members.create({ name: "Ada", teamId: NOBODY, mentorId: null })).toEqual({
+      kind: "invalid",
+      issues: [{ path: "teamId", message: "There is no team with this key" }],
+    });
+  });
+
+  it("is told what points at a record that was not removed, apart from a record that was written to", async () => {
+    const { teams, members } = await clients();
+    const team = await teams.create({ name: "Night shift" });
+    const id = team.kind === "created" ? team.record.id : "";
+
+    await members.create({ name: "Ada", teamId: id, mentorId: null });
+
+    expect(await teams.remove(id)).toEqual({
+      kind: "referenced",
+      by: { resource: "Member", field: "teamId" },
+    });
+    expect(await teams.read(id)).toMatchObject({ kind: "found" });
+  });
+
+  it("takes a 409 that says nothing of what points as a record that was written to", async () => {
+    // What something in front of the routes might answer with: the status,
+    // and a body that is not theirs.
+    const teams = createTeamClient({
+      url: "/teams",
+      fetch: async () => new Response("<h1>Conflict</h1>", { status: 409 }),
+    });
+
+    expect(await teams.remove(NOBODY)).toEqual({ kind: "conflict" });
+  });
+});
+
+describe("the description of records that point", () => {
+  it("says a delete can be refused for what points at the record, and with what", () => {
+    const document = openApi({ title: "Linked", version: "1.0.0" }) as Readonly<{
+      paths: Readonly<Record<string, Readonly<Record<string, Readonly<{ responses: unknown }>>>>>;
+    }>;
+    const responses = (path: string): Readonly<Record<string, unknown>> =>
+      document.paths[path]?.["delete"]?.responses as Readonly<Record<string, unknown>>;
+    const referenced = {
+      type: "object",
+      properties: {
+        error: { const: "referenced" },
+        by: {
+          oneOf: [
+            {
+              type: "object",
+              properties: { resource: { const: "Member" }, field: { const: "teamId" } },
+              required: ["resource", "field"],
+            },
+          ],
+        },
+      },
+      required: ["error", "by"],
+    };
+
+    expect(responses("/teams/{teamKey}")["409"]).toEqual({
+      description:
+        "The team was not deleted. Either another record still points at it (`referenced`, with what points), or it was written to each time this was about to delete it (`conflict`), and the request can be sent again.",
+      content: {
+        "application/json": {
+          schema: {
+            oneOf: [
+              referenced,
+              { type: "object", properties: { error: { const: "conflict" } }, required: ["error"] },
+            ],
+          },
+        },
+      },
+    });
+    // A member is pointed at too, by other members.
+    expect(JSON.stringify(responses("/members/{memberKey}")["409"])).toContain('"mentorId"');
   });
 });

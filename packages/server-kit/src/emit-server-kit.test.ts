@@ -1186,7 +1186,7 @@ describe("a revise in the repository", () => {
     expect(source).toContain(
       'if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };',
     );
-    expect(source).toContain("const record = await repository.update(id, changed.input);");
+    expect(source).toContain("const written = await repository.update(id, changed.input);");
     // Named, so that a revise can ask it for the replace it ends in.
     expect(source).toContain("const repository: OrderRepository = {");
     expect(source).toContain("return repository;");
