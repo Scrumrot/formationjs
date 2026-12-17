@@ -47,7 +47,12 @@ import { z } from "zod";
  *   paths from the config, so the rule held for whoever called a tool and not
  *   for whoever wrote the checkout. And "inside" is where a path leads, not
  *   how it is spelt (`staysInside`): a junction or a symbolic link in the
- *   project is spelt like any other folder.
+ *   project is spelt like any other folder. A third half, then: the folders
+ *   a run is given are not the files it writes. `src` is in the project, and
+ *   `src/tasks` in it can be a link a checkout came with, through which a
+ *   resource's files were written somewhere else. So every run is also told
+ *   this directory (`within`), and asks where each file it would write
+ *   leads before it writes any (`run/outside`).
  *
  * A project does not have to be that directory. An agent starts the server
  * above the project it is about to create, and cannot `cd` afterwards. So the
@@ -339,6 +344,10 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.name === undefined ? {} : { name: args.name }),
         },
         cwd,
+        // And every file of it, each as it leads: see `within` in the CLI's
+        // `deliver`. The directory was asked about above, and a folder in it
+        // can be a link.
+        cwd,
       );
 
       return answer(lean(result, args.contents === true), !result.ok);
@@ -457,6 +466,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.webOut === undefined ? {} : { webOut: args.webOut }),
         },
         cwd,
+        cwd,
       );
 
       return answer(lean(inArguments(result), args.contents === true), !result.ok);
@@ -529,6 +539,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.api === undefined ? {} : { api: args.api }),
           ...(args.auth === undefined ? {} : { auth: args.auth }),
         },
+        cwd,
         cwd,
       );
 
@@ -665,7 +676,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     {
       title: "Regenerate the project",
       description:
-        'Regenerate every resource in a project\'s formation.config.json and the app that mounts them, and write a migration when a table changed. Say which project with directory; left out, it is the directory this server runs in. Run this after changing a schema or the config. Where the config has a "web" section ({ "ui": "mui" | "shadcn", "state": a state library, "list": "table" | "page", "app": a .tsx path }) each resource\'s form, table and page are written into its folder too, and with "app" a module listing every page for an app to mount, each only where the resource\'s operations give it a use. Where the service is in Rust ("api": "axum") that section also needs "out", a directory apart from the server\'s "out" and "migrations" such as web/src/resources. "list" needs "client" under "server" there as in any project, and a form ("state") needs none. Each resource is then written twice, its Rust module under the server\'s "out" and its web side (schema.ts, model.ts, index.ts, types.ts and client.ts where a client is asked for, the form, the table and the pages) in a folder under the web\'s "out", with the project\'s access rules in both, and the module of pages imports from there. Formation writes those files and nothing around them: the front end they are in is the project\'s own to provide, and no template creates one yet. It is a package with React, the UI library, zod and the state library "state" names installed, TypeScript with JSX turned on, and an app that mounts the pages; a rust-service project\'s .gitignore, .dockerignore and Dockerfile know nothing of it either, so keep its node_modules out of git and out of the image build. A TypeScript project must leave "out" out of "web". With shadcn the result\'s next holds the one command that adds the components they import, to be run in the package whose components.json was read: the nearest one from the web\'s "out" upwards in a Rust project, the project\'s own otherwise. A migration is a draft: read the file it reports and the diagnostics (migration/destructive means it deletes data) before applying it with the project\'s migrate script. Files nobody edited are regenerated; if a generated file was edited and would change, the run is refused, nothing is written, and the result lists the files in the way. Files the config no longer produces are deleted and listed with status removed when nobody edited them, and left in place with a warning when somebody did, wherever in the project the last run wrote them: a removed or renamed resource, a dropped option, an "out" or an "app" that moved, an "app" under "web" or a whole "web" section taken out. Taking "app" out of "server" leaves the module in place as the project\'s own, and says so. A directory the config named for them and no longer does is removed once it is empty; nothing a run did not generate, no migration, nothing behind a symbolic link or a junction beneath an "out" (an "out" that is itself a link is taken as given) and nothing outside the directory this server runs in is ever removed. Outside the project a file is removed only under an "out" the config still names. A diagnostic says what was left. Every path the config names (out, app, migrations, each schema, and "out" and "app" under "web") has to stay inside the directory this server runs in: a config that points outside it is refused before anything is read, run or written.',
+        'Regenerate every resource in a project\'s formation.config.json and the app that mounts them, and write a migration when a table changed. Say which project with directory; left out, it is the directory this server runs in. Run this after changing a schema or the config. Where the config has a "web" section ({ "ui": "mui" | "shadcn", "state": a state library, "list": "table" | "page", "app": a .tsx path }) each resource\'s form, table and page are written into its folder too, and with "app" a module listing every page for an app to mount, each only where the resource\'s operations give it a use. Where the service is in Rust ("api": "axum") that section also needs "out", a directory apart from the server\'s "out" and "migrations" such as web/src/resources. "list" needs "client" under "server" there as in any project, and a form ("state") needs none. Each resource is then written twice, its Rust module under the server\'s "out" and its web side (schema.ts, model.ts, index.ts, types.ts and client.ts where a client is asked for, the form, the table and the pages) in a folder under the web\'s "out", with the project\'s access rules in both, and the module of pages imports from there. Formation writes those files and nothing around them: the front end they are in is the project\'s own to provide, and no template creates one yet. It is a package with React, the UI library, zod and the state library "state" names installed, TypeScript with JSX turned on, and an app that mounts the pages; a rust-service project\'s .gitignore, .dockerignore and Dockerfile know nothing of it either, so keep its node_modules out of git and out of the image build. A TypeScript project must leave "out" out of "web". With shadcn the result\'s next holds the one command that adds the components they import, to be run in the package whose components.json was read: the nearest one from the web\'s "out" upwards in a Rust project, the project\'s own otherwise. A migration is a draft: read the file it reports and the diagnostics (migration/destructive means it deletes data) before applying it with the project\'s migrate script. Files nobody edited are regenerated; if a generated file was edited and would change, the run is refused, nothing is written, and the result lists the files in the way. Files the config no longer produces are deleted and listed with status removed when nobody edited them, and left in place with a warning when somebody did, wherever in the project the last run wrote them: a removed or renamed resource, a dropped option, an "out" or an "app" that moved, an "app" under "web" or a whole "web" section taken out. Taking "app" out of "server" leaves the module in place as the project\'s own, and says so. A directory the config named for them and no longer does is removed once it is empty; nothing a run did not generate, no migration, nothing behind a symbolic link or a junction beneath an "out" (an "out" that is itself a link is taken as given) and nothing outside the directory this server runs in is ever removed. Nor is anything written there: a run with a file that leads out of that directory, through a folder of the project that is a link, writes nothing and says which (run/outside). Outside the project a file is removed only under an "out" the config still names. A diagnostic says what was left. Every path the config names (out, app, migrations, each schema, and "out" and "app" under "web") has to stay inside the directory this server runs in: a config that points outside it is refused before anything is read, run or written.',
       inputSchema: { ...located, ...run },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },

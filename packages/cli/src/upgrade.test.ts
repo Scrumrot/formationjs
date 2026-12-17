@@ -199,6 +199,55 @@ describe("carrying a template's changes into a project", () => {
       );
     }));
 
+  it("puts back a file a later version has again, after an upgrade that removed it", () =>
+    inProject(async (project) => {
+      // The second version has no `going.ts`, and nobody had edited it: gone.
+      await project.template(SECOND);
+      await project.upgrade();
+      project.commit();
+      expect(await project.read("src/going.ts")).toBeUndefined();
+      // And off the record with it. It stayed there with what it had held,
+      // and a record with no file reads as "somebody deleted this".
+      expect(
+        Object.keys(
+          (
+            JSON.parse((await project.read(".formation/manifest.json")) ?? "{}") as {
+              files: Readonly<Record<string, string>>;
+            }
+          ).files,
+        ),
+      ).not.toContain("src/going.ts");
+
+      await project.template({ ...SECOND, "base/src/going.ts": lines("going = 3") });
+
+      const run = await project.upgrade();
+
+      expect(run.ok, said(run)).toBe(true);
+      expect(await project.read("src/going.ts")).toBe(lines("going = 3"));
+      expect(said(run)).not.toContain("src/going.ts");
+    }));
+
+  it("takes a file that differs from the template's only in how its lines end for the same file", () =>
+    inProject(async (project) => {
+      // A checkout on Windows, where git writes line endings its own way.
+      // The file the second version brings is already there, as that
+      // checkout has it, and nothing on record says formation wrote it.
+      const theirs = lines("arrived = 1").split("\n").join("\r\n");
+
+      await project.write({ "src/arrived.ts": theirs });
+      project.commit();
+      await project.template(SECOND);
+
+      const run = await project.upgrade();
+
+      // It was "the same" to the plan and somebody's edit to the delivery,
+      // which then wrote nothing at all.
+      expect(run.ok, said(run)).toBe(true);
+      expect(run.blocked).toBeUndefined();
+      // And it is left as the checkout has it.
+      expect(await project.read("src/arrived.ts")).toBe(theirs);
+    }));
+
   it("changes nothing the second time, and leaves a project sync has nothing to say to", () =>
     inProject(async (project) => {
       await project.template(SECOND);

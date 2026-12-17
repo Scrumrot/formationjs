@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { sleep } from "./cause.js";
-import { LOCK_FILE, exclusively, holdLock } from "./lock.js";
+import { CLEARING, LOCK_FILE, bury, exclusively, holdLock } from "./lock.js";
 import type { RunResult } from "./run.js";
 
 // One run at a time per project: that a second run waits for the first, takes
@@ -75,6 +75,67 @@ describe("holding a project's lock", () => {
       // The dead run's lock is not left lying beside the new one either.
       expect(await readdir(join(root, ".formation")).catch(() => [])).toEqual([]);
     }));
+
+  // A dead run's lock used to be moved aside, looked at, and put back if it
+  // was not the one judged dead. By then the one at that name could be a
+  // live run's, taken since: for as long as it was aside the project had no
+  // lock, a third run could take one beside the run whose lock it was, and
+  // the lock put back was written over the third's.
+  describe("clearing a dead run's lock", () => {
+    const dead = `${JSON.stringify({ pid: NOBODY, command: "sync" })}\n`;
+    const live = `${JSON.stringify({ pid: process.pid, command: "add" })}\n`;
+
+    it("leaves a lock that is no longer the dead one exactly where it is", () =>
+      inDirectory(async (root) => {
+        // What a slower run finds: it read the dead lock, and by now a
+        // quicker one has cleared that and taken its own.
+        await mkdir(join(root, ".formation"), { recursive: true });
+        await writeFile(join(root, LOCK_FILE), live, "utf8");
+
+        expect(await bury(join(root, LOCK_FILE), dead)).toBe(false);
+        expect(await readFile(join(root, LOCK_FILE), "utf8")).toBe(live);
+        expect(await readdir(join(root, ".formation"))).toEqual(["lock"]);
+      }));
+
+    it("removes the dead one, and nothing of the clearing is left", () =>
+      inDirectory(async (root) => {
+        await lockHeldBy(root, NOBODY);
+
+        expect(await bury(join(root, LOCK_FILE), dead)).toBe(true);
+        expect(await readdir(join(root, ".formation"))).toEqual([]);
+      }));
+
+    it("is one run's to do at a time: a second leaves it to the first", () =>
+      inDirectory(async (root) => {
+        await lockHeldBy(root, NOBODY);
+        // Another run is clearing this instant.
+        await writeFile(join(root, `${LOCK_FILE}${CLEARING}`), "1\n", "utf8");
+
+        expect(await bury(join(root, LOCK_FILE), dead)).toBe(false);
+        expect(await readFile(join(root, LOCK_FILE), "utf8")).toBe(dead);
+        // And it is not this run's file to remove.
+        expect((await readdir(join(root, ".formation"))).sort()).toEqual(["lock", "lock.clearing"]);
+        // So a run that wants the lock waits, as for any run in its way.
+        expect((await holdLock(root, "sync", 150)).kind).toBe("busy");
+      }));
+
+    it("takes over from a run that died while clearing, once that is plain", () =>
+      inDirectory(async (root) => {
+        const clearing = join(root, `${LOCK_FILE}${CLEARING}`);
+        const long = new Date(Date.now() - 60_000);
+
+        await lockHeldBy(root, NOBODY);
+        await writeFile(clearing, "1\n", "utf8");
+        // Clearing is two reads and a delete: a minute old, it is nobody's.
+        await utimes(clearing, long, long);
+
+        const lock = await holdLock(root, "sync", 1_000);
+
+        expect(lock.kind).toBe("held");
+        expect(await readdir(join(root, ".formation"))).toEqual(["lock"]);
+        if (lock.kind === "held") await lock.release();
+      }));
+  });
 
   it("gives up on a live run that does not finish in time, and says who it is", () =>
     inDirectory(async (root) => {

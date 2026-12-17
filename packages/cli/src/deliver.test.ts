@@ -1571,9 +1571,9 @@ describe("files a project run no longer generates", () => {
       return project.run({
         files: generated,
         folder: project.cwd,
+        ...(within === undefined ? {} : { within }),
         project: {
           generated: generated.map((file) => file.path),
-          ...(within === undefined ? {} : { within }),
           prune: { under: [directory], apart: [], yielded: [] },
         },
       });
@@ -1664,8 +1664,9 @@ describe("files a project run no longer generates", () => {
             await shared(project, "gen", ["tasks", "customers"]);
 
             // As it is spelt, `gen` is in the project. Where it leads is not,
-            // and a confined run goes by where a path leads.
-            const delivery = await shared(project, "gen", ["tasks"], project.cwd);
+            // and a confined run goes by where a path leads. With nothing
+            // left to write there, what the run is asked is what it removes.
+            const delivery = await shared(project, "gen", [], project.cwd);
 
             expect(removed(delivery)).toEqual([]);
             expect(await readdir(target)).toEqual(["customers", "tasks"]);
@@ -1674,6 +1675,31 @@ describe("files a project run no longer generates", () => {
             );
             expect(warnings(delivery)).toHaveLength(1);
             expect(warnings(delivery)[0]).toContain("gen/customers/model.ts");
+          }),
+        ));
+
+      it("writes nothing where it leads out of the directory the run is confined to", (context) =>
+        inProject((project) =>
+          withBeside(project, async (name) => {
+            const target = join(dirname(project.cwd), name, "pkg-gen");
+
+            if (!(await linkedTo(project, "gen", target))) return context.skip(NO_LINK);
+
+            // A run somebody made at a terminal, which goes where their links lead.
+            await shared(project, "gen", ["tasks"]);
+
+            const before = await project.listing();
+            const delivery = await shared(project, "gen", ["tasks", "customers"], project.cwd);
+
+            // The whole run, and not the one file: the file that stays in is
+            // not written either, nor the record of a run that did not happen.
+            expect(delivery).toEqual({
+              kind: "outside",
+              paths: ["gen/tasks/model.ts", "gen/customers/model.ts"],
+              within: project.cwd,
+            });
+            expect(await readdir(target)).toEqual(["tasks"]);
+            expect(await project.listing()).toEqual(before);
           }),
         ));
 
@@ -1707,11 +1733,139 @@ describe("files a project run no longer generates", () => {
 
             await shared(project, out, ["tasks", "customers"]);
 
-            const delivery = await shared(project, out, ["tasks"], project.cwd);
+            const delivery = await shared(project, out, [], project.cwd);
 
             expect(removed(delivery)).toEqual([]);
             expect(await readdir(target)).toEqual(["customers", "tasks"]);
             expect(warnings(delivery)).toHaveLength(1);
+          }),
+        ));
+    });
+
+    // What a confined run is asked that no other is: where every file it
+    // would write really is. The folders it was given have been asked about
+    // by whoever confined it (the config's paths, a tool's arguments), and a
+    // folder inside one of them can still be a link to anywhere.
+    describe("where a folder beneath what the config names is a link", () => {
+      it("a confined run writes nothing: not through it, and not beside it", (context) =>
+        inProject((project) =>
+          withBeside(project, async (name) => {
+            const elsewhere = join(dirname(project.cwd), name);
+
+            await mkdir(join(project.cwd, "src"), { recursive: true });
+
+            if (!(await linkedTo(project, "src/tasks", elsewhere))) return context.skip(NO_LINK);
+
+            const delivery = await shared(project, "src", ["tasks", "customers"], project.cwd);
+
+            // `src` is a folder of the project and `src/tasks` reads like one.
+            // Nine files of a resource were written through it, into a
+            // directory the run had been told it could not write in.
+            expect(delivery).toEqual({
+              kind: "outside",
+              paths: ["src/tasks/model.ts"],
+              within: project.cwd,
+            });
+            expect(await readdir(elsewhere)).toEqual([]);
+            // Nor the resource that would have stayed in, nor a record.
+            expect(await project.listing()).toEqual([]);
+          }),
+        ));
+
+      it("under a dry run too, which is how a caller asks what a run would do", (context) =>
+        inProject((project) =>
+          withBeside(project, async (name) => {
+            const elsewhere = join(dirname(project.cwd), name);
+
+            await mkdir(join(project.cwd, "src"), { recursive: true });
+
+            if (!(await linkedTo(project, "src/tasks", elsewhere))) return context.skip(NO_LINK);
+
+            expect(
+              await project.run({
+                files: [{ path: "src/tasks/model.ts", content: "export {};\n" }],
+                folder: project.cwd,
+                within: project.cwd,
+                dryRun: true,
+              }),
+            ).toMatchObject({ kind: "outside", paths: ["src/tasks/model.ts"] });
+          }),
+        ));
+
+      it("a run nobody confined writes through it, as a person's own links are theirs to make", (context) =>
+        inProject((project) =>
+          withBeside(project, async (name) => {
+            const elsewhere = join(dirname(project.cwd), name);
+
+            await mkdir(join(project.cwd, "src"), { recursive: true });
+
+            if (!(await linkedTo(project, "src/tasks", elsewhere))) return context.skip(NO_LINK);
+
+            expect((await shared(project, "src", ["tasks"])).kind).toBe("delivered");
+            expect(await readdir(elsewhere)).toEqual(["model.ts"]);
+          }),
+        ));
+
+      it("a link that stays inside is a folder like any other", (context) =>
+        inProject(async (project) => {
+          if (!(await linkedTo(project, "src/tasks", join(project.cwd, "real")))) {
+            return context.skip(NO_LINK);
+          }
+
+          expect((await shared(project, "src", ["tasks"], project.cwd)).kind).toBe("delivered");
+          expect(await project.onDisk("real/model.ts")).toBe("export const tasks = 1;\n");
+        }));
+
+      it("and so is the folder formation keeps its own record in", (context) =>
+        inProject((project) =>
+          withBeside(project, async (name) => {
+            const elsewhere = join(dirname(project.cwd), name);
+
+            if (!(await linkedTo(project, ".formation", elsewhere))) return context.skip(NO_LINK);
+
+            // Every file of the run stays in, and the record of it would not.
+            expect(await shared(project, "src", ["tasks"], project.cwd)).toEqual({
+              kind: "outside",
+              paths: [".formation/manifest.json"],
+              within: project.cwd,
+            });
+            expect(await readdir(elsewhere)).toEqual([]);
+            expect(await project.onDisk("src/tasks/model.ts")).toBeUndefined();
+          }),
+        ));
+
+      it("a file that is itself a link out is one too", (context) =>
+        inProject((project) =>
+          withBeside(project, async (name) => {
+            const elsewhere = join(dirname(project.cwd), name);
+            const victim = join(elsewhere, "victim.ts");
+
+            await mkdir(elsewhere, { recursive: true });
+            await writeFile(victim, "theirs\n", "utf8");
+            await mkdir(join(project.cwd, "src", "tasks"), { recursive: true });
+
+            // A symbolic link to a file takes a privilege on Windows that a
+            // junction does not, so this one is skipped there more often.
+            const made = await symlink(
+              victim,
+              join(project.cwd, "src/tasks/model.ts"),
+              "file",
+            ).then(
+              () => true,
+              () => false,
+            );
+
+            if (!made) return context.skip(NO_LINK);
+
+            expect(
+              await project.run({
+                files: [{ path: "src/tasks/model.ts", content: "export {};\n" }],
+                folder: project.cwd,
+                within: project.cwd,
+                force: true,
+              }),
+            ).toMatchObject({ kind: "outside", paths: ["src/tasks/model.ts"] });
+            expect(await readFile(victim, "utf8")).toBe("theirs\n");
           }),
         ));
     });
@@ -1892,7 +2046,7 @@ describe("files a project run no longer generates", () => {
             // What the MCP server asks of every run. A config of its own
             // could not have named this directory; the record of a run
             // somebody made at a terminal still does.
-            const delivery = await shared(project, out, ["tasks"], project.cwd);
+            const delivery = await shared(project, out, [], project.cwd);
 
             expect(removed(delivery)).toEqual([]);
             expect(await project.onDisk(`${out}/customers/model.ts`)).toBe(
@@ -1915,9 +2069,9 @@ describe("files a project run no longer generates", () => {
           project.run({
             files: files(names),
             folder: project.cwd,
+            ...(within === undefined ? {} : { within }),
             project: {
               generated: names,
-              ...(within === undefined ? {} : { within }),
               prune: { under: ["web/resources"], apart: [], yielded: [] },
             },
           });
@@ -1925,13 +2079,16 @@ describe("files a project run no longer generates", () => {
 
         await confined([kept, "api/old/model.ts", "web/resources/customers/model.ts"], undefined);
 
-        const delivery = await confined([kept], join(project.cwd, "web"));
-
-        // In the project, and not where this run may write.
-        expect(removed(delivery)).toEqual(["web/resources/customers/model.ts"]);
+        // Confined to less than the project: the record of the run is a file
+        // it writes, and is not where this run may write. So it is no run at
+        // all, where it used to remove what was in `web` and leave the rest.
+        expect(await confined([kept], join(project.cwd, "web"))).toEqual({
+          kind: "outside",
+          paths: [".formation/manifest.json"],
+          within: join(project.cwd, "web"),
+        });
         expect(await project.onDisk("api/old/model.ts")).toBe("export {};\n");
-        expect(warnings(delivery)).toHaveLength(1);
-        expect(warnings(delivery)[0]).toContain("api/old/model.ts");
+        expect(await project.onDisk("web/resources/customers/model.ts")).toBe("export {};\n");
       }));
   });
 

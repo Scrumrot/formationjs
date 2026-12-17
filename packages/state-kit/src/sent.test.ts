@@ -217,6 +217,91 @@ describe("a section one branch of a union may leave out and another requires", (
   });
 });
 
+describe("a section further down in one branch than a branch's own fields", () => {
+  // `shipping` is in both, and required in both. What differs is the
+  // address inside it, which only the branch above can say.
+  const branch = (
+    tag: string,
+    extra: Partial<Pick<FieldNode, "optional" | "nullable">>,
+  ): Shape => ({
+    kind: "object",
+    fields: [
+      at(["way", "kind"], { kind: "enum", options: [{ value: tag, label: tag }] }),
+      at(["way", "shipping"], {
+        kind: "object",
+        fields: [address(["way", "shipping", "address"], extra)],
+      }),
+    ],
+  });
+  const sent = sentBy([
+    at(["way"], {
+      kind: "union",
+      discriminator: "kind",
+      variants: [branch("pickup", optional), branch("delivery", {})],
+    }),
+  ]);
+  const blank = { street: "", floor: undefined };
+
+  it("is left out in the branch that lets it be, and stays in the one that does not", () => {
+    // Asked of neither, a pickup could not be sent without a street.
+    expect(sent({ way: { kind: "pickup", shipping: { address: blank } } })).toEqual({
+      way: { kind: "pickup", shipping: { address: undefined } },
+    });
+    expect(sent({ way: { kind: "delivery", shipping: { address: blank } } })).toEqual({
+      way: { kind: "delivery", shipping: { address: blank } },
+    });
+  });
+
+  it("is asked of the union it is in, where that is a row of a list", () => {
+    const rows = sentBy([
+      at(["ways"], {
+        kind: "array",
+        of: {
+          kind: "union",
+          discriminator: "kind",
+          variants: [
+            {
+              kind: "object",
+              fields: [
+                at(["ways", "*", "kind"], { kind: "enum", options: [{ value: "a", label: "a" }] }),
+                at(["ways", "*", "shipping"], {
+                  kind: "object",
+                  fields: [address(["ways", "*", "shipping", "address"], optional)],
+                }),
+              ],
+            },
+            {
+              kind: "object",
+              fields: [
+                at(["ways", "*", "kind"], { kind: "enum", options: [{ value: "b", label: "b" }] }),
+                at(["ways", "*", "shipping"], {
+                  kind: "object",
+                  fields: [address(["ways", "*", "shipping", "address"], {})],
+                }),
+              ],
+            },
+          ],
+        },
+      }),
+    ]);
+
+    // Each row by its own branch, and not by the one beside it.
+    expect(
+      rows({
+        ways: [
+          { kind: "a", shipping: { address: blank } },
+          { kind: "b", shipping: { address: blank } },
+        ],
+      }),
+    ).toEqual({
+      ways: [
+        { kind: "a", shipping: { address: undefined } },
+        { kind: "b", shipping: { address: blank } },
+      ],
+    });
+  });
+});
+
 describe("what the written source does with a form's values", () => {
   const fields = [
     at(["name"], text),

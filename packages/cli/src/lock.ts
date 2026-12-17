@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { attempt, codeOf, messageOf, sleep } from "./cause.js";
@@ -31,6 +31,12 @@ const PATIENCE = 10_000;
 const POLL = 50;
 // How long a refusal that may clear by itself is given to do so. See `UNSETTLED`.
 const DOUBT = 1_000;
+
+/** What is put after the lock's name for the file a run holds while it clears a dead lock. See `bury`. */
+export const CLEARING = ".clearing";
+// How old that file is before it is taken for one a run died holding. Clearing
+// is two reads and a delete.
+const ABANDONED = 10_000;
 
 type Holder = Readonly<{ pid: number; command: string }>;
 
@@ -76,30 +82,49 @@ const alive = (pid: number): boolean => {
 /**
  * Takes a dead run's lock out of the way. Returns whether the way is now clear.
  *
- * Moved aside under a name of this process's own, not deleted in place: two
- * runs that find the same dead lock would each delete "it", and the slower one
- * would delete the lock the faster had by then created for itself. A rename
- * succeeds for exactly one of them. And should what was moved turn out not to
- * be the lock that was judged dead (the other run was quicker still), it is
- * put back.
+ * One run at a time, by a file of its own beside the lock that is created as
+ * the lock is: exclusively. The run that made it reads the lock again and
+ * removes it only if it is still the one judged dead. Nothing else can have
+ * changed it in between: its owner is dead, a lock that exists cannot be
+ * created over, and no other run is clearing.
+ *
+ * Not deleted on the first reading, because two runs that find the same dead
+ * lock would each delete "it", and the slower one would delete the lock the
+ * faster had by then created for itself. And not moved aside to be looked at
+ * and put back if it was the wrong one, which is what this did: the wrong
+ * one was then a live run's lock, and for as long as it was aside the
+ * project had none. A third run could take it, beside the run whose lock it
+ * was, and the lock put back was written over the third's.
+ *
+ * A run that died clearing leaves its file. One older than clearing could
+ * take (two reads and a delete) is nobody's, and is removed for the attempt
+ * after this one.
  */
-const bury = async (path: string, dead: string): Promise<boolean> => {
-  const grave = `${path}.${process.pid}.stale`;
-  const moved = await attempt(() => rename(path, grave));
+export const bury = async (path: string, dead: string): Promise<boolean> => {
+  const clearing = `${path}${CLEARING}`;
+  const mine = await attempt(() =>
+    writeFile(clearing, `${process.pid}\n`, { encoding: "utf8", flag: "wx" }),
+  );
 
-  if (moved.kind === "threw") return false;
+  if (mine.kind === "threw") {
+    const made = await stat(clearing).then(
+      (found) => found.mtimeMs,
+      () => undefined,
+    );
 
-  const found = await readFile(grave, "utf8").catch(() => undefined);
-
-  if (found !== dead) {
-    await attempt(() => rename(grave, path));
+    if (made !== undefined && Date.now() - made > ABANDONED) {
+      await attempt(() => rm(clearing, { force: true }));
+    }
 
     return false;
   }
 
-  await attempt(() => rm(grave, { force: true }));
+  const found = await readFile(path, "utf8").catch(() => undefined);
+  const removed = found === dead && (await attempt(() => rm(path, { force: true })));
 
-  return true;
+  await attempt(() => rm(clearing, { force: true }));
+
+  return removed !== false && removed.kind === "returned";
 };
 
 type Taken =
@@ -135,12 +160,7 @@ const take = async (path: string, holder: Holder, waiting: Waiting): Promise<Att
   // On every attempt, not once before the first: see `UNSETTLED`. A new
   // project has no `.formation` yet, and `create` not even a directory.
   const directory = await attempt(() => mkdir(dirname(path), { recursive: true }));
-
-  if (directory.kind === "threw") {
-    return { kind: "refused", cause: messageOf(directory.cause), made: waiting.made };
-  }
-
-  const made = topmost(waiting.made, directory.value);
+  const made = topmost(waiting.made, directory.kind === "returned" ? directory.value : undefined);
   const again = async (doubt: number | undefined): Promise<Attempted> => {
     await sleep(POLL);
 
@@ -150,6 +170,20 @@ const take = async (path: string, holder: Holder, waiting: Waiting): Promise<Att
       ...(made === undefined ? {} : { made }),
     });
   };
+
+  if (directory.kind === "threw") {
+    // Doubted as a refusal to create the lock is, and for the same reason:
+    // the directory is the one the run before this is removing as it ends,
+    // and on Windows a name being removed can be neither used nor made again
+    // for an instant. Believed at once, that was "the file system refused"
+    // for a run that only had to wait its turn.
+    const doubt = waiting.doubt ?? Date.now() + DOUBT;
+
+    return UNSETTLED.includes(codeOf(directory.cause) ?? "") && Date.now() < doubt
+      ? again(doubt)
+      : { kind: "refused", cause: messageOf(directory.cause), made };
+  }
+
   // `wx`: create, and fail if it exists. The one step two runs cannot both win.
   const written = await attempt(() =>
     writeFile(path, `${JSON.stringify(holder)}\n`, { encoding: "utf8", flag: "wx" }),

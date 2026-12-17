@@ -202,7 +202,7 @@ const derivedInput = (input: ServerKitInput, names: ServerNames): readonly Diagn
         {
           severity: "warning",
           code: "resource/input-derived",
-          message: `${names.inputSchema} is ${input.schemaExport}.omit(…), leaving out ${input.resource.managed.map((entry) => `"${entry.name}"`).join(", ")}. Zod throws on .omit() when the object schema has a .refine() or .superRefine() of its own; if this one does, write the input schema by hand in the model module.`,
+          message: `${names.inputSchema} is ${input.schemaExport}.omit(…), leaving out ${input.resource.managed.map((entry) => `"${entry.name}"`).join(", ")}. Zod throws on .omit() when the object schema has a .refine() or .superRefine() of its own, and a schema that is an object inside something else (.readonly() on the whole of it, a pipe) has no .omit() at all, which the compiler then says of the model module. If this one is either, write the input schema by hand in the model module.`,
         },
       ]
     : [];

@@ -215,6 +215,19 @@ describe("a union that is some words or a list", () => {
     ["free text beside the list", [{ kind: "string" }, roles]],
     ["an object beside the list", [words, roles, { kind: "object", fields: [] }]],
     [
+      "a word that is the empty text, which is what nothing chosen is",
+      [
+        {
+          kind: "enum",
+          options: [
+            { value: "", label: "" },
+            { value: "all", label: "All" },
+          ],
+        },
+        roles,
+      ],
+    ],
+    [
       "a word spelled twice, once as a number",
       [
         words,

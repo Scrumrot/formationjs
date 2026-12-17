@@ -157,8 +157,16 @@ export type ProfileStored = Readonly<{
 
 /** A stored date as the form holds one. Text that is not a date is no date. */
 const dateFrom = (value: Date | string | null | undefined): Date | undefined => {
+  // A day with no time is that day here, as a day the form is given is
+  // (`textToDate`). Handed to Date as it is, it is midnight in Greenwich,
+  // which west of there is the evening before: a record's 15th opened as the
+  // 14th, and was saved as it.
   const date =
-    value instanceof Date ? value : typeof value === "string" ? new Date(value) : undefined;
+    value instanceof Date
+      ? value
+      : typeof value === "string"
+        ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00` : value)
+        : undefined;
 
   return date === undefined || Number.isNaN(date.getTime()) ? undefined : date;
 };
@@ -424,8 +432,10 @@ const parseNumber = (text: string): number | "empty" | "unfinished" => {
 
 const pad = (part: number): string => String(part).padStart(2, "0");
 
+// Four digits of a year, as a date control and `Date` both want them: the
+// year 800 written "800" is a date to neither.
 const localDate = (date: Date): string =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 
 const localDateTime = (date: Date): string =>
   `${localDate(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -435,8 +445,14 @@ const localDateTime = (date: Date): string =>
 const dateToText = (value: unknown, encoding: DateEncoding): string => {
   if (encoding === "iso-date") return typeof value === "string" ? value : "";
 
+  // A day with no time is that day here: see `textToDate`, which reads the
+  // control's own text the same way.
   const date =
-    value instanceof Date ? value : typeof value === "string" ? new Date(value) : undefined;
+    value instanceof Date
+      ? value
+      : typeof value === "string"
+        ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00` : value)
+        : undefined;
 
   return date === undefined || Number.isNaN(date.getTime())
     ? ""

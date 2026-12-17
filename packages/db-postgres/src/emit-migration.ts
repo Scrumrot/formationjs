@@ -4,7 +4,7 @@ import type { MigrationInput, MigrationOutput } from "@formationjs/server-kit";
 import { MIGRATION_SNAPSHOT } from "@formationjs/server-kit";
 
 import type { Check, ColumnDefinition, TableDefinition } from "./emit-table.js";
-import { columnSql, createTableSql, ident, sameSql } from "./emit-table.js";
+import { columnSql, createTableSql, ident, renamedIn, sameSql } from "./emit-table.js";
 
 /**
  * From the tables a database has to the tables the schemas now describe.
@@ -754,7 +754,7 @@ const renameStatements = (
   // still has takes that check's name; one it has not keeps its old name, and
   // is dropped under it below.
   const moved = old.checks.map((check) => {
-    const expression = check.expression.split(from).join(to);
+    const expression = renamedIn(check.expression, from, to);
     const twin = renamed.checks.find((candidate) => candidate.expression === expression);
 
     return { was: check.name, check: twin ?? { name: check.name, expression } };

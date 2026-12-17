@@ -242,6 +242,24 @@ describe("a layer's file that is blocks", () => {
     );
   });
 
+  it("is blocks with the mark some editors begin a file with before its first line", () => {
+    // A byte order mark, which Notepad writes. The file did not begin with
+    // the line that says it is blocks, so it replaced the document whole:
+    // the README was the layer's paragraphs under that line, with nothing
+    // said, because what says so asks the same question.
+    const marked = `\uFEFF${layer}`;
+
+    expect(withBlocks(DOCUMENT, marked)).toBe(withBlocks(DOCUMENT, layer));
+    expect(strangers(file("# depot"), marked)).toEqual(["who-is-calling", "signing-in"]);
+    expect(written(marked)).toBe(written(layer));
+    // With the line endings of the same editor, too.
+    expect(written(withBlocks(DOCUMENT, marked.split("\n").join("\r\n")))).toContain(
+      "# depot\n\nWhat it is.\n\nEvery request carries a token.\r\n",
+    );
+    // And a document that begins with one is still a document.
+    expect(withBlocks(`\uFEFF${DOCUMENT}`, layer)).toBe(`\uFEFF${withBlocks(DOCUMENT, layer)}`);
+  });
+
   it("cannot be written with no document under it", () => {
     expect(written(layer)).toBe(
       `UNFINISHED: it is blocks ("${BLOCKS}" is its first line), and nothing it is laid over has a file at this path for them to go in`,

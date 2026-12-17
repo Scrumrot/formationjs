@@ -852,6 +852,28 @@ describe("creating a project", () => {
       expect(numbered.name).toBe("app");
     }));
 
+  it("holds a Rust project's name to npm's rules only where it has a package the name goes in", () =>
+    inDirectory(async (directory) => {
+      // A module of Node's, which no package may be called, and a crate like
+      // any other. The service has no package.json: it was refused for one.
+      const service = await executeCreate(
+        "a",
+        { ...create, template: "rust-service", name: "events", dryRun: true },
+        directory,
+      );
+      // The whole app has one, for its browser's half, with the name in it.
+      const whole = await executeCreate(
+        "b",
+        { ...create, template: "rust-fullstack", name: "events", dryRun: true },
+        directory,
+      );
+
+      expect(errors(service)).toEqual([]);
+      expect(service.name).toBe("events");
+      expect(errors(whole).map((diagnostic) => diagnostic.code)).toEqual(["project/name-invalid"]);
+      expect(errors(whole)[0]?.message).toContain("package.json");
+    }));
+
   it("does not offer Rust as a framework of the service template, or a framework of the Rust one", () =>
     inDirectory(async (directory) => {
       const onService = await executeCreate(
@@ -1101,6 +1123,43 @@ describe("creating a project", () => {
       expect(synced.files.filter((file) => file.status === "removed")).toEqual([
         { path: "src/resources/tasks/openapi.ts", content: "", status: "removed" },
       ]);
+    }));
+
+  it("refuses to generate into the folder formation keeps its own record in", () =>
+    inProject(async (project) => {
+      const config = JSON.parse((await project.read("formation.config.json")) ?? "{}") as {
+        server: Record<string, unknown>;
+      };
+      const before = await project.read(".formation/manifest.json");
+
+      await writeFile(
+        join(project.root, "formation.config.json"),
+        JSON.stringify({
+          ...config,
+          server: {
+            ...config.server,
+            out: ".formation/resources",
+            app: "./.Formation/app.ts",
+            migrations: ".formation",
+          },
+        }),
+        "utf8",
+      );
+
+      const synced = await executeSync(run, project.root);
+
+      // Nothing in that folder is ever removed by a run, so a project
+      // generated into it is one no run tidies.
+      expect(synced.ok).toBe(false);
+      expect(synced.diagnostics.map(({ code, path }) => [code, path?.join(".")])).toEqual([
+        ["project/config-invalid", "server.out"],
+        ["project/config-invalid", "server.app"],
+        ["project/config-invalid", "server.migrations"],
+      ]);
+      expect(synced.diagnostics[0]?.message).toContain(
+        '"out" under "server" is ".formation/resources", which is in .formation',
+      );
+      expect(await project.read(".formation/manifest.json")).toBe(before);
     }));
 
   it("refuses a description path that is not a path", () =>

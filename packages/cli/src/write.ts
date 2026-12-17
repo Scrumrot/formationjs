@@ -245,7 +245,14 @@ const dispositionOf = (file: PendingFile, manifest: Manifest): Disposition =>
     : // A file equal in value is left as it is. Rewriting it in formation's
       // layout would only be undone by the formatter that changed it, on
       // every run.
-      file.existing === file.content || sameValue(file, file.existing)
+      //
+      // And one that differs only in how its lines end, which is a checkout
+      // on Windows where git writes them its own way (`normalize`). The
+      // fingerprint has always read the two as one file, and this did not:
+      // every run rewrote every file of such a checkout and said it had, and
+      // a file with no record (a template's, at an upgrade that found it "the
+      // same") stood in the way as somebody's edit.
+      normalize(file.existing) === normalize(file.content) || sameValue(file, file.existing)
       ? "unchanged"
       : isUntouched(file.key, file.existing, manifest)
         ? "regenerate"
