@@ -1004,7 +1004,7 @@ was measured. It is not built.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
 what is here before it was. The first five are built, the second without a picker that
-searches and the fifth without an Import button on the page, and the rest are not begun. In the order they are worth doing:
+searches, and the rest are not begun. In the order they are worth doing:
 
 - **A save that would undo somebody else's. Built.** The form a page edits a record with
   sends the whole record, and the replace behind it was `where "id" = $1`: of two people
@@ -1094,8 +1094,9 @@ searches and the fifth without an Import button on the page, and the rest are no
   body, and stores all of them or none, in Postgres in one statement. Its issues are said
   by row, and the `'` the way out put before a formula is taken off again, so a file saved
   from the list goes back in once the columns the server writes itself are taken out of
-  it; the Rust service answers every file with the same bytes. The client has `createFromCsv`. Not built: an Import button on the list page, and
-  a file that updates the records it names.
+  it; the Rust service answers every file with the same bytes. The client has `createFromCsv`, and the list page an Import button beside
+  Export, which sends the file picked as its bytes and says what came of it: how many were
+  stored, or each issue by its row. Not built: a file that updates the records it names.
 - **The kit for somebody else's adapter.** `plan.md` §9 has `plugin-kit`, and nothing has
   been built of it. The laws and the golden schemas are what an adapter has to satisfy, and
   they can only be run from inside this repository. Given out, with a way for a project to

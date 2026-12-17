@@ -249,6 +249,16 @@ export type ClientAdapterOutput = Readonly<{
      * which say nothing of CSV.
      */
     exported?: ClientCall;
+    /**
+     * The method that sends a file of records to the create, where the client
+     * has one: it takes the file (its text, or its bytes as a `Blob`), and its
+     * `done` reply carries `created` (how many were stored). Its others
+     * include `invalid` (with `issues`, each on a `row`, and `total`),
+     * `malformed` (with the `row` the file stopped being CSV at) and
+     * `too_large`. Absent where the routes are not formation's own, which say
+     * nothing of CSV, or where there is no create.
+     */
+    imported?: ClientCall;
   }>;
 }>;
 

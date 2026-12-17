@@ -73,7 +73,10 @@ the list put before a formula is taken off again. A file saved from the list als
 columns the server writes itself (a key it mints, its stamps): take those out first, or
 the file is refused with their names, and not stored a second time. A record that points
 at another has to point at one that is stored already, and not at one in the same file.
-Any other `Content-Type` is a create, read as JSON as before.
+Any other `Content-Type` is a create, read as JSON as before. In the app, the page of a
+resource that can be created has an Import button beside Export that sends a file picked
+that way, as its bytes, and says how many records were stored, or each issue by its row
+and column; a file past 5 MiB is not sent.
 
 A list is narrowed to a range by two more parameters, named for a field that holds a
 number or a date: `?total.from=10` for the records that hold at least 10 there, and

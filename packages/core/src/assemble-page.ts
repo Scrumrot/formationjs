@@ -396,6 +396,26 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
       problem: handle("problem"),
       reload: handle("reload"),
       ...(can.export ? { export: { label: "Export", handler: handle("exportList") } } : {}),
+      // Where New is drawn, and withheld from whoever New is: a file of records
+      // is records created.
+      ...(can.import && can.create && editor !== undefined
+        ? {
+            import: {
+              label: "Import",
+              busyLabel: "Importing...",
+              // A file is offered where either matches. The name is what is
+              // sure: a machine with a spreadsheet program may type a CSV as
+              // that program's (`application/vnd.ms-excel`), and not as CSV.
+              accept: ".csv,text/csv",
+              handler: handle("importFile"),
+              picker: handle("picker"),
+              picked: handle("picked"),
+              sending: handle("importing"),
+              outcome: handle("imported"),
+              dismiss: handle("dismissImport"),
+            },
+          }
+        : {}),
       ...(can.create && editor !== undefined
         ? { create: { label: `New ${input.noun}`, handler: handle("create") } }
         : {}),

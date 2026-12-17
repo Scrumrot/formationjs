@@ -481,8 +481,14 @@ const members = (
             "   * columns, each a field `create` takes; the rest are records, read as",
             `   * \`listCsv\` writes them. Up to ${MAX_CSV_BYTES} bytes and ${CSV_LIMIT} records, and an`,
             "   * issue of the file says the row it is on.",
+            "   *",
+            "   * Text is sent as UTF-8. A file somebody picked is better handed over as it",
+            "   * is, as the `File` (a `Blob`): its bytes go untouched, so one that is not",
+            "   * UTF-8 is refused as `malformed` at the row it stops being so. Read as text",
+            "   * first, each byte the browser could not read would have become a stand-in",
+            "   * character, and the file would be stored with them.",
             "   */",
-            `createFromCsv: (csv: string) => Promise<${names.importReply}>;`,
+            `createFromCsv: (csv: string | Blob) => Promise<${names.importReply}>;`,
           ]
         : []),
     ].join("\n"),
@@ -1211,11 +1217,12 @@ export const emitClient = (input: ClientAdapterInput): string => {
       ? [
           "/**",
           " * Sends a file of records, as `call` sends a body: everything that can go",
-          " * wrong before an answer arrives is a reply. The file is sent as the text it",
-          " * is, as UTF-8, which is what the routes read it as.",
+          " * wrong before an answer arrives is a reply. Text is sent as UTF-8, which is",
+          " * what the routes read a file as, and a `Blob` as the bytes it holds: the",
+          " * header below says what they are, whatever the `Blob`'s own type says.",
           " */",
           "const sendCsv = async (",
-          "  csv: string,",
+          "  csv: string | Blob,",
           "): Promise<",
           `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
           "> => {",
@@ -1298,6 +1305,17 @@ const callsOf = (
             name: "listCsv",
             done: "ok",
             others: [...replies.list.others.map((reply) => reply.kind), ...FAILURES],
+          },
+        }
+      : {}),
+    // Sent to the create, and so refused as a create is, with what a file can
+    // be told besides: its issues by row, where it stopped being CSV, its size.
+    ...(importsCsv(input)
+      ? {
+          imported: {
+            name: "createFromCsv",
+            done: replies.import.done.kind,
+            others: [...replies.import.others.map((reply) => reply.kind), ...FAILURES],
           },
         }
       : {}),

@@ -51,6 +51,21 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
           <Button variant="outlined" onClick={page.exportList}>
             Export
           </Button>
+          {page.importFile !== undefined ? (
+            <Button variant="outlined" disabled={page.importing} onClick={page.importFile}>
+              {page.importing ? "Importing..." : "Import"}
+            </Button>
+          ) : null}
+          {page.importFile !== undefined ? (
+            <input
+              ref={page.picker}
+              type="file"
+              accept=".csv,text/csv"
+              hidden
+              aria-label="Import a file"
+              onChange={page.picked}
+            />
+          ) : null}
           {page.create !== undefined ? (
             <Button variant="contained" onClick={page.create}>
               New order
@@ -229,6 +244,22 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
           }
         >
           {page.problem}
+        </Alert>
+      ) : null}
+      {page.imported !== undefined ? (
+        <Alert
+          severity={page.imported.stored ? "success" : "error"}
+          role={page.imported.stored ? "status" : "alert"}
+          onClose={page.dismissImport}
+        >
+          {page.imported.said}
+          {page.imported.issues.length !== 0 ? (
+            <Box component="ul" sx={{ my: 0, pl: 2 }}>
+              {page.imported.issues.map((issue, at) => (
+                <li key={at}>{issue}</li>
+              ))}
+            </Box>
+          ) : null}
         </Alert>
       ) : null}
       <OrderListTable

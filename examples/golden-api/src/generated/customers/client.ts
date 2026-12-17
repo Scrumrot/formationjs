@@ -141,8 +141,14 @@ export type CustomerClient = Readonly<{
    * columns, each a field `create` takes; the rest are records, read as
    * `listCsv` writes them. Up to 5242880 bytes and 10000 records, and an
    * issue of the file says the row it is on.
+   *
+   * Text is sent as UTF-8. A file somebody picked is better handed over as it
+   * is, as the `File` (a `Blob`): its bytes go untouched, so one that is not
+   * UTF-8 is refused as `malformed` at the row it stops being so. Read as text
+   * first, each byte the browser could not read would have become a stand-in
+   * character, and the file would be stored with them.
    */
-  createFromCsv: (csv: string) => Promise<CustomerImportReply>;
+  createFromCsv: (csv: string | Blob) => Promise<CustomerImportReply>;
   update: (id: CustomerKey, body: CustomerBody, version?: string) => Promise<CustomerUpdateReply>;
   revise: (
     id: CustomerKey,
@@ -410,11 +416,12 @@ export const createCustomerClient = (options: CustomerClientOptions): CustomerCl
 
   /**
    * Sends a file of records, as `call` sends a body: everything that can go
-   * wrong before an answer arrives is a reply. The file is sent as the text it
-   * is, as UTF-8, which is what the routes read it as.
+   * wrong before an answer arrives is a reply. Text is sent as UTF-8, which is
+   * what the routes read a file as, and a `Blob` as the bytes it holds: the
+   * header below says what they are, whatever the `Blob`'s own type says.
    */
   const sendCsv = async (
-    csv: string,
+    csv: string | Blob,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>

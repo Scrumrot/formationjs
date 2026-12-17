@@ -237,8 +237,11 @@ curl -H "Content-Type: text/csv" --data-binary @orders.csv localhost:3000/orders
 - **Records that point at others.** A record has to point at one that is stored already,
   and not at one in the same file.
 
-The typed client has `createFromCsv`, which takes the file's text. The generated list
-page has no Import button yet.
+The typed client has `createFromCsv`, which takes the file's text or the `File` itself.
+The generated list page has an Import button beside Export, where the page can create:
+it sends the file picked as it is, a file past 5 MiB not at all, and says how many
+records were stored, or that none was, with each issue by its row and column. Stored,
+the list is read again from its start.
 
 ## The typed client
 
@@ -375,6 +378,5 @@ Rust routes into a folder of its own.
 ## Not here yet
 
 A picker that searches for the record a field points at (the one from 0.5.0 offers the
-first 200), an Import button on the list page and a file that updates the records it
-names, rules about which records a caller may touch, and a filter by more than equality and a range (any of several values, or a search inside
+first 200), a file that updates the records it names, rules about which records a caller may touch, and a filter by more than equality and a range (any of several values, or a search inside
 text).

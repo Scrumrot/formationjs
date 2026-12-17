@@ -1373,7 +1373,7 @@ describe("a resource's page", () => {
       // What whoever mounts the page has to know of it: what to call it, the
       // buttons it can draw, and how to make the client it takes.
       title: "Products",
-      can: { create: true, edit: true, remove: true, export: true },
+      can: { create: true, edit: true, remove: true, export: true, import: true },
       client: { module: "client", factory: "createProductClient" },
       // And, for whatever routes an app, the page for one record and the
       // property an address for one is made from.

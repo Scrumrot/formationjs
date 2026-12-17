@@ -354,8 +354,17 @@ export type ListPageBinding = Readonly<{
    * do and read by both halves: the state has no `create` to call where this
    * says there is none, and the markup must not draw a button for one.
    * `export` is the list as a file: the handle has `exportList` where it holds.
+   * `import` is a file of records taken in: the handle then has `importFile`,
+   * `picker`, `picked`, `importing`, `imported` and `dismissImport`. It holds
+   * only where `create` does, since what it does is create.
    */
-  can: Readonly<{ create: boolean; edit: boolean; remove: boolean; export: boolean }>;
+  can: Readonly<{
+    create: boolean;
+    edit: boolean;
+    remove: boolean;
+    export: boolean;
+    import: boolean;
+  }>;
   /**
    * The fields the state holds a control's text for, in the order it was
    * given them: the page's handle has one under `narrowing` for each, and
@@ -466,6 +475,38 @@ export type ListPageSite = Readonly<{
    * has) is said in `problem`. Absent where the client cannot ask for one.
    */
   export?: Readonly<{ label: string; handler: Expr }>;
+  /**
+   * The button that takes in a file of records, drawn beside `export` and as
+   * it is drawn, before `create`. Absent where the client cannot send one or
+   * the page cannot create.
+   *
+   * - `handler` opens the browser's own file picker. It is `undefined` for
+   *   someone who may not create: the button and the picker are drawn only
+   *   where it is defined, as `create`'s is.
+   * - `picker` is what the picker is bound to (`ref`): a file input that is
+   *   never shown, which takes `accept` and nothing else of the kit's. It
+   *   calls `picked` with its change event.
+   * - `sending` is true while a file is on its way. The button is disabled
+   *   then and says `busyLabel` in place of `label`.
+   * - `outcome` is what came of the last file, or `undefined`: an object of
+   *   `stored` (true where records were stored, a notice and no error),
+   *   `said` (a sentence) and `issues` (one line for each issue shown, in
+   *   order; empty for an outcome that has none). It stays until `dismiss`
+   *   is called, or another file is picked. It is drawn as the problem
+   *   banner is, over the list, and is read out as it appears: the kit's own
+   *   alert where `stored` does not hold, and a status where it does.
+   */
+  import?: Readonly<{
+    label: string;
+    busyLabel: string;
+    accept: string;
+    handler: Expr;
+    picker: Expr;
+    picked: Expr;
+    sending: Expr;
+    outcome: Expr;
+    dismiss: Expr;
+  }>;
   /**
    * The controls the list is narrowed with, over the table. Nothing is asked
    * for as they change: `apply` asks for the list as they now stand, and is

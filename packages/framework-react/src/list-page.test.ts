@@ -112,7 +112,7 @@ describe("a list page's state", () => {
       module: "useVisitListPage",
       hook: "useVisitListPage",
       mayType: "VisitListPageMay",
-      can: { create: true, edit: true, remove: true, export: false },
+      can: { create: true, edit: true, remove: true, export: false, import: false },
       filters: [],
       ranges: [],
       sorts: false,
@@ -1258,7 +1258,13 @@ describe("a list page for a resource that cannot do everything", () => {
     const state = emitListPageState(input({ list: everything.list, create: everything.create }));
     const source = flat(state.file.content);
 
-    expect(state.binding.can).toEqual({ create: true, edit: false, remove: false, export: false });
+    expect(state.binding.can).toEqual({
+      create: true,
+      edit: false,
+      remove: false,
+      export: false,
+      import: false,
+    });
     expect(source).toContain("const reply = await client.create(data);");
     expect(source).toContain('if (reply.kind === "created") {');
     expect(source).not.toContain("visitValuesFrom");
@@ -1271,7 +1277,13 @@ describe("a list page for a resource that cannot do everything", () => {
     const state = emitListPageState(input({ list: everything.list, update: everything.update }));
     const source = flat(state.file.content);
 
-    expect(state.binding.can).toEqual({ create: false, edit: true, remove: false, export: false });
+    expect(state.binding.can).toEqual({
+      create: false,
+      edit: true,
+      remove: false,
+      export: false,
+      import: false,
+    });
     expect(source).toContain("if (record === undefined) return undefined;");
     expect(source).toContain("const reply = await client.update(record.id, data);");
     expect(source).not.toContain("client.create");
@@ -1282,7 +1294,13 @@ describe("a list page for a resource that cannot do everything", () => {
     const state = emitListPageState(input(everything, {}));
     const source = state.file.content;
 
-    expect(state.binding.can).toEqual({ create: false, edit: false, remove: true, export: false });
+    expect(state.binding.can).toEqual({
+      create: false,
+      edit: false,
+      remove: true,
+      export: false,
+      import: false,
+    });
     expect(source).not.toContain("VisitForm");
     expect(source).not.toContain("editing");
     expect(source).not.toContain("const save");
@@ -1298,7 +1316,7 @@ describe("a list page for a resource that cannot do everything", () => {
     expect(state.binding).toEqual({
       module: "useVisitListPage",
       hook: "useVisitListPage",
-      can: { create: false, edit: false, remove: false, export: false },
+      can: { create: false, edit: false, remove: false, export: false, import: false },
       filters: [],
       ranges: [],
       sorts: false,
@@ -1644,5 +1662,106 @@ describe("a list page's export", () => {
     expect(state.binding.can.export).toBe(false);
     expect(state.file.content).not.toContain("exportList");
     expect(state.file.content).not.toContain("saveFile");
+  });
+});
+
+describe("a list page's import", () => {
+  const imported = {
+    call: call("createFromCsv", "ok", ["unauthenticated", "invalid", "malformed", "too_large"]),
+    plural: "visits",
+    limit: 5 * 1024 * 1024,
+  };
+
+  it("is there where the client can send a file and the page creates, and says so to the markup", () => {
+    const state = emitListPageState(input(everything, { form, imported }));
+    const source = flat(state.file.content);
+
+    expect(state.binding.can.import).toBe(true);
+    expect(source).toContain('import { useEffect, useRef, useState } from "react";');
+    expect(source).toContain('import type { ChangeEvent } from "react";');
+    expect(source).toContain("const MOST_BYTES = 5242880;");
+    // Withheld from whoever may not create: a file of records is records created.
+    expect(source).toContain("importFile: may.create === false ? undefined : importFile,");
+    [
+      "picker,",
+      "picked,",
+      "importing: view.importing,",
+      "imported: view.imported,",
+      "dismissImport,",
+    ].forEach((handed) => expect(source).toContain(handed));
+    expect(syntaxErrors(state.file.content)).toEqual([]);
+  });
+
+  it("sends the file as it was picked, once, and empties the picker so the same file can be sent again", () => {
+    const source = flat(written(everything, { form, imported }));
+
+    expect(source).toContain('event.currentTarget.value = "";');
+    expect(source).toContain("if (file === undefined || view.importing) return;");
+    // The file itself, and not its text: a byte that is not UTF-8 reaches the
+    // routes, which refuse it at its row.
+    expect(source).toContain("void client.createFromCsv(file).then(");
+    expect(source).not.toMatch(/file\.text\(|arrayBuffer\(/);
+    expect(source).toContain("change({ importing: true, imported: undefined });");
+  });
+
+  it("sends nothing larger than the routes read, and says so as they would", () => {
+    const source = flat(written(everything, { form, imported }));
+
+    expect(source).toContain(
+      "if (file.size > MOST_BYTES) { change({ imported: TOO_LARGE }); return; }",
+    );
+    expect(source).toContain(
+      '"Nothing was stored: the file is larger than 5 MiB, which is the most one import takes. Split it into smaller files and import each."',
+    );
+    expect(source).toContain('case "too_large": return TOO_LARGE;');
+  });
+
+  it("asks for the list again from its start, as it is narrowed and ordered, where records were stored", () => {
+    const source = flat(written(everything, { form, imported, filter, sort }));
+
+    expect(source).toContain(
+      'imported: importedFrom(reply), ...(reply.kind === "ok" ? { asked: { ...shown(held), offset: 0 }, loading: true, problem: undefined, } : {}),',
+    );
+  });
+
+  it("says each answer in words of its own, and any other refusal as the page says it elsewhere", () => {
+    const source = flat(written(everything, { form, imported }));
+
+    expect(source).toContain(
+      'said: `Stored ${reply.created} ${reply.created === 1 ? "visit" : "visits"}.`',
+    );
+    expect(source).toContain("const ISSUES_SHOWN = 10;");
+    expect(source).toContain("const shown = reply.issues.slice(0, ISSUES_SHOWN);");
+    expect(source).toContain(
+      '`Row ${issue.row}${issue.path === "" ? "" : `, ${issue.path}`}: ${issue.message}`',
+    );
+    expect(source).toContain(
+      "`Nothing was stored: the file has ${problems}, and these are the first ${shown.length}. Row 1 is the one that names the columns.`",
+    );
+    expect(source).toContain(
+      "`Nothing was stored: at row ${reply.row} the file stops being CSV, or stops being UTF-8. Row 1 is the one that names the columns.`",
+    );
+    expect(source).toContain(
+      "default: return { stored: false, said: SAID[reply.kind], issues: [] };",
+    );
+    // Who is turned away is told as a list that was refused is told.
+    expect(source).toContain(
+      '  unauthenticated: "You are not signed in, or your sign-in has run out. Sign in and try again.",'.trim(),
+    );
+  });
+
+  it("is not there where the page does not create, nor where the client cannot send a file", () => {
+    const noCreate = emitListPageState(
+      input({ list: everything.list, update: everything.update }, { form, imported }),
+    );
+    const noForm = emitListPageState(input(everything, { imported }));
+    const noCall = emitListPageState(input(everything, { form }));
+
+    [noCreate, noForm, noCall].forEach((state) => {
+      expect(state.binding.can.import).toBe(false);
+      expect(state.file.content).not.toMatch(/importFile|createFromCsv|useRef|MOST_BYTES/);
+    });
+    // And the page without one is the file it was.
+    expect(noCall.file.content).toContain('import { useEffect, useState } from "react";');
   });
 });

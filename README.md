@@ -1438,10 +1438,14 @@ file, which is not stored yet when it is looked for (a record may point at itsel
 first row longer than the fields there are and a hundred more has the rest of its columns
 counted as issues without being read. A file taken in is put on
 record once, as a create with no key and the number it stored. The client has
-`createFromCsv(csv)`, which sends `text/csv; charset=utf-8` and replies `ok` with
-`created`, `invalid` with `issues` (each with its `row`) and `total`, `malformed` with
-`row`, `too_large`, or what `create` is refused with by who may call it. The list page has
-no Import button yet.
+`createFromCsv(csv)`, which takes the file's text or the `File` itself, sends
+`text/csv; charset=utf-8` and replies `ok` with `created`, `invalid` with `issues` (each
+with its `row`) and `total`, `malformed` with `row`, `too_large`, or what `create` is
+refused with by who may call it. The list page has an Import button beside Export, where
+the page can create and for whoever may: it opens the browser's file picker, sends the file
+picked as its bytes (a file past 5 MiB is not sent), and says how many records were stored,
+or that none was and why: each issue by its row and column, the first 10 of them and how
+many there are. Stored, the list is read again from its start.
 
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |
