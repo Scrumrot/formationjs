@@ -205,10 +205,14 @@ describe("the variant hook", () => {
     );
   });
 
-  it("shows the union's own error only while no branch is chosen, and none of a list's", () => {
+  it("shows what is said at the union's own path whether or not a branch is chosen, and none of a list's", () => {
+    // Held back once a branch was chosen, what a server or a rule of the
+    // union's own said of that branch was shown nowhere. The verdict of
+    // "no branch" is taken away by choosing one, and needs no holding back.
     expect(source).toContain(
-      "error: listChosen(path, tag) ? undefined : chosen ? tagError : (unionError ?? tagError),",
+      "error: listChosen(path, tag) ? undefined : (unionError ?? tagError),",
     );
+    expect(source).not.toContain("const chosen");
   });
 });
 
