@@ -147,11 +147,7 @@ export const memberOpenApi = (mount = "/members") => {
   const record = objectOf(own);
 
   return {
-    tag: {
-      name: "members",
-      description:
-        "A member of a team. Four of its fields hold the key of another record: a team's, which every member has; another member's, or null; a badge's and a desk's, which may be left out.",
-    },
+    tag: { name: "members" },
     paths: {
       [mount]: {
         get: {

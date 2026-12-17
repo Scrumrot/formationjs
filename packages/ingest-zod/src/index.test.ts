@@ -168,3 +168,40 @@ describe("asking the schema itself about a value", () => {
     expect(await ask("lookedUpVoucherSchema", { code: "SAVE3", percentOff: 10 })).toBeUndefined();
   });
 });
+
+describe("the record a field of a Zod schema points at", () => {
+  it("is read from its metadata, wherever on the field it was said", async () => {
+    // The linked project's member: written in Zod beside three resources in
+    // JSON Schema, and generated and run with them.
+    const member = await formOf("../linked/schemas/member.ts");
+    const pointed = (name: string) => {
+      const { optional, nullable, references } = fieldOf(member, name);
+
+      return { optional, nullable, references };
+    };
+
+    expect(pointed("teamId")).toEqual({
+      optional: false,
+      nullable: false,
+      references: { resource: "Team" },
+    });
+    // Said of the uuid, inside a field that may be null.
+    expect(pointed("mentorId")).toEqual({
+      optional: false,
+      nullable: true,
+      references: { resource: "Member" },
+    });
+    expect(pointed("badgeCode")).toEqual({
+      optional: true,
+      nullable: false,
+      references: { resource: "Badge" },
+    });
+    // Said of the field that may be null, inside one that may be left out.
+    expect(pointed("deskNumber")).toEqual({
+      optional: true,
+      nullable: true,
+      references: { resource: "Desk" },
+    });
+    expect("references" in fieldOf(member, "name")).toBe(false);
+  });
+});
