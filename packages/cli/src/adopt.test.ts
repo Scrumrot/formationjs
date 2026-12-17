@@ -358,6 +358,44 @@ describe("adopting a crate", () => {
       );
     }));
 
+  it("says where a folder further down is declared, in Rust, and reads a crate written a key to a line", () =>
+    inApp(
+      {
+        "Cargo.toml": cargo(
+          'edition = "2021"',
+          [
+            AXUM.replace(
+              'serde = { version = "1.0.200", features = ["derive"] }',
+              'serde.version = "1.0.200"\nserde.features = ["derive"]',
+            ),
+          ].join("\n"),
+        ),
+        "src/lib.rs": "",
+        "src/api/mod.rs": "",
+      },
+      async (app) => {
+        const run = await app.adopt({ auth: "none", out: "src/api/formation", dryRun: true });
+
+        expect(said(run)).not.toContain("refused");
+        // `pub mod api::formation;` is no Rust: a module is declared by its
+        // own name, in the module it is in.
+        expect(said(run)).not.toContain("pub mod api::");
+        expect(said(run)).toContain(
+          "Declare the two modules in the module they are in, api (src/api.rs or src/api/mod.rs): pub mod formation; and pub mod formation_app;.",
+        );
+        // Where they are then found from is a path, and is one.
+        expect(said(run)).toContain("api::formation_app::postgres_app(pool)");
+        // The features serde has were asked for again: its two lines were
+        // read as the last alone, and a list was no value.
+        expect(run.next).toEqual([
+          "cargo add regress@0.12.0 --features utf16",
+          "cargo add serde_json@1.0.157 --features float_roundtrip,preserve_order",
+          "cargo add uuid@1.29.3 --features v4",
+          "npx @formationjs/cli@^1.0.0 add <schema>",
+        ]);
+      },
+    ));
+
   it("refuses an edition its output does not compile in, and an axum it is not for", () =>
     inApp({ "Cargo.toml": cargo('edition = "2018"', 'axum = "0.7.5"') }, async (app) => {
       const run = await app.adopt({ auth: "none" });
@@ -392,8 +430,38 @@ describe("what adopt will not do", () => {
           "inside this project",
         );
         expect(said(await app.adopt({ auth: "none", out: "." }))).toContain("inside this project");
+        // Formation's own folder, where nothing a run wrote is ever removed.
+        expect(said(await app.adopt({ auth: "none", out: ".formation" }))).toContain(
+          '".formation" is in .formation, where formation keeps its record of the project and generates nothing',
+        );
+        expect(said(await app.adopt({ auth: "none", out: "./.Formation/gen" }))).toContain(
+          "generates nothing",
+        );
         expect((await app.adopt({ auth: "none", out: "./src/made/" })).ok).toBe(true);
         expect((await app.config())["server"]).toMatchObject({ out: "src/made" });
+      },
+    ));
+
+  it("leave a database out that was asked for by name, without a word", () =>
+    inApp(
+      {
+        "package.json": packaged({
+          react: "^19.0.0",
+          "react-dom": "^19.0.0",
+          "@mui/material": "^7.1.0",
+          zustand: "^5.0.0",
+        }),
+        "src/main.tsx": "",
+      },
+      async (app) => {
+        // Pages alone call somebody else's API, and have no records to keep.
+        // The run ended well and said nothing of the flag.
+        const run = await app.adopt({ db: "postgres", ui: "mui" });
+
+        expect(run.ok).toBe(false);
+        expect(said(run)).toContain(
+          "--db postgres is where routes formation writes keep their records, and none are asked for",
+        );
       },
     ));
 });

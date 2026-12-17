@@ -51,7 +51,7 @@ import {
  */
 
 /** Where formation keeps its own record of a project: the manifest, and the lock a run holds. */
-const RECORDS = ".formation";
+export const RECORDS = ".formation";
 
 const MANIFEST = join(RECORDS, "manifest.json");
 

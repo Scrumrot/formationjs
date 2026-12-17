@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import type { Diagnostic } from "@formationjs/core";
 import { CONFIG_FILE } from "@formationjs/project";
@@ -7,6 +7,7 @@ import { CONFIG_FILE } from "@formationjs/project";
 import type { AdoptChoices, Found, FoundPackage, PackageManager } from "./adopt-plan.js";
 import { outFor, planAdoption } from "./adopt-plan.js";
 import { staysInside } from "./contain.js";
+import { RECORDS } from "./deliver.js";
 import { exclusively } from "./lock.js";
 import { looseJson } from "./loose-json.js";
 import { startProject } from "./project.js";
@@ -243,16 +244,33 @@ const foundCrate = (manifest: string): Found => {
       body: table.replace(/^\[[^\n]*\n?/, ""),
     }));
   const listed = tables.filter((table) => table.name === "dependencies");
-  const inline = listed.flatMap((table) =>
+  const stated = listed.flatMap((table) =>
     [
       ...table.body.matchAll(
-        /^[ \t]*"?([\w-]+)"?(?:\.(\w+))?[ \t]*=[ \t]*("[^"\n]*"|\{[^}]*\}|true)/gm,
+        // A list among the values, for a key of its own: `serde.features = [...]`.
+        /^[ \t]*"?([\w-]+)"?(?:\.(\w+))?[ \t]*=[ \t]*("[^"\n]*"|\{[^}]*\}|\[[^\]]*\]|true)/gm,
       ),
-    ].map(
+    ].map(([, name = "", key, value = ""]) => ({
+      name,
       // `axum.workspace = true` is the entry `{ workspace = true }`.
-      ([, name = "", key, value = ""]) =>
-        [name, crateFrom(key === undefined ? value : `${key} = ${value}`)] as const,
-    ),
+      entry: key === undefined ? value : `${key} = ${value}`,
+    })),
+  );
+  // One entry a crate, of every line that is about it. A crate written a key
+  // to a line (`serde.version = "1"` and `serde.features = ["derive"]`) was
+  // read as its last line alone, and a list was no value at all: the features
+  // it has were then asked for again.
+  const inline = [...new Set(stated.map(({ name }) => name))].map(
+    (name) =>
+      [
+        name,
+        crateFrom(
+          stated
+            .filter((line) => line.name === name)
+            .map(({ entry }) => entry)
+            .join(", "),
+        ),
+      ] as const,
   );
   const apart = tables.flatMap((table) => {
     const name = /^dependencies\.([\w-]+)$/.exec(table.name)?.[1];
@@ -342,6 +360,15 @@ export const executeAdopt = async (
   if (out === "" || out === "." || !(await staysInside(cwd, resolve(cwd, out)))) {
     return refused(
       `--out is a folder of its own inside this project, such as src/formation. "${options.out ?? out}" is not one.`,
+    );
+  }
+
+  // Formation's own: where the record of a project is kept, and where no
+  // run removes anything. The config is refused for it too (`inRecords`),
+  // in the words of a config; this is said of the flag that was typed.
+  if (relative(cwd, resolve(cwd, out)).split(/[\\/]/)[0]?.toLowerCase() === RECORDS) {
+    return refused(
+      `--out is a folder of the project's own, such as src/formation. "${options.out ?? out}" is in ${RECORDS}, where formation keeps its record of the project and generates nothing.`,
     );
   }
 
