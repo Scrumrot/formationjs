@@ -7,6 +7,7 @@ import { messageOf } from "./cause.js";
 import type { DeliveredFile, Delivery } from "./deliver.js";
 import { listed } from "./deliver.js";
 import { printDiagnostics } from "./report.js";
+import { shownFirst } from "./shown.js";
 import type { JevRequest, Suggestion } from "./suggest-questions.js";
 import { writeStdout } from "./stdout.js";
 import { complain, say, seen, seenCommand } from "./terminal.js";
@@ -318,6 +319,23 @@ const printSuggested = (result: RunResult, suggested: Suggested): number => {
  * exit code. `dryRun` is the caller's own flag: a run that only removes files
  * has no `planned` file to show that it was one.
  */
+/**
+ * One line of a diff, coloured by what it says of its line. The text is a
+ * file's, which is somebody else's: made visible before it is coloured, so
+ * that a colour code a file holds is printed as its number and not obeyed.
+ */
+const painted = (line: string): string => {
+  const text = seen(line);
+
+  return line.startsWith("@@")
+    ? pc.cyan(text)
+    : line.startsWith("+")
+      ? pc.green(text)
+      : line.startsWith("-")
+        ? pc.red(text)
+        : pc.dim(text);
+};
+
 export const printRun = (result: RunResult, dryRun: boolean = false): number => {
   printDiagnostics(result.diagnostics);
 
@@ -374,6 +392,13 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
     ...result.files.filter((file) => file.status !== "unchanged"),
     ...result.files.filter((file) => file.status === "unchanged"),
   ].forEach((file) => say(statusLine[file.status](seen(file.path), dry)));
+
+  // What each file would lose and gain, where the run was asked to show it.
+  shownFirst(result.files).forEach((file) => {
+    say();
+    say(pc.bold(seen(file.path)));
+    (file.diff ?? "").split("\n").forEach((line) => say(painted(line)));
+  });
 
   if (result.reproduce !== undefined) {
     say();

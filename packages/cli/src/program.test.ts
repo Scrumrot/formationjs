@@ -1,8 +1,11 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { reportCrash, runProgram } from "./program.js";
+import { buildProgram, reportCrash, runProgram } from "./program.js";
 import { reserveStdout, writeStdout } from "./stdout.js";
 
 // What a command line turns into before any command has run: under `--json`,
@@ -176,6 +179,45 @@ describe("a command line that reaches its command, under --json", () => {
     expect(printed).toHaveLength(1);
     expect(printed[0]).toMatchObject({ ok: false, command: "resource", problem: "usage" });
     expect(printed[0]?.diagnostics[0]?.message).toContain('Unknown API framework "koa"');
+  });
+});
+
+describe("a run asked to show what it would change", () => {
+  it("is a dry run, whether or not it was called one", async () => {
+    const out = await mkdtemp(join(tmpdir(), "formation-diff-"));
+
+    try {
+      const printed = await formation(
+        "resource",
+        fileURLToPath(
+          new URL("../../../examples/golden-api/schemas/product.json", import.meta.url),
+        ),
+        "--api",
+        "hono",
+        "--key",
+        "sku",
+        "--out",
+        out,
+        "--diff",
+        "--json",
+      );
+      const files = (printed[0]?.files ?? []) as readonly Readonly<{ status: string }>[];
+
+      expect(printed[0]).toMatchObject({ ok: true, command: "resource" });
+      expect(files.length).toBeGreaterThan(0);
+      expect(files.every((file) => file.status === "planned")).toBe(true);
+      expect(await readdir(out)).toEqual([]);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  });
+
+  it("is offered by every command that writes over files, and by no other", () => {
+    const offering = buildProgram()
+      .commands.filter((command) => command.options.some((option) => option.long === "--diff"))
+      .map((command) => command.name());
+
+    expect(offering).toEqual(["generate", "resource", "sync", "adopt", "upgrade", "add"]);
   });
 });
 

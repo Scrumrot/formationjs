@@ -13,6 +13,7 @@ import { executeAdopt } from "./adopt.js";
 import { executeAdd, executeCreate, executeSync } from "./project.js";
 import type { RunResult } from "./run.js";
 import { crashedRun, failedRun, printRun, printRunJson } from "./run.js";
+import { withChanges } from "./shown.js";
 import { reserveStdout } from "./stdout.js";
 import { KEY_VARIABLE, executeSuggest } from "./suggest.js";
 import { executeUpgrade } from "./upgrade.js";
@@ -38,9 +39,26 @@ const { version } = createRequire(import.meta.url)("../package.json") as Readonl
 
 const JSON_HELP = "print one JSON document describing the run (files included) and nothing else";
 
+const DIFF_HELP =
+  "a dry run that also shows the lines each file would lose and gain, new SQL whole and first; writes nothing";
+
+/**
+ * Whether a run writes nothing. Asked to show its changes, it does not make
+ * them: what is shown is what would be, against what is there, and a run
+ * that then wrote would have shown a difference there no longer is.
+ */
+const dry = (options: Readonly<Record<string, unknown>>): boolean =>
+  options["dryRun"] === true || options["diff"] === true;
+
 /** A run, rendered for whoever asked: a JSON document, or lines on a terminal. */
-const render = (result: RunResult, options: Readonly<Record<string, unknown>>): number =>
-  options["json"] === true ? printRunJson(result) : printRun(result, options["dryRun"] === true);
+const render = async (
+  result: RunResult,
+  options: Readonly<Record<string, unknown>>,
+): Promise<number> => {
+  const shown = options["diff"] === true ? await withChanges(result, process.cwd()) : result;
+
+  return options["json"] === true ? printRunJson(shown) : printRun(shown, dry(options));
+};
 
 const list = (value: string): readonly string[] =>
   value
@@ -83,6 +101,7 @@ export const buildProgram = (): Command => {
     .option("--out <dir>", "directory the form's folder is created in", "./src/components/forms")
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (schema: string, options: Record<string, unknown>) => {
       const select = optionalString(options["select"]);
@@ -98,7 +117,7 @@ export const buildProgram = (): Command => {
         tests: options["tests"] as readonly string[],
         out: String(options["out"]),
         force: options["force"] === true,
-        dryRun: options["dryRun"] === true,
+        dryRun: dry(options),
         // Spread in only when present: `exactOptionalPropertyTypes` forbids
         // passing `undefined` for an omitted flag.
         ...(schemaLibrary === undefined ? {} : { schema: schemaLibrary }),
@@ -109,9 +128,11 @@ export const buildProgram = (): Command => {
 
       // Two renderings of one command. The JSON one goes through the run that
       // prints nothing; the terminal one is `runGenerate`, which predates it.
+      // Shown changes are the run's own, so that one goes through the run
+      // that prints nothing too, and is printed as every other command's is.
       process.exitCode =
-        options["json"] === true
-          ? printRunJson(await executeGenerate(schema, generate))
+        options["json"] === true || options["diff"] === true
+          ? await render(await executeGenerate(schema, generate), options)
           : await runGenerate(schema, generate);
     });
 
@@ -168,6 +189,7 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (schema: string, options: Record<string, unknown>) => {
       const pairs = (
@@ -203,7 +225,8 @@ export const buildProgram = (): Command => {
         ...(options["openapi"] === true ? { openapi: true } : {}),
         out: String(options["out"]),
         force: options["force"] === true,
-        dryRun: options["dryRun"] === true,
+        dryRun: dry(options),
+        diff: options["diff"] === true,
         json: options["json"] === true,
       });
     });
@@ -242,7 +265,7 @@ export const buildProgram = (): Command => {
       const api = optionalString(options["api"]);
       const auth = optionalString(options["auth"]);
 
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeCreate(directory, {
           template: String(options["template"]),
           ...(api === undefined ? {} : { api }),
@@ -269,7 +292,7 @@ export const buildProgram = (): Command => {
     .option("--cli <range>", "the version range of @formationjs/cli a project would depend on")
     .option("--json", JSON_HELP, false)
     .action(async (template: string, options: Record<string, unknown>) => {
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeCheckTemplate(template, {
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
         }),
@@ -284,12 +307,13 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (options: Record<string, unknown>) => {
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeSync({
           force: options["force"] === true,
-          dryRun: options["dryRun"] === true,
+          dryRun: dry(options),
         }),
         options,
       );
@@ -310,6 +334,7 @@ export const buildProgram = (): Command => {
     .option("--state <id>", "what holds a form's values, or none for no forms")
     .option("--out <directory>", "the folder to generate into, default src/formation")
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (options: Record<string, unknown>) => {
       const pairs = (["api", "db", "auth", "ui", "state", "out"] as const).flatMap((key) => {
@@ -318,11 +343,11 @@ export const buildProgram = (): Command => {
         return value === undefined ? [] : [[key, value] as const];
       });
 
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeAdopt({
           ...Object.fromEntries(pairs),
           cli: `^${program.version() ?? "0.0.0"}`,
-          dryRun: options["dryRun"] === true,
+          dryRun: dry(options),
         }),
         options,
       );
@@ -348,20 +373,21 @@ export const buildProgram = (): Command => {
       false,
     )
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (options: Record<string, unknown>) => {
       const template = optionalString(options["template"]);
       const from = optionalString(options["from"]);
       const version = program.version();
 
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeUpgrade({
           ...(template === undefined ? {} : { template }),
           ...(from === undefined ? {} : { from }),
           ...(version === undefined ? {} : { version }),
           cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
           force: options["force"] === true,
-          dryRun: options["dryRun"] === true,
+          dryRun: dry(options),
         }),
         options,
       );
@@ -398,6 +424,7 @@ export const buildProgram = (): Command => {
     )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
+    .option("--diff", DIFF_HELP, false)
     .option("--json", JSON_HELP, false)
     .action(async (schema: string, options: Record<string, unknown>) => {
       const pairs = (
@@ -415,14 +442,14 @@ export const buildProgram = (): Command => {
         return value === undefined ? [] : [[key, value] as const];
       });
 
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeAdd(schema, {
           ...Object.fromEntries(pairs),
           all: options["all"] === true,
           except: options["except"] as readonly string[],
           operations: options["operations"] as readonly string[],
           force: options["force"] === true,
-          dryRun: options["dryRun"] === true,
+          dryRun: dry(options),
         }),
         options,
       );
@@ -467,7 +494,7 @@ export const buildProgram = (): Command => {
         return value === undefined ? [] : [[key, value] as const];
       });
 
-      process.exitCode = render(
+      process.exitCode = await render(
         await executeSuggest(schema, {
           ...Object.fromEntries(pairs),
           dryRun: options["dryRun"] === true,

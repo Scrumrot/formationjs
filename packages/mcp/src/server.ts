@@ -14,6 +14,7 @@ import {
   isTemplatePath,
   jsonText,
   staysInside,
+  withChanges,
 } from "@formationjs/cli";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -79,8 +80,8 @@ export type ServerOptions = Readonly<{
 }>;
 
 /** A file as a tool result reports it: where, what happened, how big, and its text only on request. */
-type ListedFile = Omit<DeliveredFile, "content"> &
-  Readonly<{ bytes: number; lines: number; content?: string }>;
+type ListedFile = Omit<DeliveredFile, "content" | "diff"> &
+  Readonly<{ bytes: number; lines: number; content?: string; diff?: string }>;
 
 type ToolRun = Omit<RunResult, "files"> & Readonly<{ files: readonly ListedFile[] }>;
 
@@ -95,6 +96,7 @@ const listed = (file: DeliveredFile, contents: boolean): ListedFile => ({
       ? 0
       : file.content.split("\n").length - (file.content.endsWith("\n") ? 1 : 0),
   ...(contents ? { content: file.content } : {}),
+  ...(file.diff === undefined ? {} : { diff: file.diff }),
 });
 
 const lean = (result: RunResult, contents: boolean): ToolRun => ({
@@ -232,7 +234,31 @@ const run = {
     .describe(
       "Include each file's text in the result (default false). Leave this off unless you need to read the code: the files are on disk, and their text costs tokens.",
     ),
+  changes: z
+    .boolean()
+    .optional()
+    .describe(
+      "A dry run, as write false is, that also gives each file it would change the lines it would lose and gain, as `diff`: a unified diff without its two file lines. A new SQL file (a migration) is given whole; any other new file has no diff. Use it to read what a changed schema or a new version would do before it is done, for far fewer tokens than contents.",
+    ),
 };
+
+/** What a tool was asked about writing: the three arguments every generating tool shares. */
+type Asked = Readonly<{ write?: boolean | undefined; changes?: boolean | undefined }>;
+
+/**
+ * Whether a run writes nothing. Asked to show its changes, it does not make
+ * them, as `--diff` does not on the command line: what is shown is against
+ * what is there.
+ */
+const dry = (args: Asked): boolean => args.write === false || args.changes === true;
+
+/**
+ * A run with the lines each file would change by, where they were asked for.
+ * `where` is the directory the run's paths are relative to, which is the
+ * run's own and not always this server's.
+ */
+const shown = (result: RunResult, args: Asked, where: string): Promise<RunResult> =>
+  args.changes === true ? withChanges(result, where) : Promise.resolve(result);
 
 const source = {
   schema: z
@@ -327,7 +353,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
       if (!(await staysInside(cwd, out)))
         return answer(outside("generate", "The output directory", out), true);
 
-      const result = await generate(
+      const ran = await generate(
         args.schema,
         {
           framework: "react",
@@ -337,7 +363,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           tests: [],
           out,
           force: args.force === true,
-          dryRun: args.write === false,
+          dryRun: dry(args),
           ...(args.schemaLibrary === undefined ? {} : { schema: args.schemaLibrary }),
           ...(args.select === undefined ? {} : { select: args.select }),
           ...(args.exportName === undefined ? {} : { exportName: args.exportName }),
@@ -349,6 +375,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         // can be a link.
         cwd,
       );
+
+      const result = await shown(ran, args, cwd);
 
       return answer(lean(result, args.contents === true), !result.ok);
     },
@@ -443,13 +471,13 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
       if (args.webOut !== undefined && !(await staysInside(cwd, args.webOut)))
         return answer(outside("resource", "The web output directory", args.webOut), true);
 
-      const result = await resource(
+      const ran = await resource(
         args.schema,
         {
           operations: args.operations ?? [],
           out,
           force: args.force === true,
-          dryRun: args.write === false,
+          dryRun: dry(args),
           ...(args.api === undefined ? {} : { api: args.api }),
           ...(args.db === undefined ? {} : { db: args.db }),
           ...(args.client === undefined ? {} : { client: args.client }),
@@ -468,6 +496,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         cwd,
         cwd,
       );
+
+      const result = await shown(ran, args, cwd);
 
       return answer(lean(inArguments(result), args.contents === true), !result.ok);
     },
@@ -527,14 +557,14 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         return answer(outside("create", "The template", args.template), true);
       }
 
-      const result = await create(
+      const ran = await create(
         args.directory,
         {
           template: args.template ?? "service",
           cli: `^${buildProgram().version() ?? "0.0.0"}`,
           version: buildProgram().version() ?? "0.0.0",
           force: args.force === true,
-          dryRun: args.write === false,
+          dryRun: dry(args),
           ...(args.name === undefined ? {} : { name: args.name }),
           ...(args.api === undefined ? {} : { api: args.api }),
           ...(args.auth === undefined ? {} : { auth: args.auth }),
@@ -542,6 +572,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         cwd,
         cwd,
       );
+
+      const result = await shown(ran, args, cwd);
 
       return answer(
         {
@@ -643,12 +675,12 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         return answer(outside("add", "The schema", args.schema), true);
       }
 
-      const result = await add(
+      const ran = await add(
         args.schema,
         {
           operations: args.operations ?? [],
           force: args.force === true,
-          dryRun: args.write === false,
+          dryRun: dry(args),
           ...(args.schemaLibrary === undefined ? {} : { schema: args.schemaLibrary }),
           ...(args.select === undefined ? {} : { select: args.select }),
           ...(args.exportName === undefined ? {} : { exportName: args.exportName }),
@@ -663,6 +695,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         root,
         cwd,
       );
+
+      const result = await shown(ran, args, root);
 
       return answer(
         lean(forModel(result, named(cwd, directory)), args.contents === true),
@@ -687,14 +721,16 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         return answer(outside("sync", "The directory", directory), true);
       }
 
-      const result = await sync(
-        { force: args.force === true, dryRun: args.write === false },
+      const ran = await sync(
+        { force: args.force === true, dryRun: dry(args) },
         resolve(cwd, directory),
         // Every path a sync uses comes from the project's config, which whoever
         // asked for the run did not necessarily write. So the run is told what
         // those paths may not leave.
         cwd,
       );
+
+      const result = await shown(ran, args, resolve(cwd, directory));
 
       return answer(
         lean(forModel(result, named(cwd, directory)), args.contents === true),

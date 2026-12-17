@@ -1003,8 +1003,9 @@ was measured. It is not built.
   a route that refuses it and reads the refusal every time.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
-what is here before it was. The first is built, the second is built on the server and not
-yet in the app, and the rest are not begun. In the order they are worth doing:
+what is here before it was. The first and third are built, the second is built on the
+server and not yet in the app, and the rest are not begun. In the order they are worth
+doing:
 
 - **A save that would undo somebody else's. Built.** The form a page edits a record with
   sends the whole record, and the replace behind it was `where "id" = $1`: of two people
@@ -1039,9 +1040,17 @@ yet in the app, and the rest are not begun. In the order they are worth doing:
   which resource and field points but not which record. Not built: the form has no
   picker, and a list shows the key and not the other record's name. Those are the app
   half, and the next thing here.
-- **What a run would change, shown.** `--dry-run` names files. Before taking a new version or
-  a changed schema what somebody wants to read is the lines, and the SQL of the migration
-  first. It is also what `formation upgrade` needs, so it comes before that one or with it.
+- **What a run would change, shown. Built.** `--dry-run` names files. Before taking a new
+  version or a changed schema what somebody wants to read is the lines, and the SQL of the
+  migration first. `--diff` is a dry run that shows them, on every command that writes over
+  files and as `changes` on the MCP server's tools: each file that would change as a
+  unified diff, SQL first, a new migration whole. The comparison is a hundred lines of
+  formation's own and not a dependency. Each file is read again after the run, and not
+  carried out of the delivery that read it first: a delivery's result is compared whole by
+  everything that tests one. A new file that is not SQL is named and not shown, since a
+  first run would be thousands of lines; that is the one call here somebody may want made
+  the other way. Not built: `create` has no `--diff`, there being nothing to set a new
+  project beside.
 - **Schemas from a database that exists.** `adopt` is for an app that exists, and beside most
   of those is a database whose tables are the one true account of its records. Read from a
   dump of the schema (`pg_dump --schema-only`) and not over a connection, so formation is
