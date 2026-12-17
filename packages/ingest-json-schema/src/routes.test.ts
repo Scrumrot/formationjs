@@ -195,10 +195,49 @@ describe("the operations a document has for a schema", () => {
       { "/a*/alert(1)": { get: { responses: { "200": json(listed) } } } },
       "not a path that can be written into code",
     ],
+    // Every character of these is one an address is made of. A client puts
+    // the API's address in front, and `/api/../admin` is asked for as `/admin`.
+    [
+      "only ones that climb out of where the API is mounted",
+      { "/../admin/secrets": { get: { responses: { "200": json(listed) } } } },
+      'It is only found at /../admin/secrets, which leaves where the API is mounted: a segment of it is "." or "..".',
+    ],
+    [
+      "only ones that climb part of the way down",
+      { "/contacts/../../admin": { get: { responses: { "200": json(listed) } } } },
+      "which leaves where the API is mounted",
+    ],
+    [
+      "only ones that climb with the dot spelt as a URL may spell it",
+      { "/.%2E/admin": { get: { responses: { "200": json(listed) } } } },
+      "which leaves where the API is mounted",
+    ],
+    [
+      "only ones with a segment that is the directory it is in",
+      { "/./contacts": { get: { responses: { "200": json(listed) } } } },
+      "which leaves where the API is mounted",
+    ],
+    [
+      "only records under such a path",
+      { "/../admin/{id}": { get: { responses: { "200": json(contact) } } } },
+      "which leaves where the API is mounted",
+    ],
   ])("are none, where there are %s", (_, paths, message) => {
     const read = routes(paths);
 
     expect(read.kind === "none" ? read.message : read.kind).toContain(message);
+  });
+
+  it("take a dot in a segment for what it is: part of a name", () => {
+    // `..` alone is the one that climbs. A version, a file's extension and a
+    // name that begins with dots are segments like any other.
+    const read = routes({
+      "/v1.2/..contacts/contacts.json": { get: { responses: { "200": json(listed) } } },
+    });
+
+    expect(read.kind === "found" ? read.routes.collection : read).toBe(
+      "/v1.2/..contacts/contacts.json",
+    );
   });
 
   it("do not follow a reference round in a circle", () => {

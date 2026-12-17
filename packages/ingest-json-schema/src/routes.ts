@@ -349,7 +349,21 @@ const hasParameter = (path: string): boolean => /[{}]/.test(path);
 // template literal and a comment, and the document is somebody else's. So it
 // is one of the characters an address is ordinarily made of, and nothing that
 // could end either (a backtick, `${`, `*/`).
-const isPlainPath = (path: string): boolean => /^(\/[\w.~%:@+-]+)+$/.test(path);
+//
+// And it is under where the API is mounted, which a client is told once
+// (`api.url`) and puts in front of it. Every character of `/../admin` is one
+// an address is made of, and an address with that in it is not under what is
+// in front of it: `https://partner.example/api/../admin` is asked for as
+// `https://partner.example/admin`. So no segment is one that an address is
+// resolved by and does not have (`climbs`).
+const isPlainPath = (path: string): boolean => /^(\/[\w.~%:@+-]+)+$/.test(path) && !climbs(path);
+
+/**
+ * Whether a path has a segment that is `.` or `..`, as a URL reads one: a
+ * dot written `%2e` or `%2E` is the same dot, and `.%2e` climbs as `..` does.
+ */
+const climbs = (path: string): boolean =>
+  path.split("/").some((segment) => /^(?:\.|%2e){1,2}$/i.test(segment));
 
 /** The path of one record of a collection: the collection's, and one parameter. */
 const oneOf = (paths: readonly Path[], collection: string): Path | undefined =>
@@ -416,7 +430,9 @@ export const routesOf = (document: unknown, schema: unknown): RoutesRead => {
           ? "No path in the document answers with it, alone or in a list."
           : hasParameter(nested)
             ? `It is only found under another record (${legible(nested)}), and a page has no such record to ask under.`
-            : `It is only found at ${legible(nested)}, which is not a path that can be written into code.`,
+            : climbs(nested)
+              ? `It is only found at ${legible(nested)}, which leaves where the API is mounted: a segment of it is "." or "..". A client puts the API's address in front of a path, and this one would be asked for somewhere else.`
+              : `It is only found at ${legible(nested)}, which is not a path that can be written into code.`,
     };
   }
 
