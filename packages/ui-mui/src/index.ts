@@ -11,6 +11,7 @@ import type {
   ListRangeControl,
   ListRangeEndSite,
   ListRangeSite,
+  PickKind,
   PropBinding,
   StateBinding,
   TableColumn,
@@ -38,7 +39,19 @@ import {
   undefinedExpr,
   when,
 } from "@formationjs/core";
-import { bind, controlNames, controlProps, controlSite, field, unbound } from "@formationjs/ui-kit";
+import {
+  HELD_APART,
+  bind,
+  controlNames,
+  controlProps,
+  controlSite,
+  field,
+  pickNames,
+  pickProps,
+  pickSetup,
+  pickSite,
+  unbound,
+} from "@formationjs/ui-kit";
 
 /**
  * The Material UI adapter: which MUI component draws each kind of field, and
@@ -229,6 +242,77 @@ const CONTROLS: Readonly<Record<ControlKind, (state: StateBinding) => ComponentI
   choice: choiceControl,
   date: dateControl,
 };
+
+/**
+ * A field that points at another record, picked from the records there are:
+ * the select a choice gets, over choices handed in and not written out. What
+ * it holds is the key as text, through the hook its kind of key is typed
+ * with, so a whole number goes back as a number.
+ *
+ * A key held that is none of the choices is offered too, as itself: MUI shows
+ * nothing for a value with no item, and a form opened on a record would read
+ * as one that points at nothing.
+ */
+const pickControl =
+  (kind: PickKind) =>
+  (state: StateBinding): ComponentIR => ({
+    name: pickNames[kind],
+    props: pickProps(kind, state),
+    setup: pickSetup(kind, state),
+    root: element(
+      "TextField",
+      [staticProp("select"), ...textFieldProps()],
+      [
+        when(
+          ref("clearable"),
+          element("MenuItem", [staticProp("value", "")], [element("em", [], [text("None")])]),
+        ),
+        when(
+          ref(HELD_APART),
+          element(
+            "MenuItem",
+            [exprProp("value", member(field, "value"))],
+            [exprNode(member(field, "value"))],
+          ),
+        ),
+        {
+          kind: "each",
+          items: ref("choices"),
+          item: "choice",
+          key: member(ref("choice"), "value"),
+          body: element(
+            "MenuItem",
+            [exprProp("value", call(ref("String"), [member(ref("choice"), "value")]))],
+            [exprNode(member(ref("choice"), "label"))],
+          ),
+        },
+      ],
+    ),
+  });
+
+const PICKS: Readonly<Record<PickKind, (state: StateBinding) => ComponentIR>> = {
+  text: pickControl("text"),
+  number: pickControl("number"),
+};
+
+/**
+ * A record another one points at. A link where it has a page of its own, as
+ * the way back from a record's page is drawn, and otherwise its words alone.
+ */
+const pointed: UiAdapter["pointed"] = ({ label, link }) =>
+  when(
+    isDefined(link),
+    element(
+      "Link",
+      [
+        exprProp("href", member(link, "href")),
+        eventProp("click", member(link, "onClick")),
+        staticProp("underline", "hover"),
+      ],
+      [exprNode(label)],
+    ),
+    exprNode(label),
+  );
 
 // ---- Chrome ----------------------------------------------------------------
 
@@ -564,7 +648,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, em
                   [
                     ...columns.map((column) =>
                       element("TableCell", column.numeric ? [staticProp("align", "right")] : [], [
-                        exprNode(column.cell),
+                        column.content ?? exprNode(column.cell),
                       ]),
                     ),
                     ...actionCells(actions, (present) =>
@@ -673,7 +757,7 @@ const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementN
         [staticProp("component", "dl"), NAMES_AND_VALUES],
         part.entries.flatMap((entry) => [
           element("dt", [], [text(entry.term)]),
-          element("dd", [], [exprNode(entry.value)]),
+          element("dd", [], [entry.content ?? exprNode(entry.value)]),
         ]),
       );
     case "group": {
@@ -1172,6 +1256,10 @@ export const muiAdapter = (_major: MuiMajor): UiAdapter => ({
   controlNames,
   controls: (kinds, state) => kinds.map((kind) => CONTROLS[kind](state)),
   control: controlSite,
+  pickNames,
+  picks: (kinds, state) => kinds.map((kind) => PICKS[kind](state)),
+  pick: pickSite,
+  pointed,
   section,
   list,
   // A TextField labels itself; the picker needs nothing declared for it.

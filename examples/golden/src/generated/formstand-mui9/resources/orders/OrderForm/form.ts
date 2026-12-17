@@ -8,6 +8,7 @@ import {
   useField,
   useFieldArray,
   useFormError,
+  useIsDirty,
   useIsSubmitting,
 } from "formstand";
 import { useState } from "react";
@@ -303,6 +304,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -479,10 +487,12 @@ export const useOrderList = (path: OrderListPath): ListHandle => {
 
 export const useOrderForm = (): FormHandle => {
   const submitting = useIsSubmitting(orderForm);
+  const edited = useIsDirty(orderForm);
   const error = useFormError(orderForm)?.[0];
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       // formstand resolves rather than rejects when `onValid` throws, so that

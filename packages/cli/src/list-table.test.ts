@@ -509,3 +509,45 @@ describe("a table of records", () => {
     });
   });
 });
+
+describe("a table of records that point at others", () => {
+  const pointing = [
+    field("title", text),
+    field("boardId", { kind: "string", format: "uuid" }, { references: { resource: "Board" } }),
+    field(
+      "blockedBy",
+      { kind: "string", format: "uuid" },
+      { nullable: true, references: { resource: "Card" } },
+    ),
+  ];
+  const drawn = (target: ViewTarget = mui): string => {
+    const outcome = listTableFrom(
+      { ...input(pointing), related: ["boardId", "blockedBy"] },
+      target,
+    );
+
+    return outcome.kind === "failed" ? "" : outcome.value.file.content;
+  };
+
+  it("shows each by what the page says it is called, and the key where it says nothing", () => {
+    expect(drawn()).toContain(
+      "<TableCell>{related.boardId !== undefined ? (<VisitListTableRelated shown={related.boardId(row.boardId)} />) : (<>{row.boardId}</>)}</TableCell>",
+    );
+    expect(drawn()).toContain("related = {}, onView, onEdit, onRemove }: VisitListTableProps)");
+  });
+
+  it("asks nothing for a record that points at none", () => {
+    expect(drawn()).toContain(
+      '{row.blockedBy === null ? (<>{row.blockedBy ?? ""}</>) : related.blockedBy !== undefined ?',
+    );
+  });
+
+  it("is drawn by shadcn as a plain link", () => {
+    expect(drawn(shadcn)).toContain('className="underline-offset-4 hover:underline"');
+    expect(drawn(shadcn)).not.toContain("@mui/material");
+  });
+
+  it("is the table as it was where no field is named", () => {
+    expect(written(pointing).content).not.toContain("related");
+  });
+});

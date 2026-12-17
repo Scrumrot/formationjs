@@ -325,3 +325,15 @@ describe("opening the form on a record", () => {
     );
   });
 });
+
+describe("whether anybody has typed since the form was opened", () => {
+  const store = storeFor([field(["title"], { kind: "string" })]);
+
+  it("is the values being other than the ones it was opened on, which every edit replaces", () => {
+    expect(store).toContain("values, opened: values, errors: errorsOf(values),");
+    expect(store).toContain(
+      "const edited = useSampleStore((state) => state.values !== state.opened);",
+    );
+    expect(store).toMatch(/return \{[^}]*\bedited,/s);
+  });
+});

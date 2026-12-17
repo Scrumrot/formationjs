@@ -315,6 +315,12 @@ const variants = [
     // field, and a board with a card on it is not deleted. No other golden
     // app has a record that points, so without this nothing committed would
     // run those tests on anything.
+    //
+    // In an app with a web side, its pages are handed each other's clients
+    // (`related` in `src/web/pages.tsx`): a card's page asks the boards what
+    // each is called, and its form picks a board. The typecheck holds that
+    // wiring to the pages' own types, and the build is the bundle a browser
+    // would be sent, which the typecheck does not make.
     name: "linked",
     steps: (project) => {
       writeFileSync(join(project.copy, "schemas", "board.json"), board);
@@ -323,6 +329,7 @@ const variants = [
       project.formation("add", "schemas/card.json");
       project.typecheck();
       project.test();
+      if (existsSync(join(project.copy, "vite.config.ts"))) project.buildWeb();
     },
   },
   {
@@ -1042,6 +1049,10 @@ const checkVariant = (directory, variant) =>
           inCopy,
         ),
       test: () => execFileSync(process.execPath, [tool("vitest", "vitest.mjs"), "run"], inCopy),
+      // The project's `build:web`, for the same reason. What it writes is in
+      // the copy, and goes with it.
+      buildWeb: () =>
+        execFileSync(process.execPath, [tool("vite", "bin", "vite.js"), "build"], inCopy),
     });
     console.log(`${directory}, ${variant.name}: still compiles and still passes`);
   });

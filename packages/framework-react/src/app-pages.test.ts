@@ -301,3 +301,65 @@ describe("the module that lists an app's pages", () => {
     expect(source).not.toContain("useMemo");
   });
 });
+
+describe("pages whose records point at another resource's", () => {
+  const supplier = page({
+    name: "Supplier",
+    title: "Suppliers",
+    slug: "suppliers",
+    client: { from: "../resources/suppliers/client", factory: "createSupplierClient" },
+    page: {
+      from: "../resources/suppliers/SupplierListPage",
+      component: "SupplierListPage",
+      can: { create: true, edit: true, remove: true },
+    },
+    record: {
+      from: "../resources/suppliers/SupplierDetailsPage",
+      component: "SupplierDetailsPage",
+      key: "id",
+    },
+  });
+  const ordering = page({
+    record,
+    related: [
+      { field: "supplierId", to: "Supplier" },
+      { field: "replaces", to: "PurchaseOrder" },
+      // A resource with no page here: there is no client to hand it.
+      { field: "warehouse-id", to: "Warehouse" },
+    ],
+  });
+  const source = flat(emitAppPages({ pages: [ordering, supplier] }));
+
+  it("parses", () => {
+    expect(syntaxErrors(emitAppPages({ pages: [ordering, supplier] }))).toEqual([]);
+  });
+
+  it("makes each other resource's client once, as its own page makes it, and uses its own for itself", () => {
+    expect(source).toContain(
+      "const supplierClient = useMemo( () => createSupplierClient({ url: `${api.url}/suppliers`, fetch: api.fetch }), [api.url, api.fetch], );",
+    );
+    expect(source.match(/const supplierClient = /g)).toHaveLength(2);
+    expect(source).toContain("replaces: { client: client,");
+    expect(source).not.toContain("purchaseOrderClient");
+  });
+
+  it("hands both the list's page and the record's the clients, with a link where the other has a page for one record", () => {
+    const handed =
+      "related={{ supplierId: { client: supplierClient, linkTo: navigation === undefined ? undefined : (key) => navigation.linkTo(`/suppliers/${encodeURIComponent(String(key))}`), },";
+
+    expect(source.split(handed)).toHaveLength(3);
+    expect(source).toContain("const PurchaseOrderPage = ({ api, navigation }: PageProps)");
+  });
+
+  it("hands nothing for a field that points at a resource with no page here", () => {
+    expect(source).not.toContain("warehouse");
+    expect(source).not.toContain("Warehouse");
+  });
+
+  it("is the module as it was for pages that point at nothing", () => {
+    const plain = emitAppPages({ pages: [page({ record }), supplier] });
+
+    expect(emitAppPages({ pages: [page({ record, related: [] }), supplier] })).toBe(plain);
+    expect(plain).not.toContain("related");
+  });
+});

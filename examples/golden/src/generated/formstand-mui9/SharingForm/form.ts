@@ -8,6 +8,7 @@ import {
   useFieldArray,
   useFormError,
   useFormSelector,
+  useIsDirty,
   useIsSubmitting,
 } from "formstand";
 import type { z } from "zod";
@@ -236,6 +237,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -354,10 +362,12 @@ export const useSharingVariant = (path: SharingVariantPath): FieldHandle<string>
 
 export const useSharingForm = (): FormHandle => {
   const submitting = useIsSubmitting(sharingForm);
+  const edited = useIsDirty(sharingForm);
   const error = useFormError(sharingForm)?.[0];
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       // formstand resolves rather than rejects when `onValid` throws, so that

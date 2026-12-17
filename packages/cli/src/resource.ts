@@ -10,7 +10,7 @@ import { fetchAdapter } from "@formationjs/client-fetch";
 import type { Diagnostic, FormIR, GeneratedFile, Outcome, RemoteRoutes } from "@formationjs/core";
 import { camelCase, failed, hasErrors, legible, listFilterControl, ok } from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
-import type { ListPageFilterRules } from "@formationjs/framework-react";
+import type { ListPageFilterRules, ListPageRelated } from "@formationjs/framework-react";
 import type {
   ApiClientId,
   ApiFrameworkId,
@@ -76,6 +76,7 @@ import type {
 } from "@formationjs/server-kit";
 import {
   DECIMAL_PATTERN,
+  MAX_LIMIT,
   WHOLE_PATTERN,
   emitServerKit,
   emitWebKit,
@@ -207,6 +208,8 @@ export type ResourceRequest = Readonly<{
   name?: string;
   key?: string;
   plural?: string;
+  /** The top-level field a record is shown by where another points at it (`Resource.label`). */
+  label?: string;
   operations?: readonly Operation[];
   /** Also describe the routes, as part of an OpenAPI document. Needs an API. */
   openapi?: boolean;
@@ -355,6 +358,14 @@ export type GeneratedResource = Readonly<{
        * address, and the second is what that address is made from.
        */
       record?: Readonly<{ componentName: string; key: string }>;
+      /**
+       * The fields its records point at other resources' records by, each
+       * with the name of the resource pointed at, where the page and its page
+       * for one record take that resource (`related`). For whatever mounts
+       * them, which hands each the other resource's client. Empty where they
+       * take none.
+       */
+      related: readonly Readonly<{ field: string; to: string }>[];
     }>;
 }>;
 
@@ -745,6 +756,7 @@ const listTableOf = (
   resource: Resource,
   client: Emitted["client"],
   target: ViewTarget,
+  related: readonly ListPageRelated[],
 ): Outcome<GeneratedListTable> =>
   !resource.operations.includes("list")
     ? unlisted(
@@ -761,6 +773,7 @@ const listTableOf = (
             fields: resource.fields,
             key: resource.key.name,
             record: { type: client.recordType, from: `./${client.module}`, wire: true },
+            ...(related.length === 0 ? {} : { related: related.map(({ field }) => field) }),
             ...(client.calls?.sort === undefined
               ? {}
               : {
@@ -796,6 +809,43 @@ const FILTER_RULES: ListPageFilterRules = {
 };
 
 /**
+ * The fields of a resource whose value is another resource's record's key,
+ * as its page asks that resource about them: every reference to a resource
+ * whose records can be listed, which is what the page asks first. A
+ * resource generated alone has none: a field that names another is refused
+ * outside a project, where nothing says what the other is.
+ *
+ * Asked of a page only. What hands the page the other resources is the app a
+ * project writes round its pages (`pages.tsx`), and a table or a record drawn
+ * without a page has nobody to hand it anything.
+ */
+const relatedOf = (resource: Resource): readonly ListPageRelated[] => {
+  const sent = inputFields(resource).map(fieldName);
+
+  return resource.references.flatMap((reference) =>
+    reference.to.operations.includes("list")
+      ? [
+          {
+            field: reference.field,
+            key: reference.to.key.type === "integer" ? "number" : "string",
+            to: {
+              noun: spoken(reference.to.name).toLowerCase(),
+              key: reference.to.key.name,
+              ...(reference.to.label === undefined ? {} : { label: reference.to.label }),
+            },
+            // Picked in the form where the form has the field: one the
+            // server fills is not in it.
+            picked: sent.includes(reference.field),
+            // A record that points at another of its own kind: what the page
+            // writes is then what its own form picks from.
+            own: reference.to.name === resource.name,
+          },
+        ]
+      : [],
+  );
+};
+
+/**
  * The page the records are managed on.
  *
  * Made of what was written for the resource already and of nothing of its
@@ -817,6 +867,7 @@ const listPageOf = (
   // How a form is asked for where this run was asked for: by a flag, or in a
   // project's config. The warning below ends by saying which.
   inProject: boolean,
+  related: readonly ListPageRelated[],
 ): Outcome<GeneratedListPage> => {
   const calls = client?.calls;
   const list = calls?.methods.list;
@@ -872,6 +923,7 @@ const listPageOf = (
       },
       table: { component: listTable.componentName, from: `./${listTable.componentName}` },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
+      ...(related.length === 0 ? {} : { related: { fields: related, limit: MAX_LIMIT } }),
       // A control for each field the routes narrow a list by that a person
       // would type or pick a value for. The routes decide the first half of
       // that and the kit-neutral page the second; a field that fails either
@@ -985,10 +1037,15 @@ const viewsOf = (
   if (formed?.kind === "failed") return failed(formed.diagnostics);
 
   const form = formed?.value;
+  // Only in a project with a page: see `relatedOf`.
+  const related =
+    request.project === true && request.listPage !== undefined ? relatedOf(resource) : [];
   // A page draws the table, so asking for the page is asking for both.
   const tableTarget = request.listTable ?? request.listPage;
   const tabled =
-    tableTarget === undefined ? undefined : listTableOf(resource, emitted.client, tableTarget);
+    tableTarget === undefined
+      ? undefined
+      : listTableOf(resource, emitted.client, tableTarget, related);
 
   if (tabled?.kind === "failed") {
     return failed([...(formed?.diagnostics ?? []), ...tabled.diagnostics]);
@@ -1005,6 +1062,7 @@ const viewsOf = (
           form,
           request.listPage,
           request.project === true,
+          related,
         );
 
   if (paged?.kind === "failed") {
@@ -1071,6 +1129,14 @@ const viewsOf = (
                       },
                     }),
                 ...(listPage.copyIn === undefined ? {} : { copyIn: listPage.copyIn }),
+                related: listPage.related
+                  ? related.map(({ field }) => ({
+                      field,
+                      to:
+                        resource.references.find((reference) => reference.field === field)?.to
+                          .name ?? "",
+                    }))
+                  : [],
               },
             }),
       },
@@ -1141,6 +1207,7 @@ const generateCalled = (
   const derived = resourceFromForm(form, {
     ...(request.key === undefined ? {} : { key: request.key }),
     ...(request.plural === undefined ? {} : { plural: request.plural }),
+    ...(request.label === undefined ? {} : { label: request.label }),
     ...(request.others === undefined ? {} : { others: request.others }),
     ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
     operations: request.operations ?? offered,
@@ -1216,7 +1283,7 @@ const usable = (
  * where the schema reads as no resource: generating it says why.
  */
 export const knownAs = (
-  request: Pick<ResourceRequest, "key" | "plural" | "server">,
+  request: Pick<ResourceRequest, "key" | "plural" | "server" | "label" | "operations">,
   ingested: Outcome<IngestedSchema>,
 ): readonly ReferenceTarget[] =>
   ingested.kind === "failed"
@@ -1224,6 +1291,8 @@ export const knownAs = (
     : targetFromForm(ingested.value.form, {
         ...(request.key === undefined ? {} : { key: request.key }),
         ...(request.plural === undefined ? {} : { plural: request.plural }),
+        ...(request.label === undefined ? {} : { label: request.label }),
+        ...(request.operations === undefined ? {} : { operations: request.operations }),
         // As `generateCalled` reads it: an API formation did not write mints
         // whatever keys it likes.
         ...(request.server.client !== undefined && request.server.api === undefined
@@ -1238,7 +1307,7 @@ export const knownAs = (
  * points at what is not there: generating it says so.
  */
 export const pointingFrom = (
-  request: Pick<ResourceRequest, "key" | "plural" | "server">,
+  request: Pick<ResourceRequest, "key" | "plural" | "server" | "label" | "operations">,
   ingested: Outcome<IngestedSchema>,
   others: readonly ReferenceTarget[],
 ): ReturnType<typeof referrersAmong> => {
@@ -1247,6 +1316,8 @@ export const pointingFrom = (
   const read = resourceFromForm(ingested.value.form, {
     ...(request.key === undefined ? {} : { key: request.key }),
     ...(request.plural === undefined ? {} : { plural: request.plural }),
+    ...(request.label === undefined ? {} : { label: request.label }),
+    ...(request.operations === undefined ? {} : { operations: request.operations }),
     ...(request.server.client !== undefined && request.server.api === undefined
       ? { heldElsewhere: true }
       : {}),
@@ -1273,6 +1344,7 @@ export const generateResource = async (
   const derived = resourceFromForm(ingested.value.form, {
     ...(request.key === undefined ? {} : { key: request.key }),
     ...(request.plural === undefined ? {} : { plural: request.plural }),
+    ...(request.label === undefined ? {} : { label: request.label }),
     ...(request.operations === undefined ? {} : { operations: request.operations }),
     ...(request.others === undefined ? {} : { others: request.others }),
     ...(request.referrers === undefined ? {} : { referrers: request.referrers }),

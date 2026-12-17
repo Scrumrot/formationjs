@@ -151,3 +151,50 @@ describe("the hook behind a page for one record", () => {
     ]);
   });
 });
+
+describe("a page for a record that points at others", () => {
+  const related: NonNullable<DetailsPageStateInput["related"]> = [
+    {
+      field: "supplierId",
+      key: "string",
+      to: { noun: "supplier", key: "id", label: "name" },
+      picked: true,
+    },
+    { field: "line-of", key: "number", to: { noun: "purchase order", key: "uuid" }, picked: false },
+  ];
+  const written = emitDetailsPageState(input({ related }));
+  const source = flat(written.file.content);
+
+  it("parses", () => {
+    expect(syntaxErrors(written.file.content)).toEqual([]);
+  });
+
+  it("takes the other resources, each optional, typed by what their clients answer", () => {
+    expect(source).toContain("related?: PurchaseOrderDetailsPageRelated | undefined;");
+    expect(source).toContain(
+      "supplierId?: Related<string, Readonly<{ id: string; name?: string | number | null }>> | undefined;",
+    );
+    expect(source).toContain(
+      '"line-of"?: Related<number, Readonly<{ uuid: number }>> | undefined;',
+    );
+    expect(source).toContain("({ client, id, related = {} }: PurchaseOrderDetailsPageOptions)");
+    expect(written.binding.related).toEqual({ type: "PurchaseOrderDetailsPageRelated" });
+  });
+
+  it("asks each for the one record it points at, by its key, and shows the key until it is known", () => {
+    expect(source).toContain("void read(key).then(({ record }) => {");
+    expect(source).toContain(
+      "shown === undefined ? undefined : (shown.supplierId ?? undefined), (item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),",
+    );
+    expect(source).toContain('shown === undefined ? undefined : (shown["line-of"] ?? undefined)');
+    expect(source).toContain(": String(shown),");
+    expect(source).toContain(
+      'related: { supplierId: pointed.supplierId, "line-of": pointed["line-of"], },',
+    );
+  });
+
+  it("is the hook as it was for a record that points at nothing", () => {
+    expect(emitDetailsPageState(input({ related: [] }))).toEqual(emitDetailsPageState(input()));
+    expect(emitDetailsPageState(input()).file.content).not.toContain("related");
+  });
+});

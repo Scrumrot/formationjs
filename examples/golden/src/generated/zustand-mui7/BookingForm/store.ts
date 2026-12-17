@@ -189,6 +189,11 @@ const errorsOf = (values: BookingValues): Dict<string> => {
 
 type BookingState = Readonly<{
   values: BookingValues;
+  /**
+   * What the form was last reset to. Every change makes `values` a new
+   * object, so while the two are one the form has not been edited.
+   */
+  opened: BookingValues;
   /** Validation's channel: rebuilt from the schema on every change. */
   errors: Dict<string>;
   /**
@@ -209,6 +214,7 @@ type BookingState = Readonly<{
 
 const idle = (values: BookingValues) => ({
   values,
+  opened: values,
   errors: errorsOf(values),
   serverErrors: {},
   touched: {},
@@ -299,6 +305,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -375,6 +388,7 @@ export const useBookingDate = (path: BookingDatePath): FieldHandle<string> => {
 
 export const useBookingForm = (): FormHandle => {
   const submitting = useBookingStore((state) => state.submitting);
+  const edited = useBookingStore((state) => state.values !== state.opened);
   const error = useBookingStore(
     (state) => state.serverErrors[""] ?? (state.submitCount > 0 ? state.errors[""] : undefined),
   );
@@ -383,6 +397,7 @@ export const useBookingForm = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

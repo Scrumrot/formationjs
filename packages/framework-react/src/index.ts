@@ -10,8 +10,11 @@ export type {
   ListPageCall,
   ListPageFilterKind,
   ListPageFilterRules,
+  ListPageRelated,
   ListPageState,
   ListPageStateInput,
+  RelatedKey,
+  RelatedTarget,
 } from "./list-page.js";
 export { emitListPageState } from "./list-page.js";
 export type { DetailsPageKey, DetailsPageState, DetailsPageStateInput } from "./details-page.js";

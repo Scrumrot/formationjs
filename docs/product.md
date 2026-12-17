@@ -1022,7 +1022,8 @@ yet in the app, and the rest are not begun. In the order they are worth doing:
   built: the page holds a save to a version and not a delete, and on `changed` it says so
   and leaves reopening the record to whoever is at it, where it could show the two side by
   side.
-- **One record that points at another. Built on the server.** The first gap of §10 a
+- **One record that points at another. Built on the server, and in the app up to 200
+  records.** The first gap of §10 a
   prototype meets (an order has a customer). The schema says which resource a field names
   (`x-formation-references`, the first key of the one vocabulary below), and a project,
   which is where the other resource is known, holds the field to that resource's key. The
@@ -1036,9 +1037,16 @@ yet in the app, and the rest are not begun. In the order they are worth doing:
   over the project, because that is not in its own schema. Decisions that could be made
   the other way: refusing is the only rule for a delete (no cascade, nothing set to
   null), a single `formation resource` run cannot point at anything, and the answer says
-  which resource and field points but not which record. Not built: the form has no
-  picker, and a list shows the key and not the other record's name. Those are the app
-  half, and the next thing here.
+  which resource and field points but not which record. In the app, a record is known
+  by a label (`label` in the config, or the first required text field called `name`,
+  `title`, `label` or `displayName`), and `pages.tsx` hands each page the clients of
+  the resources its records point at: lists and record pages show the label, linked to
+  the record's own page, and the form picks from a select where the other resource's
+  first 200 records are all of them. An edit opened on a row that was behind keeps what
+  was typed and is not sent, where before the form was put back under the person. Not
+  built: a picker that searches, which is what a resource of more than 200 records
+  needs (its field is typed, as before), and a page that was not made by `pages.tsx` is
+  handed nothing unless its author hands it the clients.
 - **What a run would change, shown.** `--dry-run` names files. Before taking a new version or
   a changed schema what somebody wants to read is the lines, and the SQL of the migration
   first. It is also what `formation upgrade` needs, so it comes before that one or with it.

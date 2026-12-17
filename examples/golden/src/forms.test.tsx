@@ -5,7 +5,18 @@ import { NewPetForm } from "@generated/NewPetForm";
 import { OrderForm } from "@generated/OrderForm";
 import { ProfileForm } from "@generated/ProfileForm";
 import { SharingForm, sharingValuesFrom } from "@generated/SharingForm";
-import { blanks, booking, consent, delivery, newPet, order, profile, sharing } from "@harness";
+import { VisitForm, visitValuesFrom } from "@generated/VisitForm";
+import {
+  blanks,
+  booking,
+  consent,
+  delivery,
+  newPet,
+  order,
+  profile,
+  sharing,
+  visit,
+} from "@harness";
 import { kit } from "@kit";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -36,6 +47,7 @@ afterEach(() => {
   booking.reset();
   delivery.reset();
   sharing.reset();
+  visit.reset();
 });
 
 describe("the test environment", () => {
@@ -1031,5 +1043,126 @@ describe("SharingForm (a value that is one of some words, or a list)", () => {
       read: ["editor"],
       write: "signed-in",
     });
+  });
+});
+
+describe("VisitForm (fields that hold another record's key)", () => {
+  // What a project's page hands the form where it has every patient and every
+  // room: each record's key, and what it is called.
+  const ada = "0b3c5d8e-1f2a-4b6c-8d9e-0a1b2c3d4e5f";
+  const grace = "6f1e2d3c-4b5a-4c6d-9e8f-7a6b5c4d3e2f";
+  const choices = {
+    patientId: [
+      { value: ada, label: "Ada Lovelace" },
+      { value: grace, label: "Grace Hopper" },
+    ],
+    room: [
+      { value: 4, label: "Room 4" },
+      { value: 12, label: "Room 12" },
+    ],
+  };
+
+  /** The names of what a picker offers, read with its menu open, which is then shut. */
+  const offered = async (
+    user: ReturnType<typeof userEvent.setup>,
+    label: RegExp,
+  ): Promise<readonly string[]> => {
+    await user.click(screen.getByRole("combobox", { name: label }));
+
+    const names = within(screen.getByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent ?? "");
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+
+    return names;
+  };
+
+  it("picks each from what it is handed, by what it is called, and sends the key", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<VisitForm onSubmit={onSubmit} choices={choices} />);
+    // A picker and not a box to type in.
+    expect(screen.queryByRole("textbox", { name: /^Patient/ })).toBeNull();
+
+    await pick(user, /^Patient/, "Grace Hopper");
+    await pick(user, /^Room/, "Room 12");
+    await user.type(screen.getByLabelText(/Reason/), "Check-up");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ patientId: grace, room: 12, reason: "Check-up" });
+  });
+
+  it("offers a blank only where the field may be left empty", async () => {
+    const user = userEvent.setup();
+
+    render(<VisitForm onSubmit={vi.fn()} choices={choices} />);
+
+    expect(await offered(user, /^Patient/)).toEqual(["Ada Lovelace", "Grace Hopper"]);
+    expect(await offered(user, /^Room/)).toEqual(["None", "Room 4", "Room 12"]);
+
+    // And the blank is a way back to nothing.
+    await pick(user, /^Room/, "Room 4");
+    await pick(user, /^Room/, "None");
+    expect(visit.values().room ?? null).toBeNull();
+  });
+
+  it("requires a pick where the field is required", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<VisitForm onSubmit={onSubmit} choices={choices} />);
+    await user.type(screen.getByLabelText(/Reason/), "Check-up");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    // What the schema says of a key that is not there, as it says it of one
+    // typed: the picker changes how it is filled and not what it must hold.
+    expect(await screen.findByText("Enter a valid UUID")).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("keeps the record it holds when that is not among what it is handed", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    // A patient the page's list did not hold: added since, say. Shown by its
+    // key, since nothing here says what it is called.
+    const elsewhere = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+
+    visit.reset(visitValuesFrom({ patientId: elsewhere, room: 7, reason: "Check-up" }));
+    render(<VisitForm onSubmit={onSubmit} choices={choices} />);
+
+    expect(screen.getByRole("combobox", { name: /^Patient/ }).textContent).toContain(elsewhere);
+    expect(await offered(user, /^Patient/)).toEqual([elsewhere, "Ada Lovelace", "Grace Hopper"]);
+    expect(await offered(user, /^Room/)).toEqual(["None", "7", "Room 4", "Room 12"]);
+
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({
+      patientId: elsewhere,
+      room: 7,
+      reason: "Check-up",
+    });
+  });
+
+  it("types the key where it is handed nothing to pick from", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+
+    render(<VisitForm onSubmit={onSubmit} />);
+
+    expect(screen.queryByRole("combobox", { name: /^Patient/ })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: /^Room/ })).toBeNull();
+
+    await user.type(screen.getByRole("textbox", { name: /^Patient/ }), ada);
+    await user.type(screen.getByLabelText(/^Room/), "4");
+    await user.type(screen.getByLabelText(/Reason/), "Check-up");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0]?.[0]).toEqual({ patientId: ada, room: 4, reason: "Check-up" });
   });
 });

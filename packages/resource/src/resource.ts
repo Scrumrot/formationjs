@@ -89,6 +89,10 @@ export type ReferenceTarget = Readonly<{
   /** The plural as a URL segment: `customers`. */
   slug: string;
   key: ResourceKey;
+  /** The field its records are known by where another points at one (`Resource.label`). Absent, its key. */
+  label?: string;
+  /** What can be done to its records, which decides what a page can ask it about one. */
+  operations: readonly Operation[];
 }>;
 
 /**
@@ -127,6 +131,15 @@ export type Resource = Readonly<{
   /** The top-level fields a client never sends, the declared server-minted key included. */
   managed: readonly ManagedField[];
   operations: readonly Operation[];
+  /**
+   * The top-level field a record is known by where another record points at
+   * it: shown in place of its key in a list, on the page for one record, and
+   * in the form that picks one. Stated in a project's config
+   * (`ResourceOptions.label`), or the first of `name`, `title`, `label` and
+   * `displayName` that is required, text and never null. Absent where there
+   * is none, and then the key is shown.
+   */
+  label?: string;
   /** The fields that point at another record, in schema order. Empty for most. */
   references: readonly Reference[];
   /**
@@ -150,6 +163,11 @@ export type ResourceOptions = Readonly<{
   plural?: string;
   /** Default: all five. */
   operations?: readonly Operation[];
+  /**
+   * The top-level field a record is known by (`Resource.label`). A field that
+   * is not there, or holds what is not text or a number, is refused.
+   */
+  label?: string;
   /**
    * Set where an API formation did not write holds the records. What is said
    * below of filling a record in is then nobody's to act on: no repository is
@@ -937,13 +955,88 @@ const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
 
 /** What of a resource another one's field has to know to point at it. */
 export const referenceTarget = (
-  resource: Pick<Resource, "name" | "plural" | "slug" | "key">,
+  resource: Pick<Resource, "name" | "plural" | "slug" | "key" | "operations" | "label">,
 ): ReferenceTarget => ({
   name: resource.name,
   plural: resource.plural,
   slug: resource.slug,
   key: resource.key,
+  ...(resource.label === undefined ? {} : { label: resource.label }),
+  operations: resource.operations,
 });
+
+// ---- What a record is known by ---------------------------------------------------
+//
+// Where another record points at one, a person is shown which: by its name, and
+// not by a UUID. Which field that is, a schema does not say, so a project's
+// config may, and otherwise the usual names are looked for.
+
+/**
+ * The names a field a record is known by goes by, in the order they are
+ * looked for: folded as a name is folded here, so `display_name` and
+ * `DisplayName` are `displayName`.
+ */
+const LABEL_NAMES: readonly string[] = ["name", "title", "label", "displayname"];
+
+const folded = (name: string): string => splitWords(name).join("").toLowerCase();
+
+/** Whether a field is one line of text or a number: what a label can be. */
+const labelShaped = (field: FieldNode): boolean =>
+  (field.shape.kind === "string" && field.shape.format !== "password") ||
+  field.shape.kind === "number";
+
+const unlabelled = (message: string): Diagnostic => ({
+  severity: "error",
+  code: "resource/label-unusable",
+  message,
+});
+
+/**
+ * The field a record is known by: the one stated, which has to be a
+ * top-level field of text or a number, or the first of the usual names
+ * (`LABEL_NAMES`) that is required text and never null. A label that is
+ * sometimes empty would show some records as nothing; one stated may be, and
+ * where it is the key is shown in its place.
+ */
+const labelOf = (
+  fields: readonly FieldNode[],
+  stated: string | undefined,
+): Readonly<{ label?: string; diagnostics: readonly Diagnostic[] }> => {
+  if (stated !== undefined) {
+    const field = fields.find((candidate) => nameOf(candidate) === stated);
+
+    return field === undefined
+      ? {
+          diagnostics: [
+            unlabelled(
+              `"label" names "${legible(stated)}", and there is no top-level field of that name. It has to be one of ${fields.map((candidate) => `"${legible(nameOf(candidate))}"`).join(", ")}: the field a record is shown by where another one points at it. Name one, or leave "label" out.`,
+            ),
+          ],
+        }
+      : labelShaped(field)
+        ? { label: stated, diagnostics: [] }
+        : {
+            diagnostics: [
+              unlabelled(
+                `"label" names "${legible(stated)}", which holds ${field.shape.kind === "string" ? "a secret" : `a ${field.shape.kind}`} and not one line of text or a number, so it cannot stand for a record where another one points at it. Name a field of text or a number, or leave "label" out and the key is shown.`,
+              ),
+            ],
+          };
+  }
+
+  const found = LABEL_NAMES.flatMap((name) =>
+    fields.filter(
+      (field) =>
+        folded(nameOf(field)) === name &&
+        !field.optional &&
+        !field.nullable &&
+        field.shape.kind === "string" &&
+        field.shape.format !== "password",
+    ),
+  )[0];
+
+  return found === undefined ? { diagnostics: [] } : { label: nameOf(found), diagnostics: [] };
+};
 
 const KEY_KINDS: Readonly<Record<KeyType, string>> = {
   uuid: 'a UUID (`"type": "string", "format": "uuid"`, `z.uuid()`)',
@@ -1019,7 +1112,10 @@ const nestedReferences = (fields: readonly FieldNode[]): readonly Diagnostic[] =
  * not in its own schema.
  */
 export const referrersAmong = (
-  resources: readonly Pick<Resource, "name" | "plural" | "slug" | "key" | "references">[],
+  resources: readonly Pick<
+    Resource,
+    "name" | "plural" | "slug" | "key" | "references" | "operations" | "label"
+  >[],
 ): readonly Readonly<{ to: string; referrer: Referrer }>[] =>
   resources.flatMap((resource) =>
     resource.references.map((reference) => ({
@@ -1036,15 +1132,34 @@ export const referrersAmong = (
  */
 export const targetFromForm = (
   form: FormIR,
-  options: Pick<ResourceOptions, "key" | "plural" | "heldElsewhere"> = {},
+  options: Pick<ResourceOptions, "key" | "plural" | "heldElsewhere" | "label" | "operations"> = {},
 ): readonly ReferenceTarget[] => {
   const lookup = resolveKey(form.fields, options.key, options.heldElsewhere === true);
   const plural = options.plural ?? pluralName(form.name);
+  // Refused as it is read as a resource, which says why: here it is only
+  // left out, and the key is shown.
+  const { label } = labelOf(form.fields, options.label);
 
   return lookup.kind === "problem"
     ? []
-    : [{ name: form.name, plural, slug: slugOf(plural), key: lookup.key }];
+    : [
+        referenceTarget({
+          name: form.name,
+          plural,
+          slug: slugOf(plural),
+          key: lookup.key,
+          ...(label === undefined ? {} : { label }),
+          operations: canonical(options.operations),
+        }),
+      ];
 };
+
+/**
+ * What is asked for, in the canonical order whatever order it was asked in,
+ * so `--operations create,list` and `list,create` are one output.
+ */
+const canonical = (asked: readonly Operation[] | undefined): readonly Operation[] =>
+  operations.filter((operation) => (asked ?? operations).includes(operation));
 
 export const resourceFromForm = (
   form: FormIR,
@@ -1076,7 +1191,19 @@ export const resourceFromForm = (
 
   const key = lookup.key;
   const managed = managedOf(form.fields, key);
-  const self = referenceTarget({ name: form.name, plural, slug: slugOf(plural), key });
+  const known = labelOf(form.fields, options.label);
+
+  if (known.diagnostics.length > 0) return failed(known.diagnostics);
+
+  const label = known.label;
+  const self = referenceTarget({
+    name: form.name,
+    plural,
+    slug: slugOf(plural),
+    key,
+    ...(label === undefined ? {} : { label }),
+    operations: canonical(options.operations),
+  });
   const pointed = form.fields.map((field) => referenceOf(field, self, options.others));
   const unpointable = [
     ...pointed.flatMap((entry) => entry.diagnostics),
@@ -1099,11 +1226,8 @@ export const resourceFromForm = (
       key,
       fields: form.fields,
       managed,
-      // Emitted in the canonical order whatever order they were asked for in,
-      // so `--operations create,list` and `list,create` are one output.
-      operations: operations.filter((operation) =>
-        (options.operations ?? operations).includes(operation),
-      ),
+      operations: canonical(options.operations),
+      ...(label === undefined ? {} : { label }),
       references,
       referencedBy: [
         ...references

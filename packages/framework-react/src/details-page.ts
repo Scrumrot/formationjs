@@ -1,7 +1,61 @@
 import type { DetailsPageBinding, GeneratedFile } from "@formationjs/core";
 
 import type { ListPageCall } from "./list-page.js";
+import type { RelatedField } from "./related.js";
+import { RELATED_TYPES, at, keyed, labelOf, relatedOptionsType } from "./related.js";
 import { inOrder, quoted, sayingFor } from "./sayings.js";
+
+/**
+ * The hook the page for one record asks another resource with: for the one
+ * record the shown record points at, by its key. Not the first page of them,
+ * as a list's page asks: there is one key to know and nothing to pick.
+ */
+const USE_RELATED = `
+/**
+ * Asks another resource for the record one field points at, by its key, and
+ * answers for that key with what the record is called: the key itself until
+ * it is known, and where it cannot be. Nothing here is said to the person
+ * looking. An answer that is not the record leaves the key as it is, which is
+ * the page as it is without this.
+ */
+const useRelated = <Key extends string | number, Item>(
+  related: Related<Key, Item> | undefined,
+  key: Key | undefined,
+  labelOf: (item: Item) => string,
+) => {
+  const client = related?.client;
+  const read = client?.read;
+  // What came, with the client and the key it is about: an answer about
+  // another record is not this one's.
+  const [held, setHeld] = useState<
+    Readonly<{ of: unknown; key: string; label: string }> | undefined
+  >(undefined);
+
+  useEffect(() => {
+    if (read === undefined || key === undefined) return undefined;
+
+    const question = new AbortController();
+
+    void read(key).then(({ record }) => {
+      if (question.signal.aborted || record === undefined) return;
+
+      setHeld({ of: client, key: String(key), label: labelOf(record) });
+    });
+
+    return () => question.abort();
+    // Not \`labelOf\`: it reads a record the same way every time, and is made
+    // again on every render.
+  }, [client, read, key]);
+
+  return (shown: Key): RelatedShown => ({
+    label:
+      held !== undefined && held.of === client && held.key === String(shown)
+        ? held.label
+        : String(shown),
+    link: related?.linkTo?.(shown),
+  });
+};
+`;
 
 /**
  * What the page for one record *does*, written as a React hook: asking the
@@ -39,6 +93,12 @@ export type DetailsPageStateInput = Readonly<{
     /** The method that answers with one record, and what else it can answer. */
     read: ListPageCall;
   }>;
+  /**
+   * The fields whose value is another resource's record's key. Given and not
+   * empty, the page takes the other resources (`related`) and asks each for
+   * the one record the shown record points at, to show it by what it is called.
+   */
+  related?: readonly RelatedField[];
 }>;
 
 export type DetailsPageState = Readonly<{
@@ -48,6 +108,8 @@ export type DetailsPageState = Readonly<{
 }>;
 
 const NOT_FOUND = "not_found";
+
+const when = (test: boolean, text: string): string => (test ? text : "");
 
 /**
  * What is said where there is no such record. Not the list page's sentence
@@ -78,6 +140,9 @@ const keyOf = (id: string): number | undefined => {
 export const emitDetailsPageState = (input: DetailsPageStateInput): DetailsPageState => {
   const hook = `use${input.name}DetailsPage`;
   const optionsType = `${input.name}DetailsPageOptions`;
+  const relatedType = `${input.name}DetailsPageRelated`;
+  const pointing = input.related ?? [];
+  const relates = pointing.length > 0;
   const { read, record, type: clientType } = input.client;
   const { noun } = input;
   const refused = inOrder(read.others);
@@ -86,7 +151,7 @@ export const emitDetailsPageState = (input: DetailsPageStateInput): DetailsPageS
     kind === NOT_FOUND ? missing(noun) : sayingFor(kind, noun);
 
   const content = `import { useEffect, useState } from "react";
-import type { ${clientType}, ${record} } from ${quoted(input.client.from)};
+${when(relates, 'import type { MouseEvent } from "react";\n')}import type { ${clientType}, ${record} } from ${quoted(input.client.from)};
 
 // What the page for one ${noun} does: asks the routes for the ${noun} whose key
 // is in the page's address, and says what came of it. What it looks like is
@@ -102,8 +167,16 @@ export type ${optionsType} = Readonly<{
   client: ${clientType};
   /** The key of the ${noun} to show, as an address holds it: text. */
   id: string;
-}>;
-
+${when(
+  relates,
+  `  /**
+   * The other resources the ${noun}'s fields point at, to show each record by
+   * what it is called. Left out, each key is shown as it is.
+   */
+  related?: ${relatedType} | undefined;
+`,
+)}}>;
+${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${USE_RELATED}`)}
 /** Every way the call made here can end other than with the ${noun}. */
 type Refused = ${refused.map(quoted).join(" | ")};
 
@@ -137,7 +210,7 @@ type View = Readonly<{
 
 const START: View = { asked: { again: 0 }, answered: undefined };
 
-export const ${hook} = ({ client, id }: ${optionsType}) => {
+export const ${hook} = ({ client, id${when(relates, ", related = {}")} }: ${optionsType}) => {
   const [view, setView] = useState<View>(START);
   const { asked } = view;
 ${numbered ? "  const key = keyOf(id);\n" : ""}
@@ -185,7 +258,23 @@ ${
 }view.answered?.id === id
         ? view.answered.answer
         : undefined;
-
+${when(
+  relates,
+  `  const shown = answer?.kind === "found" ? answer.record : undefined;
+  // What is known of the records it points at, one field at a time.
+  const pointed = {
+${pointing
+  .map(
+    (related) => `    ${keyed(related.field)}: useRelated(
+      ${at("related", related.field)},
+      shown === undefined ? undefined : (${at("shown", related.field)} ?? undefined),
+      (item) => ${labelOf(related)},
+    ),`,
+  )
+  .join("\n")}
+  };
+`,
+)}
   return {
     /** Whether the answer is still on its way. */
     loading: answer === undefined,
@@ -195,13 +284,23 @@ ${
     problem: answer?.kind === "refused" ? answer.problem : undefined,
     /** Asks again. What there is to do about a problem. */
     reload: (): void =>
-      setView((held) => ({ asked: { again: held.asked.again + 1 }, answered: undefined })),
+      setView((held) => ({ asked: { again: held.asked.again + 1 }, answered: undefined })),${when(
+        relates,
+        `
+    /**
+     * What each field that points at another record shows for a key: the
+     * record's label, and a link to it where the page was given one.
+     */
+    related: {
+${pointing.map((related) => `      ${keyed(related.field)}: ${at("pointed", related.field)},`).join("\n")}
+    },`,
+      )}
   };
 };
 `;
 
   return {
-    binding: { module: hook, hook },
+    binding: { module: hook, hook, ...(relates ? { related: { type: relatedType } } : {}) },
     file: { path: `${hook}.ts`, content },
   };
 };

@@ -181,6 +181,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -273,6 +280,7 @@ export const useConsentForm = (): FormHandle => {
   useEffect(() => consentForm.mount(), []);
 
   const submitting = useStore(untyped.store, (state) => state.isSubmitting);
+  const edited = useStore(untyped.store, (state) => state.isDirty);
   const error = useStore(
     untyped.store,
     (state) =>
@@ -290,6 +298,7 @@ export const useConsentForm = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

@@ -8,7 +8,14 @@ import type {
   ListRangeSite,
   UiAdapter,
 } from "./adapters.js";
-import type { ComponentIR, ComponentModule, ElementNode, Expr, ImportMap } from "./component-ir.js";
+import type {
+  ComponentIR,
+  ComponentModule,
+  ElementNode,
+  Expr,
+  ImportMap,
+  PropBinding,
+} from "./component-ir.js";
 import {
   binary,
   call,
@@ -267,6 +274,11 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
   };
   const plural = input.title.toLowerCase();
 
+  const related = input.state.related;
+  // What the state says of the records the rows point at, handed on as it is.
+  const relatedTo: readonly PropBinding[] =
+    related === undefined ? [] : [exprProp("related", handle("related"))];
+
   const table: ElementNode = element(input.table.component, [
     exprProp("rows", handle("rows")),
     // Said in the table's own empty row, so that the headings are there from
@@ -299,6 +311,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
     // a table draws no button for a callback it was not given.
     ...(can.edit ? [exprProp("onEdit", handle("edit"))] : []),
     ...(can.remove ? [exprProp("onRemove", handle("remove"))] : []),
+    ...relatedTo,
   ]);
 
   // Which of the two the dialog is open for is read off the record it was
@@ -340,6 +353,17 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
               doc: "Given, a row's View calls this with the row's record in place of opening it over the list: for an app that has a page for one record, to go there. Left out, View opens the record in a dialog.",
             },
           ]),
+      ...(related === undefined
+        ? []
+        : [
+            {
+              name: "related",
+              type: related.type,
+              uses: [related.type],
+              optional: true,
+              doc: "For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the table and the record in view then show each record by what it is called, and the form offers what there is to pick. Left out, every key is shown and typed as it is.",
+            },
+          ]),
       ...(mayType === undefined
         ? []
         : [
@@ -361,6 +385,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
             client: ref("client"),
             pageSize: ref("pageSize"),
             ...(mayType === undefined ? {} : { may: ref("may") }),
+            ...(related === undefined ? {} : { related: ref("related") }),
           }),
         ]),
       },
@@ -415,7 +440,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
               // while the dialog is on its way shut.
               body: when(
                 isDefined(viewed),
-                element(viewer.component, [exprProp("record", viewed)]),
+                element(viewer.component, [exprProp("record", viewed), ...relatedTo]),
               ),
             },
           }),
@@ -430,6 +455,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
                 exprProp("onSubmit", handle("save")),
                 exprProp("submitLabel", either("Save", "Create")),
                 exprProp("onCancel", handle("close")),
+                ...(related?.choices === true ? [exprProp("choices", handle("choices"))] : []),
               ]),
             },
           }),
@@ -467,6 +493,9 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
       ...(mayType === undefined
         ? {}
         : { [mayType]: { from: `./${input.state.module}`, typeOnly: true } }),
+      ...(related === undefined
+        ? {}
+        : { [related.type]: { from: `./${input.state.module}`, typeOnly: true } }),
     },
   };
 };

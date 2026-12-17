@@ -4,6 +4,7 @@ import { absent, cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
 import { array, binary, lit, member, ref, undefinedExpr } from "./component-ir.js";
 import type { FieldNode, FieldShape } from "./form-ir.js";
+import { pointedComponent, relatedContent, relatedFields, relatedProp } from "./related.js";
 
 /**
  * One record read on its own, assembled the way a table of them is: this
@@ -34,6 +35,12 @@ export type DetailsInput = Readonly<{
    * schema's own type for it.
    */
   record: Readonly<{ type: string; from: string; wire: boolean }>;
+  /**
+   * The top-level fields that point at another resource's record and are
+   * shown as that record where the component is told what it is (`related`,
+   * a prop it then takes). Absent or empty, it takes no such prop.
+   */
+  related?: readonly string[];
 }>;
 
 export type AssembledDetails = Readonly<{
@@ -168,8 +175,22 @@ const listOf = (
       };
 };
 
+/**
+ * The fields shown as the record they point at, and the component that draws
+ * one. Only ever top-level fields: a field inside a nested value cannot point.
+ */
+type Pointing = Readonly<{ fields: readonly FieldNode[]; component: string }>;
+
+const NOT_POINTING: Pointing = { fields: [], component: "" };
+
 /** Every field as a part, or as an omission with its reason, in the schema's order. */
-const walk = (fields: readonly FieldNode[], holder: Expr, wire: boolean, depth: number): Walked => {
+const walk = (
+  fields: readonly FieldNode[],
+  holder: Expr,
+  wire: boolean,
+  depth: number,
+  pointing: Pointing = NOT_POINTING,
+): Walked => {
   const walked = together(
     fields.map((field): Walked => {
       const access = member(holder, lastSegment(field));
@@ -177,7 +198,20 @@ const walk = (fields: readonly FieldNode[], holder: Expr, wire: boolean, depth: 
 
       if (line !== undefined) {
         return {
-          parts: [{ kind: "entries", entries: [{ term: field.label, value: line.cell }] }],
+          parts: [
+            {
+              kind: "entries",
+              entries: [
+                {
+                  term: field.label,
+                  value: line.cell,
+                  ...(pointing.fields.includes(field)
+                    ? { content: relatedContent(field, access, line.cell, pointing.component) }
+                    : {}),
+                },
+              ],
+            },
+          ],
           formats: line.format === undefined ? [] : [line.format],
           omitted: [],
         };
@@ -237,8 +271,18 @@ const docOf = (noun: string, omitted: readonly Omitted[]): string =>
 
 export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDetails => {
   const componentName = `${input.name}Details`;
-  const walked = walk(input.fields, ref(RECORD), input.record.wire, 0);
+  const pointed = `${componentName}Related`;
+  const pointing = relatedFields(input.fields, input.related).filter(
+    // One with no line of its own is not shown at all, let alone as a record.
+    (field) =>
+      cellOf(field, member(ref(RECORD), lastSegment(field)), input.record.wire) !== undefined,
+  );
+  const walked = walk(input.fields, ref(RECORD), input.record.wire, 0, {
+    fields: pointing,
+    component: pointed,
+  });
   const record = input.record.type;
+  const related = pointing.length > 0;
 
   const root: ComponentIR = {
     name: componentName,
@@ -251,6 +295,7 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
         optional: false,
         doc: `The ${input.noun} to show, as the client hands one back.`,
       },
+      ...(related ? [relatedProp(pointing, input.noun)] : []),
     ],
     setup: dateFormatSetup(walked.formats),
     root: ui.details({ parts: walked.parts, absent: ABSENT, none: NONE }),
@@ -258,8 +303,15 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
 
   return {
     componentName,
-    module: { name: componentName, components: [root] },
-    imports: { ...ui.imports, [record]: { from: input.record.from, typeOnly: true } },
+    module: {
+      name: componentName,
+      components: related ? [pointedComponent(pointed, ui), root] : [root],
+    },
+    imports: {
+      ...ui.imports,
+      [record]: { from: input.record.from, typeOnly: true },
+      ...(related ? { MouseEvent: { from: "react", typeOnly: true } } : {}),
+    },
     omitted: walked.omitted,
   };
 };

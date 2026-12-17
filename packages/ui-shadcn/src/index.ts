@@ -11,6 +11,7 @@ import type {
   ListRangeControl,
   ListRangeEndSite,
   ListRangeSite,
+  PickKind,
   PropBinding,
   SetupBinding,
   StateBinding,
@@ -37,7 +38,19 @@ import {
   undefinedExpr,
   when,
 } from "@formationjs/core";
-import { bind, controlNames, controlProps, controlSite, field, unbound } from "@formationjs/ui-kit";
+import {
+  HELD_APART,
+  bind,
+  controlNames,
+  controlProps,
+  controlSite,
+  field,
+  pickNames,
+  pickProps,
+  pickSetup,
+  pickSite,
+  unbound,
+} from "@formationjs/ui-kit";
 
 /**
  * The shadcn/ui adapter: controls and chrome built from shadcn's `Field`
@@ -401,6 +414,79 @@ const CONTROLS: Readonly<Record<ControlKind, (state: StateBinding) => ComponentI
   date: dateControl,
 };
 
+/**
+ * A field that points at another record, picked from the records there are:
+ * the select a choice gets, over choices handed in. What it holds is the key
+ * as text, through the hook its kind of key is typed with.
+ *
+ * A key held that is none of the choices is offered too, as itself: Radix
+ * shows the placeholder for a value with no item, and a form opened on a
+ * record would read as one that points at nothing.
+ */
+const pickControl =
+  (kind: PickKind) =>
+  (state: StateBinding): ComponentIR => ({
+    name: pickNames[kind],
+    doc: "Opening the menu is not leaving the field: the trigger's blur counts only while closed.",
+    props: pickProps(kind, state),
+    setup: [...pickSetup(kind, state), ...labelling],
+    root: fieldOf(
+      select({
+        handle: field,
+        required: exprProp("required", ref("required")),
+        describedBy: controlDescribedBy,
+        onValueChange: clearing(field),
+        items: [
+          when(ref("clearable"), noneItem),
+          when(
+            ref(HELD_APART),
+            element(
+              "SelectItem",
+              [exprProp("value", member(field, "value"))],
+              [exprNode(member(field, "value"))],
+            ),
+          ),
+          {
+            kind: "each",
+            items: ref("choices"),
+            item: "choice",
+            key: member(ref("choice"), "value"),
+            body: element(
+              "SelectItem",
+              [exprProp("value", call(ref("String"), [member(ref("choice"), "value")]))],
+              [exprNode(member(ref("choice"), "label"))],
+            ),
+          },
+        ],
+      }),
+    ),
+  });
+
+const PICKS: Readonly<Record<PickKind, (state: StateBinding) => ComponentIR>> = {
+  text: pickControl("text"),
+  number: pickControl("number"),
+};
+
+/**
+ * A record another one points at. A link of the page's own where it has a
+ * page, as the way back from a record's page is drawn, and otherwise its
+ * words alone.
+ */
+const pointed: UiAdapter["pointed"] = ({ label, link }) =>
+  when(
+    isDefined(link),
+    element(
+      "a",
+      [
+        exprProp("href", member(link, "href")),
+        eventProp("click", member(link, "onClick")),
+        staticProp("className", "underline-offset-4 hover:underline"),
+      ],
+      [exprNode(label)],
+    ),
+    exprNode(label),
+  );
+
 // ---- Chrome -----------------------------------------------------------------
 
 const group = (children: readonly ElementNode[]): ElementNode =>
@@ -709,7 +795,9 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, em
               [],
               [
                 ...columns.map((column) =>
-                  element("TableCell", column.numeric ? [END] : [], [exprNode(column.cell)]),
+                  element("TableCell", column.numeric ? [END] : [], [
+                    column.content ?? exprNode(column.cell),
+                  ]),
                 ),
                 ...actionCells(actions, (present) =>
                   when(
@@ -800,7 +888,7 @@ const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementN
             // inside a word where it must: one long address with no space in
             // it would otherwise push the dialog wider than the window.
             [staticProp("className", "whitespace-pre-wrap break-words")],
-            [exprNode(entry.value)],
+            [entry.content ?? exprNode(entry.value)],
           ),
         ]),
       );
@@ -1402,6 +1490,10 @@ export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS })
   controlNames,
   controls: (kinds, state) => kinds.map((kind) => CONTROLS[kind](state)),
   control: controlSite,
+  pickNames,
+  picks: (kinds, state) => kinds.map((kind) => PICKS[kind](state)),
+  pick: pickSite,
+  pointed,
   section,
   list,
   variantSetup: labelling,

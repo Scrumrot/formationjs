@@ -8,6 +8,8 @@ import type { OrderValues } from "@generated/OrderForm";
 import { useProfileStore } from "@generated/ProfileForm";
 import { useSharingStore } from "@generated/SharingForm";
 import type { SharingValues } from "@generated/SharingForm";
+import { useVisitStore } from "@generated/VisitForm";
+import type { VisitValues } from "@generated/VisitForm";
 import type { ProfilePath, ProfileValues } from "@generated/ProfileForm";
 
 /**
@@ -61,4 +63,9 @@ export const delivery = {
 export const sharing = {
   values: (): SharingValues => useSharingStore.getState().values,
   reset: (values?: SharingValues): void => useSharingStore.getState().reset(values),
+};
+
+export const visit = {
+  values: (): VisitValues => useVisitStore.getState().values,
+  reset: (values?: VisitValues): void => useVisitStore.getState().reset(values),
 };

@@ -51,6 +51,7 @@ const formstandImports = (usage: Usage): string => {
     ...(usage.list ? ["useFieldArray"] : []),
     "useFormError",
     ...(usage.variant ? ["getAtPath", "useFormSelector"] : []),
+    "useIsDirty",
     "useIsSubmitting",
     ...(usage.number ? ["numberToInputText", "parseNumberText"] : []),
   ];
@@ -310,10 +311,12 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
 )}
 export const ${names.form} = (): FormHandle => {
   const submitting = useIsSubmitting(${names.instance});
+  const edited = useIsDirty(${names.instance});
   const error = useFormError(${names.instance})?.[0];
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       // formstand resolves rather than rejects when \`onValid\` throws, so that

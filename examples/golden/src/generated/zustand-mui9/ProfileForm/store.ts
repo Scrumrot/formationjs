@@ -497,6 +497,11 @@ const errorsOf = (values: ProfileValues): Dict<string> => {
 
 type ProfileState = Readonly<{
   values: ProfileValues;
+  /**
+   * What the form was last reset to. Every change makes `values` a new
+   * object, so while the two are one the form has not been edited.
+   */
+  opened: ProfileValues;
   /** Validation's channel: rebuilt from the schema on every change. */
   errors: Dict<string>;
   /**
@@ -522,6 +527,7 @@ type ProfileState = Readonly<{
 
 const idle = (values: ProfileValues) => ({
   values,
+  opened: values,
   errors: errorsOf(values),
   serverErrors: {},
   touched: {},
@@ -679,6 +685,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -919,6 +932,7 @@ export const useProfileVariant = (path: ProfileVariantPath): FieldHandle<string>
 
 export const useProfileForm = (): FormHandle => {
   const submitting = useProfileStore((state) => state.submitting);
+  const edited = useProfileStore((state) => state.values !== state.opened);
   const error = useProfileStore(
     (state) => state.serverErrors[""] ?? (state.submitCount > 0 ? state.errors[""] : undefined),
   );
@@ -927,6 +941,7 @@ export const useProfileForm = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

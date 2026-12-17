@@ -154,11 +154,17 @@ export type {
   ListRangeEndSite,
   ListRangeKind,
   ListRangeSite,
+  PickKind,
+  PickSite,
+  PointedSite,
   TableColumn,
   TableColumnSort,
   TableSite,
   UiAdapter,
 } from "./adapters.js";
+
+export { pickKinds } from "./adapters.js";
+export { RELATED, RELATED_SHOWN_TYPE } from "./related.js";
 
 export type { AssembledForm } from "./assemble.js";
 export { CONTROLS_MODULE, assembleForm } from "./assemble.js";

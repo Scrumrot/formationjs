@@ -1,0 +1,16 @@
+{
+  "title": "Visit",
+  "description": "A visit is to one patient, and may be in a room. Both are other records, which the form picks where it is handed them.",
+  "type": "object",
+  "required": ["patientId", "reason"],
+  "properties": {
+    "patientId": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Patient",
+      "x-formation-references": "Patient"
+    },
+    "room": { "type": ["integer", "null"], "title": "Room", "x-formation-references": "Room" },
+    "reason": { "type": "string", "minLength": 1 }
+  }
+}

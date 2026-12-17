@@ -230,6 +230,11 @@ export type GeneratedListPage = Readonly<{
   copyIn?: Readonly<{ components: readonly string[] }>;
   /** What the page is able to do, which is less than was asked where a part it needs was not there. */
   can: Readonly<{ create: boolean; edit: boolean; remove: boolean }>;
+  /**
+   * Whether the page, and its page for one record, take the other resources
+   * its records point at (`related`). Whoever mounts them hands those in.
+   */
+  related: boolean;
 }>;
 
 /**
@@ -273,6 +278,15 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      * the caller's to hold the two to and not something read off `table`.
      */
     sort?: NonNullable<ListPageStateInput["sort"]>;
+    /**
+     * The fields whose value is another resource's record's key, which the
+     * page asks that resource about, and the most records its list gives at
+     * once. The table and the record drawn beside the page were written with
+     * the same fields (`ListTableInput.related`), and the page for one
+     * record is written with them too. Absent, none of them takes anything
+     * for another resource.
+     */
+    related?: NonNullable<ListPageStateInput["related"]>;
     /**
      * What one record is drawn from. Given, a component that draws one is
      * written beside the page, and the page opens a row in it.
@@ -456,6 +470,7 @@ const detailsPageOf = (
       record: source.client.record,
       read: record.read,
     },
+    ...(source.related === undefined ? {} : { related: source.related.fields }),
   });
   const assembled = assembleDetailsPage(
     {
@@ -504,7 +519,17 @@ export const listPageFrom = (
   const detailed =
     source.details === undefined
       ? undefined
-      : assembleDetails({ name: source.name, noun: source.noun, ...source.details }, ui);
+      : assembleDetails(
+          {
+            name: source.name,
+            noun: source.noun,
+            ...source.details,
+            ...(source.related === undefined
+              ? {}
+              : { related: source.related.fields.map(({ field }) => field) }),
+          },
+          ui,
+        );
   const state = emitListPageState({
     name: source.name,
     noun: source.noun,
@@ -534,6 +559,7 @@ export const listPageFrom = (
     ...(source.sort === undefined ? {} : { sort: source.sort }),
     ...(source.uncounted === undefined ? {} : { uncounted: source.uncounted }),
     details: detailed !== undefined,
+    ...(source.related === undefined ? {} : { related: source.related }),
   });
   const assembled = assembleListPage(
     {
@@ -602,6 +628,7 @@ export const listPageFrom = (
       sorts: state.binding.sorts,
       ...(copyIn === undefined ? {} : { copyIn }),
       can: state.binding.can,
+      related: state.binding.related !== undefined,
     },
     // Said for the reason a table says what it has no column for: a record
     // drawn without one of its fields reads as a record that did not have it.
