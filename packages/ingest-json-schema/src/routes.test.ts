@@ -89,6 +89,95 @@ describe("the operations a document has for a schema", () => {
     ).toEqual(paging);
   });
 
+  it.each([
+    // A filter of what is listed, by its values.
+    [
+      "a size that is one of some words",
+      [query("size", { type: "string", enum: ["S", "M"] }), query("page", { type: "integer" })],
+    ],
+    // A mark to go on from, as some APIs hand one out.
+    [
+      "a page that is text",
+      [query("size", { type: "integer" }), query("page", { type: "string" })],
+    ],
+    ["an offset that is text", [query("limit"), query("offset", { type: "string" })]],
+    [
+      "a size that lists its values and says no type",
+      [query("limit", { enum: ["few", "all"] }), query("offset")],
+    ],
+  ])("do not page a list by %s", (_, parameters) => {
+    expect(
+      found({ "/contacts": { get: { parameters, responses: { "200": json(listed) } } } })?.routes
+        .list?.paging,
+    ).toEqual({ kind: "whole" });
+  });
+
+  it("page by a number that may also be nothing, and by Swagger 2's type on the parameter", () => {
+    expect(
+      found({
+        "/contacts": {
+          get: {
+            parameters: [
+              query("limit", { type: ["integer", "null"] }),
+              { name: "offset", in: "query", type: "number" },
+            ],
+            responses: { "200": json(listed) },
+          },
+        },
+      })?.routes.list?.paging,
+    ).toEqual({ kind: "offset", limit: "limit", offset: "offset" });
+  });
+
+  it("pass over a write whose body is not sent as JSON", () => {
+    const form = { schema: { type: "object", required: ["secret_token"] } };
+    const read = (post: unknown) => {
+      const outcome = routes({ "/contacts": { post }, "/contacts/{id}": { get: one } });
+
+      return outcome.kind === "found" ? [outcome.routes.create, outcome.passedOver] : outcome;
+    };
+
+    // No schema was found for it (the one looked for is the JSON one), so
+    // nothing it required was missed, and a client was written that sent
+    // JSON to it.
+    expect(
+      read({ ...one, requestBody: { content: { "application/x-www-form-urlencoded": form } } }),
+    ).toEqual([
+      undefined,
+      [
+        "POST /contacts takes its body as application/x-www-form-urlencoded and not as JSON, which is all a generated client sends",
+      ],
+    ]);
+    // Swagger 2: a form's fields are parameters.
+    expect(read({ ...one, parameters: [{ name: "file", in: "formData", type: "file" }] })).toEqual([
+      undefined,
+      [
+        "POST /contacts takes its body as a form and not as JSON, which is all a generated client sends",
+      ],
+    ]);
+    expect(
+      read({
+        ...one,
+        consumes: ["application/xml"],
+        parameters: [{ name: "body", in: "body", schema: ref("Contact") }],
+      }),
+    ).toEqual([
+      undefined,
+      [
+        "POST /contacts takes its body as application/xml and not as JSON, which is all a generated client sends",
+      ],
+    ]);
+    // JSON among what it takes is JSON, and a body nobody describes is sent as it was.
+    expect(
+      read({
+        ...one,
+        requestBody: {
+          content: { "multipart/form-data": form, "application/json": { schema: ref("Contact") } },
+        },
+      }),
+    ).toMatchObject([{ statuses: [200] }, []]);
+    expect(read(one)).toMatchObject([{ statuses: [200] }, []]);
+  });
+
   it("are the ones beside a record's own path, over a search that lists the same", () => {
     const get = { responses: { "200": json(listed) } };
 

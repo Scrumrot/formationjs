@@ -46,11 +46,13 @@ const recordAt = (document: unknown, node: unknown, key: string): JsonRecord => 
   return isRecord(found) ? found : {};
 };
 
+// `application/json; charset=utf-8` and `application/problem+json` alike.
+const isJson = (type: string): boolean => /^application\/(.+\+)?json\b/i.test(type);
+
 /** The schema a body is described by: OpenAPI 3's by media type, or Swagger 2's own. */
 const bodySchema = (document: unknown, body: unknown): unknown => {
   const content = recordAt(document, body, "content");
-  // `application/json; charset=utf-8` and `application/problem+json` alike.
-  const json = Object.keys(content).find((type) => /^application\/(.+\+)?json\b/i.test(type));
+  const json = Object.keys(content).find(isJson);
 
   return json === undefined
     ? member(document, body, "schema")
@@ -113,6 +115,46 @@ const bodyOf = (document: unknown, operation: JsonRecord): Names => {
     document,
     bodySchema(document, inBody ?? member(document, operation, "requestBody")),
   );
+};
+
+/**
+ * What an operation takes its body as, where the document says and none of it
+ * is JSON; nothing where some of it is, or where the document does not say.
+ *
+ * A generated client sends JSON and nothing else. A body described only as a
+ * form had no schema found for it (the one looked for is the JSON one), so
+ * nothing it required was seen to be missing, and a `create` was written that
+ * sent what the API does not read.
+ */
+const sentOtherwise = (document: unknown, operation: JsonRecord): readonly string[] => {
+  const stated = Object.keys(
+    recordAt(document, member(document, operation, "requestBody"), "content"),
+  );
+  // Swagger 2: fields of a form are parameters, and what a body is sent as is
+  // a list on the operation, or on the document for every operation.
+  const parameters = own(operation, "parameters");
+  const places = (Array.isArray(parameters) ? parameters : []).map((entry: unknown) => {
+    const parameter = followed(document, entry);
+
+    return isRecord(parameter) ? own(parameter, "in") : undefined;
+  });
+  const consumed =
+    own(operation, "consumes") ?? (isRecord(document) ? own(document, "consumes") : undefined);
+  const consumes = (Array.isArray(consumed) ? consumed : []).filter(
+    (type: unknown): type is string => typeof type === "string",
+  );
+  const types =
+    stated.length > 0
+      ? stated
+      : places.includes("formData")
+        ? consumes.length > 0
+          ? consumes
+          : ["a form"]
+        : places.includes("body")
+          ? consumes
+          : [];
+
+  return types.some(isJson) ? [] : types;
 };
 
 /** Whether a schema is the record: the same one, or a wrapper that adds nothing (`allOf` of one). */
@@ -194,12 +236,30 @@ const OFFSETS: readonly string[] = ["offset", "skip"];
 const PAGES: readonly string[] = ["page", "pagenumber", "pageno"];
 const TOTALS: readonly string[] = ["total", "totalcount", "totalitems", "totalresults", "count"];
 
+/**
+ * Whether a parameter's schema is of a number: it says so, or says nothing of
+ * its type and lists no values (plenty of documents state a name and no more).
+ */
+const isCount = (schema: JsonRecord): boolean => {
+  const type = own(schema, "type");
+  const types: readonly unknown[] = Array.isArray(type) ? type : type === undefined ? [] : [type];
+
+  return types.length === 0
+    ? !Array.isArray(own(schema, "enum"))
+    : types.includes("integer") || types.includes("number");
+};
+
 const pagingOf = (query: readonly Parameter[]): RemotePaging => {
   const named = (names: readonly string[]): Parameter | undefined =>
     query.find((parameter) => names.includes(plain(parameter.name)));
-  const size = named(SIZES);
-  const offset = named(OFFSETS);
-  const page = named(PAGES);
+  // Of the ones that are counted. `size` of `S`, `M` or `L` is a filter of
+  // what is listed, and `page` as text is a mark to go on from: taken for
+  // paging by their names, the list was asked for with numbers in them.
+  const counted = (parameter: Parameter | undefined): Parameter | undefined =>
+    parameter !== undefined && isCount(parameter.schema) ? parameter : undefined;
+  const size = counted(named(SIZES));
+  const offset = counted(named(OFFSETS));
+  const page = counted(named(PAGES));
   const maximum = size?.schema["maximum"];
   const most =
     typeof maximum === "number" && Number.isInteger(maximum) && maximum > 0
@@ -321,10 +381,15 @@ const writeOf = (
 ): Read<RemoteRecord> => {
   const known = namesOf(document, record).all;
   const missing = bodyOf(document, operation).required.filter((name) => !known.includes(name));
+  const otherwise = sentOtherwise(document, operation);
 
-  return missing.length > 0
-    ? unfit(`has to be sent ${missing.join(", ")}, which the record does not have`)
-    : recordOf(document, record, path, operation);
+  return otherwise.length > 0
+    ? unfit(
+        `takes its body as ${otherwise.map((type) => legible(type)).join(", ")} and not as JSON, which is all a generated client sends`,
+      )
+    : missing.length > 0
+      ? unfit(`has to be sent ${missing.join(", ")}, which the record does not have`)
+      : recordOf(document, record, path, operation);
 };
 
 const deleteOf = (
