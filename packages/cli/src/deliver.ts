@@ -108,6 +108,13 @@ export type DeliveredFile = Readonly<{
    */
   content: string;
   status: FileStatus;
+  /**
+   * The lines this file would lose and gain, as a unified diff without its
+   * two file lines. Only on a file a run would write, and only where the run
+   * was asked to show its changes (`--diff`): a delivery never sets it, and
+   * `withChanges` in `shown.ts` does, after the run.
+   */
+  diff?: string;
 }>;
 
 /**

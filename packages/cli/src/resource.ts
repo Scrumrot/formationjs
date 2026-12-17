@@ -105,6 +105,7 @@ import type {
 import { formFrom, listPageFrom, listTableFrom } from "./pipeline.js";
 import type { RunResult } from "./run.js";
 import { deliveredRun, failedRun, printRun, printRunJson } from "./run.js";
+import { withChanges } from "./shown.js";
 import { toSelection } from "./stack-command.js";
 import { CONTINUED } from "./terminal.js";
 
@@ -2403,10 +2404,13 @@ export const executeResource = (
 /** Exit code, returned rather than thrown so another command can reuse this path. */
 export const runResource = async (
   schemaArgument: string,
-  options: ResourceOptions & Readonly<{ json?: boolean }>,
+  options: ResourceOptions & Readonly<{ json?: boolean; diff?: boolean }>,
   cwd: string = process.cwd(),
 ): Promise<number> => {
-  const result = await executeResource(schemaArgument, options, cwd);
+  const run = await executeResource(schemaArgument, options, cwd);
+  // Asked to show its changes, the run is given them before it is printed
+  // (`shown.ts`). It wrote nothing: the command line makes such a run a dry one.
+  const result = options.diff === true ? await withChanges(run, cwd) : run;
 
   return options.json === true ? printRunJson(result) : printRun(result, options.dryRun);
 };

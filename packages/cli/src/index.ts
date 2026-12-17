@@ -40,6 +40,7 @@ export type { CheckTemplateOptions } from "./check-template.js";
 export { combinations, draftProblems, executeCheckTemplate } from "./check-template.js";
 export type { CheckedChoices, RunProblem, RunResult, Suggested } from "./run.js";
 export { crashedRun, deliveredRun, failedRun, printRun, printRunJson } from "./run.js";
+export { withChanges } from "./shown.js";
 export { reserveStdout, writeStdout } from "./stdout.js";
 export { staysInside } from "./contain.js";
 export type { SuggestOptions, SuggestService } from "./suggest.js";

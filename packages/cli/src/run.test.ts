@@ -120,6 +120,72 @@ describe("a run on a terminal", () => {
     ],
   };
 
+  it("shows what each file would lose and gain after the list, the SQL first", () => {
+    const text = printed(
+      {
+        ok: true,
+        command: "sync",
+        name: "shop",
+        diagnostics: [],
+        files: [
+          {
+            path: "src/model.ts",
+            content: "a\nB\n",
+            status: "planned",
+            diff: "@@ -1,2 +1,2 @@\n a\n-b\n+B",
+          },
+          { path: "src/new.ts", content: "export {};\n", status: "planned" },
+          {
+            path: "migrations/0002.sql",
+            content: "alter table t add b int;\n",
+            status: "planned",
+            diff: "@@ -0,0 +1 @@\n+alter table t add b int;",
+          },
+        ],
+      },
+      true,
+    );
+    const lines = text.split("\n").map((line) => line.replace(/\u001b\[\d+m/g, ""));
+
+    expect(lines.slice(lines.indexOf("migrations/0002.sql") - 1)).toEqual([
+      "",
+      "migrations/0002.sql",
+      "@@ -0,0 +1 @@",
+      "+alter table t add b int;",
+      "",
+      "src/model.ts",
+      "@@ -1,2 +1,2 @@",
+      " a",
+      "-b",
+      "+B",
+    ]);
+    // The list is above them, and a new file that is not SQL is only in it.
+    expect(lines.filter((line) => line.includes("src/new.ts"))).toHaveLength(1);
+    expect(lines.indexOf("  write  src/model.ts")).toBeLessThan(lines.indexOf("src/model.ts"));
+  });
+
+  it("prints a colour code that a file's line holds as its number, and does not obey it", () => {
+    const text = printed(
+      {
+        ok: true,
+        command: "sync",
+        name: "shop",
+        diagnostics: [],
+        files: [
+          {
+            path: "src/model.ts",
+            content: "x\n",
+            status: "planned",
+            diff: "@@ -1 +1 @@\n-a\n+\u001b[31mred\u001b[39m",
+          },
+        ],
+      },
+      true,
+    );
+
+    expect(text).toContain("<U+001B>[31mred<U+001B>[39m");
+  });
+
   it("shows a removed file as gone", () => {
     const text = printed(removal, false);
 

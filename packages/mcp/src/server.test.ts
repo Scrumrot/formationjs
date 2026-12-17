@@ -40,6 +40,7 @@ type Listed = Readonly<{
   bytes: number;
   lines: number;
   content?: string;
+  diff?: string;
 }>;
 
 type Answer = Readonly<{
@@ -163,6 +164,43 @@ describe("generating", () => {
       await readFile(join(project, "src/generated/products/table.sql"), "utf8"),
     );
     expect(table?.bytes).toBe(Buffer.byteLength(table?.content ?? "", "utf8"));
+  });
+
+  it("shows what a changed schema would change, as lines, and writes nothing", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-changes-"));
+    const schema = (extra: Readonly<Record<string, unknown>>): string =>
+      JSON.stringify({
+        title: "Note",
+        type: "object",
+        required: ["text"],
+        properties: { text: { type: "string", maxLength: 80 }, ...extra },
+      });
+    const asked = { schema: "note.json", api: "hono", db: "postgres", out: "src" };
+
+    try {
+      const client = await connect(cwd);
+
+      await writeFile(join(cwd, "note.json"), schema({}));
+      await call(client, "generate_resource", asked);
+      await writeFile(join(cwd, "note.json"), schema({ stars: { type: "integer" } }));
+
+      const before = await readFile(join(cwd, "src/notes/table.sql"), "utf8");
+      // No `write: false`: asked to show its changes, a run does not make them.
+      const answer = await call(client, "generate_resource", { ...asked, changes: true });
+      const of = (name: string) => answer.value.files?.find((file) => file.path.endsWith(name));
+
+      expect(answer.failed).toBe(false);
+      expect(of("table.sql")?.status).toBe("planned");
+      expect(of("table.sql")?.diff?.split("\n")[0]).toMatch(/^@@ -\d+,\d+ \+\d+,\d+ @@$/);
+      expect(of("table.sql")?.diff).toContain('+  "stars" bigint');
+      // A file the change does not reach has none, and no file's text is sent.
+      expect(of("routes.ts")).toMatchObject({ status: "unchanged" });
+      expect(of("routes.ts")?.diff).toBeUndefined();
+      expect(answer.value.files?.some((file) => file.content !== undefined)).toBe(false);
+      expect(await readFile(join(cwd, "src/notes/table.sql"), "utf8")).toBe(before);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
   });
 
   it("generates a form through the same door", async () => {
