@@ -90,6 +90,7 @@ export type RunResult = Readonly<{
     | "adopt"
     | "check-template"
     | "suggest"
+    | "schemas"
     | "formation";
   /** What was generated (`ProfileForm`, `Order`). Absent when the run failed before it had a name. */
   name?: string;
@@ -374,13 +375,15 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
       : "Generated";
 
   // An upgrade generates too, and so does adopting an app, and that is not
-  // what either was run for.
+  // what either was run for. Nor is reading a dump: what it writes is schemas.
   const asked =
     result.command === "upgrade"
       ? { would: "Would upgrade", did: "Upgraded" }
       : result.command === "adopt"
         ? { would: "Would adopt", did: "Adopted" }
-        : undefined;
+        : result.command === "schemas"
+          ? { would: "Would write schemas from", did: "Wrote schemas from" }
+          : undefined;
   const done =
     asked === undefined ? verb : dry ? asked.would : verb === "Generated" ? asked.did : verb;
 
