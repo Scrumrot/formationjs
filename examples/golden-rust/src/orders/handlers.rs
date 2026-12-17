@@ -1058,6 +1058,11 @@ const COLUMNS: &[&str] = &[
     "metadata",
 ];
 
+/// The columns that may hold text or something else, which a file taken in
+/// reads as JSON for that reason: text in one is written as its JSON, in
+/// quotes (`json_cell`), so that it is read back as the text it was.
+const AS_JSON: &[&str] = &["metadata"];
+
 /// Whether a request's `Accept` header asks for the list as CSV: whether any of
 /// its entries names `text/csv`, in any case and whatever parameters it has,
 /// unless one of them is a weight of nothing (`weighs_nothing`), which is how a
@@ -1153,6 +1158,17 @@ fn cell(value: Option<&Value>) -> String {
     }
 }
 
+/// A value as a cell of a column that is read back as JSON. Text is its JSON,
+/// in quotes: bare, `5` would come back a number and `open` would be refused.
+/// It starts with a quote, so no spreadsheet takes it for a formula and it has
+/// no guard put before it. Anything else is written as it is anywhere.
+fn json_cell(value: Option<&Value>) -> String {
+    match value {
+        Some(text @ Value::String(_)) => text_cell(&json_text(text)),
+        value => cell(value),
+    }
+}
+
 /// A number as JavaScript writes one, which is how the TypeScript output's JSON
 /// writes it, so that a file is the same file whichever service wrote it. A
 /// whole number held as one is written as it is. One held as a fraction is
@@ -1220,7 +1236,13 @@ fn csv_of(records: &[Order]) -> String {
 
         COLUMNS
             .iter()
-            .map(|column| cell(written.get(column)))
+            .map(|column| {
+                if AS_JSON.contains(column) {
+                    json_cell(written.get(column))
+                } else {
+                    cell(written.get(column))
+                }
+            })
             .collect::<Vec<_>>()
             .join(",")
     });
@@ -2202,5 +2224,23 @@ mod csv_tests {
             assert!(!asks_for_csv(Some(accept)), "{accept}");
         }
         assert!(!asks_for_csv(None));
+    }
+
+    /// Text as its JSON, in quotes, where a file taken in reads JSON: never
+    /// guarded, since it starts with a quote. The rest as any cell is.
+    #[test]
+    fn writes_text_as_its_json_where_json_is_read() {
+        let written = |value: Value| super::json_cell(Some(&value));
+
+        assert_eq!(written(json!("open")), "\"\"\"open\"\"\"");
+        assert_eq!(written(json!("=1")), "\"\"\"=1\"\"\"");
+        assert_eq!(written(json!("5")), "\"\"\"5\"\"\"");
+        assert_eq!(written(json!("")), "\"\"\"\"\"\"");
+        assert_eq!(written(json!("a\"b")), "\"\"\"a\\\"\"b\"\"\"");
+        assert_eq!(written(json!(-5)), "-5");
+        assert_eq!(written(json!(true)), "true");
+        assert_eq!(written(json!([1])), "[1]");
+        assert_eq!(written(Value::Null), "");
+        assert_eq!(super::json_cell(None), "");
     }
 }

@@ -3,7 +3,7 @@ import { resourceFromForm } from "@formationjs/resource";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { csvHelpers } from "./emit-handlers.js";
+import { csvHelpers, csvSpelled } from "./emit-handlers.js";
 import { serverNames } from "./names.js";
 
 // What a generated handlers module writes for a list asked for as CSV, run.
@@ -135,6 +135,68 @@ describe("a list as CSV", () => {
 
   it("has no cell for a value that is not one of its columns", () => {
     expect(row({ constructor: "x", extra: 1 })).toBe("p-1,Widget,2,[],,true\r\n");
+  });
+});
+
+describe("a column that may hold text or something else", () => {
+  // A field of several types, one of none that is known, and a file: each is
+  // read back as JSON by a file taken in, and so is written as JSON.
+  const loose = (() => {
+    const outcome = resourceFromForm(
+      {
+        name: "Reading",
+        fields: [
+          field("name", { kind: "string" }),
+          field("value", {
+            kind: "union",
+            variants: [{ kind: "string" }, { kind: "number", integer: false }],
+          }),
+          field("payload", { kind: "unsupported", reason: "it has no type" }, true),
+          field("tags", { kind: "array", of: { kind: "string" } }),
+        ],
+        diagnostics: [],
+      },
+      { operations: ["list"] },
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return outcome.value;
+  })();
+  const text = csvHelpers(loose, serverNames(loose)).join("\n");
+  const written = (
+    new Function(
+      `${
+        ts.transpileModule(text, {
+          compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+        }).outputText
+      }\nreturn { csvOf };`,
+    )() as Pick<Csv, "csvOf">
+  ).csvOf;
+  const cells = (record: Readonly<Record<string, unknown>>): string =>
+    written([{ id: "r-1", name: "n", tags: [], ...record }]).split("\r\n")[1] ?? "";
+
+  it("is named, and no other column is", () => {
+    expect(csvSpelled(loose)).toEqual(["value", "payload"]);
+    expect(text).toContain('const AS_JSON: readonly string[] = ["value", "payload"];');
+    // A group or a list is its JSON already, and text is text.
+    expect(csvSpelled(resource)).toEqual([]);
+    expect(csvHelpers(resource, serverNames(resource)).join("\n")).not.toContain("AS_JSON");
+  });
+
+  it("has text written as its JSON, in quotes, with no guard before it", () => {
+    expect(cells({ value: "open" })).toBe('r-1,n,"""open""",,[]');
+    expect(cells({ value: "5" })).toBe('r-1,n,"""5""",,[]');
+    expect(cells({ value: "=1+1", payload: "" })).toBe('r-1,n,"""=1+1""","""""",[]');
+    expect(cells({ value: 'a"b\n' })).toBe('r-1,n,"""a\\""b\\n""",,[]');
+  });
+
+  it("has anything else written as it is in any column", () => {
+    expect(cells({ value: -5, payload: true })).toBe("r-1,n,-5,true,[]");
+    expect(cells({ value: 0.5, payload: null })).toBe("r-1,n,0.5,,[]");
+    expect(cells({ value: 1, payload: { a: ["x"] } })).toBe('r-1,n,1,"{""a"":[""x""]}",[]');
+    // Text in a column that only ever holds text is bare, as it always was.
+    expect(cells({ name: "open", value: 1 })).toBe("r-1,open,1,,[]");
   });
 });
 

@@ -504,4 +504,66 @@ describe("the way out and the way in", () => {
 
     expect(bodies).toEqual(records.map((record) => ({ body: record })));
   });
+
+  it("read back text, and what is not text, in a field that may hold either", () => {
+    const loose = (() => {
+      const outcome = resourceFromForm(
+        {
+          name: "Reading",
+          fields: [
+            field("value", {
+              kind: "union",
+              variants: [{ kind: "string" }, { kind: "number", integer: false }],
+            }),
+            field("payload", { kind: "unsupported", reason: "it has no type" }, true),
+          ],
+          diagnostics: [],
+        },
+        { operations: ["list", "create"] },
+      );
+
+      if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+      return outcome.value;
+    })();
+    const looseNames = serverNames(loose);
+    const both = new Function(
+      `${
+        ts.transpileModule(
+          [
+            "const MAX_BODY_BYTES = 102400;",
+            "const MAX_DEPTH = 64;",
+            ...csvRequestHelpers(),
+            ...csvReadHelpers(loose, looseNames),
+            ...csvHelpers(loose, looseNames),
+          ]
+            .join("\n")
+            .replace(/^export /gm, ""),
+          { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+        ).outputText
+      }\nreturn { csvRead, unguarded, csvBody, csvOf };`,
+    )() as Pick<Reader, "csvRead" | "unguarded" | "csvBody" | "csvOf">;
+    // Text that spells a number, a word, a formula, nothing, and JSON of its
+    // own, each of which a bare cell would be read back as something else or
+    // refused; then what is not text.
+    const records = [
+      { value: "5", payload: "true" },
+      { value: "open", payload: "=1+1" },
+      { value: "", payload: '{"a":1}' },
+      { value: "'-1", payload: 'a, "b"\r\nc' },
+      { value: -5, payload: { a: [1, "x"] } },
+      { value: 1.5, payload: false },
+      { value: 0 },
+    ];
+    const file = both.csvRead(bytes(both.csvOf(records)));
+
+    expect(file.kind).toBe("read");
+    if (file.kind !== "read" || file.header === undefined) return;
+
+    const columns = file.header.cells.map((cell) => both.unguarded(cell.text)).slice(1);
+
+    expect(
+      file.rows.map((row) => both.csvBody(columns, { ...row, cells: row.cells.slice(1) })),
+    ).toEqual(records.map((record) => ({ body: record })));
+  });
 });

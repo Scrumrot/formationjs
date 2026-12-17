@@ -465,12 +465,12 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
     // that a key the client chose is not taken; and on every framework and
     // every storage, so that each binding hands the handlers the bytes and
     // each repository stores every record of a file.
-    it.each(examples)(
-      "$resource: what it is exported as is taken back in as it was",
-      async (example) => {
+    it.each(sentBack)(
+      "$example.resource, holding $holding: what it is exported as is taken back in as it was",
+      async ({ example, body }) => {
         const ask = await framework.serving(backend.repositories());
         const at = `/${example.resource}`;
-        const created = await send(ask, "POST", at, example.bodies.create);
+        const created = await send(ask, "POST", at, body);
 
         expect(created).toMatchObject({ status: 201 });
 
@@ -514,6 +514,32 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
       },
     );
   });
+});
+
+/** The fields that may hold text or something else, by resource. */
+const LOOSE: Readonly<Record<string, string>> = { devices: "reading" };
+
+/**
+ * What each resource's file is made from: its own example, and, where a field
+ * may hold text or something else, that field holding text a bare cell would
+ * be read back as something else, or refused: a number, a true, nothing, a
+ * formula, a word, text with a comma and quotes, and JSON of its own. The way
+ * out writes such text as its JSON, in quotes, which is how the way in reads
+ * the field.
+ */
+const sentBack = examples.flatMap((example) => {
+  const loose = LOOSE[example.resource];
+
+  return [
+    { example, holding: "its example", body: example.bodies.create },
+    ...(loose === undefined
+      ? []
+      : ["5", "true", "", "=1+1", "open", 'a, "b"', '{"a":1}'].map((text) => ({
+          example,
+          holding: `${loose} as the text ${JSON.stringify(text)}`,
+          body: { ...(example.bodies.create as Readonly<Record<string, unknown>>), [loose]: text },
+        }))),
+  ];
 });
 
 /** A file of records sent to a create, as a spreadsheet's export would be. */

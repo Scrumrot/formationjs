@@ -20,7 +20,7 @@
   },
   "guides/existing-app.md": {
     "site/src/content/docs/guides/forms.md": "515d5e614565560b",
-    "site/src/content/docs/guides/resources.md": "489ed2b6cf0cb3a4",
+    "site/src/content/docs/guides/resources.md": "7c34c9b119bf9a21",
     "README.md#An app that is already there": "53af4e55caa52304"
   },
   "guides/forms.md": {
@@ -35,8 +35,8 @@
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources.md": {
-    "README.md#The server side": "b1ba233261e26b6f",
-    "skills/formation/SKILL.md#Generate an entity's server side": "c835d685852eac2c"
+    "README.md#The server side": "5b30e7adc10d2c2b",
+    "skills/formation/SKILL.md#Generate an entity's server side": "e31dfccc65d7f80d"
   },
   "guides/schemas.md": {
     "skills/formation/SKILL.md#Shape the schema, not the output": "aff542d9b6fa8a1c",

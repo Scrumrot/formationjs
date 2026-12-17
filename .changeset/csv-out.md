@@ -28,7 +28,9 @@ project created earlier takes that with `formation upgrade`, or by adding `accep
 The file starts with a UTF-8 byte order mark, then a header row of the record's top-level
 fields, and every row ends with CR LF. Null or nothing is an empty cell and empty text is
 `""`. Numbers and true or false are written as the JSON writes them, and a group or a list
-is its JSON text. Text is quoted where it holds a quote, a comma or a line break, starts or
+is its JSON text. So is text in a field that may hold text or something else (one of
+several types, or of none that is said): it is written as JSON, in quotes, which is how a
+file taken in reads such a field. Text is quoted where it holds a quote, a comma or a line break, starts or
 ends with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a
 carriage return has a `'` put before it and is quoted, so that a spreadsheet does not run
 it. So has text with quotes of its own before one of those (`'=1` is written `''=1`), so

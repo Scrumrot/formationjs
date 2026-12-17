@@ -1396,8 +1396,10 @@ as `orders.csv` (`Content-Disposition`), with the number of records the list has
 `Vary: Accept`. The file starts with a UTF-8 byte order mark, then a row of the record's
 top-level fields in the order its JSON has them, and every row ends with CR LF, the last
 one too. A cell is empty for null or nothing, and `""` for empty text. A number and true
-or false are written as the JSON writes them, and a group or a list is its JSON text.
-Text is quoted where it holds a quote (doubled), a comma or a line break, starts or ends
+or false are written as the JSON writes them, and a group or a list is its JSON text. So
+is text in a field that may hold text or something else (one of several types, or of none
+that is said): it is written as JSON, in quotes, since that is how a file taken in reads
+such a field. Text is quoted where it holds a quote (doubled), a comma or a line break, starts or ends
 with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage
 return is one a spreadsheet would run as a formula (OWASP's CSV injection): it is written
 with a `'` before it, and quoted. So is text with quotes of its own before one of those
@@ -1420,9 +1422,9 @@ A cell that is empty and unquoted is the field left out where it may be, and nul
 it may not; `""` is empty text. In a text field the cell is the text, with one `'` taken
 off where the way out put it before a formula, so what the list wrote of a field is read
 back as it was. A number is read as JSON reads one, a whole number has to be whole, true and
-false are in any case, and a group or a list is its JSON. A field that may hold anything is
-read as JSON too, so text in one has to be written as JSON, in quotes, which the way out
-does not do. A row whose cells are more bytes together than a create's body may be
+false are in any case, and a group or a list is its JSON. A field that may hold text or
+something else is read as JSON too, so text in one is written as JSON, in quotes, which is
+how the way out writes it. A row whose cells are more bytes together than a create's body may be
 (102,400) is refused, as a record of that size would be. Then each record is checked as a
 create's body is, by the same validator, with the same checks of what storage can hold and
 of the records it points at. All of them are stored or none: in Postgres in one statement,

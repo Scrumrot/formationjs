@@ -201,7 +201,9 @@ curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -
   has the rest.
 - **The file.** A UTF-8 byte order mark, a row of the record's top-level fields, and CR LF
   after every row, which is what a spreadsheet opens cleanly. An empty cell is null or
-  nothing, `""` is empty text, and a group or a list is its JSON text.
+  nothing, `""` is empty text, and a group or a list is its JSON text. Text in a field
+  that may hold text or something else is written as JSON too, in quotes, which is how
+  such a field is read when a file is taken back in.
 - **Formulas.** Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is
   one a spreadsheet would run. It is written with a `'` before it, so the file is safe to
   open. A number is left as it is.
