@@ -2343,6 +2343,11 @@ const propertiesOf = (record: JsonRecord): JsonRecord => {
  * branches leave as any text, or that one of them does not have, and a
  * validator told to choose by it throws at the first value it is given: such
  * a union is checked against each branch in turn, as one that names nothing.
+ *
+ * Nor is it a property whose name no field can have (`isAddressable`). Such
+ * a property is read as a field nothing is generated for, of any value, in
+ * every branch: no branch pins it once it is read, and a validator told to
+ * choose by `"a.b"` threw as the module that holds it was loaded.
  */
 const discriminatorOf = (
   site: JsonRecord,
@@ -2356,8 +2361,9 @@ const discriminatorOf = (
 
   return first === undefined
     ? undefined
-    : [...(named === undefined ? [] : [named]), ...Object.keys(propertiesOf(first.record))].find(
-        (name) => {
+    : [...(named === undefined ? [] : [named]), ...Object.keys(propertiesOf(first.record))]
+        .filter(isAddressable)
+        .find((name) => {
           const pins = branches.map((branch) =>
             // `own` finds nothing for a branch without the property, and
             // nothing is no schema, so it is pinned to no value.
@@ -2365,8 +2371,7 @@ const discriminatorOf = (
           );
 
           return pins.every((pin) => pin !== undefined) && new Set(pins).size === pins.length;
-        },
-      );
+        });
 };
 
 /**

@@ -779,6 +779,36 @@ describe("a type derived from another, and a use of one", () => {
     expect(form.fields.map((field) => field.path.join("."))).toEqual(["id", "extra"]);
   });
 
+  it("does not choose between branches by a property whose name no field can have", () => {
+    // Every branch pins "a.b" to a value of its own, which is what a
+    // discriminator is. But a property of that name is read as a field of
+    // any value that nothing is generated for, so no branch pins it once it
+    // is read: the validator told to choose by it threw as its module loaded.
+    const branch = (tag: string, more: Record<string, unknown>) =>
+      object({ "a.b": { const: tag }, ...more }, ["a.b"]);
+    const form = ingest(
+      object({
+        pay: { oneOf: [branch("card", { pan: { type: "string" } }), branch("bank", {})] },
+        named: {
+          oneOf: [branch("card", {}), branch("bank", {})],
+          discriminator: { propertyName: "a.b" },
+        },
+        // One beside it that a field can have is still what chooses.
+        sound: {
+          oneOf: [
+            object({ "a.b": { const: "x" }, via: { const: "card" } }, ["via"]),
+            object({ "a.b": { const: "y" }, via: { const: "bank" } }, ["via"]),
+          ],
+        },
+      }),
+    );
+    const shapeOf = (name: string) => form.fields.find((field) => field.path[0] === name)?.shape;
+
+    expect(shapeOf("pay")).toMatchObject({ kind: "unsupported" });
+    expect(shapeOf("named")).toMatchObject({ kind: "unsupported" });
+    expect(shapeOf("sound")).toMatchObject({ kind: "union", discriminator: "via" });
+  });
+
   it("leaves a base's list of the types derived from it with the base", () => {
     // What swagger-core and springdoc write: the base lists its subtypes,
     // and each subtype is the base and more. Held to as a rule, the list
