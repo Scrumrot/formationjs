@@ -1004,7 +1004,7 @@ was measured. It is not built.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
 what is here before it was. The first four are built, the second without a picker that
-searches, and the rest are not begun. In the order they are worth doing:
+searches, the fifth as far as the way out, and the rest are not begun. In the order they are worth doing:
 
 - **A save that would undo somebody else's. Built.** The form a page edits a record with
   sends the whole record, and the replace behind it was `where "id" = $1`: of two people
@@ -1084,9 +1084,13 @@ searches, and the rest are not begun. In the order they are worth doing:
   formation then writes create the tables, for a new database; reconciling them with the
   database the dump came from is not built.
 - **Records in and out as a file.** A prototype replaces a spreadsheet more often than it
-  replaces an app. A list answered as CSV, narrowed as the list is, and a file of records
-  taken in with each row held to the same validator and its issues said by row. A cell a
-  spreadsheet would run as a formula is written so that it does not.
+  replaces an app. The way out is built: a list asked for with `Accept: text/csv` is
+  answered as CSV, narrowed, sorted and refused as the JSON list is, up to 10,000 records
+  with the total in `X-Total-Count`, by every TypeScript framework and by the Rust service
+  with the same bytes. A cell a spreadsheet would run as a formula is written with a `'`
+  before it. The client has `listCsv`, and the list page an Export button. The way in is
+  not built: a file of records taken in with each row held to the same validator and its
+  issues said by row, taking that `'` off again.
 - **The kit for somebody else's adapter.** `plan.md` §9 has `plugin-kit`, and nothing has
   been built of it. The laws and the golden schemas are what an adapter has to satisfy, and
   they can only be run from inside this repository. Given out, with a way for a project to

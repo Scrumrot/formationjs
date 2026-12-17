@@ -78,6 +78,7 @@ import {
   DECIMAL_PATTERN,
   MAX_LIMIT,
   WHOLE_PATTERN,
+  csvFilename,
   emitServerKit,
   emitWebKit,
   mountedAsks,
@@ -925,6 +926,18 @@ const listPageOf = (
       table: { component: listTable.componentName, from: `./${listTable.componentName}` },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
       ...(related.length === 0 ? {} : { related: { fields: related, limit: MAX_LIMIT } }),
+      // An Export button, where the client can ask for the list as a file: the
+      // file is named as the routes name it, and what is said of one that holds
+      // fewer records than the list has says what they are.
+      ...(calls.exported === undefined
+        ? {}
+        : {
+            exported: {
+              call: calls.exported,
+              filename: csvFilename(resource),
+              plural: spoken(resource.plural).toLowerCase(),
+            },
+          }),
       // A control for each field the routes narrow a list by that a person
       // would type or pick a value for. The routes decide the first half of
       // that and the kit-neutral page the second; a field that fails either

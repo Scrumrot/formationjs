@@ -241,6 +241,14 @@ export type ClientAdapterOutput = Readonly<{
      * was seen for as long as there may be more.
      */
     uncounted?: boolean;
+    /**
+     * The method that asks for the list as CSV, where the client has one: it
+     * takes what `list` takes, and its `done` reply carries `csv` (the file's
+     * text), `rows` (how many records it holds) and `total` (how many the list
+     * has as it was narrowed). Absent where the routes are not formation's own,
+     * which say nothing of CSV.
+     */
+    exported?: ClientCall;
   }>;
 }>;
 

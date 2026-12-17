@@ -40,6 +40,7 @@ export type {
   TagWire,
   TagFailure,
   TagListReply,
+  TagListCsvReply,
   TagReadReply,
   TagCreateReply,
   TagUpdateReply,

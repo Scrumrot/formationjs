@@ -112,7 +112,7 @@ describe("a list page's state", () => {
       module: "useVisitListPage",
       hook: "useVisitListPage",
       mayType: "VisitListPageMay",
-      can: { create: true, edit: true, remove: true },
+      can: { create: true, edit: true, remove: true, export: false },
       filters: [],
       ranges: [],
       sorts: false,
@@ -1258,7 +1258,7 @@ describe("a list page for a resource that cannot do everything", () => {
     const state = emitListPageState(input({ list: everything.list, create: everything.create }));
     const source = flat(state.file.content);
 
-    expect(state.binding.can).toEqual({ create: true, edit: false, remove: false });
+    expect(state.binding.can).toEqual({ create: true, edit: false, remove: false, export: false });
     expect(source).toContain("const reply = await client.create(data);");
     expect(source).toContain('if (reply.kind === "created") {');
     expect(source).not.toContain("visitValuesFrom");
@@ -1271,7 +1271,7 @@ describe("a list page for a resource that cannot do everything", () => {
     const state = emitListPageState(input({ list: everything.list, update: everything.update }));
     const source = flat(state.file.content);
 
-    expect(state.binding.can).toEqual({ create: false, edit: true, remove: false });
+    expect(state.binding.can).toEqual({ create: false, edit: true, remove: false, export: false });
     expect(source).toContain("if (record === undefined) return undefined;");
     expect(source).toContain("const reply = await client.update(record.id, data);");
     expect(source).not.toContain("client.create");
@@ -1282,7 +1282,7 @@ describe("a list page for a resource that cannot do everything", () => {
     const state = emitListPageState(input(everything, {}));
     const source = state.file.content;
 
-    expect(state.binding.can).toEqual({ create: false, edit: false, remove: true });
+    expect(state.binding.can).toEqual({ create: false, edit: false, remove: true, export: false });
     expect(source).not.toContain("VisitForm");
     expect(source).not.toContain("editing");
     expect(source).not.toContain("const save");
@@ -1298,7 +1298,7 @@ describe("a list page for a resource that cannot do everything", () => {
     expect(state.binding).toEqual({
       module: "useVisitListPage",
       hook: "useVisitListPage",
-      can: { create: false, edit: false, remove: false },
+      can: { create: false, edit: false, remove: false, export: false },
       filters: [],
       ranges: [],
       sorts: false,
@@ -1597,5 +1597,52 @@ describe("a page whose records point at others", () => {
       emitListPageState(input(everything, { form, related: { limit: 200, fields: [] } })),
     ).toEqual(emitListPageState(input(everything, { form })));
     expect(written()).not.toMatch(/related|useRelated|MouseEvent/);
+  });
+});
+
+describe("a list page's export", () => {
+  const exported = {
+    call: call("listCsv", "ok"),
+    filename: "visits.csv",
+    plural: "visits",
+  };
+
+  it("is there where the client can ask for the list as a file, and says so to the markup", () => {
+    const state = emitListPageState(input(everything, { form, exported }));
+    const source = flat(state.file.content);
+
+    expect(state.binding.can.export).toBe(true);
+    expect(source).toContain("exportList,");
+    expect(source).toContain('const FILENAME = "visits.csv";');
+    expect(source).toContain('if (reply.kind !== "ok") { change({ problem: SAID[reply.kind] });');
+    // The file goes to the browser from the handler, never from a render.
+    expect(source).toContain("const saveFile = (text: string, name: string): void => {");
+    expect(source).toContain("saveFile(reply.csv, FILENAME);");
+    expect(source).toContain("setTimeout(() => URL.revokeObjectURL(address), 10_000);");
+    // With the numbers, where the file holds fewer records than the list has.
+    expect(source).toContain(
+      "`The file holds the first ${reply.rows} of the ${reply.total} visits. Narrow the list to have the rest.`",
+    );
+    expect(syntaxErrors(state.file.content)).toEqual([]);
+  });
+
+  it("asks for the list as it is narrowed and in the order it is in, with no limit", () => {
+    const narrowed = flat(written(everything, { form, exported, filter, sort }));
+    const plain = flat(written(everything, { form, exported }));
+
+    expect(narrowed).toContain(
+      "client.listCsv({ filter: filterOf(now.narrowed), ...(now.sorted === undefined ? {} : { sort: now.sorted }) }).then(",
+    );
+    expect(plain).toContain("client.listCsv().then(");
+    // From the start of the list, and as much of it as the routes give.
+    expect(narrowed.split("client.listCsv(")[1]?.split(".then(")[0]).not.toMatch(/limit|offset/);
+  });
+
+  it("is not there where the client cannot", () => {
+    const state = emitListPageState(input());
+
+    expect(state.binding.can.export).toBe(false);
+    expect(state.file.content).not.toContain("exportList");
+    expect(state.file.content).not.toContain("saveFile");
   });
 });

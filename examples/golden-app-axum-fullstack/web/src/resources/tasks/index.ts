@@ -12,6 +12,7 @@ export type {
   TaskWire,
   TaskFailure,
   TaskListReply,
+  TaskListCsvReply,
   TaskReadReply,
   TaskCreateReply,
   TaskUpdateReply,

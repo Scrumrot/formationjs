@@ -30,6 +30,26 @@ fn send(answer: Result<OddityAnswer, OddityStorageError>) -> Response {
 
     match answer {
         OddityAnswer::Listed(page) => (status, Json(page)).into_response(),
+        // A list as a file: what to save it as, and how many records the list has in
+        // all, which the file cannot say of itself.
+        OddityAnswer::Exported {
+            text,
+            filename,
+            total,
+            ..
+        } => (
+            status,
+            [
+                (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"{filename}\""),
+                ),
+                (TOTAL_COUNT, total.to_string()),
+            ],
+            text,
+        )
+            .into_response(),
         // A record goes out with its version, for whoever means to write over it
         // to send back.
         OddityAnswer::Found(record) => (
@@ -174,6 +194,39 @@ fn out_of_time(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// The header a list answered as CSV says how many records the list has in.
+const TOTAL_COUNT: HeaderName = HeaderName::from_static("x-total-count");
+
+/// What a request's `Accept` header holds: every line of it, joined with
+/// commas, which is what several lines of a list mean (RFC 9110, section 5.3).
+/// `None` where none was sent, and where a line of it is not text: the
+/// TypeScript output reads such a header as none, and the two answer one
+/// request alike.
+fn accept_of(headers: &HeaderMap) -> Option<String> {
+    let lines = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .map(|line| line.to_str().ok())
+        .collect::<Option<Vec<_>>>()?;
+
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join(","))
+    }
+}
+
+/// A list's answer, saying that it depends on `Accept`: one address has two
+/// answers, JSON and CSV, and whatever keeps answers must keep them apart by it.
+/// Added as a line of its own, beside whatever the answer varies by already.
+fn varied(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .append(header::VARY, HeaderValue::from_static("Accept"));
+
+    response
+}
+
 /// The key a path ends in, as the text a client meant: its last segment, with
 /// the percent-encoding undone. A segment that cannot be decoded is handed over
 /// as it was sent. Whether that names a record is the handlers' to say.
@@ -223,6 +276,7 @@ fn if_match_of(headers: &HeaderMap) -> Option<String> {
 
 async fn list<R: OddityRepository, A: Audit>(
     State((repository, _)): State<(Arc<R>, A)>,
+    headers: HeaderMap,
     query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Response {
     // A query that cannot be read at all is read as none: a list has a default
@@ -230,8 +284,11 @@ async fn list<R: OddityRepository, A: Audit>(
     // each parameter as often as it was given: which of them the list has is the
     // handlers' to say.
     let query = query.map(|Query(query)| query).unwrap_or_default();
+    let accept = accept_of(&headers);
 
-    send(handlers::list(&*repository, &query).await)
+    varied(send(
+        handlers::list(&*repository, &query, accept.as_deref()).await,
+    ))
 }
 
 async fn read<R: OddityRepository, A: Audit>(
@@ -323,7 +380,7 @@ async fn remove<R: OddityRepository, A: Audit>(
 /// ```text
 /// Router::new().nest("/oddities", oddity_routes(repository, audit))
 ///
-/// GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+/// GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
 /// GET    /{oddity_key}  one record, with its version as its ETag, or 404
 /// POST   /              create from a JSON body: 201 with a Location, or 422 with issues
 /// PUT    /{oddity_key}  replace from a JSON body: 200, 422 with issues, 404, or 412

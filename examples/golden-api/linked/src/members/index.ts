@@ -43,6 +43,7 @@ export type {
   MemberWire,
   MemberFailure,
   MemberListReply,
+  MemberListCsvReply,
   MemberReadReply,
   MemberCreateReply,
   MemberUpdateReply,

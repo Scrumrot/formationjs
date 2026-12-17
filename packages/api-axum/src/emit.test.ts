@@ -472,7 +472,9 @@ describe("what is put on record", () => {
       "let answer = handlers::recorded(&audit, AuditOperation::Remove, Some(&key), &arrived, answer).await;",
     );
     // A list and a read take the state and leave the audit unnamed.
-    expect(routes).toContain("send(handlers::list(&*repository, &query).await)");
+    expect(routes).toContain(
+      "varied(send(handlers::list(&*repository, &query, accept.as_deref()).await))",
+    );
     expect(routes).toContain("send(handlers::read(&*repository, &key_in(&uri)).await)");
     expect(routes.split("handlers::recorded(")).toHaveLength(5);
   });
@@ -1055,7 +1057,7 @@ describe("what narrows a list", () => {
     expect(handlers).toContain('Some("Given more than once")');
     expect(handlers).toContain('Some("Holds a character that cannot be stored")');
     expect(handlers).toContain(
-      "pub async fn list<R: OrderRepository>(repository: &R, query: &[(String, String)])",
+      "pub async fn list<R: OrderRepository>(repository: &R, query: &[(String, String)], accept: Option<&str>)",
     );
   });
 
@@ -1096,7 +1098,7 @@ describe("what narrows a list", () => {
       "OrderAnswer::Refused(problem) => (status, Json(problem)).into_response(),",
     );
     expect(fileOf(listOnly, "routes.rs")).toContain(
-      "send(handlers::list(&*repository, &query).await)",
+      "varied(send(handlers::list(&*repository, &query, accept.as_deref()).await))",
     );
   });
 
@@ -1684,7 +1686,7 @@ describe("what puts a list in order", () => {
 
   it("says in the summaries that a list is sorted", () => {
     expect(fileOf(sortable, "handlers.rs")).toContain(
-      "//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for; 422 for a parameter it does not have",
+      "//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have",
     );
     expect(fileOf(sortable, "routes.rs")).toContain("?offset, ?sort, and its filters");
   });
@@ -2399,7 +2401,9 @@ describe("what is put on record where the project keeps reads too", () => {
     const routes = fileOf(emitted("reads-and-writes"), "routes.rs");
 
     // A list names no record. A read names the one its address did.
-    expect(routes).toContain("let answer = handlers::list(&*repository, &query).await;");
+    expect(routes).toContain(
+      "let answer = handlers::list(&*repository, &query, accept.as_deref()).await;",
+    );
     expect(routes).toContain(
       "let answer = handlers::recorded(&audit, AuditOperation::List, None, &arrived, answer).await;",
     );
@@ -2688,7 +2692,9 @@ describe("how a request arrived, in what is put on record", () => {
     expect(reads.split(made)).toHaveLength(7);
     expect(writes.split("peer: Option<Extension<ConnectInfo<SocketAddr>>>,")).toHaveLength(5);
     // A route that is not put on record is the route it was.
-    expect(writes).toContain("send(handlers::list(&*repository, &query).await)");
+    expect(writes).toContain(
+      "varied(send(handlers::list(&*repository, &query, accept.as_deref()).await))",
+    );
     expect(writes).toContain("send(handlers::read(&*repository, &key_in(&uri)).await)");
   });
 
@@ -2795,7 +2801,7 @@ describe("how many records a list handed over, in what is put on record", () => 
 
     expect(handlers).toContain("pub returned: Option<usize>,");
     expect(handlers).toContain("\nreturned: None,\narrived: arrived.clone(),");
-    expect(handlers).not.toContain("page.items.len()");
+    expect(handlers).not.toContain("Some(page.items.len())");
   });
 
   it("is always empty in a resource with no list, though its reads are kept", () => {
@@ -2853,7 +2859,8 @@ describe("a record's version", () => {
     expect(handlers).toContain(
       "|| tags(if_match).is_some_and(|tags| tags.iter().any(|tag| *tag == version))",
     );
-    expect(handlers).not.toContain(".split(',')");
+    // The one list cut at commas is `Accept`, which has no quotes in it.
+    expect(handlers.replace("accept.split(',')", "")).not.toContain(".split(',')");
     expect(handlers).toContain("OrderAnswer::Refused(OrderProblem::Changed) => 412,");
     expect(handlers.match(/Err\(OrderProblem::Changed\)/g)).toHaveLength(3);
     // A write that names no version is the write it always was.
@@ -2895,5 +2902,37 @@ describe("a record's version", () => {
     expect(fileOf(removed, "handlers.rs")).toContain("fn matches");
     expect(fileOf(removed, "routes.rs")).toContain("IF_MATCH");
     expect(fileOf(removed, "routes.rs")).not.toContain("ETAG");
+  });
+});
+
+describe("a list asked for as CSV", () => {
+  const listOnly = emit([field("status", text)], { operations: ["list"] });
+  const readOnly = emit([field("status", text)], { operations: ["read"] });
+
+  it("is an answer of its own, with the file, its name, its rows and the total", () => {
+    const handlers = fileOf(listOnly, "handlers.rs");
+
+    expect(handlers).toContain("Exported {");
+    expect(handlers).toContain("const CSV_LIMIT: usize = 10_000;");
+    expect(handlers).toContain('const COLUMNS: &[&str] = &["id", "status"];');
+    expect(handlers).toContain("const FORMULA: [char; 6] = ['=', '+', '-', '@', '\\t', '\\r'];");
+    // Held beside the code to the cells the TypeScript output writes.
+    expect(handlers).toContain("#[cfg(test)]\nmod csv_tests {");
+    expect(handlers.trimEnd().endsWith("}")).toBe(true);
+  });
+
+  it("is sent with its type, its name and the total, and every list answer says it varies by Accept", () => {
+    const routes = fileOf(listOnly, "routes.rs");
+
+    expect(routes).toContain('HeaderName::from_static("x-total-count")');
+    expect(routes).toContain("header::CONTENT_DISPOSITION");
+    expect(routes).toContain('"text/csv; charset=utf-8"');
+    expect(routes).toContain("fn varied(mut response: Response) -> Response {");
+    expect(routes).toContain("let accept = accept_of(&headers);");
+  });
+
+  it("is nowhere in a resource that is not listed", () => {
+    expect(fileOf(readOnly, "handlers.rs")).not.toContain("csv");
+    expect(fileOf(readOnly, "routes.rs")).not.toContain("varied");
   });
 });

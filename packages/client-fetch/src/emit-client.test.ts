@@ -510,6 +510,7 @@ describe("what the adapter reports", () => {
       "OrderWire",
       "OrderFailure",
       "OrderListReply",
+      "OrderListCsvReply",
       "OrderReadReply",
       "OrderCreateReply",
       "OrderUpdateReply",

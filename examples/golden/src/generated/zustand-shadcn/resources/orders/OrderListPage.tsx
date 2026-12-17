@@ -43,11 +43,16 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold tracking-tight">Orders</h1>
-        {page.create !== undefined ? (
-          <Button type="button" onClick={page.create}>
-            New order
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" onClick={page.exportList}>
+            Export
           </Button>
-        ) : null}
+          {page.create !== undefined ? (
+            <Button type="button" onClick={page.create}>
+              New order
+            </Button>
+          ) : null}
+        </div>
       </div>
       <form
         role="search"

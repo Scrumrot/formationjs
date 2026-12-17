@@ -31,5 +31,6 @@ export type {
   OrderWire,
   OrderFailure,
   OrderListReply,
+  OrderListCsvReply,
   OrderCreateReply,
 } from "./client";

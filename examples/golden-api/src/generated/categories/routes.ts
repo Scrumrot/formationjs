@@ -16,6 +16,14 @@ import type { CategoryRepository } from "./repository";
 
 /** Hono's response for an answer. Everything it says was decided in `./handlers`. */
 const send = (c: Context, answer: CategoryAnswer): Response => {
+  // A list as a file: what to save it as, and how many records the list has in
+  // all, which the file cannot say of itself.
+  if ("csv" in answer)
+    return c.body(answer.csv, 200, {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${answer.filename}"`,
+      "X-Total-Count": String(answer.total),
+    });
   if (answer.status === 204) return c.body(null, 204);
   if (answer.status === 201) {
     c.header("Location", `${c.req.path.replace(/\/$/, "")}/${answer.location}`);
@@ -383,7 +391,7 @@ const arrival = (c: Context): Arrived => {
  *
  *     app.route("/categories", createCategoryRoutes(repository, audit));
  *
- *   GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+ *   GET    /              a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:categoryKey  one record, with its version as its ETag, or 404
  *   POST   /              create from a JSON body: 201 with a Location, or 422 with issues
  *   PUT    /:categoryKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
@@ -401,7 +409,15 @@ export const createCategoryRoutes = (repository: CategoryRepository, audit?: Aud
   const app = new Hono();
   const handlers = createCategoryHandlers(repository, audit);
 
-  app.get("/", async (c) => send(c, await handlers.list(c.req.url)));
+  app.get("/", async (c) => {
+    // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+    // keeps answers must keep them apart by it. Added to what the answer varies
+    // by already, where something before this route said so: taken off, a
+    // `Vary: Origin` would be an answer for one origin kept for every other.
+    c.header("Vary", "Accept", { append: true });
+
+    return send(c, await handlers.list(c.req.url, c.req.header("Accept")));
+  });
   app.get("/:categoryKey", async (c) => send(c, await handlers.read(c.req.param("categoryKey"))));
   app.post("/", async (c) => send(c, await handlers.create(() => bodyOf(c), arrival(c))));
   app.put("/:categoryKey", async (c) =>

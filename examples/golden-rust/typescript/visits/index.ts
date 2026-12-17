@@ -40,6 +40,7 @@ export type {
   VisitWire,
   VisitFailure,
   VisitListReply,
+  VisitListCsvReply,
   VisitReadReply,
   VisitCreateReply,
   VisitUpdateReply,

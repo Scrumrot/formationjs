@@ -1404,6 +1404,203 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         expect(page.items.map((tag: Tag) => tag.slug)).toEqual(inOrder);
       });
     });
+    describe("a list as CSV, for an Accept that names it", () => {
+      const BOM = "\uFEFF";
+      const HEADER = "sku,name,price,stock,status,tags,releasedOn,createdAt,updatedAt";
+      const STAMPS =
+        /,\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z,\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\r\n/g;
+      // Made in this order, a few milliseconds apart, each with something in
+      // it a spreadsheet or a careless reader would get wrong.
+      const shelf = [
+        { sku: "C-1", name: "Widget, large", price: 9.5, stock: 3, status: "live", tags: [] },
+        { sku: "C-2", name: '5" bolt', price: 0.1, stock: 0, status: "draft", tags: ["a,b", 'q"'] },
+        { sku: "C-3", name: "Two\r\nlines", price: 1e21, status: "live", tags: [] },
+        { sku: "C-4", name: "=SUM(A1:A9)", price: 12, stock: 100000, status: "retired", tags: [] },
+        { sku: "C-5", name: "+1", price: 0, stock: 7, status: "live", tags: [], releasedOn: null },
+        { sku: "C-6", name: "-1", price: 1e-7, status: "live", tags: [] },
+        { sku: "C-7", name: "@me", price: 4, status: "live", tags: ["@x"] },
+        {
+          sku: "C-8",
+          name: "Café ☕ 😀",
+          price: 2,
+          status: "live",
+          tags: [],
+          releasedOn: "2027-01-01",
+        },
+        { sku: "C-9", name: " padded ", price: 3, status: "live", tags: [] },
+      ];
+      const shelved = async (): Promise<Ask> => {
+        const app = await framework.products(backend.products());
+
+        await shelf.reduce<Promise<void>>(async (previous, product) => {
+          await previous;
+          expect((await send(app, "POST", "/products", product)).status).toBe(201);
+          await aMoment();
+        }, Promise.resolve());
+
+        return app;
+      };
+      type Exported = Readonly<{
+        status: number;
+        type: string | null;
+        disposition: string | null;
+        total: string | null;
+        vary: string | null;
+        /** As it came, the BOM kept: `text()` would take it off. */
+        text: string;
+      }>;
+      const exported = async (
+        app: Ask,
+        query = "",
+        accept: string = "text/csv",
+      ): Promise<Exported> => {
+        const response = await app(`/products${query}`, { headers: { accept } });
+
+        return {
+          status: response.status,
+          type: response.headers.get("content-type"),
+          disposition: response.headers.get("content-disposition"),
+          total: response.headers.get("x-total-count"),
+          vary: response.headers.get("vary"),
+          text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer()),
+        };
+      };
+      /** The rows, each without the two stamps it ends in, which no case can know. */
+      const unstamped = (text: string): string => text.replace(STAMPS, "\r\n");
+
+      it("answers every record, a cell for each field, quoted where it must be", async () => {
+        const app = await shelved();
+        const answer = await exported(app);
+
+        expect(answer).toMatchObject({
+          status: 200,
+          type: "text/csv; charset=utf-8",
+          disposition: 'attachment; filename="products.csv"',
+          total: "9",
+          vary: expect.stringMatching(/accept/i),
+        });
+        expect(unstamped(answer.text)).toBe(
+          [
+            `${BOM}${HEADER}\r\n`,
+            `C-1,"Widget, large",9.5,3,live,[],\r\n`,
+            `C-2,"5"" bolt",0.1,0,draft,"[""a,b"",""q\\""""]",\r\n`,
+            `C-3,"Two\r\nlines",1e+21,0,live,[],\r\n`,
+            `C-4,"'=SUM(A1:A9)",12,100000,retired,[],\r\n`,
+            `C-5,"'+1",0,7,live,[],\r\n`,
+            `C-6,"'-1",1e-7,0,live,[],\r\n`,
+            `C-7,"'@me",4,0,live,"[""@x""]",\r\n`,
+            `C-8,Café ☕ 😀,2,0,live,[],2027-01-01\r\n`,
+            `C-9," padded ",3,0,live,[],\r\n`,
+          ].join(""),
+        );
+      });
+
+      it("is the list a JSON answer is, narrowed and in the order asked for, and refused alike", async () => {
+        const app = await shelved();
+        const query = "?status=live&sort=-price&limit=2&offset=1";
+        const narrowed = await exported(app, query);
+        const listed = await send(app, "GET", `/products${query}`);
+        const page = listed.body as ProductPage;
+
+        expect(page.items.map((product) => product.sku)).toEqual(["C-1", "C-7"]);
+        expect(narrowed.total).toBe(String(page.total));
+        expect(narrowed.text.split("\r\n").map((row) => row.split(",")[0])).toEqual([
+          `${BOM}sku`,
+          "C-1",
+          "C-7",
+          "",
+        ]);
+
+        const refused = await app("/products?colour=red", { headers: { accept: "text/csv" } });
+
+        expect(refused.status).toBe(422);
+        expect(refused.headers.get("content-type")).toMatch(/^application\/json/);
+        expect(await refused.json()).toEqual((await send(app, "GET", "/products?colour=red")).body);
+      });
+
+      it("counts every record it was narrowed to, beside the few a limit let through", async () => {
+        const app = await shelved();
+        const answer = await exported(app, "?limit=2");
+
+        expect(answer.total).toBe("9");
+        expect(answer.text.split("\r\n")).toHaveLength(4);
+      });
+
+      it("is a header row alone, and still a file, where there is nothing to list", async () => {
+        const answer = await exported(await framework.products(backend.products()));
+
+        expect(answer).toMatchObject({ status: 200, total: "0" });
+        expect(answer.text).toBe(`${BOM}${HEADER}\r\n`);
+      });
+
+      it("writes a nested object as its JSON text, and null apart from an empty string", async () => {
+        const app = await framework.orders(backend.orders());
+        const created = await send(app, "POST", "/orders", {
+          ...validOrder,
+          notes: "",
+          deliverBy: null,
+          customer: { name: "Ada, Countess", email: "ada@example.com" },
+        });
+        const order = created.body as Order;
+        const response = await app("/orders", { headers: { accept: "text/csv" } });
+        const [header, row] = (await response.text()).split("\r\n");
+
+        expect(header).toBe(
+          "id,customer,currency,priority,placedAt,deliverBy,express,discount,notes,reference,lines,metadata",
+        );
+        expect(row).toBe(
+          [
+            order.id,
+            `"{""name"":""Ada, Countess"",""email"":""ada@example.com""}"`,
+            "GBP",
+            "",
+            "2026-11-27T10:00:00.000Z",
+            "",
+            "false",
+            "",
+            '""',
+            "",
+            `"[{""sku"":""ABC-1"",""quantity"":2}]"`,
+            "",
+          ].join(","),
+        );
+      });
+
+      it("answers JSON to an Accept that does not name CSV, or turns it down", async () => {
+        const app = await shelved();
+        const json = (await send(app, "GET", "/products")).body;
+
+        await [
+          undefined,
+          "*/*",
+          "text/*",
+          "application/json",
+          "text/csv;q=0",
+          "TEXT/CSV; q=0.000",
+        ].reduce<Promise<void>>(async (previous, accept) => {
+          await previous;
+
+          const response = await app(
+            "/products",
+            accept === undefined ? {} : { headers: { accept } },
+          );
+
+          expect(response.headers.get("content-type")).toMatch(/^application\/json/);
+          expect(response.headers.get("vary")).toMatch(/accept/i);
+          expect(await response.json()).toEqual(json);
+        }, Promise.resolve());
+
+        await [
+          "TEXT/CSV",
+          "application/json;q=0.9, text/csv; charset=utf-8",
+          "text/csv;q=0.5",
+        ].reduce<Promise<void>>(async (previous, accept) => {
+          await previous;
+          expect((await exported(app, "", accept)).type).toBe("text/csv; charset=utf-8");
+        }, Promise.resolve());
+      });
+    });
+
     describe("a list narrowed by what its records hold", () => {
       const UNKNOWN = "Not something this list can be narrowed by";
       const shelf = [

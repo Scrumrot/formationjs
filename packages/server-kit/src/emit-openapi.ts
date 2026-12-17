@@ -13,6 +13,8 @@ import { saidOfFields } from "@formationjs/schema-zod";
 
 import type { Guard, ServerKitInput } from "./adapters.js";
 import {
+  CSV_LIMIT,
+  CSV_MEDIA_TYPE,
   DEFAULT_LIMIT,
   MAX_BODY_BYTES,
   MAX_LIMIT,
@@ -396,7 +398,26 @@ const operation = (
       ],
       ...secured(guard, "list"),
       responses: {
-        "200": body(`A page of ${pluralNoun(resource)}.`, ref(names.pageType)),
+        // Two representations of one list, chosen by `Accept`: the page, and the
+        // same records as a file. The file's headers are described with it,
+        // since the total is in one of them and nowhere in the file.
+        "200": {
+          description: `A page of ${pluralNoun(resource)}, or, where \`Accept\` names \`${CSV_MEDIA_TYPE}\`, the same list as CSV: up to ${CSV_LIMIT} of them, and that many where \`limit\` is not given. The file starts with a byte order mark and a row of the fields' names, and its rows end with CR LF. Text that would start a formula in a spreadsheet (\`=\`, \`+\`, \`-\`, \`@\`, a tab or a carriage return) has a \`'\` put before it.`,
+          headers: {
+            "X-Total-Count": {
+              description: `How many ${pluralNoun(resource)} the list has as it was narrowed. Sent with CSV.`,
+              schema: { type: "integer", minimum: 0 },
+            },
+            Vary: {
+              description: "`Accept`: the answer depends on it.",
+              schema: { type: "string" },
+            },
+          },
+          content: {
+            "application/json": { schema: ref(names.pageType) },
+            [CSV_MEDIA_TYPE]: { schema: { type: "string" } },
+          },
+        },
         ...refusals(guard, "list"),
         "422": unreadable(names),
       },

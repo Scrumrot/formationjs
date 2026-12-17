@@ -12,6 +12,7 @@ export type {
   ProductWire,
   ProductFailure,
   ProductListReply,
+  ProductListCsvReply,
   ProductReadReply,
   ProductCreateReply,
   ProductUpdateReply,

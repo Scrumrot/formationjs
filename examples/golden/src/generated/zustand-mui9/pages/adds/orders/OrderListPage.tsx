@@ -43,11 +43,20 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
         <Typography variant="h5" component="h1">
           Orders
         </Typography>
-        {page.create !== undefined ? (
-          <Button variant="contained" onClick={page.create}>
-            New order
+        <Stack
+          direction="row"
+          spacing={2}
+          sx={{ alignItems: "center", justifyContent: "flex-end" }}
+        >
+          <Button variant="outlined" onClick={page.exportList}>
+            Export
           </Button>
-        ) : null}
+          {page.create !== undefined ? (
+            <Button variant="contained" onClick={page.create}>
+              New order
+            </Button>
+          ) : null}
+        </Stack>
       </Stack>
       <Stack
         component="form"

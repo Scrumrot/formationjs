@@ -187,6 +187,31 @@ A parameter that is none of these is answered 422 with its name, so a misspelled
 never answered with every record. `/openapi.json` lists each resource's filters, ranges
 and sorts.
 
+## A list as a file
+
+From 0.5.0, a list is also a CSV file. Ask for it with `Accept: text/csv` and the answer is
+the same records, narrowed, sorted and refused as the JSON list is:
+
+```text
+curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -o orders.csv
+```
+
+- **How much.** Up to 10,000 records, which is also how many when no `limit` is given.
+  `X-Total-Count` says how many the list has, so a file cut short shows it, and `offset`
+  has the rest.
+- **The file.** A UTF-8 byte order mark, a row of the record's top-level fields, and CR LF
+  after every row, which is what a spreadsheet opens cleanly. An empty cell is null or
+  nothing, `""` is empty text, and a group or a list is its JSON text.
+- **Formulas.** Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is
+  one a spreadsheet would run. It is written with a `'` before it, so the file is safe to
+  open. A number is left as it is.
+- **Everything else is JSON, as before.** `*/*` and no `Accept` at all are answered JSON,
+  byte for byte what they were.
+
+The typed client has `listCsv`, which takes what `list` takes, and the generated list
+page has an Export button that saves the list as it is narrowed and sorted. A TypeScript
+service and a Rust one write the same bytes. Taking a file back in is not built yet.
+
 ## The typed client
 
 ```ts
@@ -321,6 +346,7 @@ Rust routes into a folder of its own.
 
 ## Not here yet
 
-A picker for the record a field points at and its name in a list, rules about which
-records a caller may touch, and a filter by more than equality and a range (any of several
-values, or a search inside text).
+A picker that searches for the record a field points at (the one from 0.5.0 offers the
+first 200), a file of records taken in, rules about which records a caller may touch, and
+a filter by more than equality and a range (any of several values, or a search inside
+text).

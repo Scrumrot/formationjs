@@ -61,6 +61,12 @@ export type TaskListReply =
   | Readonly<{ kind: "invalid"; issues: readonly TaskIssue[] }>
   | TaskFailure;
 
+export type TaskListCsvReply =
+  | Readonly<{ kind: "ok"; csv: string; rows: number; total: number }>
+  | Readonly<{ kind: "unauthenticated" }>
+  | Readonly<{ kind: "invalid"; issues: readonly TaskIssue[] }>
+  | TaskFailure;
+
 export type TaskReadReply =
   | Readonly<{ kind: "found"; record: TaskWire; version?: string }>
   | Readonly<{ kind: "unauthenticated" }>
@@ -110,6 +116,14 @@ export type TaskClient = Readonly<{
   list: (
     query?: Readonly<{ limit?: number; offset?: number; filter?: TaskFilter; sort?: TaskSort }>,
   ) => Promise<TaskListReply>;
+  /**
+   * The same list as CSV: narrowed, sorted and paged as `list` is, but for
+   * `limit`, which is up to 10000, and that where it is not given. A list longer
+   * than that has a `total` more than its `rows`, and the rest is had with `offset`.
+   */
+  listCsv: (
+    query?: Readonly<{ limit?: number; offset?: number; filter?: TaskFilter; sort?: TaskSort }>,
+  ) => Promise<TaskListCsvReply>;
   read: (id: TaskKey) => Promise<TaskReadReply>;
   create: (body: TaskBody) => Promise<TaskCreateReply>;
   update: (id: TaskKey, body: TaskBody, version?: string) => Promise<TaskUpdateReply>;
@@ -160,6 +174,44 @@ const versionIn = (response: Response): { version?: string } => {
   const version = response.headers.get("etag");
 
   return version === null ? {} : { version };
+};
+
+/**
+ * A file out of a response, as the text it is, or `UNDECODED` where it is not
+ * CSV or did not arrive whole. Its byte order mark is kept: `response.text()`
+ * would take it off, and a spreadsheet reads UTF-8 by it.
+ */
+const csvIn = async (response: Response): Promise<string | typeof UNDECODED> => {
+  if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/csv"))
+    return UNDECODED;
+
+  try {
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());
+  } catch {
+    return UNDECODED;
+  }
+};
+
+/**
+ * How many records a file holds: its rows, but the one that names the
+ * columns. A row ends with CR LF, and one inside a cell is inside quotes, a
+ * quote inside a cell being written twice, so a row ends where CR LF comes
+ * after an even number of quotes: in every other piece between them.
+ */
+const rowsIn = (csv: string): number =>
+  csv
+    .split('"')
+    .filter((_, at) => at % 2 === 0)
+    .reduce((count, piece) => count + piece.split("\r\n").length - 1, 0) - 1;
+
+/**
+ * How many records the list has as it was narrowed: `X-Total-Count`, where
+ * it is a whole number, and `UNDECODED` where it is not one or not there.
+ */
+const totalIn = (response: Response): number | typeof UNDECODED => {
+  const total = Number(response.headers.get("x-total-count") ?? Number.NaN);
+
+  return Number.isSafeInteger(total) && total >= 0 ? total : UNDECODED;
 };
 
 /**
@@ -216,6 +268,35 @@ export const createTaskClient = (options: TaskClientOptions): TaskClient => {
   // A resource mounted at the root has an empty base; the collection is then "/".
   const collection = base === "" ? "/" : base;
   const send = options.fetch ?? ((url, init) => fetch(url, init));
+
+  /**
+   * The address a list is asked at, with what pages, narrows and orders it as
+   * its query: one for `list` and `listCsv`, so that the two ask for one list.
+   */
+  const listed = (
+    query: Readonly<{ limit?: number; offset?: number; filter?: TaskFilter; sort?: TaskSort }>,
+  ): string => {
+    // Written by `URLSearchParams`, which encodes a name and a value as a query
+    // carries them and never throws: half a surrogate pair becomes U+FFFD, where
+    // `encodeURIComponent` would throw out of a method that is not meant to.
+    const pair = (name: string, value: string | number | boolean): [string, string] => [
+      name,
+      String(value),
+    ];
+    const params = new URLSearchParams([
+      ...(query.limit === undefined ? [] : [pair("limit", query.limit)]),
+      ...(query.offset === undefined ? [] : [pair("offset", query.offset)]),
+      ...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>
+        value === undefined ? [] : [pair(name, value)],
+      ),
+      // The field's name, with the sign before it that asks for the largest first.
+      ...(query.sort === undefined
+        ? []
+        : [pair("sort", `${query.sort.descending === true ? "-" : ""}${query.sort.by}`)]),
+    ]).toString();
+
+    return params === "" ? collection : `${collection}?${params}`;
+  };
   const one = (id: TaskKey): string => `${base}/${encodeURIComponent(String(id))}`;
 
   /**
@@ -232,6 +313,8 @@ export const createTaskClient = (options: TaskClientOptions): TaskClient => {
     body?: unknown,
     // The version a write may go over, as the record was read with it.
     version?: string,
+    // What to be answered in, where it is not JSON: CSV, for `listCsv`.
+    accept?: string,
   ): Promise<
     | Readonly<{ kind: "answered"; response: Response }>
     | Readonly<{ kind: "unreachable"; cause: unknown }>
@@ -243,6 +326,7 @@ export const createTaskClient = (options: TaskClientOptions): TaskClient => {
           ...(typeof options.headers === "function" ? options.headers() : options.headers),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
           ...(version === undefined ? {} : { "if-match": version }),
+          ...(accept === undefined ? {} : { accept }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
@@ -255,28 +339,7 @@ export const createTaskClient = (options: TaskClientOptions): TaskClient => {
 
   return {
     list: async (query = {}) => {
-      // Written by `URLSearchParams`, which encodes a name and a value as a query
-      // carries them and never throws: half a surrogate pair becomes U+FFFD, where
-      // `encodeURIComponent` would throw out of a method that is not meant to.
-      const pair = (name: string, value: string | number | boolean): [string, string] => [
-        name,
-        String(value),
-      ];
-      const params = new URLSearchParams([
-        ...(query.limit === undefined ? [] : [pair("limit", query.limit)]),
-        ...(query.offset === undefined ? [] : [pair("offset", query.offset)]),
-        ...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>
-          value === undefined ? [] : [pair(name, value)],
-        ),
-        // The field's name, with the sign before it that asks for the largest first.
-        ...(query.sort === undefined
-          ? []
-          : [pair("sort", `${query.sort.descending === true ? "-" : ""}${query.sort.by}`)]),
-      ]).toString();
-      const reply = await call(
-        () => (params === "" ? collection : `${collection}?${params}`),
-        "GET",
-      );
+      const reply = await call(() => listed(query), "GET");
 
       if (reply.kind === "unreachable") return reply;
       if (reply.response.status === 401) return { kind: "unauthenticated" };
@@ -290,6 +353,25 @@ export const createTaskClient = (options: TaskClientOptions): TaskClient => {
       const page = await pageIn(reply.response);
 
       return page === UNDECODED ? unexpected(reply.response) : { kind: "ok", page };
+    },
+    listCsv: async (query = {}) => {
+      const reply = await call(() => listed(query), "GET", undefined, undefined, "text/csv");
+
+      if (reply.kind === "unreachable") return reply;
+      if (reply.response.status === 401) return { kind: "unauthenticated" };
+      if (reply.response.status === 422) {
+        const issues = await issuesIn(reply.response);
+
+        return issues === UNDECODED ? unexpected(reply.response) : { kind: "invalid", issues };
+      }
+      if (reply.response.status !== 200) return unexpected(reply.response);
+
+      const csv = await csvIn(reply.response);
+      const total = totalIn(reply.response);
+
+      return csv === UNDECODED || total === UNDECODED
+        ? unexpected(reply.response)
+        : { kind: "ok", csv, rows: rowsIn(csv), total };
     },
     read: async (id) => {
       if (unaddressable(id)) return { kind: "not_found" };

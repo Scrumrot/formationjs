@@ -66,7 +66,9 @@ describe("the operations decide what is emitted", () => {
     // The URL as it was sent: the handlers read the query, and Fastify's
     // own reading of it is not asked for.
     expect(readOnly).toContain('app.get("/", async (request, reply) =>');
-    expect(readOnly).toContain("await handlers.list(request.url),");
+    expect(readOnly).toContain("await handlers.list(request.url, request.headers.accept)");
+    // A list answers JSON or CSV by `Accept`, so every answer says it varies by it.
+    expect(readOnly).toContain('const varies = reply.getHeader("vary");');
     expect(readOnly).not.toContain("request.query");
     expect(readOnly).toContain(
       'app.get<{ Params: Readonly<{ orderKey: string }> }>("/:orderKey", ',
@@ -461,8 +463,10 @@ describe("how a request arrived, as the routes find it out", () => {
     // where reads are kept.
     expect(writes.split(", arrival(request, reply))").length).toBe(5);
     expect(reads.split(", arrival(request, reply))").length).toBe(7);
-    expect(writes).toContain("await handlers.list(request.url),");
-    expect(reads).toContain("await handlers.list(request.url, arrival(request, reply)),");
+    expect(writes).toContain("await handlers.list(request.url, request.headers.accept)");
+    expect(reads).toContain(
+      "await handlers.list(request.url, request.headers.accept, arrival(request, reply))",
+    );
   });
 
   it("comes after the caller and everything else a handler takes", () => {
@@ -478,5 +482,23 @@ describe("how a request arrived, as the routes find it out", () => {
     expect(source).not.toContain("Arrived");
     expect(source).not.toContain("randomUUID");
     expect(source).not.toContain("X-Request-Id");
+  });
+});
+
+describe("a list asked for as CSV", () => {
+  const listed = routes([field("total", text)], { operations: ["list"] });
+  const unlisted = routes([field("total", text)], { operations: ["read"] });
+
+  it("is sent as a file, with its type, its name and the total, and the list says it varies by Accept", () => {
+    expect(listed).toContain('if ("csv" in answer)');
+    expect(listed).toContain('"content-type": "text/csv; charset=utf-8"');
+    expect(listed).toContain('"x-total-count": String(answer.total)');
+    expect(listed).toContain('filename=\"${answer.filename}\"');
+    expect(listed).toContain('const varies = reply.getHeader("vary");');
+  });
+
+  it("is nowhere in routes that list nothing", () => {
+    expect(unlisted).not.toContain("csv");
+    expect(unlisted).not.toContain('const varies = reply.getHeader("vary");');
   });
 });

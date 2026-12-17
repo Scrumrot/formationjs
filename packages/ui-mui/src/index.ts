@@ -1057,31 +1057,48 @@ const listPage: UiAdapter["listPage"] = ({
   problem,
   reload,
   create,
+  export: exported,
   filters,
   table: records,
   pager,
   details: viewer,
   editor,
   removal,
-}) =>
-  stack([
+}) => {
+  const creating =
+    create === undefined
+      ? []
+      : [
+          when(
+            isDefined(create.handler),
+            element(
+              "Button",
+              [staticProp("variant", "contained"), eventProp("click", create.handler)],
+              [text(create.label)],
+            ),
+          ),
+        ];
+
+  return stack([
     across("space-between", [
       element(
         "Typography",
         [staticProp("variant", "h5"), staticProp("component", "h1")],
         [text(title)],
       ),
-      ...(create === undefined
-        ? []
+      // The file beside the new record, and quieter: it changes nothing. One
+      // group, so that the heading keeps the other side of the row to itself.
+      ...(exported === undefined
+        ? creating
         : [
-            when(
-              isDefined(create.handler),
+            across("flex-end", [
               element(
                 "Button",
-                [staticProp("variant", "contained"), eventProp("click", create.handler)],
-                [text(create.label)],
+                [staticProp("variant", "outlined"), eventProp("click", exported.handler)],
+                [text(exported.label)],
               ),
-            ),
+              ...creating,
+            ]),
           ]),
     ]),
     ...(filters === undefined ? [] : [filterBar(filters)]),
@@ -1207,6 +1224,7 @@ const listPage: UiAdapter["listPage"] = ({
           ),
         ]),
   ]);
+};
 
 const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, reload, body }) =>
   stack([

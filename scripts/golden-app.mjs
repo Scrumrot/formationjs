@@ -405,6 +405,21 @@ const faults = [
     from: ".some((tag) => tag === versionOf(record)));",
     to: ".some((tag) => tag === `not ${versionOf(record)}`));",
   },
+  // A list asked for as CSV is the same list as the JSON one, written as a
+  // file. The project's tests hold every file to the JSON list beside it, so
+  // either of these is a file that differs from it.
+  {
+    name: "a CSV that lets a spreadsheet run a cell that starts with = + - or @",
+    file: HANDLERS,
+    from: "const FORMULA = /^'*[=+\\-@\\t\\r]/;",
+    to: "const FORMULA = /^[\\t\\r]/;",
+  },
+  {
+    name: "a CSV of the whole list, whatever it was narrowed to",
+    file: HANDLERS,
+    from: "      filter,\n      // Only where one was asked for",
+    to: "      filter: csv ? {} : filter,\n      // Only where one was asked for",
+  },
   {
     name: "an insert that stores two values in each other's columns",
     file: POSTGRES,
@@ -800,7 +815,7 @@ const auditFaults = [
   {
     name: "a list that is not put on record",
     file: HANDLERS,
-    from: '    list: (caller, url, arrived) =>\n      recorded("list", caller, undefined, arrived, handlers.list(caller, url, arrived)),\n',
+    from: '    list: (caller, url, accept, arrived) =>\n      recorded("list", caller, undefined, arrived, handlers.list(caller, url, accept, arrived)),\n',
     to: "",
   },
   {
@@ -842,7 +857,7 @@ const auditFaults = [
     // more. Left out, a list is still on record as asked for and answered.
     name: "a list on record with nothing of how many records it handed over",
     file: HANDLERS,
-    from: '        operation === "list" && answer.status === 200\n          ? (answer.body as TaskPage).items.length\n          : undefined,\n',
+    from: '        operation === "list" && answer.status === 200\n          ? "csv" in answer\n            ? answer.rows\n            : (answer.body as TaskPage).items.length\n          : undefined,\n',
     to: "        undefined,\n",
   },
   {

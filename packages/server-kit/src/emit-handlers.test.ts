@@ -48,7 +48,7 @@ describe("the operations decide what is emitted", () => {
   it("emits a handler per operation and nothing for the rest", () => {
     const readOnly = handlers([field("total", text)], { operations: ["list", "read"] });
 
-    expect(readOnly).toContain("list: async (url) => {");
+    expect(readOnly).toContain("list: async (url, accept) => {");
     expect(readOnly).toContain("read: async (raw) => {");
     expect(readOnly).not.toContain("create: async");
     expect(readOnly).not.toContain("update: async");
@@ -117,8 +117,12 @@ describe("the answer type", () => {
     const createOnly = handlers([field("total", text)], { operations: ["create"] });
     const deleteOnly = handlers([field("total", text)], { operations: ["delete"] });
 
+    // A page, the same list as CSV, and the refusal of a query: and no other.
     expect(listOnly).toContain(
-      "export type OrderAnswer =\n  | Readonly<{ status: 200; body: OrderPage }>\n  | Readonly<{ status: 422; body: OrderProblem }>\n;",
+      "export type OrderAnswer =\n  | Readonly<{ status: 200; body: OrderPage }>\n",
+    );
+    expect(listOnly).toContain(
+      "  | Readonly<{ status: 200; csv: string; filename: string; rows: number; total: number }>\n  | Readonly<{ status: 422; body: OrderProblem }>\n;",
     );
     expect(readOnly).toContain("| Readonly<{ status: 200; body: Order; etag: string }>");
     expect(readOnly).toContain("| Readonly<{ status: 404; body: OrderProblem }>");
@@ -150,7 +154,8 @@ describe("the answer type", () => {
     expect(ranged).toContain(
       'import type { OrderFilter, OrderPage, OrderSort, OrderRepository } from "./repository";',
     );
-    expect(listOnly).not.toContain('from "./model"');
+    // A list names a record only for the rows of its CSV.
+    expect(listOnly).toContain('import type { Order } from "./model";');
     // A delete answers with no record, but reads a key out of the URL, and is
     // held to a version of the record it removes.
     expect(deleteOnly).toContain('import type { Order, OrderKey } from "./model";');
@@ -164,10 +169,16 @@ describe("a list's query", () => {
   it("is read from the URL by the handlers, and by no framework", () => {
     const source = listed([field("total", text)]);
 
-    expect(source).toContain("list: (url: string) => Promise<OrderAnswer>;");
+    expect(source).toContain(
+      "list: (url: string, accept: string | undefined) => Promise<OrderAnswer>;",
+    );
     expect(source).toContain("const query = new URLSearchParams(queryOf(url));");
     // Given twice, a paging parameter still means its first value.
-    expect(source).toContain('wholeNumber(query.get("limit"), DEFAULT_LIMIT)');
+    // As much as CSV_LIMIT for a list asked for as CSV.
+    expect(source).toContain(
+      "const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];",
+    );
+    expect(source).toContain('wholeNumber(query.get("limit"), fallback)');
     expect(source).toContain('offset: wholeNumber(query.get("offset"), 0),');
   });
 
@@ -924,7 +935,9 @@ describe("who may", () => {
       }),
     );
 
-    expect(emitted).toContain("list: (caller: Caller, url: string) => Promise<OrderAnswer>;");
+    expect(emitted).toContain(
+      "list: (caller: Caller, url: string, accept: string | undefined) => Promise<OrderAnswer>;",
+    );
     // And how the request arrived last, where the operation is put on record.
     expect(emitted).toContain(
       "revise: (caller: Caller, id: string, sent: () => Promise<unknown>, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
@@ -1200,7 +1213,7 @@ describe("what is put on record where the project keeps reads too", () => {
     );
     // A list names no record. A read names the one its address did.
     expect(all).toContain(
-      'list: (url, arrived) => recorded("list", undefined, arrived, handlers.list(url, arrived)),',
+      'list: (url, accept, arrived) => recorded("list", undefined, arrived, handlers.list(url, accept, arrived)),',
     );
     expect(all).toContain(
       'read: (raw, arrived) => recorded("read", raw, arrived, handlers.read(raw, arrived)),',
@@ -1220,7 +1233,7 @@ describe("what is put on record where the project keeps reads too", () => {
     const all = handlersOf(kit("reads-and-writes", {}, asking));
 
     expect(all).toContain(
-      'list: (caller, url, arrived) => recorded("list", caller, undefined, arrived, handlers.list(caller, url, arrived)),',
+      'list: (caller, url, accept, arrived) => recorded("list", caller, undefined, arrived, handlers.list(caller, url, accept, arrived)),',
     );
     expect(all).toContain(
       'read: (caller, raw, arrived) => recorded("read", caller, raw, arrived, handlers.read(caller, raw, arrived)),',
@@ -1237,7 +1250,7 @@ describe("what is put on record where the project keeps reads too", () => {
     );
     expect(emitted).toContain('operation: "list" | "read";');
     expect(emitted).toContain(
-      'list: (url, arrived) => recorded("list", undefined, arrived, handlers.list(url, arrived)),',
+      'list: (url, accept, arrived) => recorded("list", undefined, arrived, handlers.list(url, accept, arrived)),',
     );
     // No answer of its handlers is a 201: comparing with one would not compile.
     expect(emitted).not.toContain("answer.status === 201");
@@ -1359,7 +1372,9 @@ describe("how a request arrived, in what is put on record", () => {
     // A project that keeps its writes: a read is not put on record, and its
     // handler is the handler it was. One written by hand against it compiles
     // as it stands.
-    expect(writes).toContain("list: (url: string) => Promise<OrderAnswer>;");
+    expect(writes).toContain(
+      "list: (url: string, accept: string | undefined) => Promise<OrderAnswer>;",
+    );
     expect(writes).toContain("read: (id: string) => Promise<OrderAnswer>;");
     expect(writes).toContain(
       "create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<OrderAnswer>;",
@@ -1371,7 +1386,9 @@ describe("how a request arrived, in what is put on record", () => {
       "remove: (id: string, ifMatch: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
     );
     // And one that keeps its reads too.
-    expect(reads).toContain("list: (url: string, arrived: Arrived) => Promise<OrderAnswer>;");
+    expect(reads).toContain(
+      "list: (url: string, accept: string | undefined, arrived: Arrived) => Promise<OrderAnswer>;",
+    );
     expect(reads).toContain("read: (id: string, arrived: Arrived) => Promise<OrderAnswer>;");
   });
 
@@ -1467,7 +1484,7 @@ describe("how many records a list handed over, in what is put on record", () => 
 
     expect(source).toContain("  returned?: number;");
     expect(source).toContain(
-      'operation === "list" && answer.status === 200 ? (answer.body as OrderPage).items.length : undefined,',
+      'operation === "list" && answer.status === 200 ? ("csv" in answer ? answer.rows : (answer.body as OrderPage).items.length) : undefined,',
     );
   });
 

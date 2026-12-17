@@ -288,7 +288,7 @@ and no line of any other. The list is short on purpose. What serves the app is t
 thing a request from outside meets, and whatever it hands on, the service may one day
 come to believe: so it hands on what it knows the service to read, and a header nobody
 named stops here. As created that is the two that say what a request's body is
-(`Content-Type` and `Content-Encoding`), `If-Match`, the version of a record a save was made from, which the generated routes hold the save to,
+(`Content-Type` and `Content-Encoding`), `If-Match`, the version of a record a save was made from, which the generated routes hold the save to, `Accept`, which a list is asked for as CSV by,
 and `Authorization`, which is
 where the app sends the token and the one place the service reads who is calling. It is
 on the list by what this project is and not by a setting (`sentOnFrom`, in

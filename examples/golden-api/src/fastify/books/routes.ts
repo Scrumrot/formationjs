@@ -10,6 +10,17 @@ import type { BookRepository } from "./repository";
 
 /** Fastify's reply for an answer. Everything it says was decided in `./handlers`. */
 const send = (request: FastifyRequest, reply: FastifyReply, answer: BookAnswer): FastifyReply => {
+  // A list as a file: what to save it as, and how many records the list has in
+  // all, which the file cannot say of itself.
+  if ("csv" in answer)
+    return reply
+      .code(200)
+      .headers({
+        "content-type": "text/csv; charset=utf-8",
+        "content-disposition": `attachment; filename="${answer.filename}"`,
+        "x-total-count": String(answer.total),
+      })
+      .send(answer.csv);
   if (answer.status === 204) return reply.code(204).send();
   if (answer.status === 201) {
     // The path the request came to is the path these routes are registered
@@ -353,7 +364,7 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  *     app.register(createBookRoutes(repository, audit), { prefix: "/books" });
  *
- *   GET    /          a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters
+ *   GET    /          a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:bookKey  one record, with its version as its ETag, or 404
  *   POST   /          create from a JSON body: 201 with a Location, or 422 with issues
  *   PUT    /:bookKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
@@ -394,7 +405,20 @@ export const createBookRoutes =
       },
     );
 
-    app.get("/", async (request, reply) => send(request, reply, await handlers.list(request.url)));
+    app.get("/", async (request, reply) => {
+      // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+      // keeps answers must keep them apart by it. Added to what the answer varies
+      // by already, where a hook before this route said so: taken off, a
+      // `Vary: Origin` would be an answer for one origin kept for every other.
+      const varies = reply.getHeader("vary");
+
+      void reply.header(
+        "vary",
+        varies === undefined ? "Accept" : `${[varies].flat().join(", ")}, Accept`,
+      );
+
+      return send(request, reply, await handlers.list(request.url, request.headers.accept));
+    });
     app.get<{ Params: Readonly<{ bookKey: string }> }>("/:bookKey", async (request, reply) =>
       send(request, reply, await handlers.read(request.params.bookKey)),
     );

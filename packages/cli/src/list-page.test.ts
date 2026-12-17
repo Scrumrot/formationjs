@@ -802,7 +802,7 @@ describe("a page for a resource that cannot do everything", () => {
   it("draws no New button and a dialog that only ever edits where there is no create", () => {
     const { markup, page } = written(source({ list: calls.list, update: calls.update }));
 
-    expect(page.can).toEqual({ create: false, edit: true, remove: false });
+    expect(page.can).toEqual({ create: false, edit: true, remove: false, export: false });
     expect(markup).not.toContain("New visit");
     expect(markup).toContain("Edit visit");
     expect(markup).toContain('submitLabel="Save"');
@@ -822,7 +822,7 @@ describe("a page for a resource that cannot do everything", () => {
   it("draws no form at all, and imports none, where it was given none", () => {
     const { markup, page } = written(source(calls, false));
 
-    expect(page.can).toEqual({ create: false, edit: false, remove: true });
+    expect(page.can).toEqual({ create: false, edit: false, remove: true, export: false });
     expect(markup).not.toContain("VisitForm");
     expect(markup).not.toContain("page.editing");
     expect(markup).toContain("onRemove={page.remove}");
@@ -943,5 +943,37 @@ describe("a page whose records point at others", () => {
 
     expect(written(alone).markup).not.toContain("related");
     expect(written(alone).page.related).toBe(false);
+  });
+});
+
+describe("a page whose client can ask for the list as a file", () => {
+  const exported = {
+    call: { name: "listCsv", done: "ok", others: FAILURES },
+    filename: "visits.csv",
+    plural: "visits",
+  };
+
+  it("draws an Export button beside New, in either kit, that calls the hook's export", () => {
+    const withExport = { ...source(), exported };
+
+    [mui, shadcn].forEach((target) => {
+      const { markup, page, state } = written(withExport, target);
+
+      expect(page.can.export).toBe(true);
+      expect(markup).toContain("onClick={page.exportList}");
+      expect(markup).toContain("Export");
+      // Before New, so that the loud button stays at the end of the row.
+      expect(markup.indexOf("page.exportList")).toBeLessThan(markup.indexOf("New visit"));
+      expect(state).toContain("client.listCsv(");
+    });
+  });
+
+  it("draws none where the client cannot", () => {
+    [mui, shadcn].forEach((target) => {
+      const { markup, state } = written(source(), target);
+
+      expect(markup).not.toContain("exportList");
+      expect(state).not.toContain("listCsv");
+    });
   });
 });

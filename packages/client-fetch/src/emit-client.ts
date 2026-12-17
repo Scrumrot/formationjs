@@ -6,7 +6,7 @@ import type {
   ClientAdapterOutput,
   ServerBinding,
 } from "@formationjs/server-kit";
-import { nounOf } from "@formationjs/server-kit";
+import { CSV_LIMIT, CSV_MEDIA_TYPE, nounOf } from "@formationjs/server-kit";
 import { tsString } from "@formationjs/core";
 
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
@@ -79,6 +79,8 @@ type ClientNames = Readonly<{
   wireType: string;
   failureType: string;
   replies: Readonly<Record<Operation, string>>;
+  /** What `listCsv` is answered; only declared beside a list of formation's own. */
+  csvReply: string;
 }>;
 
 const clientNames = (resource: Resource): ClientNames => {
@@ -101,6 +103,7 @@ const clientNames = (resource: Resource): ClientNames => {
       update: `${name}UpdateReply`,
       delete: `${name}RemoveReply`,
     },
+    csvReply: `${name}ListCsvReply`,
   };
 };
 
@@ -182,6 +185,14 @@ const referrerType = (resource: Resource): string =>
         `Readonly<{ resource: ${tsString(referrer.from.name)}; field: ${tsString(referrer.field)} }>`,
     )
     .join(" | ");
+
+/**
+ * Whether the client can ask for the list as CSV: a list of formation's own
+ * routes, which answer one where `Accept` asks. An API that is not its says
+ * nothing of CSV.
+ */
+const exportsCsv = (input: ClientAdapterInput): boolean =>
+  supports(input.resource, "list") && isOurs(input);
 
 /** Whether any reply carries one record, as opposed to a page of them. */
 const carriesRecord = (resource: Resource): boolean =>
@@ -371,7 +382,21 @@ const replyTypes = (
   ];
 
   return {
-    list: union(names.replies.list, replies.list),
+    list: [
+      ...union(names.replies.list, replies.list),
+      ...(exportsCsv(input)
+        ? union(names.csvReply, {
+            // The file as it came, the byte order mark it starts with kept, so that
+            // what is saved of it is what was sent; how many records it holds; and
+            // how many the list has as it was narrowed, which may be more.
+            done: {
+              kind: "ok",
+              type: `Readonly<{ kind: "ok"; csv: string; rows: number; total: number }>`,
+            },
+            others: replies.list.others,
+          })
+        : []),
+    ],
     read: union(names.replies.read, replies.read),
     create: union(names.replies.create, replies.create),
     update: [
@@ -382,6 +407,17 @@ const replyTypes = (
   };
 };
 
+/**
+ * What a list is asked for with: a page's bounds, and what narrows and orders
+ * it where the routes do. Spelt out, and not read off the client's own type
+ * (`Parameters<...>`), which would be one more global a resource could not be
+ * named for.
+ */
+const listQuery = (input: ClientAdapterInput): string =>
+  `Readonly<{ limit?: number; offset?: number${
+    narrows(input) ? `; filter?: ${input.server.names.filterType}` : ""
+  }${isOurs(input) ? `; sort?: ${input.server.names.sortType}` : ""} }>`;
+
 const members = (
   input: ClientAdapterInput,
   names: ClientNames,
@@ -391,10 +427,22 @@ const members = (
   // own routes, which are the ones that read it.
   const held = isOurs(input) ? ", version?: string" : "";
 
+  const query = `query?: ${listQuery(input)}`;
+
   return {
-    list: `list: (query?: Readonly<{ limit?: number; offset?: number${
-      narrows(input) ? `; filter?: ${server.names.filterType}` : ""
-    }${isOurs(input) ? `; sort?: ${server.names.sortType}` : ""} }>) => Promise<${names.replies.list}>;`,
+    list: [
+      `list: (${query}) => Promise<${names.replies.list}>;`,
+      ...(exportsCsv(input)
+        ? [
+            "/**",
+            "   * The same list as CSV: narrowed, sorted and paged as `list` is, but for",
+            `   * \`limit\`, which is up to ${CSV_LIMIT}, and that where it is not given. A list longer`,
+            "   * than that has a `total` more than its `rows`, and the rest is had with `offset`.",
+            "   */",
+            `listCsv: (${query}) => Promise<${names.csvReply}>;`,
+          ]
+        : []),
+    ].join("\n"),
     read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
     create: `create: (body: ${names.bodyType}) => Promise<${names.replies.create}>;`,
     update: [
@@ -484,6 +532,47 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly string
           "};",
           "",
         ])
+      : []),
+    ...(exportsCsv(input)
+      ? [
+          "/**",
+          " * A file out of a response, as the text it is, or `UNDECODED` where it is not",
+          " * CSV or did not arrive whole. Its byte order mark is kept: `response.text()`",
+          " * would take it off, and a spreadsheet reads UTF-8 by it.",
+          " */",
+          "const csvIn = async (response: Response): Promise<string | typeof UNDECODED> => {",
+          `if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith(${tsString(CSV_MEDIA_TYPE)})) return UNDECODED;`,
+          "",
+          "try {",
+          `return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());`,
+          "} catch {",
+          "return UNDECODED;",
+          "}",
+          "};",
+          "",
+          "/**",
+          " * How many records a file holds: its rows, but the one that names the",
+          " * columns. A row ends with CR LF, and one inside a cell is inside quotes, a",
+          " * quote inside a cell being written twice, so a row ends where CR LF comes",
+          " * after an even number of quotes: in every other piece between them.",
+          " */",
+          "const rowsIn = (csv: string): number =>",
+          "csv",
+          `.split('"')`,
+          ".filter((_, at) => at % 2 === 0)",
+          `.reduce((count, piece) => count + piece.split("\\r\\n").length - 1, 0) - 1;`,
+          "",
+          "/**",
+          " * How many records the list has as it was narrowed: `X-Total-Count`, where",
+          " * it is a whole number, and `UNDECODED` where it is not one or not there.",
+          " */",
+          "const totalIn = (response: Response): number | typeof UNDECODED => {",
+          `const total = Number(response.headers.get("x-total-count") ?? Number.NaN);`,
+          "",
+          "return Number.isSafeInteger(total) && total >= 0 ? total : UNDECODED;",
+          "};",
+          "",
+        ]
       : []),
     ...(supports(resource, "list")
       ? (remote?.page ?? [
@@ -659,31 +748,7 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
   return {
     list: [
       "list: async (query = {}) => {",
-      // One way for every list, narrowed or not: the name of a field to sort by
-      // is text a schema chose, and has to be encoded like any other.
-      "// Written by `URLSearchParams`, which encodes a name and a value as a query",
-      "// carries them and never throws: half a surrogate pair becomes U+FFFD, where",
-      "// `encodeURIComponent` would throw out of a method that is not meant to.",
-      "const pair = (name: string, value: string | number | boolean): [string, string] => [",
-      "name,",
-      "String(value),",
-      "];",
-      "const params = new URLSearchParams([",
-      `...(query.limit === undefined ? [] : [pair("limit", query.limit)]),`,
-      `...(query.offset === undefined ? [] : [pair("offset", query.offset)]),`,
-      ...(narrows(input)
-        ? [
-            "...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>",
-            "value === undefined ? [] : [pair(name, value)],",
-            "),",
-          ]
-        : []),
-      "// The field's name, with the sign before it that asks for the largest first.",
-      "...(query.sort === undefined",
-      "  ? []",
-      `  : [pair(${tsString(SORT_PARAMETER)}, \`\${query.sort.descending === true ? ${tsString(SORT_DESCENDING)} : ""}\${query.sort.by}\`)]),`,
-      "]).toString();",
-      'const reply = await call(() => (params === "" ? collection : `${collection}?${params}`), "GET");',
+      `const reply = await call(() => listed(query), "GET");`,
       "",
       `if (reply.kind === "unreachable") return reply;`,
       ...refusalReplies(server, "list"),
@@ -693,6 +758,23 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       "const page = await pageIn(reply.response);",
       "",
       `return page === UNDECODED ? unexpected(reply.response) : { kind: "ok", page };`,
+      "},",
+      // Asked and answered as the list is, by the same routes: only what is
+      // accepted differs, and what a 200 is read as.
+      "listCsv: async (query = {}) => {",
+      `const reply = await call(() => listed(query), "GET", undefined, undefined, ${tsString(CSV_MEDIA_TYPE)});`,
+      "",
+      `if (reply.kind === "unreachable") return reply;`,
+      ...refusalReplies(server, "list"),
+      ...(narrows(input) ? invalidReply : []),
+      "if (reply.response.status !== 200) return unexpected(reply.response);",
+      "",
+      "const csv = await csvIn(reply.response);",
+      "const total = totalIn(reply.response);",
+      "",
+      "return csv === UNDECODED || total === UNDECODED",
+      "? unexpected(reply.response)",
+      `: { kind: "ok", csv, rows: rowsIn(csv), total };`,
       "},",
     ],
     read: [
@@ -926,6 +1008,43 @@ export const emitClient = (input: ClientAdapterInput): string => {
         ]
       : []),
     "const send = options.fetch ?? ((url, init) => fetch(url, init));",
+    ...(exportsCsv(input)
+      ? [
+          "",
+          "/**",
+          " * The address a list is asked at, with what pages, narrows and orders it as",
+          " * its query: one for `list` and `listCsv`, so that the two ask for one list.",
+          " */",
+          `const listed = (query: ${listQuery(input)}): string => {`,
+          // One way for every list, narrowed or not: the name of a field to sort by
+          // is text a schema chose, and has to be encoded like any other.
+          "// Written by `URLSearchParams`, which encodes a name and a value as a query",
+          "// carries them and never throws: half a surrogate pair becomes U+FFFD, where",
+          "// `encodeURIComponent` would throw out of a method that is not meant to.",
+          "const pair = (name: string, value: string | number | boolean): [string, string] => [",
+          "name,",
+          "String(value),",
+          "];",
+          "const params = new URLSearchParams([",
+          `...(query.limit === undefined ? [] : [pair("limit", query.limit)]),`,
+          `...(query.offset === undefined ? [] : [pair("offset", query.offset)]),`,
+          ...(narrows(input)
+            ? [
+                "...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>",
+                "value === undefined ? [] : [pair(name, value)],",
+                "),",
+              ]
+            : []),
+          "// The field's name, with the sign before it that asks for the largest first.",
+          "...(query.sort === undefined",
+          "  ? []",
+          `  : [pair(${tsString(SORT_PARAMETER)}, \`\${query.sort.descending === true ? ${tsString(SORT_DESCENDING)} : ""}\${query.sort.by}\`)]),`,
+          "]).toString();",
+          "",
+          'return params === "" ? collection : `${collection}?${params}`;',
+          "};",
+        ]
+      : []),
     ...(addressesOne(resource)
       ? [
           `const one = (id: ${server.names.keyType}): string => \`\${base}/\${encodeURIComponent(String(id))}\`;`,
@@ -950,6 +1069,12 @@ export const emitClient = (input: ClientAdapterInput): string => {
           "  version?: string,",
         ]
       : []),
+    ...(exportsCsv(input)
+      ? [
+          "  // What to be answered in, where it is not JSON: CSV, for `listCsv`.",
+          "  accept?: string,",
+        ]
+      : []),
     "): Promise<",
     `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
     "> => {",
@@ -960,6 +1085,7 @@ export const emitClient = (input: ClientAdapterInput): string => {
     `...(typeof options.headers === "function" ? options.headers() : options.headers),`,
     `...(body === undefined ? {} : { "content-type": "application/json" }),`,
     ...(isOurs(input) ? [`...(version === undefined ? {} : { "if-match": version }),`] : []),
+    ...(exportsCsv(input) ? [`...(accept === undefined ? {} : { accept }),`] : []),
     "},",
     "...(body === undefined ? {} : { body: JSON.stringify(body) }),",
     "});",
@@ -1023,6 +1149,17 @@ const callsOf = (
     ...(input.routes?.list === undefined || countsItself(input.routes.list)
       ? {}
       : { uncounted: true }),
+    // Answered as a list is, by the same routes, and so with what a list can be
+    // answered with besides.
+    ...(exportsCsv(input)
+      ? {
+          exported: {
+            name: "listCsv",
+            done: "ok",
+            others: [...replies.list.others.map((reply) => reply.kind), ...FAILURES],
+          },
+        }
+      : {}),
     methods: Object.fromEntries(
       input.resource.operations.map((operation) => [
         operation,
@@ -1056,7 +1193,9 @@ export const fetchAdapter: ClientAdapter = (input) => {
       ...input.resource.operations.flatMap((operation) =>
         operation === "update" && isOurs(input)
           ? [names.replies[operation], names.reviseReply]
-          : [names.replies[operation]],
+          : operation === "list" && exportsCsv(input)
+            ? [names.replies[operation], names.csvReply]
+            : [names.replies[operation]],
       ),
     ],
   };

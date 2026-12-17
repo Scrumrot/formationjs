@@ -40,6 +40,7 @@ export type {
   MeetingWire,
   MeetingFailure,
   MeetingListReply,
+  MeetingListCsvReply,
   MeetingReadReply,
   MeetingCreateReply,
   MeetingUpdateReply,
