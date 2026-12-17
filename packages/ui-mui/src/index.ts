@@ -41,6 +41,7 @@ import {
 } from "@formationjs/core";
 import {
   HELD_APART,
+  PICK_SAID,
   bind,
   controlNames,
   controlProps,
@@ -115,14 +116,14 @@ const helper = binary("??", member(field, "error"), ref("description"));
  * adapter layer to maintain, and it means a printer that cannot spread
  * (Angular) needs nothing special from this adapter.
  */
-const textFieldProps = (): readonly PropBinding[] => [
+const textFieldProps = (help: Expr = helper): readonly PropBinding[] => [
   staticProp("fullWidth"),
   exprProp("name", member(field, "name")),
   exprProp("label", ref("label")),
   exprProp("required", ref("required")),
   exprProp("value", member(field, "value")),
   exprProp("error", isDefined(member(field, "error"))),
-  exprProp("helperText", helper),
+  exprProp("helperText", help),
   eventProp(
     "change",
     arrow(
@@ -261,7 +262,9 @@ const pickControl =
     setup: pickSetup(kind, state),
     root: element(
       "TextField",
-      [staticProp("select"), ...textFieldProps()],
+      // What it says is wrong is the pick's own words (`PICK_SAID`), and
+      // not the field's error as typing would be told it.
+      [staticProp("select"), ...textFieldProps(binary("??", ref(PICK_SAID), ref("description")))],
       [
         when(
           ref("clearable"),

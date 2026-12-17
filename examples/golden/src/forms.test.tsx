@@ -1118,9 +1118,11 @@ describe("VisitForm (fields that hold another record's key)", () => {
     await user.type(screen.getByLabelText(/Reason/), "Check-up");
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
-    // What the schema says of a key that is not there, as it says it of one
-    // typed: the picker changes how it is filled and not what it must hold.
-    expect(await screen.findByText("Enter a valid UUID")).toBeTruthy();
+    // In the picker's own words. The schema's are for a key that is typed
+    // ("Enter a valid UUID"), and under a menu nothing was chosen from they
+    // would tell somebody to do what the menu does not let them.
+    expect(await screen.findByText("Select an option")).toBeTruthy();
+    expect(screen.queryByText("Enter a valid UUID")).toBeNull();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

@@ -151,6 +151,7 @@ export const TextPickControl = ({
   const field = useVisitText(path);
   const heldApart =
     field.value !== "" && choices.some((choice) => String(choice.value) === field.value) === false;
+  const said = field.error !== undefined && field.value === "" ? "Select an option" : field.error;
   const id = useId();
   const helpId = `${id}-help`;
 
@@ -191,8 +192,8 @@ export const TextPickControl = ({
           ))}
         </SelectContent>
       </Select>
-      {field.error !== undefined ? (
-        <FieldError id={helpId}>{field.error}</FieldError>
+      {said !== undefined ? (
+        <FieldError id={helpId}>{said}</FieldError>
       ) : description !== undefined ? (
         <FieldDescription id={helpId}>{description}</FieldDescription>
       ) : null}
@@ -223,6 +224,7 @@ export const NumberPickControl = ({
   const field = useVisitNumber(path);
   const heldApart =
     field.value !== "" && choices.some((choice) => String(choice.value) === field.value) === false;
+  const said = field.error !== undefined && field.value === "" ? "Select an option" : field.error;
   const id = useId();
   const helpId = `${id}-help`;
 
@@ -263,8 +265,8 @@ export const NumberPickControl = ({
           ))}
         </SelectContent>
       </Select>
-      {field.error !== undefined ? (
-        <FieldError id={helpId}>{field.error}</FieldError>
+      {said !== undefined ? (
+        <FieldError id={helpId}>{said}</FieldError>
       ) : description !== undefined ? (
         <FieldDescription id={helpId}>{description}</FieldDescription>
       ) : null}

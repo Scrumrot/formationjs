@@ -40,6 +40,7 @@ import {
 } from "@formationjs/core";
 import {
   HELD_APART,
+  PICK_SAID,
   bind,
   controlNames,
   controlProps,
@@ -172,10 +173,14 @@ const describedWhen = (present: Expr): Expr => cond(present, helpId, undefinedEx
 const error = member(field, "error");
 const description = ref("description");
 
-const controlHelper = helperLine(
-  error,
-  when(isDefined(description), describedLine("FieldDescription", exprNode(description))),
-);
+/** The line under a control: what `said` says is wrong with it, or else its description. */
+const helperSaying = (said: Expr): ElementNode =>
+  helperLine(
+    said,
+    when(isDefined(description), describedLine("FieldDescription", exprNode(description))),
+  );
+
+const controlHelper = helperSaying(error);
 
 const controlDescribedBy = describedWhen(isDefined(binary("??", error, description)));
 
@@ -209,8 +214,8 @@ const inputProps = (): readonly PropBinding[] => [
   eventProp("blur", member(field, "onBlur")),
 ];
 
-const fieldOf = (control: ElementNode): ElementNode =>
-  element("Field", [invalid], [controlLabel, control, controlHelper]);
+const fieldOf = (control: ElementNode, helper: ElementNode = controlHelper): ElementNode =>
+  element("Field", [invalid], [controlLabel, control, helper]);
 
 const textControl = (state: StateBinding): ComponentIR => ({
   name: controlNames.text,
@@ -459,6 +464,9 @@ const pickControl =
           },
         ],
       }),
+      // The pick's own words for what is wrong (`PICK_SAID`), and not the
+      // field's error as typing would be told it.
+      helperSaying(ref(PICK_SAID)),
     ),
   });
 

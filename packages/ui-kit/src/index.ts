@@ -18,8 +18,10 @@ import {
   binary,
   call,
   comment,
+  cond,
   element,
   exprProp,
+  isDefined,
   lit,
   isProse,
   member,
@@ -184,6 +186,18 @@ export const pickProps = (kind: PickKind, state: StateBinding): readonly PropDec
  */
 export const HELD_APART = "heldApart";
 
+/**
+ * What a pick says is wrong with it: the field's own error, except for one
+ * left empty. The form's schema does not know the field is being picked (it
+ * is typed wherever nobody hands the form the records), so the error of an
+ * empty one is worded for typing: "Enter a valid UUID" under a menu nothing
+ * was chosen from. That one is said as an enum left empty is.
+ */
+export const PICK_SAID = "said";
+
+/** Said of a pick left empty that may not be: the words an enum with nothing chosen gets. */
+export const NOTHING_PICKED = "Select an option";
+
 export const pickSetup = (kind: PickKind, state: StateBinding): ComponentIR["setup"] => [
   ...bind(state.hooks[kind].name),
   {
@@ -205,6 +219,18 @@ export const pickSetup = (kind: PickKind, state: StateBinding): ComponentIR["set
         ]),
         lit(false),
       ),
+    ),
+  },
+  {
+    name: PICK_SAID,
+    init: cond(
+      binary(
+        "&&",
+        isDefined(member(field, "error")),
+        binary("===", member(field, "value"), lit("")),
+      ),
+      lit(NOTHING_PICKED),
+      member(field, "error"),
     ),
   },
 ];

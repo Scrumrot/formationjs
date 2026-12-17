@@ -96,6 +96,7 @@ export const TextPickControl = ({
   const field = useVisitText(path);
   const heldApart =
     field.value !== "" && choices.some((choice) => String(choice.value) === field.value) === false;
+  const said = field.error !== undefined && field.value === "" ? "Select an option" : field.error;
 
   return (
     <TextField
@@ -106,7 +107,7 @@ export const TextPickControl = ({
       required={required}
       value={field.value}
       error={field.error !== undefined}
-      helperText={field.error ?? description}
+      helperText={said ?? description}
       onChange={(event) => field.setValue(event.target.value)}
       onBlur={field.onBlur}
     >
@@ -147,6 +148,7 @@ export const NumberPickControl = ({
   const field = useVisitNumber(path);
   const heldApart =
     field.value !== "" && choices.some((choice) => String(choice.value) === field.value) === false;
+  const said = field.error !== undefined && field.value === "" ? "Select an option" : field.error;
 
   return (
     <TextField
@@ -157,7 +159,7 @@ export const NumberPickControl = ({
       required={required}
       value={field.value}
       error={field.error !== undefined}
-      helperText={field.error ?? description}
+      helperText={said ?? description}
       onChange={(event) => field.setValue(event.target.value)}
       onBlur={field.onBlur}
     >
