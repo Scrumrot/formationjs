@@ -779,6 +779,39 @@ describe("a type derived from another, and a use of one", () => {
     expect(form.fields.map((field) => field.path.join("."))).toEqual(["id", "extra"]);
   });
 
+  it("reads a file of one of several types as a file, and not as a choice with nothing to choose by", () => {
+    // What Zod writes for `z.file().mime(["image/png", "image/jpeg"])`.
+    const form = ingest(
+      object({
+        several: {
+          type: "string",
+          format: "binary",
+          contentEncoding: "binary",
+          anyOf: [{ contentMediaType: "image/png" }, { contentMediaType: "image/jpeg" }],
+        },
+        one: { type: "string", format: "binary", contentMediaType: "image/png" },
+        // Alternatives that say more than a type are alternatives.
+        other: {
+          type: "string",
+          format: "binary",
+          anyOf: [{ contentMediaType: "image/png", maxLength: 4 }, { contentMediaType: "a/b" }],
+        },
+      }),
+    );
+
+    expect(fieldAt(form, "several").shape).toEqual({
+      kind: "file",
+      multiple: false,
+      accept: ["image/png", "image/jpeg"],
+    });
+    expect(fieldAt(form, "one").shape).toEqual({
+      kind: "file",
+      multiple: false,
+      accept: ["image/png"],
+    });
+    expect(fieldAt(form, "other").shape.kind).toBe("unsupported");
+  });
+
   it("does not choose between branches by a property whose name no field can have", () => {
     // Every branch pins "a.b" to a value of its own, which is what a
     // discriminator is. But a property of that name is read as a field of

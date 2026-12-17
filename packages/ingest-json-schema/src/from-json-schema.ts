@@ -2069,7 +2069,12 @@ const stringShape = (record: JsonRecord, context: Context): Shaped => {
     };
   }
   if (format === "binary" || format === "byte") {
-    return { shape: { kind: "file", multiple: false }, diagnostics: [] };
+    const type = stringOf(own(record, "contentMediaType"));
+
+    return {
+      shape: { kind: "file", multiple: false, ...(type === undefined ? {} : { accept: [type] }) },
+      diagnostics: [],
+    };
   }
 
   const known = format === undefined ? undefined : own(FORMATS, format);
@@ -2334,6 +2339,25 @@ const propertiesOf = (record: JsonRecord): JsonRecord => {
   return isRecord(properties) ? properties : {};
 };
 
+const isBinary = (record: JsonRecord): boolean => {
+  const format = own(record, "format");
+
+  return own(record, "type") === "string" && (format === "binary" || format === "byte");
+};
+
+/** The types alternatives name, where naming one is all each of them does. */
+const mediaTypesOf = (alternatives: readonly unknown[]): readonly string[] | undefined => {
+  const types = alternatives.flatMap((alternative) => {
+    const type = isRecord(alternative) ? stringOf(own(alternative, "contentMediaType")) : undefined;
+
+    return type !== undefined && isRecord(alternative) && Object.keys(alternative).length === 1
+      ? [type]
+      : [];
+  });
+
+  return types.length > 0 && types.length === alternatives.length ? types : undefined;
+};
+
 /**
  * The property that tells a union's branches apart: the one every branch
  * pins to a different value. Of several, OpenAPI's `discriminator.propertyName`
@@ -2537,6 +2561,16 @@ const shapeByKeyword = (
   if (Array.isArray(values)) return enumShape(record, values, inner);
 
   const alternatives = own(record, "oneOf") ?? own(record, "anyOf");
+
+  // A file of one of several types, as Zod writes `z.file().mime([...])`:
+  // the format beside alternatives that each say a type and nothing else.
+  // Read as alternatives it was a choice with nothing to choose by, and the
+  // reason given for generating nothing was that, and not that it is a file.
+  const types = Array.isArray(alternatives) ? mediaTypesOf(alternatives) : undefined;
+
+  if (types !== undefined && isBinary(record)) {
+    return { shape: { kind: "file", multiple: false, accept: types }, diagnostics: [] };
+  }
 
   if (Array.isArray(alternatives) && alternatives.length > 0) {
     return alternativesShape(record, alternatives, inner, trail);
