@@ -65,6 +65,9 @@ export type OrderPage = Readonly<{ items: readonly Order[]; total: number }>;
 export type OrderCreateResult =
   Readonly<{ kind: "created"; record: Order }> | Readonly<{ kind: "conflict" }>;
 
+/** What storing a file's records came to: every one of them stored, and how many. */
+export type OrderImportResult = Readonly<{ kind: "created"; count: number }>;
+
 /**
  * What a remove may be handed to decide with: a function from the record as it
  * is held to whether it goes, or to why it stays. It can be asked more than
@@ -265,6 +268,7 @@ const holds =
 export type OrderRepository = Readonly<{
   list: (query: OrderListQuery) => Promise<OrderPage>;
   create: (input: OrderInput) => Promise<OrderCreateResult>;
+  createAll: (inputs: readonly OrderInput[]) => Promise<OrderImportResult>;
   remove: <Refusal = never>(
     id: OrderKey,
     parting?: OrderParting<Refusal>,
@@ -289,7 +293,9 @@ export const createMemoryOrderRepository = (
   // How many times a revise or a remove asks before it gives up.
   const ATTEMPTS = 5;
 
-  return {
+  // Named, where it would otherwise be returned as it is written, because a
+  // file of records is stored a create at a time.
+  const repository: OrderRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
         .filter(holds(filter))
@@ -305,6 +311,13 @@ export const createMemoryOrderRepository = (
 
       records.set(record.id, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     remove: async <Refusal>(id: OrderKey, parting?: OrderParting<Refusal>) => {
       const attempt = async (left: number): Promise<OrderRemoval<Refusal>> => {
@@ -329,4 +342,6 @@ export const createMemoryOrderRepository = (
       return attempt(ATTEMPTS);
     },
   };
+
+  return repository;
 };

@@ -60,6 +60,10 @@ const SORTED: Readonly<
 const CREATE = `insert into "categories" ("name", "children")
 values ($1, $2::jsonb)
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"categories", "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "categories" ("name", "children") select "name", "children" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "categories"
 set "name" = $2, "children" = $3::jsonb
 where "id" = $1
@@ -117,6 +121,15 @@ export const createPostgresCategoryRepository = (client: SqlClient): CategoryRep
       const [row] = await rows(CREATE, [input.name, json(input.children)]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({ name: input.name, children: input.children })),
+      );
+      const [row] = await rows(CREATE_ALL, [sent]);
+
+      return { kind: "created", count: Number(row?.["created"] ?? 0) };
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [id, input.name, json(input.children)]);

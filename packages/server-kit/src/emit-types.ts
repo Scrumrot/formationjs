@@ -32,6 +32,7 @@ export const typesExports = (resource: Resource, names: ServerNames): readonly s
   ...(narrowsList(resource) ? [names.filterType] : []),
   ...(supports(resource, "list") ? [names.sortType, names.pageType] : []),
   ...(refusesRequests(resource) ? [names.issueType] : []),
+  ...(supports(resource, "create") ? [names.rowIssueType] : []),
 ];
 
 /**

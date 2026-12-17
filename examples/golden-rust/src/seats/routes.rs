@@ -10,7 +10,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
 
-use super::handlers::{self, Arrived, Audit, AuditOperation, MAX_BODY_BYTES, SeatAnswer, SeatBody};
+use super::handlers::{
+    self, Arrived, Audit, AuditOperation, MAX_BODY_BYTES, MAX_CSV_BYTES, SeatAnswer, SeatBody,
+    SeatFile,
+};
 use super::repository::{SeatRepository, SeatStorageError};
 
 /// axum's response for an answer. Everything it says was decided in `handlers`.
@@ -56,6 +59,10 @@ fn send(answer: Result<SeatAnswer, SeatStorageError>) -> Response {
             Json(record),
         )
             .into_response(),
+        // How many records a file of them stored: all of them.
+        SeatAnswer::Imported { created } => {
+            (status, Json(serde_json::json!({ "created": created }))).into_response()
+        }
         // Where the record now lives is added by the route that created it,
         // which is the one that knows what address it was asked at.
         SeatAnswer::Created { record, .. } => (
@@ -192,6 +199,17 @@ fn out_of_time(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// A request body as the bytes of a file of records: read up to the limit the
+/// handlers declare for one and no further, and handed over unread, as a body
+/// is (`body_of`), and refused the same way.
+async fn file_of(body: Body) -> SeatFile {
+    match axum::body::to_bytes(body, MAX_CSV_BYTES).await {
+        Ok(bytes) => SeatFile::Bytes(bytes.to_vec()),
+        Err(error) if out_of_time(&error) => SeatFile::TimedOut,
+        Err(_) => SeatFile::TooLarge,
+    }
+}
+
 /// The header a list answered as CSV says how many records the list has in.
 const TOTAL_COUNT: HeaderName = HeaderName::from_static("x-total-count");
 
@@ -304,7 +322,15 @@ async fn create<R: SeatRepository, A: Audit>(
     request: Request,
 ) -> Response {
     let arrived = arrived_of(&headers, peer);
-    let answer = handlers::create(&*repository, body_of(request.into_body())).await;
+    let answer = if handlers::sends_csv(
+        headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+    ) {
+        handlers::create_from_csv(&*repository, file_of(request.into_body())).await
+    } else {
+        handlers::create(&*repository, body_of(request.into_body())).await
+    };
     let answer = handlers::recorded(&audit, AuditOperation::Create, None, &arrived, answer).await;
     // The path the request was sent to is the path these routes are nested
     // under, as it was asked for and not as a pattern.
@@ -380,7 +406,7 @@ async fn remove<R: SeatRepository, A: Audit>(
 ///
 /// GET    /            a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
 /// GET    /{seat_key}  one record, with its version as its ETag, or 404
-/// POST   /            create from a JSON body: 201 with a Location, 422 with issues, or 409
+/// POST   /            create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none
 /// PUT    /{seat_key}  replace from a JSON body: 200, 422 with issues, 404, or 412
 /// PATCH  /{seat_key}  replace the fields a JSON body names: 200, 422 with issues, 404, or 412
 /// DELETE /{seat_key}  204, 404, or 412

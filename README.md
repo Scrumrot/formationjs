@@ -1404,7 +1404,35 @@ with a `'` before it, and quoted. So is text with quotes of its own before one o
 (`'=1` is written `''=1`), so that taking one quote off a guarded cell gives back what
 was written. `-5` held as a number is a number and is left alone. The
 client has `listCsv(query)` beside `list`: it takes what `list` takes, and answers the
-file, how many rows it holds and the total. A file is not taken back in yet.
+file, how many rows it holds and the total.
+
+A file is also taken in. `POST /orders` with a `Content-Type` of `text/csv` (in any case,
+with any parameters) is a file of records to create, and any other `Content-Type` is a
+create read as JSON, as it always was. It is taken only where the resource has a create,
+and is asked who is calling first, as a create is. The file is UTF-8, with or without a
+byte order mark, read as RFC 4180: a row naming the columns, then a row for each record,
+rows ended by CR LF or LF, the last with or without one; a wholly empty line is skipped
+and still counted. Each column has to be a field a record is created with, named once.
+A cell that is empty and unquoted is the field left out where it may be, and null where
+it may not; `""` is empty text. In a text field the cell is the text, with one `'` taken
+off where the way out put it before a formula, so a file saved from the list goes back
+in as it was. A number is read as JSON reads one, a whole number has to be whole, true and
+false are in any case, and a group or a list is its JSON. Then each record is checked as a
+create's body is, by the same validator, with the same checks of what storage can hold and
+of the records it points at. All of them are stored or none: in Postgres in one statement,
+in memory with nothing kept until every record has passed. The answer is a 201 with
+`{ "created": 3 }` and no `Location`, and a file of the header alone is `{ "created": 0 }`.
+A file that is not UTF-8, or has a quote that never closes or text after a closing one, is
+a 400 with the `row` it stopped on. Past 5 MiB it is a 413, and past 10,000 records a 422
+that stores nothing. Anything else wrong is a 422 whose issues each say the `row` they are
+on (the first row is 1), the field and the message, the first 100 of them, with how many
+there are in `total`; a key that is taken, or that a row before it in the file has, is an
+issue of its row, and so is a record that points at nothing. A file taken in is put on
+record once, as a create with no key and the number it stored. The client has
+`createFromCsv(csv)`, which sends `text/csv; charset=utf-8` and replies `ok` with
+`created`, `invalid` with `issues` (each with its `row`) and `total`, `malformed` with
+`row`, `too_large`, or what `create` is refused with by who may call it. The list page has
+no Import button yet.
 
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |
@@ -1644,7 +1672,8 @@ orders/
 
 A list asked for as CSV is answered by the Rust service with the same bytes the TypeScript
 one writes, numbers among them: a fraction that holds a whole number is `12`, as JavaScript
-writes it, and not serde's `12.0`.
+writes it, and not serde's `12.0`. A file of records sent to it is read by a reader of its
+own and answered with the same bytes as well, issue for issue and row for row.
 
 ```rust
 let app = Router::new().nest(

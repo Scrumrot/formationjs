@@ -19,6 +19,7 @@ export type {
 export { createVisitHandlers } from "./handlers";
 export type {
   VisitIssue,
+  VisitRowIssue,
   VisitProblem,
   VisitAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   VisitListCsvReply,
   VisitReadReply,
   VisitCreateReply,
+  VisitImportReply,
   VisitUpdateReply,
   VisitReviseReply,
   VisitRemoveReply,

@@ -151,7 +151,8 @@ describe("the web side of a resource whose routes are in Rust", () => {
     expect(web.rest).toBe(beside.rest);
     expect(beside.taken).toEqual([
       { from: "repository", types: ["OrderFilter", "OrderPage", "OrderSort"] },
-      { from: "handlers", types: ["OrderIssue"] },
+      // An issue, and an issue at a row of a file of records.
+      { from: "handlers", types: ["OrderIssue", "OrderRowIssue"] },
     ]);
     // The same types in the same order, from the one module.
     expect(web.taken).toEqual([{ from: "types", types: typesOf(beside) }]);
@@ -182,6 +183,7 @@ describe("the web side of a resource whose routes are in Rust", () => {
       "OrderSort",
       "OrderPage",
       "OrderIssue",
+      "OrderRowIssue",
     ]);
     // Types alone: there is nothing in it for a browser to download and run.
     expect(types).not.toMatch(/^(export )?(const|function|let|var|class|enum) /m);

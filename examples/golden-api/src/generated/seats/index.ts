@@ -19,6 +19,7 @@ export type {
 export { createSeatHandlers } from "./handlers";
 export type {
   SeatIssue,
+  SeatRowIssue,
   SeatProblem,
   SeatAnswer,
   Arrived,
@@ -43,6 +44,7 @@ export type {
   SeatListCsvReply,
   SeatReadReply,
   SeatCreateReply,
+  SeatImportReply,
   SeatUpdateReply,
   SeatReviseReply,
   SeatRemoveReply,

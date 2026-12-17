@@ -138,6 +138,12 @@ pub trait VisitRepository: Send + Sync + 'static {
         &self,
         input: VisitInput,
     ) -> impl Future<Output = Result<VisitCreated, VisitStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<VisitInput>,
+    ) -> impl Future<Output = Result<usize, VisitStorageError>> + Send;
     fn update(
         &self,
         key: VisitKey,
@@ -367,6 +373,27 @@ impl VisitRepository for MemoryVisitRepository {
 
         held.records.insert(key, record.clone());
         Ok(VisitCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<VisitInput>) -> Result<usize, VisitStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for _input in inputs {
+            held.last += 1;
+
+            let key = held.last;
+            let now = now();
+            let record = Visit {
+                id: key,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            };
+
+            held.records.insert(key, record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

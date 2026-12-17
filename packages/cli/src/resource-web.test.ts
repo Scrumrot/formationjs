@@ -260,10 +260,10 @@ describe("the same emitters, the same text", () => {
     // One statement where the TypeScript client has two: its two modules
     // are one module here, and it is not imported from twice.
     expect(inWeb(web, "client.ts")).toContain(
-      'import type { ProductFilter, ProductPage, ProductSort, ProductIssue } from "./types";',
+      'import type { ProductFilter, ProductPage, ProductSort, ProductIssue, ProductRowIssue } from "./types";',
     );
     expect(beside(twin, "client.ts")).toContain(
-      'import type { ProductFilter, ProductPage, ProductSort } from "./repository";\nimport type { ProductIssue } from "./handlers";',
+      'import type { ProductFilter, ProductPage, ProductSort } from "./repository";\nimport type { ProductIssue, ProductRowIssue } from "./handlers";',
     );
   });
 
@@ -277,6 +277,8 @@ describe("the same emitters, the same text", () => {
       "ProductSort",
       "ProductPage",
       "ProductIssue",
+      // An issue at a row of a file of records, which a create takes.
+      "ProductRowIssue",
     ]);
     // Comment and all: a declaration here is one of theirs, moved.
     expect(declared.filter((block) => !server.includes(block))).toEqual([]);
@@ -293,7 +295,7 @@ describe("the same emitters, the same text", () => {
       'export { productInputSchema } from "./model";',
       'export type { Product, ProductInput, ProductKey } from "./model";',
       // Once, though the binding names the module in two places.
-      'export type { ProductFilter, ProductSort, ProductPage, ProductIssue } from "./types";',
+      'export type { ProductFilter, ProductSort, ProductPage, ProductIssue, ProductRowIssue } from "./types";',
       'export { createProductClient } from "./client";',
       expect.stringContaining('} from "./client";'),
       "",

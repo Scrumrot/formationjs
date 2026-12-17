@@ -209,7 +209,8 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   ...(supports(resource, "delete") ? ["if (answer.status === 204) return c.body(null, 204);"] : []),
   ...(supports(resource, "create")
     ? [
-        "if (answer.status === 201) {",
+        // A create's 201 has a location, and a file of records' has none.
+        `if ("location" in answer) {`,
         `c.header("Location", \`\${c.req.path.replace(/\\/$/, "")}/\${answer.location}\`);`,
         "}",
       ]
@@ -314,6 +315,72 @@ const bodyOf: readonly string[] = [
 ];
 
 /**
+ * Reading a file of records, emitted only where a create takes one: as bytes,
+ * counted as they arrive to `MAX_CSV_BYTES` and no further, as a JSON body is
+ * counted to its own limit. Bytes and not text, because a file that is not
+ * UTF-8 is refused on the row where it stops being text, which the handlers
+ * find out from the bytes.
+ *
+ * The chunks are kept as they arrive and joined once, at the end: a file
+ * joined a chunk at a time would be copied whole for every chunk.
+ */
+const fileOf: readonly string[] = [
+  "/**",
+  " * A body as bytes, counted as it arrives and read no further once it is over",
+  " * `MAX_CSV_BYTES`: then `TOO_LARGE`. The chunks are joined once, at the end.",
+  " */",
+  `const bytesOf = async (body: Request["body"]): Promise<Uint8Array | typeof TOO_LARGE> => {`,
+  "const reader = body?.getReader();",
+  "// One chunk per turn, carrying the chunks so far and how many bytes they are.",
+  "const read = async (",
+  "chunks: readonly Uint8Array[],",
+  "size: number,",
+  "): Promise<Uint8Array | typeof TOO_LARGE> => {",
+  "const chunk = await reader?.read();",
+  "",
+  "if (chunk === undefined || chunk.done)",
+  "return chunks.reduce<Readonly<{ whole: Uint8Array; at: number }>>(",
+  "({ whole, at }, part) => {",
+  "whole.set(part, at);",
+  "",
+  "return { whole, at: at + part.byteLength };",
+  "},",
+  "{ whole: new Uint8Array(size), at: 0 },",
+  ").whole;",
+  "// The rest is left unread, and not cancelled, as for a JSON body.",
+  "if (size + chunk.value.byteLength > MAX_CSV_BYTES) return TOO_LARGE;",
+  "",
+  "return read([...chunks, chunk.value], size + chunk.value.byteLength);",
+  "};",
+  "",
+  "return read([], 0);",
+  "};",
+  "",
+  "/**",
+  " * A request's body as the bytes of a file of records. In its place, `TOO_LARGE`",
+  " * for one over `MAX_CSV_BYTES`, `TIMED_OUT` for one the request ran out of time",
+  " * before reading, and `MALFORMED` for one that stopped arriving part way.",
+  " *",
+  " * A body some middleware of the app's has already read is the bytes Hono kept,",
+  " * held to the same limit.",
+  " */",
+  "const fileOf = async (",
+  "c: Context,",
+  "): Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED> => {",
+  "try {",
+  "if (!c.req.raw.bodyUsed) return await bytesOf(c.req.raw.body);",
+  "",
+  "const kept = new Uint8Array(await c.req.arrayBuffer());",
+  "",
+  "return kept.byteLength > MAX_CSV_BYTES ? TOO_LARGE : kept;",
+  "} catch (cause) {",
+  "return outOfTime(cause) ? TIMED_OUT : MALFORMED;",
+  "}",
+  "};",
+  "",
+];
+
+/**
  * `who` is the caller as a handler's first argument, with its comma, where the
  * resource asks who is calling, and nothing where it does not.
  *
@@ -344,8 +411,17 @@ const routes = (
   ],
   // A body is handed over as a way of reading it. The handlers call it once
   // they know the caller may, so one who may not is refused with it unread.
+  // A body whose `Content-Type` is `text/csv` is a file of records, and any other
+  // is a create's, read as JSON as it always was.
   create: [
-    `app.post("/", async (c) => send(c, await handlers.create(${who}() => bodyOf(c)${how("create")})));`,
+    `app.post("/", async (c) =>`,
+    "send(",
+    "c,",
+    `sendsCsv(c.req.header("Content-Type"))`,
+    `? await handlers.createFromCsv(${who}() => fileOf(c)${how("create")})`,
+    `: await handlers.create(${who}() => bodyOf(c)${how("create")}),`,
+    "),",
+    ");",
   ],
   update: [
     `app.put("/:${key}", async (c) =>`,
@@ -378,8 +454,8 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
     // description says, too.
     create:
       resource.key.mintedBy === "client"
-        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
-        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none`
+        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none`,
     update: [
       `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
       ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
@@ -409,12 +485,13 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     `import { Hono } from "hono";`,
     `import type { Context } from "hono";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : [])].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
     ...(readsBody(resource) ? bodyOf : []),
+    ...(supports(resource, "create") ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
     ...(guarded || recorded ? [...sentOnce, ...linesOf] : []),

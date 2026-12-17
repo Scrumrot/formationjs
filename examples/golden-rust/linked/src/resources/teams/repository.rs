@@ -159,6 +159,12 @@ pub trait TeamRepository: Send + Sync + 'static {
         &self,
         input: TeamInput,
     ) -> impl Future<Output = Result<TeamCreated, TeamStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<TeamInput>,
+    ) -> impl Future<Output = Result<usize, TeamStorageError>> + Send;
     fn update(
         &self,
         key: TeamKey,
@@ -361,6 +367,23 @@ impl TeamRepository for MemoryTeamRepository {
 
         held.records.insert(record.id.clone(), record.clone());
         Ok(TeamCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<TeamInput>) -> Result<usize, TeamStorageError> {
+        let mut held = self.held();
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = uuid::Uuid::new_v4().to_string();
+            let record = Team {
+                id: key,
+                name: input.name,
+            };
+
+            held.records.insert(record.id.clone(), record);
+        }
+
+        Ok(count)
     }
 
     async fn update(

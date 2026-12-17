@@ -232,19 +232,22 @@ switch (reply.kind) {
 }
 ```
 
-| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                                               |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `list(query?)`                | `ok` (with `page`); `invalid` (with `issues`) where the list has filters                                          |
-| `listCsv(query?)`             | `ok` (with `csv`, `rows`, `total`); `invalid` (with `issues`) where the list has filters                          |
-| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                                   |
-| `create(body)`                | `created` (with `record`), `invalid` (with `issues`), `too_large`, `conflict`                                     |
-| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid` (with `issues`), `too_large`, `not_found`, `conflict`, `changed` |
-| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`                  |
-| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`                                                                     |
+| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                                                   |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `list(query?)`                | `ok` (with `page`); `invalid` (with `issues`) where the list has filters                                              |
+| `listCsv(query?)`             | `ok` (with `csv`, `rows`, `total`); `invalid` (with `issues`) where the list has filters                              |
+| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                                       |
+| `create(body)`                | `created` (with `record`), `invalid` (with `issues`), `too_large`, `conflict`                                         |
+| `createFromCsv(csv)`          | `ok` (with `created`), `invalid` (with `issues`, each with `row`, and `total`), `malformed` (with `row`), `too_large` |
+| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid` (with `issues`), `too_large`, `not_found`, `conflict`, `changed`     |
+| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`                      |
+| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`                                                                         |
 
 `list` takes `{ limit?, offset?, filter?, sort? }`. `filter` is typed `<Name>Filter`: only the fields the list is narrowed by, each as its own type, so a filter the routes would refuse by name does not compile. The ends of a range are in it under the parameters' own names, `{ "total.from": 10, "createdAt.to": "2030-01-21T00:00:00Z" }`: a number for a number, and text for a day or a point in time. `sort` is typed `<Name>Sort`, `{ by, descending? }`, where `by` is one of the names the list can be sorted by and no other string.
 
-A list is also a CSV file (from 0.5.0). The routes answer `GET /<plural>` as CSV where `Accept` names `text/csv` (not `*/*`, and not with `q=0`), and JSON otherwise, as before. It is the same list, narrowed, sorted and refused alike; `limit` goes up to 10,000 and is 10,000 when not given, `offset` is as before, and `X-Total-Count` says how many records the list has, so a file cut short shows it. The file has a UTF-8 BOM, a header row of the record's top-level fields and CR LF after every row. Text a spreadsheet would run as a formula (starting `=`, `+`, `-`, `@`, a tab or a carriage return) is written with a `'` before it, so whatever reads such a file back has to take that off. Call `listCsv` (it takes what `list` takes) and do not write a CSV writer, an export route or a query parameter for one; the generated list page already has an Export button that hands the browser `<plural>.csv` as the list is narrowed and sorted. A file is not taken back in yet: do not write an import route.
+A list is also a CSV file (from 0.5.0). The routes answer `GET /<plural>` as CSV where `Accept` names `text/csv` (not `*/*`, and not with `q=0`), and JSON otherwise, as before. It is the same list, narrowed, sorted and refused alike; `limit` goes up to 10,000 and is 10,000 when not given, `offset` is as before, and `X-Total-Count` says how many records the list has, so a file cut short shows it. The file has a UTF-8 BOM, a header row of the record's top-level fields and CR LF after every row. Text a spreadsheet would run as a formula (starting `=`, `+`, `-`, `@`, a tab or a carriage return) is written with a `'` before it, so whatever reads such a file back has to take that off. Call `listCsv` (it takes what `list` takes) and do not write a CSV writer, an export route or a query parameter for one; the generated list page already has an Export button that hands the browser `<plural>.csv` as the list is narrowed and sorted.
+
+A file is also taken back in (from 0.5.0). `POST /<plural>` with `Content-Type: text/csv` is a file of records to create, where the resource has a create: a header row of fields a record is created with, then one row per record, up to 5 MiB and 10,000 records. Every record is checked as a create's body is, and all are stored or none. It answers 201 with `{ "created": n }`, or 422 with issues that each carry the `row` (the header is row 1), the first 100 and a `total`; 400 with a `row` for a file that is not UTF-8 or not CSV. An empty cell is a field left out (null where it cannot be left out), `""` is empty text, and the `'` the way out puts before a formula is taken off, so a file `listCsv` gave goes back in as it was. Call `createFromCsv(csv)` and do not write a CSV reader, an import route or a loop of `create` calls, which would store half a file. There is no Import button on the generated page: a page that needs one reads the chosen file as text and passes it to `createFromCsv`, and shows each issue with its row.
 
 `revise` sends a `PATCH`. Its `patch` is typed `<Name>Patch`: any of the body's fields, each as its own type or null.
 

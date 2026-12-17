@@ -2,6 +2,7 @@
 import type { Member, MemberKey } from "./model";
 import type {
   MemberChange,
+  MemberImportResult,
   MemberParting,
   MemberRemoval,
   MemberRepository,
@@ -71,6 +72,10 @@ const SORTED: Readonly<Record<MemberSort["by"], readonly [ascending: string, des
 const CREATE = `insert into "members" ("name", "team_id", "mentor_id", "badge_code", "desk_number")
 values ($1, $2, $3, $4, $5)
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"members", "row"."value") as "record"),
+"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when "sent"."team_id" is not null and not exists (select from "teams" as "held" where "held"."id" = "sent"."team_id") then 'teamId' when "sent"."mentor_id" is not null and not exists (select from "members" as "held" where "held"."id" = "sent"."mentor_id") then 'mentorId' when "sent"."badge_code" is not null and not exists (select from "badges" as "held" where "held"."code" = "sent"."badge_code") then 'badgeCode' when "sent"."desk_number" is not null and not exists (select from "desks" as "held" where "held"."number" = "sent"."desk_number") then 'deskNumber' end as "why" from "sent") as "asked" where "why" is not null),
+"stored" as (insert into "members" ("name", "team_id", "mentor_id", "badge_code", "desk_number") select "name", "team_id", "mentor_id", "badge_code", "desk_number" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "members"
 set "name" = $2, "team_id" = $3, "mentor_id" = $4, "badge_code" = $5, "desk_number" = $6
 where "id" = $1
@@ -158,7 +163,7 @@ const releasing = async <Result>(
   }
 };
 
-// How many times a revise or a remove asks before it gives up: see the repository type.
+// How many times a revise, a remove or a file of records asks before it gives up.
 const ATTEMPTS = 5;
 
 const toRecord = (row: Row): Member => ({
@@ -225,6 +230,49 @@ export const createPostgresMemberRepository = (client: SqlClient): MemberReposit
           ? { kind: "conflict" }
           : { kind: "created", record: toRecord(row) };
       }),
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({
+          name: input.name,
+          team_id: input.teamId,
+          mentor_id: input.mentorId,
+          badge_code: input.badgeCode,
+          desk_number: input.deskNumber,
+        })),
+      );
+      const attempt = async (left: number): Promise<MemberImportResult> => {
+        try {
+          const [row] = await rows(CREATE_ALL, [sent]);
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+
+          return refused.length === 0
+            ? { kind: "created", count: Number(row?.["created"] ?? 0) }
+            : {
+                kind: "refused",
+                refusals: refused.map(([index, why]) => ({
+                  index,
+                  kind: "dangling" as const,
+                  field: why as MemberReference,
+                })),
+              };
+        } catch (thrown) {
+          // Somebody else's write came between what was asked and what was stored,
+          // and the table refused the statement whole: nothing was stored. Asked
+          // again, the statement finds what that write did.
+          const code =
+            typeof thrown === "object" && thrown !== null
+              ? (thrown as Readonly<Record<string, unknown>>)["code"]
+              : undefined;
+
+          if (left > 1 && (code === "23505" || code === "23503")) return attempt(left - 1);
+
+          throw thrown;
+        }
+      };
+
+      return attempt(ATTEMPTS);
+    },
     update: async (id, input) =>
       pointing<MemberUpdateResult>(async () => {
         const [row] = await rows(UPDATE, [

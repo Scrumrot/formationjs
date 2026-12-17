@@ -4,8 +4,9 @@ use sqlx::types::Json;
 
 use super::model::{Member, MemberInput, MemberKey};
 use super::repository::{
-    MemberCreated, MemberListQuery, MemberPage, MemberReference, MemberReferrer, MemberRemoved,
-    MemberRepository, MemberRevised, MemberSort, MemberSortBy, MemberStorageError, MemberUpdated,
+    MemberCreated, MemberImportRefusal, MemberImported, MemberListQuery, MemberPage,
+    MemberReference, MemberReferrer, MemberRemoved, MemberRepository, MemberRevised, MemberSort,
+    MemberSortBy, MemberStorageError, MemberUpdated,
 };
 
 // Every statement reads a row as one JSON document, built in SQL with the name
@@ -102,6 +103,11 @@ select jsonb_build_object(
   'deskNumber', "desk_number"
 )
 from "row""#;
+
+const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),
+"refused" as (select "index", "why" from (select "sent"."at" - 1 as "index", case when ("sent"."value"->>'teamId')::uuid is not null and not exists (select from "teams" as "held" where "held"."id" = ("sent"."value"->>'teamId')::uuid) then 'teamId' when ("sent"."value"->>'mentorId')::uuid is not null and not exists (select from "members" as "held" where "held"."id" = ("sent"."value"->>'mentorId')::uuid) then 'mentorId' when ("sent"."value"->>'badgeCode')::text is not null and not exists (select from "badges" as "held" where "held"."code" = ("sent"."value"->>'badgeCode')::text) then 'badgeCode' when ("sent"."value"->>'deskNumber')::bigint is not null and not exists (select from "desks" as "held" where "held"."number" = ("sent"."value"->>'deskNumber')::bigint) then 'deskNumber' end as "why" from "sent") as "asked" where "why" is not null),
+"stored" as (insert into "members" ("name", "team_id", "mentor_id", "badge_code", "desk_number") select ("sent"."value"->>'name')::text, ("sent"."value"->>'teamId')::uuid, ("sent"."value"->>'mentorId')::uuid, ("sent"."value"->>'badgeCode')::text, ("sent"."value"->>'deskNumber')::bigint from "sent" where not exists (select from "refused") order by "at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
 
 const UPDATE: &str = r#"with "row" as (
   update "members"
@@ -269,6 +275,72 @@ impl MemberRepository for PostgresMemberRepository {
             Ok(Json(record)) => MemberCreated::Created(record),
             Err(error) => MemberCreated::Dangling(dangling(error)?),
         })
+    }
+
+    // The row it answers with is how many, and what was refused, as JSON.
+    #[allow(clippy::type_complexity)]
+    async fn create_all(
+        &self,
+        inputs: Vec<MemberInput>,
+    ) -> Result<MemberImported, MemberStorageError> {
+        /// How many times the statement is run before a write that keeps coming
+        /// between is passed on as the error it is.
+        const ATTEMPTS: usize = 3;
+
+        let mut attempt = 1;
+
+        loop {
+            let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> =
+                sqlx::query_as(CREATE_ALL)
+                    .bind(Json(&inputs))
+                    .fetch_one(&self.pool)
+                    .await;
+
+            match row {
+                Ok((created, Json(refused))) => {
+                    if refused.is_empty() {
+                        return Ok(MemberImported::Created(
+                            usize::try_from(created).unwrap_or_default(),
+                        ));
+                    }
+
+                    return Ok(MemberImported::Refused(
+                        refused
+                            .into_iter()
+                            .filter_map(|(index, why)| match why.as_str() {
+                                "teamId" => Some(MemberImportRefusal::Dangling(
+                                    index,
+                                    MemberReference::TeamId,
+                                )),
+                                "mentorId" => Some(MemberImportRefusal::Dangling(
+                                    index,
+                                    MemberReference::MentorId,
+                                )),
+                                "badgeCode" => Some(MemberImportRefusal::Dangling(
+                                    index,
+                                    MemberReference::BadgeCode,
+                                )),
+                                "deskNumber" => Some(MemberImportRefusal::Dangling(
+                                    index,
+                                    MemberReference::DeskNumber,
+                                )),
+                                _ => None,
+                            })
+                            .collect(),
+                    ));
+                }
+                Err(error)
+                    if attempt < ATTEMPTS
+                        && error
+                            .as_database_error()
+                            .and_then(|refusal| refusal.code())
+                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     async fn update(

@@ -3,7 +3,7 @@ import type { z } from "zod";
 
 import type { Team, TeamKey, teamInputSchema } from "./model";
 import type { TeamFilter, TeamPage, TeamSort } from "./repository";
-import type { TeamIssue } from "./handlers";
+import type { TeamIssue, TeamRowIssue } from "./handlers";
 
 /**
  * What a caller sends to create or replace a team: the *input* side of the
@@ -76,6 +76,13 @@ export type TeamCreateReply =
   | Readonly<{ kind: "too_large" }>
   | TeamFailure;
 
+export type TeamImportReply =
+  | Readonly<{ kind: "ok"; created: number }>
+  | Readonly<{ kind: "invalid"; issues: readonly TeamRowIssue[]; total: number }>
+  | Readonly<{ kind: "malformed"; row: number }>
+  | Readonly<{ kind: "too_large" }>
+  | TeamFailure;
+
 export type TeamUpdateReply =
   | Readonly<{ kind: "replaced"; record: TeamWire; version?: string }>
   | Readonly<{ kind: "invalid"; issues: readonly TeamIssue[] }>
@@ -120,6 +127,13 @@ export type TeamClient = Readonly<{
   ) => Promise<TeamListCsvReply>;
   read: (id: TeamKey) => Promise<TeamReadReply>;
   create: (body: TeamBody) => Promise<TeamCreateReply>;
+  /**
+   * A file of records, taken in: every one, or none. Its first row names the
+   * columns, each a field `create` takes; the rest are records, read as
+   * `listCsv` writes them. Up to 5242880 bytes and 10000 records, and an
+   * issue of the file says the row it is on.
+   */
+  createFromCsv: (csv: string) => Promise<TeamImportReply>;
   update: (id: TeamKey, body: TeamBody, version?: string) => Promise<TeamUpdateReply>;
   revise: (id: TeamKey, changes: TeamPatch, version?: string) => Promise<TeamReviseReply>;
   remove: (id: TeamKey, version?: string) => Promise<TeamRemoveReply>;
@@ -258,6 +272,49 @@ const issuesIn = async (response: Response): Promise<readonly TeamIssue[] | type
     : UNDECODED;
 };
 
+/** Whether a decoded value is a whole number of at least `least`. */
+const isCount = (value: unknown, least: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= least;
+
+/** How many records a file stored, out of its 201, or `UNDECODED`. */
+const createdIn = async (response: Response): Promise<number | typeof UNDECODED> => {
+  const value = await decode(response);
+
+  return isObject(value) && isCount(value["created"], 0) ? value["created"] : UNDECODED;
+};
+
+/**
+ * The row a file stopped being one on, out of its 400, or `UNDECODED` where
+ * the 400 is not the routes' own.
+ */
+const rowIn = async (response: Response): Promise<number | typeof UNDECODED> => {
+  const value = await decode(response);
+
+  return isObject(value) && value["error"] === "malformed" && isCount(value["row"], 1)
+    ? value["row"]
+    : UNDECODED;
+};
+
+/**
+ * A file's issues out of its 422, each with its row, and how many there were
+ * in all; or `UNDECODED` where the 422 is not the routes' own.
+ */
+const rowIssuesIn = async (
+  response: Response,
+): Promise<Readonly<{ issues: readonly TeamRowIssue[]; total: number }> | typeof UNDECODED> => {
+  const value = await decode(response);
+
+  return isObject(value) &&
+    value["error"] === "invalid" &&
+    Array.isArray(value["issues"]) &&
+    value["issues"].every(
+      (issue) => isIssue(issue) && isObject(issue) && isCount(issue["row"], 1),
+    ) &&
+    isCount(value["total"], value["issues"].length)
+    ? { issues: typed<readonly TeamRowIssue[]>(value["issues"]), total: value["total"] }
+    : UNDECODED;
+};
+
 const unexpected = (response: Response): TeamFailure => ({
   kind: "unexpected",
   status: response.status,
@@ -347,6 +404,33 @@ export const createTeamClient = (options: TeamClientOptions): TeamClient => {
     }
   };
 
+  /**
+   * Sends a file of records, as `call` sends a body: everything that can go
+   * wrong before an answer arrives is a reply. The file is sent as the text it
+   * is, as UTF-8, which is what the routes read it as.
+   */
+  const sendCsv = async (
+    csv: string,
+  ): Promise<
+    | Readonly<{ kind: "answered"; response: Response }>
+    | Readonly<{ kind: "unreachable"; cause: unknown }>
+  > => {
+    try {
+      const response = await send(collection, {
+        method: "POST",
+        headers: {
+          ...(typeof options.headers === "function" ? options.headers() : options.headers),
+          "content-type": "text/csv; charset=utf-8",
+        },
+        body: csv,
+      });
+
+      return { kind: "answered", response };
+    } catch (cause) {
+      return { kind: "unreachable", cause };
+    }
+  };
+
   return {
     list: async (query = {}) => {
       const reply = await call(() => listed(query), "GET");
@@ -413,6 +497,27 @@ export const createTeamClient = (options: TeamClientOptions): TeamClient => {
       return record === UNDECODED
         ? unexpected(reply.response)
         : { kind: "created", record, ...versionIn(reply.response) };
+    },
+    createFromCsv: async (csv) => {
+      const reply = await sendCsv(csv);
+
+      if (reply.kind === "unreachable") return reply;
+      if (reply.response.status === 413) return { kind: "too_large" };
+      if (reply.response.status === 400) {
+        const row = await rowIn(reply.response);
+
+        return row === UNDECODED ? unexpected(reply.response) : { kind: "malformed", row };
+      }
+      if (reply.response.status === 422) {
+        const refused = await rowIssuesIn(reply.response);
+
+        return refused === UNDECODED ? unexpected(reply.response) : { kind: "invalid", ...refused };
+      }
+      if (reply.response.status !== 201) return unexpected(reply.response);
+
+      const created = await createdIn(reply.response);
+
+      return created === UNDECODED ? unexpected(reply.response) : { kind: "ok", created };
     },
     update: async (id, body, version) => {
       if (unaddressable(id)) return { kind: "not_found" };

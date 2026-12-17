@@ -9,6 +9,7 @@ import {
   listWhere,
   mappedColumns,
   narrowingParameters,
+  pointingColumns,
   recordExpression,
   sortOrders,
   stampExpression,
@@ -20,6 +21,7 @@ import { fieldName, filterFields, inputFields, rangeFields, supports } from "@fo
 import type { ModelPlan } from "./emit-model.js";
 import { readsBody } from "./emit-model.js";
 import { addressesOne, conflicts } from "./emit-handlers.js";
+import { refusesImport } from "./emit-import.js";
 import type { RustNames } from "./names.js";
 import { referenceVariants, sortVariants } from "./names.js";
 import { dangles, pinned, updateDangles } from "./references.js";
@@ -260,6 +262,138 @@ const statementsFor = (resource: Resource): Statements => {
           ]),
     remove: `delete from ${table} where ${keyColumn} = ${key} returning 1`,
   };
+};
+
+/**
+ * The one statement that stores a file of records: every one of them, or
+ * none. One statement, so that it needs no transaction and is all or nothing
+ * by itself; the TypeScript repository runs its twin (`createAllSql` in
+ * `@formationjs/db-postgres`), which differs in how a value is taken out of
+ * what was sent: each column out of the record's JSON as a create takes it.
+ *
+ * Each record is asked, in order, what would refuse it: a key the client
+ * mints that is held already, or by a record before it in the file; a field
+ * that names a record there is not, unless it is the record itself. Only where
+ * none is refused is any stored, in the order of the file. It answers with how
+ * many, and with what was refused, each as its place in the file and why.
+ */
+const createAllStatement = (resource: Resource): string => {
+  const columns = mappedColumns(resource);
+  const table = ident(tableName(resource));
+  const keyMapped = columns.find((mapped) => isKey(resource, mapped));
+  const keyColumn = ident(keyMapped?.column.name ?? "id");
+  const writable = inputFields(resource).map(fieldName);
+  const written = columns.filter((mapped) => writable.includes(mapped.column.field));
+  const from = (mapped: MappedColumn): string =>
+    sentValue(mapped, 1).replace(/\$1(?!\d)/g, `"sent"."value"`);
+  const client = resource.key.mintedBy === "client" && keyMapped !== undefined;
+  const sentKey = client && keyMapped !== undefined ? from(keyMapped) : "";
+  const pointing = pointingColumns(resource).filter((entry) =>
+    resource.references.some((reference) => reference.field === entry.field),
+  );
+  const reasons = [
+    ...(client
+      ? [
+          `when exists (select from ${table} as "held" where "held".${keyColumn} = ${sentKey}) then 'taken'`,
+          `when row_number() over (partition by ${sentKey} order by "sent"."at") > 1 then 'repeated'`,
+        ]
+      : []),
+    ...pointing.flatMap((entry) => {
+      const mapped = columns.find((candidate) => candidate.column.name === entry.column);
+      const own = client && entry.table === tableName(resource);
+
+      return mapped === undefined
+        ? []
+        : [
+            `when ${from(mapped)} is not null${own ? ` and ${from(mapped)} is distinct from ${sentKey}` : ""} and not exists (select from ${ident(entry.table)} as "held" where "held".${ident(entry.key)} = ${from(mapped)}) then '${entry.field.replace(/'/g, "''")}'`,
+          ];
+    }),
+  ];
+
+  return [
+    `with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),`,
+    reasons.length === 0
+      ? `"refused" as (select 0 as "index", '' as "why" where false),`
+      : `"refused" as (select "index", "why" from (select "sent"."at" - 1 as "index", case ${reasons.join(" ")} end as "why" from "sent") as "asked" where "why" is not null),`,
+    written.length === 0
+      ? `"stored" as (insert into ${table} select from "sent" where not exists (select from "refused") returning 1)`
+      : `"stored" as (insert into ${table} (${written.map((mapped) => ident(mapped.column.name)).join(", ")}) select ${written.map(from).join(", ")} from "sent" where not exists (select from "refused") order by "at" returning 1)`,
+    `select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`,
+  ].join("\n");
+};
+
+/**
+ * Storing a file of records: the one statement, asked again where a write of
+ * somebody else's came between what it asked and what it stored, and the
+ * table refused the statement whole (a key taken, a record pointed at gone).
+ * Nothing was stored then, and asked again it finds what that write did.
+ */
+const createAllMethod = (resource: Resource, names: RustNames): readonly string[] => {
+  const refuses = refusesImport(resource);
+  const variants = referenceVariants(resource);
+
+  return [
+    "// The row it answers with is how many, and what was refused, as JSON.",
+    "#[allow(clippy::type_complexity)]",
+    `async fn create_all(&self, inputs: Vec<${names.input}>) -> Result<${refuses ? names.imported : "usize"}, ${names.storageError}> {`,
+    "/// How many times the statement is run before a write that keeps coming",
+    "/// between is passed on as the error it is.",
+    "const ATTEMPTS: usize = 3;",
+    "",
+    "let mut attempt = 1;",
+    "",
+    "loop {",
+    "let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> = sqlx::query_as(CREATE_ALL)",
+    ".bind(Json(&inputs))",
+    ".fetch_one(&self.pool)",
+    ".await;",
+    "",
+    "match row {",
+    refuses ? "Ok((created, Json(refused))) => {" : "Ok((created, _)) => {",
+    ...(refuses
+      ? [
+          "if refused.is_empty() {",
+          `return Ok(${names.imported}::Created(usize::try_from(created).unwrap_or_default()));`,
+          "}",
+          "",
+          `return Ok(${names.imported}::Refused(`,
+          "refused",
+          ".into_iter()",
+          ".filter_map(|(index, why)| match why.as_str() {",
+          ...(resource.key.mintedBy === "client"
+            ? [
+                `"taken" => Some(${names.importRefusal}::Taken(index)),`,
+                `"repeated" => Some(${names.importRefusal}::Repeated(index)),`,
+              ]
+            : []),
+          ...(dangles(resource)
+            ? variants.map(
+                ({ field, variant }) =>
+                  `${rustString(field)} => Some(${names.importRefusal}::Dangling(index, ${names.reference}::${variant})),`,
+              )
+            : []),
+          "_ => None,",
+          "})",
+          ".collect(),",
+          "));",
+        ]
+      : ["return Ok(usize::try_from(created).unwrap_or_default());"]),
+    "}",
+    "Err(error)",
+    "if attempt < ATTEMPTS",
+    "&& error",
+    ".as_database_error()",
+    ".and_then(|refusal| refusal.code())",
+    `.is_some_and(|code| code == "23505" || code == "23503") =>`,
+    "{",
+    "attempt += 1;",
+    "}",
+    "Err(error) => return Err(error.into()),",
+    "}",
+    "}",
+    "}",
+    "",
+  ];
 };
 
 const constant = (name: string, sql: string): readonly string[] => [
@@ -759,6 +893,7 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     ].join(", ")}};`,
     `use super::repository::{${[
       ...(supports(resource, "create") ? [names.created] : []),
+      ...(refusesImport(resource) ? [names.importRefusal, names.imported] : []),
       ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
       ...(dangles(resource) ? [names.reference] : []),
       ...(pinned(resource) ? [names.referrer] : []),
@@ -778,6 +913,7 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     ...(supports(resource, "list") ? listing(resource, names, statements) : []),
     ...(reads ? constant("READ", statements.read) : []),
     ...(supports(resource, "create") ? constant("CREATE", statements.create) : []),
+    ...(supports(resource, "create") ? constant("CREATE_ALL", createAllStatement(resource)) : []),
     ...(supports(resource, "update") && statements.update !== undefined
       ? constant("UPDATE", statements.update)
       : []),
@@ -809,7 +945,11 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     "}",
     "",
     `impl ${names.repository} for ${names.postgresRepository} {`,
-    ...resource.operations.flatMap((operation) => methods[operation]),
+    ...resource.operations.flatMap((operation) =>
+      operation === "create"
+        ? [...methods.create, ...createAllMethod(resource, names)]
+        : methods[operation],
+    ),
     "}",
     "",
   ].join("\n");

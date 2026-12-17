@@ -21,6 +21,7 @@ export type {
 export { createBadgeHandlers } from "./handlers";
 export type {
   BadgeIssue,
+  BadgeRowIssue,
   BadgeProblem,
   BadgeAnswer,
   Arrived,
@@ -45,6 +46,7 @@ export type {
   BadgeListCsvReply,
   BadgeReadReply,
   BadgeCreateReply,
+  BadgeImportReply,
   BadgeUpdateReply,
   BadgeReviseReply,
   BadgeRemoveReply,

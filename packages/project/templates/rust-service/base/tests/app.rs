@@ -1202,6 +1202,203 @@ async fn export_of(app: &Router, example: &ResourceExample) {
     }
 }
 
+/// Text a file has to carry back as it was: what a spreadsheet would run, with
+/// and without the `'` the way out guards it with, a number written as text,
+/// the characters CSV itself is made of, a space a reader might trim, and
+/// empty text, which is not the same as nothing.
+const AWKWARD: [&str; 9] = [
+    "=1+1", "'=1", "''-1", "-5", "a,b", "a\"b", "a\r\nb", " leading", "",
+];
+
+/// A file of records sent to a create, and the whole answer.
+async fn send_file(app: &Router, path: &str, csv: &str) -> Answer {
+    let request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::CONTENT_TYPE, "text/csv; charset=utf-8")
+        .body(Body::from(csv.to_owned()))
+        .expect("a request that can be built");
+    let response = app
+        .clone()
+        .oneshot(request)
+        .await
+        .expect("an app that answers");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("a body that can be read");
+
+    Answer {
+        status,
+        location: headers
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned),
+        headers,
+        body: serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    }
+}
+
+/// A record as it is compared once it has been through a file: the fields
+/// the file did not carry (a key the server mints, the moments it stamps) are
+/// not, and nothing is the same as null. A cell that is empty is a field left
+/// out where the field may be, and so a null comes back as nothing there.
+fn comparable(record: &Value, carried: &[String]) -> String {
+    let kept: serde_json::Map<String, Value> = record
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| carried.contains(name) && !value.is_null())
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+
+    // A map's keys are in order: the same record is the same text.
+    Value::Object(kept).to_string()
+}
+
+/// The records of a list, each as `comparable` has it, in order.
+async fn compared(app: &Router, collection: &str, carried: &[String]) -> Vec<String> {
+    // The longest page there is: more records than that are not made here.
+    let listed = send(app, "GET", &format!("{collection}?limit=200"), None).await;
+    let mut records: Vec<String> = listed.body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| comparable(item, carried))
+        .collect();
+
+    records.sort();
+    records
+}
+
+/// The way out, then the way back in: the example's record, and one for each
+/// text field of it holding each of the awkward texts above, or null, are
+/// listed as a file; the file is taken in by `into`, which holds nothing, and
+/// its list is then the first one's, record for record. A body a field
+/// refuses (a key, a pattern, a list of values) lists nothing, and is passed
+/// over.
+async fn round_trip_of(app: &Router, into: &Router, example: &ResourceExample) {
+    let collection = format!("/{}", example.resource);
+    let created = send(app, "POST", &collection, Some(&example.create)).await;
+
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+
+    let mut sent = 1;
+
+    if let Value::Object(fields) = &example.create {
+        for (name, value) in fields {
+            if !value.is_string() {
+                continue;
+            }
+            for held in AWKWARD.iter().map(|text| json!(text)).chain([Value::Null]) {
+                let mut body = fields.clone();
+
+                body.insert(name.clone(), held);
+                if send(app, "POST", &collection, Some(&Value::Object(body)))
+                    .await
+                    .status
+                    == StatusCode::CREATED
+                {
+                    sent += 1;
+                }
+            }
+        }
+    }
+
+    let (_, _, file) = exported(app, &collection).await;
+    let file = file.trim_start_matches('\u{feff}');
+    let rows = csv_rows(file);
+    let header = rows.first().cloned().unwrap_or_default();
+    // The first row alone, which stores nothing: a file of no records, or the
+    // columns a record is shown with and not created with, named at row 1.
+    let probe = send_file(into, &collection, &format!("{}\r\n", header.join(","))).await;
+    let shown_only: Vec<String> = if probe.status == StatusCode::UNPROCESSABLE_ENTITY {
+        probe.body["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|issue| issue["row"] == json!(1))
+            .filter_map(|issue| issue["path"].as_str().map(str::to_owned))
+            .collect()
+    } else {
+        assert_eq!(
+            (probe.status, &probe.body),
+            (StatusCode::CREATED, &json!({ "created": 0 }))
+        );
+        Vec::new()
+    };
+    let kept: Vec<usize> = (0..header.len())
+        .filter(|index| !shown_only.contains(&header[*index]))
+        .collect();
+    let line = |row: &Vec<String>| -> String {
+        let cells: Vec<&str> = kept
+            .iter()
+            .map(|index| row.get(*index).map_or("", String::as_str))
+            .collect();
+
+        cells.join(",")
+    };
+    let sending: String = rows.iter().map(|row| format!("{}\r\n", line(row))).collect();
+
+    // The same file with one row too many cells long after the rest: refused,
+    // at that row, and none of the good rows before it stored. A row is a
+    // record and not a line, though a cell may hold a line break.
+    assert_eq!(rows.len(), sent + 1);
+
+    let spoiled = send_file(
+        into,
+        &collection,
+        &format!("{sending}{},x\r\n", line(&rows[1])),
+    )
+    .await;
+
+    assert_eq!(
+        (spoiled.status, &spoiled.body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &json!({
+                "error": "invalid",
+                "issues": [{
+                    "row": sent + 2,
+                    "path": "",
+                    "message": "Has more cells than the first row has columns",
+                }],
+                "total": 1,
+            })
+        ),
+        "{} with a row too long",
+        example.resource
+    );
+    assert_eq!(
+        send(into, "GET", &collection, None).await.body["total"],
+        json!(0),
+        "{} stored part of a file it refused",
+        example.resource
+    );
+
+    let taken = send_file(into, &collection, &sending).await;
+
+    assert_eq!(
+        (taken.status, &taken.body),
+        (StatusCode::CREATED, &json!({ "created": sent })),
+        "{} taken back in",
+        example.resource
+    );
+
+    let carried: Vec<String> = header
+        .into_iter()
+        .filter(|name| !shown_only.contains(name))
+        .collect();
+
+    assert_eq!(
+        compared(into, &collection, &carried).await,
+        compared(app, &collection, &carried).await,
+        "{} taken back in",
+        example.resource
+    );
+}
+
 /// A pool on a schema of its own in the database `TEST_DATABASE_URL` names,
 /// set up by the project's migrations, with the pool it was made from, to drop
 /// it with: `None` where no database is named. One for each test that asks,
@@ -1359,6 +1556,36 @@ async fn every_list_is_answered_as_csv_in_postgres() {
         )
         .await;
         dropped(outside, pool, &schema).await;
+    }
+}
+
+#[tokio::test]
+async fn every_list_is_taken_back_in_as_it_was_in_memory() {
+    for example in exporting() {
+        round_trip_of(&served(), &served(), &example).await;
+    }
+}
+
+#[tokio::test]
+async fn every_list_is_taken_back_in_as_it_was_in_postgres() {
+    for (index, example) in exporting().iter().enumerate() {
+        // Two schemas: the one listed from, and an empty one taken into.
+        let Some((outside, pool, schema)) = migrated(&format!("out_{index}")).await else {
+            eprintln!("TEST_DATABASE_URL is not set: a file taken in was not tested in Postgres");
+            return;
+        };
+        let Some((other, into, empty)) = migrated(&format!("in_{index}")).await else {
+            return;
+        };
+
+        round_trip_of(
+            &app::postgres_app_with(pool.clone(), Unrecorded, every_role()),
+            &app::postgres_app_with(into.clone(), Unrecorded, every_role()),
+            example,
+        )
+        .await;
+        dropped(outside, pool, &schema).await;
+        dropped(other, into, &empty).await;
     }
 }
 
@@ -1543,6 +1770,7 @@ fn entries(kept: &Kept) -> Vec<AuditEntry> {
         .into_iter()
         .map(|entry| AuditEntry {
             returned: None,
+            created: None,
             arrived: unsaid(),
             ..entry
         })
@@ -1662,6 +1890,7 @@ async fn every_attempt_to_change_a_record_is_put_on_record() {
                     caller: caller.clone(),
                     status,
                     returned: None,
+                    created: None,
                     arrived: unsaid(),
                 },
             )
@@ -1740,6 +1969,7 @@ async fn what_is_only_read_is_on_record_exactly_where_the_project_says_so() {
                     caller: caller.clone(),
                     status,
                     returned: None,
+                    created: None,
                     arrived: unsaid(),
                 },
             )
@@ -1885,6 +2115,7 @@ async fn what_is_tried_by_a_key_300_characters_long_is_on_record_as_the_404_it_w
                     caller: caller.clone(),
                     status: 404,
                     returned: None,
+                    created: None,
                     arrived: unsaid(),
                 },
             )
@@ -2135,6 +2366,7 @@ async fn who_vouched_for_a_caller_is_on_record_with_what_they_tried_to_change() 
                 // Let through, to find no record by that name.
                 status: 404,
                 returned: None,
+                created: None,
                 arrived: unsaid(),
             }],
             "{operation} {resource}: what was put on record"
@@ -2919,6 +3151,7 @@ async fn refused_on_record(
                     caller: Some(caller.0.clone()),
                     status,
                     returned: None,
+                    created: None,
                     arrived: unsaid(),
                 }
             )],
@@ -3840,6 +4073,7 @@ async fn the_rest_of_a_body_sent_once_the_time_is_up_is_not_carried_out() {
             caller: caller.clone(),
             status,
             returned: None,
+            created: None,
             arrived: unsaid(),
         };
         // A record to replace, made in time.
@@ -4120,6 +4354,7 @@ async fn a_caller_identified_only_once_the_time_was_up_changes_nothing() {
                 caller: Some(every_role().0),
                 status: 408,
                 returned: None,
+                created: None,
                 arrived: unsaid(),
             }],
             "{collection}: what was put on record"

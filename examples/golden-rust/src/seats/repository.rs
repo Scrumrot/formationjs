@@ -92,6 +92,23 @@ pub enum SeatCreated {
     Conflict,
 }
 
+/// Why a record of a file of them was not stored, with its place in the
+/// file, from 0: its key held already, or by a record before it in the
+/// file, or a field naming a record there is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeatImportRefusal {
+    Taken(usize),
+    Repeated(usize),
+}
+
+/// What storing a file of records came to: all of them, or, for what was
+/// refused, none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeatImported {
+    Created(usize),
+    Refused(Vec<SeatImportRefusal>),
+}
+
 /// What a revise came to. `E` is whatever `change` refuses with: the repository
 /// hands it back and does not look at it.
 #[allow(clippy::large_enum_variant)]
@@ -137,6 +154,12 @@ pub trait SeatRepository: Send + Sync + 'static {
         &self,
         input: SeatInput,
     ) -> impl Future<Output = Result<SeatCreated, SeatStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<SeatInput>,
+    ) -> impl Future<Output = Result<SeatImported, SeatStorageError>> + Send;
     fn update(
         &self,
         key: SeatKey,
@@ -327,6 +350,40 @@ impl SeatRepository for MemorySeatRepository {
 
         held.records.insert(key, record.clone());
         Ok(SeatCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<SeatInput>) -> Result<SeatImported, SeatStorageError> {
+        let mut held = self.held();
+        let mut seen = std::collections::HashSet::new();
+        let mut refused = Vec::new();
+
+        for (index, input) in inputs.iter().enumerate() {
+            let key = input.number;
+
+            if held.records.contains_key(&key) {
+                refused.push(SeatImportRefusal::Taken(index));
+            } else if !seen.insert(key) {
+                refused.push(SeatImportRefusal::Repeated(index));
+            }
+        }
+
+        if !refused.is_empty() {
+            return Ok(SeatImported::Refused(refused));
+        }
+
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = input.number;
+            let record = Seat {
+                number: key,
+                label: input.label,
+            };
+
+            held.records.insert(key, record);
+        }
+
+        Ok(SeatImported::Created(count))
     }
 
     async fn update(

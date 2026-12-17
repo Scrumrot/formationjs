@@ -22,6 +22,7 @@ export type {
 export { createMemberHandlers } from "./handlers";
 export type {
   MemberIssue,
+  MemberRowIssue,
   MemberProblem,
   MemberAnswer,
   Arrived,
@@ -46,6 +47,7 @@ export type {
   MemberListCsvReply,
   MemberReadReply,
   MemberCreateReply,
+  MemberImportReply,
   MemberUpdateReply,
   MemberReviseReply,
   MemberRemoveReply,

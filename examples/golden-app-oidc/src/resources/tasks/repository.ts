@@ -56,6 +56,9 @@ export type TaskPage = Readonly<{ items: readonly Task[]; total: number }>;
 export type TaskCreateResult =
   Readonly<{ kind: "created"; record: Task }> | Readonly<{ kind: "conflict" }>;
 
+/** What storing a file's records came to: every one of them stored, and how many. */
+export type TaskImportResult = Readonly<{ kind: "created"; count: number }>;
+
 /**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
@@ -266,6 +269,7 @@ export type TaskRepository = Readonly<{
   list: (query: TaskListQuery) => Promise<TaskPage>;
   read: (id: TaskKey) => Promise<Task | undefined>;
   create: (input: TaskInput) => Promise<TaskCreateResult>;
+  createAll: (inputs: readonly TaskInput[]) => Promise<TaskImportResult>;
   update: (id: TaskKey, input: TaskInput) => Promise<TaskUpdateResult>;
   revise: <Refusal>(id: TaskKey, change: TaskChange<Refusal>) => Promise<TaskRevision<Refusal>>;
   remove: <Refusal = never>(
@@ -293,7 +297,8 @@ export const createMemoryTaskRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: TaskRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -314,6 +319,13 @@ export const createMemoryTaskRepository = (
 
       records.set(record.id, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

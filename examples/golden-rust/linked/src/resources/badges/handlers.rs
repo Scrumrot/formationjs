@@ -10,8 +10,9 @@ pub use crate::app::{
 
 use super::model::{Badge, BadgeInput, BadgeIssue, BadgeKey, parse_badge_input};
 use super::repository::{
-    BadgeCreated, BadgeFilter, BadgeListQuery, BadgePage, BadgeReferrer, BadgeRemoved,
-    BadgeRepository, BadgeRevised, BadgeSort, BadgeSortBy, BadgeStorageError,
+    BadgeCreated, BadgeFilter, BadgeImportRefusal, BadgeImported, BadgeListQuery, BadgePage,
+    BadgeReferrer, BadgeRemoved, BadgeRepository, BadgeRevised, BadgeSort, BadgeSortBy,
+    BadgeStorageError,
 };
 
 /// What an answer that is not a success carries.
@@ -21,10 +22,23 @@ pub enum BadgeProblem {
     Malformed,
     TimedOut,
     TooLarge,
-    Invalid { issues: Vec<BadgeIssue> },
+    Invalid {
+        issues: Vec<BadgeIssue>,
+    },
+    #[serde(rename = "malformed")]
+    MalformedFile {
+        row: usize,
+    },
+    #[serde(rename = "invalid")]
+    InvalidFile {
+        issues: Vec<BadgeRowIssue>,
+        total: usize,
+    },
     NotFound,
     Conflict,
-    Referenced { by: BadgeReferrer },
+    Referenced {
+        by: BadgeReferrer,
+    },
     Changed,
 }
 
@@ -54,6 +68,8 @@ pub enum BadgeAnswer {
     Found(Badge),
     /// 201. `location` is the new record's key, as the last segment of its address.
     Created { record: Badge, location: String },
+    /// 201, for a file of records: how many it stored, which is all of them.
+    Imported { created: usize },
     /// 204: done, with nothing to say.
     Removed,
     /// Anything else: see `status`.
@@ -64,16 +80,20 @@ impl BadgeAnswer {
     pub fn status(&self) -> u16 {
         match self {
             BadgeAnswer::Listed(_) | BadgeAnswer::Exported { .. } | BadgeAnswer::Found(_) => 200,
-            BadgeAnswer::Created { .. } => 201,
+            BadgeAnswer::Created { .. } | BadgeAnswer::Imported { .. } => 201,
             BadgeAnswer::Removed => 204,
-            BadgeAnswer::Refused(BadgeProblem::Malformed) => 400,
+            BadgeAnswer::Refused(BadgeProblem::Malformed | BadgeProblem::MalformedFile { .. }) => {
+                400
+            }
             BadgeAnswer::Refused(BadgeProblem::NotFound) => 404,
             BadgeAnswer::Refused(BadgeProblem::TimedOut) => 408,
             BadgeAnswer::Refused(BadgeProblem::Conflict) => 409,
             BadgeAnswer::Refused(BadgeProblem::Referenced { .. }) => 409,
             BadgeAnswer::Refused(BadgeProblem::Changed) => 412,
             BadgeAnswer::Refused(BadgeProblem::TooLarge) => 413,
-            BadgeAnswer::Refused(BadgeProblem::Invalid { .. }) => 422,
+            BadgeAnswer::Refused(
+                BadgeProblem::Invalid { .. } | BadgeProblem::InvalidFile { .. },
+            ) => 422,
         }
     }
 }
@@ -105,6 +125,490 @@ pub enum BadgeBody {
 /// reading there. The number is declared here, beside the answer, so that
 /// whatever binds these handlers refuses at the same size.
 pub const MAX_BODY_BYTES: usize = 102_400;
+
+/// A file of records, as a binding hands it over: its bytes, or what was
+/// wrong with it. Bytes and not text: a file that is not UTF-8 is refused on
+/// the row where it stops being text, which only the bytes can say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BadgeFile {
+    Bytes(Vec<u8>),
+    /// It stopped arriving part way.
+    Malformed,
+    /// It was more than `MAX_CSV_BYTES`.
+    TooLarge,
+    /// It had not all arrived when the time the request was given was up.
+    TimedOut,
+}
+
+/// The most bytes a file of records may be (5 MiB), as `MAX_BODY_BYTES` is for a
+/// JSON body: a binding reads one up to this and no further.
+pub const MAX_CSV_BYTES: usize = 5_242_880;
+
+/// Whether a request's `Content-Type` says its body is a file of records: whether
+/// its type is `text/csv`, in any case and whatever parameters follow it. Any other
+/// body is a create's, read as JSON as it always was.
+pub fn sends_csv(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim_matches([' ', '\t'])
+            .eq_ignore_ascii_case("text/csv")
+    })
+}
+
+/// One thing wrong with a file of records: what an issue says, and the row of
+/// the file it is on, as a spreadsheet numbers it. The first row, which names
+/// the columns, is row 1, and an empty line is a row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BadgeRowIssue {
+    pub row: usize,
+    pub path: String,
+    pub message: String,
+}
+
+/// How many issues a file's 422 lists: the first, with how many there were in all.
+const ISSUES_SHOWN: usize = 100;
+
+/// The most records a file may hold, as a list answered as CSV holds at most.
+const CSV_IMPORT_LIMIT: usize = 10_000;
+
+/// One cell as it was read: its text, and whether it was in quotes.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct CsvCell {
+    text: String,
+    quoted: bool,
+}
+
+/// One row of a file: the row a spreadsheet shows it on, its cells, and
+/// whether it had more cells than the first row has columns (`over`), which
+/// are counted and not kept.
+#[derive(Debug, Clone, PartialEq)]
+struct CsvRow {
+    row: usize,
+    cells: Vec<CsvCell>,
+    over: bool,
+}
+
+/// The rows of a file, or the row it stopped being a file on: a quote that
+/// never closes, or text after one that does.
+///
+/// RFC 4180, read as a spreadsheet writes it. A cell in quotes may hold commas,
+/// line breaks and doubled quotes. A row ends with CR LF or LF, and a CR alone
+/// is text. A last row with no line ending is a row; a file that ends with one
+/// has no empty row after it; a wholly empty line is skipped, and still counts
+/// as a row, so that a row is the line a person sees it on. A quote inside a
+/// cell that did not start with one is text.
+///
+/// The first row is the header, and each after it is kept until one past the
+/// most a file may hold, which is enough to say where the file went past it.
+/// A row is held to as many cells as the header has columns.
+///
+/// What is returned beside them is the row being read where the text ran out,
+/// which is where a file whose bytes stop being UTF-8 is refused.
+#[allow(clippy::too_many_lines, clippy::type_complexity)]
+fn csv_rows(text: &str) -> (Result<(Option<CsvRow>, Vec<CsvRow>), usize>, usize) {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    let mut row = 1;
+    let mut cells: Vec<CsvCell> = Vec::new();
+    let mut cell: Option<CsvCell> = None;
+    let mut open = false;
+    let mut over = false;
+    let mut header: Option<CsvRow> = None;
+    let mut rows: Vec<CsvRow> = Vec::new();
+
+    // A row read whole: the header, or one of the rows after it.
+    let mut ended = |row: usize,
+                     mut cells: Vec<CsvCell>,
+                     last: CsvCell,
+                     over: bool,
+                     header: &mut Option<CsvRow>| {
+        let width = header.as_ref().map(|header| header.cells.len());
+        let over = over || width.is_some_and(|width| cells.len() >= width);
+
+        if !over {
+            cells.push(last);
+        }
+
+        let read = CsvRow { row, cells, over };
+
+        if header.is_none() {
+            *header = Some(read);
+        } else if rows.len() <= CSV_IMPORT_LIMIT {
+            rows.push(read);
+        }
+    };
+
+    while at < bytes.len() {
+        match bytes[at] {
+            b',' => {
+                // A cell read whole: kept, or counted where the row has had all it may hold.
+                let width = header.as_ref().map(|header| header.cells.len());
+
+                if width.is_some_and(|width| cells.len() >= width) {
+                    over = true;
+                } else {
+                    cells.push(cell.take().unwrap_or_default());
+                }
+                cell = None;
+                open = true;
+                at += 1;
+            }
+            b'\n' | b'\r' if bytes[at] == b'\n' || bytes.get(at + 1) == Some(&b'\n') => {
+                if open || cell.is_some() {
+                    ended(
+                        row,
+                        std::mem::take(&mut cells),
+                        cell.take().unwrap_or_default(),
+                        over,
+                        &mut header,
+                    );
+                }
+                row += 1;
+                cells = Vec::new();
+                cell = None;
+                open = false;
+                over = false;
+                at += if bytes[at] == b'\r' { 2 } else { 1 };
+            }
+            b'"' => {
+                // A run in quotes, up to the next quote. One right after another is one
+                // cell, with the doubled quote between them a quote.
+                let Some(length) = bytes[at + 1..].iter().position(|byte| *byte == b'"') else {
+                    return (Err(row), row);
+                };
+                let run = &text[at + 1..at + 1 + length];
+
+                match cell.as_mut() {
+                    None => {
+                        cell = Some(CsvCell {
+                            text: run.to_string(),
+                            quoted: true,
+                        });
+                        open = true;
+                    }
+                    Some(held) if held.quoted => {
+                        held.text.push('"');
+                        held.text.push_str(run);
+                    }
+                    Some(_) => return (Err(row), row),
+                }
+                at += length + 2;
+            }
+            _ => {
+                // A run of text up to the next comma or line break: a CR that no LF
+                // follows and what comes after it, or text that does not start with a
+                // quote, which may hold one after its first character.
+                let length = bytes[at + 1..]
+                    .iter()
+                    .position(|byte| matches!(byte, b',' | b'\r' | b'\n'))
+                    .map_or(bytes.len() - at, |length| length + 1);
+                let run = &text[at..at + length];
+
+                match cell.as_mut() {
+                    None => {
+                        cell = Some(CsvCell {
+                            text: run.to_string(),
+                            quoted: false,
+                        });
+                        open = true;
+                    }
+                    // Text after a cell that was in quotes, before the comma or line ending
+                    // that should follow it.
+                    Some(held) if held.quoted => return (Err(row), row),
+                    Some(held) => held.text.push_str(run),
+                }
+                at += length;
+            }
+        }
+    }
+
+    if open || cell.is_some() {
+        ended(row, cells, cell.unwrap_or_default(), over, &mut header);
+    }
+
+    (Ok((header, rows)), row)
+}
+
+/// A file's bytes as rows, or the row where it stopped being a file. A byte
+/// order mark at its start is taken off, and one anywhere else is text. Bytes
+/// that are not UTF-8 are such a stop, on the row they are on: what comes
+/// before them is read, and the first stop in it, or else the row being read
+/// where they begin, is the answer.
+fn csv_read(bytes: &[u8]) -> Result<(Option<CsvRow>, Vec<CsvRow>), usize> {
+    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+
+    match std::str::from_utf8(body) {
+        Ok(text) => csv_rows(text).0,
+        Err(error) => {
+            // The part before the first byte that is not UTF-8, which is.
+            let text = std::str::from_utf8(&body[..error.valid_up_to()]).unwrap_or_default();
+            let (read, row) = csv_rows(text);
+
+            read.and(Err(row))
+        }
+    }
+}
+
+/// One quote taken off text that starts with one and then with what the way
+/// out guards (`=`, `+`, `-`, `@`, a tab or a CR, with quotes of its own before
+/// it): the quote the way out put there so that a spreadsheet would not run
+/// the text. `'=1` in a file is `=1`, and `''=1` is `'=1`.
+fn unguarded(text: &str) -> &str {
+    match text.strip_prefix('\'') {
+        Some(rest)
+            if rest
+                .trim_start_matches('\'')
+                .starts_with(['=', '+', '-', '@', '\t', '\r']) =>
+        {
+            rest
+        }
+        _ => text,
+    }
+}
+
+/// Whether text is a number as JSON spells one, and nothing looser: no sign
+/// before it but a minus, no noughts in front, no point without digits on
+/// both sides, no blanks, no thousands separators.
+fn json_number(text: &str) -> bool {
+    let digits =
+        |text: &str| text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let rest = text.strip_prefix('-').unwrap_or(text);
+    let whole = digits(rest);
+
+    if whole == 0 || (whole > 1 && rest.starts_with('0')) {
+        return false;
+    }
+
+    let rest = &rest[whole..];
+    let rest = match rest.strip_prefix('.') {
+        Some(fraction) if digits(fraction) > 0 => &fraction[digits(fraction)..],
+        Some(_) => return false,
+        None => rest,
+    };
+
+    match rest.strip_prefix(['e', 'E']) {
+        Some(exponent) => {
+            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+
+            digits(exponent) > 0 && digits(exponent) == exponent.len()
+        }
+        None => rest.is_empty(),
+    }
+}
+
+/// How deep a cell's JSON nests, counted before it is parsed, as the
+/// TypeScript output counts it: escapes taken out first, then whatever is in
+/// quotes, and then the brackets left are counted.
+fn nesting(json: &str) -> usize {
+    let mut unescaped = String::with_capacity(json.len());
+    let mut characters = json.chars();
+
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            characters.next();
+        } else {
+            unescaped.push(character);
+        }
+    }
+
+    let mut depth: isize = 0;
+    let mut most: isize = 0;
+    let mut rest = unescaped.as_str();
+
+    loop {
+        let (before, after) = match rest.find('"') {
+            Some(quote) => match rest[quote + 1..].find('"') {
+                Some(end) => (&rest[..quote], Some(&rest[quote + 1 + end + 1..])),
+                None => (rest, None),
+            },
+            None => (rest, None),
+        };
+
+        for byte in before.bytes() {
+            match byte {
+                b'[' | b'{' => {
+                    depth += 1;
+                    most = most.max(depth);
+                }
+                b']' | b'}' => depth -= 1,
+                _ => {}
+            }
+        }
+
+        match after {
+            Some(after) => rest = after,
+            None => break,
+        }
+    }
+
+    usize::try_from(most).unwrap_or_default()
+}
+
+/// What one cell is read as: its field's value, its field left out (`None`),
+/// or what is wrong with it.
+///
+/// An empty cell with no quotes is nothing: the field left out where a create
+/// may leave it out, and null where it may not, which the validator then
+/// refuses in its own words unless null is one of the field's values. `""` is
+/// empty text. Every other cell has the way out's guard taken off it first, a
+/// number's too, so that `'-5` is -5 in a number column.
+///
+/// A choice is among options some of which are numbers: a cell is the option
+/// it spells as the way out writes it, or else the text it holds.
+fn cell_value(
+    kind: &str,
+    optional: bool,
+    choices: &[&str],
+    cell: &CsvCell,
+) -> Option<Result<Value, &'static str>> {
+    if cell.text.is_empty() && !cell.quoted {
+        return if optional {
+            None
+        } else {
+            Some(Ok(Value::Null))
+        };
+    }
+
+    let text = unguarded(&cell.text);
+
+    Some(match kind {
+        // The option as the number it is: its text is a number as JSON spells one.
+        "choice" if choices.contains(&text) => {
+            Ok(serde_json::from_str(text).unwrap_or_else(|_| Value::from(text)))
+        }
+        "number" | "integer" => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Number(number)) if json_number(text) => {
+                if kind == "integer" && number.as_f64().is_some_and(|number| number.fract() != 0.0)
+                {
+                    Err("Must be a whole number")
+                } else {
+                    Ok(Value::Number(number))
+                }
+            }
+            _ => Err("Must be a number"),
+        },
+        "boolean" => {
+            if text.eq_ignore_ascii_case("true") {
+                Ok(Value::Bool(true))
+            } else if text.eq_ignore_ascii_case("false") {
+                Ok(Value::Bool(false))
+            } else {
+                Err("Must be true or false")
+            }
+        }
+        "json" => {
+            if text.len() > MAX_BODY_BYTES {
+                Err("Must be JSON")
+            } else if nesting(text) > MAX_DEPTH {
+                Err("Nested more than 64 levels deep")
+            } else {
+                serde_json::from_str(text).map_err(|_| "Must be JSON")
+            }
+        }
+        _ => Ok(Value::from(text)),
+    })
+}
+
+/// Each column a file may have: a field a create takes, with how its cell is
+/// read, whether a create may leave it out, and the options of a choice that
+/// are numbers, as the way out writes each.
+#[allow(clippy::type_complexity)]
+const CSV_FIELDS: &[(&str, &str, bool, &[&str])] =
+    &[("code", "text", false, &[]), ("colour", "text", true, &[])];
+
+/// What is wrong with a file's first row: each column that is no field a
+/// create takes, a key the server mints or a stamp it writes among them, and
+/// each named a second time. Only the first issues are kept, and the rest
+/// counted: a header can be a million columns long.
+fn unnamed(header: &CsvRow, columns: &[&str]) -> (Vec<BadgeRowIssue>, usize) {
+    let mut seen = std::collections::HashSet::new();
+    let mut shown = Vec::new();
+    let mut total = 0;
+
+    for column in columns {
+        let message = if !CSV_FIELDS.iter().any(|(name, ..)| name == column) {
+            "Not a field a record is created with"
+        } else if seen.contains(column) {
+            "Named more than once"
+        } else {
+            seen.insert(*column);
+            continue;
+        };
+
+        seen.insert(*column);
+        total += 1;
+
+        if shown.len() < ISSUES_SHOWN {
+            shown.push(BadgeRowIssue {
+                row: header.row,
+                path: (*column).to_string(),
+                message: message.to_string(),
+            });
+        }
+    }
+
+    (shown, total)
+}
+
+/// One row as the body a create is sent, or what is wrong with its cells: a
+/// row with more cells than there are columns, or a cell its field cannot
+/// read. A field with no column is left out, and so is one whose cell a row
+/// does not reach.
+fn csv_body(columns: &[&str], row: &CsvRow) -> Result<Value, Vec<BadgeRowIssue>> {
+    if row.over {
+        return Err(vec![BadgeRowIssue {
+            row: row.row,
+            path: String::new(),
+            message: "Has more cells than the first row has columns".to_string(),
+        }]);
+    }
+
+    let empty = CsvCell::default();
+    let mut body = serde_json::Map::new();
+    let mut issues = Vec::new();
+
+    for (at, column) in columns.iter().enumerate() {
+        let Some((_, kind, optional, choices)) =
+            CSV_FIELDS.iter().find(|(name, ..)| name == column)
+        else {
+            continue;
+        };
+
+        match cell_value(
+            kind,
+            *optional,
+            choices,
+            row.cells.get(at).unwrap_or(&empty),
+        ) {
+            Some(Ok(value)) => {
+                body.insert((*column).to_string(), value);
+            }
+            Some(Err(message)) => issues.push(BadgeRowIssue {
+                row: row.row,
+                path: (*column).to_string(),
+                message: message.to_string(),
+            }),
+            None => {}
+        }
+    }
+
+    if issues.is_empty() {
+        Ok(Value::Object(body))
+    } else {
+        Err(issues)
+    }
+}
+
+/// A file refused: the first of its issues, and how many there were.
+fn file_rejected(mut issues: Vec<BadgeRowIssue>) -> BadgeAnswer {
+    let total = issues.len();
+
+    issues.truncate(ISSUES_SHOWN);
+    BadgeAnswer::Refused(BadgeProblem::InvalidFile { issues, total })
+}
 
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
@@ -667,7 +1171,14 @@ fn accepted(body: BadgeBody, creating: bool) -> Result<BadgeInput, BadgeProblem>
         BadgeBody::Malformed => return Err(BadgeProblem::Malformed),
         BadgeBody::Json(body) => body,
     };
-    let input = parse_badge_input(&body).map_err(|issues| BadgeProblem::Invalid { issues })?;
+
+    admitted(&body, creating).map_err(|issues| BadgeProblem::Invalid { issues })
+}
+
+/// A body as an input every storage can hold, or the issues it has: what
+/// `accepted` holds a body to, and a row of a file of records too.
+fn admitted(body: &Value, creating: bool) -> Result<BadgeInput, Vec<BadgeIssue>> {
+    let input = parse_badge_input(body)?;
     // The input as the JSON a record holds, which is what a column is handed.
     let held = serde_json::to_value(&input).unwrap_or(Value::Null);
     let refused: Vec<BadgeIssue> = (if creating {
@@ -682,7 +1193,7 @@ fn accepted(body: BadgeBody, creating: bool) -> Result<BadgeInput, BadgeProblem>
     if refused.is_empty() {
         Ok(input)
     } else {
-        Err(BadgeProblem::Invalid { issues: refused })
+        Err(refused)
     }
 }
 
@@ -721,6 +1232,7 @@ fn revised_by(current: &Badge, body: &Value) -> Value {
 //   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
 //   read     200 with the record, or 404
 //   create   201 with the record and its location, 422 with issues, or 409
+//   create_from_csv   every record of a file or none: 201 with how many, 400 with the row, or 422 with issues and their rows
 //   update   replaces: 200 with the record, 422 with issues, 404, or 412
 //   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, or 412
 //   remove   204, 404, 409 with what points at it, or 412
@@ -824,6 +1336,112 @@ pub async fn create<R: BadgeRepository>(
             location: encoded(&record.code),
             record,
         },
+    })
+}
+
+/// A file of records taken in: every record of it stored, or none.
+///
+/// Everything is read and checked before anything is stored, and every issue
+/// of the file is found and not only the first, so that a person fixes a file
+/// once: the first hundred, by row and then as the validator says them, with
+/// how many there were.
+pub async fn create_from_csv<R: BadgeRepository>(
+    repository: &R,
+    file: impl Future<Output = BadgeFile>,
+) -> Result<BadgeAnswer, BadgeStorageError> {
+    let bytes = match file.await {
+        BadgeFile::TimedOut => return Ok(BadgeAnswer::Refused(BadgeProblem::TimedOut)),
+        BadgeFile::TooLarge => return Ok(BadgeAnswer::Refused(BadgeProblem::TooLarge)),
+        BadgeFile::Malformed => return Ok(BadgeAnswer::Refused(BadgeProblem::Malformed)),
+        BadgeFile::Bytes(bytes) => bytes,
+    };
+    let (header, rows) = match csv_read(&bytes) {
+        Ok(read) => read,
+        Err(row) => return Ok(BadgeAnswer::Refused(BadgeProblem::MalformedFile { row })),
+    };
+    let Some(header) = header else {
+        return Ok(file_rejected(vec![BadgeRowIssue {
+            row: 1,
+            path: String::new(),
+            message: "Has no row naming the columns".to_string(),
+        }]));
+    };
+
+    // The first row names the columns. Where any is no field a create takes, or
+    // is named twice, nothing further is read.
+    let columns: Vec<&str> = header
+        .cells
+        .iter()
+        .map(|cell| unguarded(&cell.text))
+        .collect();
+    let (shown, total) = unnamed(&header, &columns);
+
+    if total > 0 {
+        return Ok(BadgeAnswer::Refused(BadgeProblem::InvalidFile {
+            issues: shown,
+            total,
+        }));
+    }
+    if let Some(past) = rows.get(CSV_IMPORT_LIMIT) {
+        return Ok(file_rejected(vec![BadgeRowIssue {
+            row: past.row,
+            path: String::new(),
+            message: "Is past the 10000 records a file may hold".to_string(),
+        }]));
+    }
+
+    // Each row as the body of a create, through what a create's body goes through.
+    let mut issues = Vec::new();
+    let mut inputs = Vec::new();
+
+    for row in &rows {
+        match csv_body(&columns, row).and_then(|body| {
+            admitted(&body, true).map_err(|found| {
+                found
+                    .into_iter()
+                    .map(|issue| BadgeRowIssue {
+                        row: row.row,
+                        path: issue.path,
+                        message: issue.message,
+                    })
+                    .collect()
+            })
+        }) {
+            Ok(input) => inputs.push(input),
+            Err(found) => issues.extend(found),
+        }
+    }
+
+    if !issues.is_empty() {
+        return Ok(file_rejected(issues));
+    }
+
+    Ok(match repository.create_all(inputs).await? {
+        BadgeImported::Created(created) => BadgeAnswer::Imported { created },
+        // What storage refused is laid at the row of the record it refused.
+        BadgeImported::Refused(refusals) => file_rejected(
+            refusals
+                .into_iter()
+                .map(|refusal| {
+                    let (index, path, message) = match refusal {
+                        BadgeImportRefusal::Taken(index) => {
+                            (index, "code", "Is the key of a record there is already")
+                        }
+                        BadgeImportRefusal::Repeated(index) => (
+                            index,
+                            "code",
+                            "Is the key of a record before it in the file",
+                        ),
+                    };
+
+                    BadgeRowIssue {
+                        row: rows.get(index).map_or(0, |row| row.row),
+                        path: path.to_string(),
+                        message: message.to_string(),
+                    }
+                })
+                .collect(),
+        ),
     })
 }
 
@@ -967,6 +1585,12 @@ pub async fn recorded<A: Audit>(
             caller: None,
             status: attempt.as_ref().map_or(500, BadgeAnswer::status),
             returned: None,
+            // How many records a file of them stored. A file is one entry, of a create
+            // that names no record, and says nothing of what they hold.
+            created: match &attempt {
+                Ok(BadgeAnswer::Imported { created }) => Some(*created),
+                _ => None,
+            },
             arrived: arrived.clone(),
         })
         .await?;

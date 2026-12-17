@@ -485,6 +485,10 @@ pub struct AuditEntry {
     /// said.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub returned: Option<usize>,
+    /// How many records a file of them stored: a create that took one in, and
+    /// was answered 201. `None` for everything else. What they hold is not said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created: Option<usize>,
     /// How the request arrived. Written out as its own parts, beside the
     /// entry's: an entry is one flat line but for what `claimed` holds.
     #[serde(flatten)]

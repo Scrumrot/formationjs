@@ -272,6 +272,85 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
     );
   });
 
+  // What each binding hands the handlers of a file, at its edges: one larger
+  // than a JSON body may be is read, one larger than a file may be is not, and
+  // the type is told apart in any case and with any parameters.
+  describe("a file of records", () => {
+    const products = examples.find((example) => example.resource === "products");
+    const MIB = 1024 * 1024;
+
+    it("is read past a JSON body's limit, and refused past its own", async () => {
+      const ask = await framework.serving(memoryRepositories(managed));
+      // One column a product does not have, and a megabyte of rows: refused
+      // for the column, which means it was read.
+      const large = `nothing\r\n${"x\r\n".repeat(MIB / 3)}`;
+      const over = "x".repeat(5 * MIB + 1);
+
+      expect(products).toBeDefined();
+      expect(await sendCsv(ask, "/products", large)).toMatchObject({
+        status: 422,
+        body: { error: "invalid", issues: [{ row: 1, path: "nothing" }], total: 1 },
+      });
+      expect(await sendCsv(ask, "/products", over)).toEqual({
+        status: 413,
+        body: { error: "too_large" },
+      });
+    });
+
+    it("is a body whose type is CSV in any case, and any other is a create's", async () => {
+      const ask = await framework.serving(memoryRepositories(managed));
+      const csv = async (type: string): Promise<Answer> => {
+        const response = await ask("/products", {
+          method: "POST",
+          headers: { "content-type": type },
+          body: "nothing\r\nx",
+        });
+
+        return { status: response.status, body: read(await response.text()) };
+      };
+
+      expect(await csv("TEXT/CSV; header=present")).toMatchObject({
+        status: 422,
+        body: { issues: [{ row: 1, path: "nothing" }] },
+      });
+      expect(await csv("text/plain")).toEqual({ status: 400, body: { error: "malformed" } });
+    });
+
+    it("stores every record of a file or none of them", async () => {
+      const ask = await framework.serving(memoryRepositories(managed));
+      const body = (products?.bodies.create ?? {}) as Readonly<Record<string, unknown>>;
+      const columns = Object.keys(body);
+      const row = (sku: string): string =>
+        columns
+          .map((field) =>
+            field === "sku"
+              ? sku
+              : typeof body[field] === "object"
+                ? JSON.stringify(body[field])
+                : String(body[field]),
+          )
+          .map((cell) => `"${cell.replace(/"/g, '""')}"`)
+          .join(",");
+      // The third row's key is the first's.
+      const file = [columns.join(","), row("ABC"), row("ABD"), row("ABC")].join("\r\n");
+
+      expect(await sendCsv(ask, "/products", file)).toEqual({
+        status: 422,
+        body: {
+          error: "invalid",
+          issues: [
+            { row: 4, path: "sku", message: "Is the key of a record before it in the file" },
+          ],
+          total: 1,
+        },
+      });
+      expect(await send(ask, "GET", "/products")).toEqual({
+        status: 200,
+        body: { items: [], total: 0 },
+      });
+    });
+  });
+
   describe.each(BACKENDS)("$name", (backend) => {
     beforeEach(async () => {
       await Promise.all(
@@ -329,8 +408,108 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         });
       },
     );
+
+    // The way out and the way in, with nothing but the example: what a list
+    // writes as a file is a file a create takes back, once the columns the
+    // server writes are taken out of it. Into a store with nothing in it, so
+    // that a key the client chose is not taken; and on every framework and
+    // every storage, so that each binding hands the handlers the bytes and
+    // each repository stores every record of a file.
+    it.each(examples)(
+      "$resource: what it is exported as is taken back in as it was",
+      async (example) => {
+        const ask = await framework.serving(backend.repositories());
+        const at = `/${example.resource}`;
+        const created = await send(ask, "POST", at, example.bodies.create);
+
+        expect(created).toMatchObject({ status: 201 });
+
+        const file = await (await ask(at, { headers: { accept: "text/csv" } })).text();
+        const one = `${at}/${keyOf(created.body, example)}`;
+
+        expect(await send(ask, "DELETE", one)).toEqual({ status: 204, body: undefined });
+
+        // Sent whole first. Where the server writes a column (a key it mints, a
+        // stamp), the file is refused for it, by its name, with nothing stored;
+        // and sent again without them. Where it writes none, it is taken in.
+        const whole = await sendCsv(ask, at, file);
+        const unknown = whole.status === 422 ? issuesOf(whole.body).map(({ path }) => path) : [];
+
+        if (whole.status === 201) {
+          expect(whole).toEqual({ status: 201, body: { created: 1 } });
+        } else {
+          expect(unknown, JSON.stringify(whole)).not.toEqual([]);
+          expect(await send(ask, "GET", at)).toEqual({
+            status: 200,
+            body: { items: [], total: 0 },
+          });
+          expect(await sendCsv(ask, at, withoutColumns(file, unknown))).toEqual({
+            status: 201,
+            body: { created: 1 },
+          });
+        }
+
+        const listed = await send(ask, "GET", at);
+        const own = (record: unknown): unknown =>
+          Object.fromEntries(
+            Object.entries(record as Readonly<Record<string, unknown>>).filter(
+              ([field]) => !unknown.includes(field),
+            ),
+          );
+
+        expect(listed).toMatchObject({ status: 200, body: { total: 1 } });
+        expect((listed.body as Readonly<{ items: readonly unknown[] }>).items.map(own)).toEqual([
+          own(created.body),
+        ]);
+      },
+    );
   });
 });
+
+/** A file of records sent to a create, as a spreadsheet's export would be. */
+const sendCsv = async (ask: Ask, path: string, file: string): Promise<Answer> => {
+  const response = await ask(path, {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8" },
+    body: file,
+  });
+  const text = await response.text();
+
+  return { status: response.status, body: text === "" ? undefined : read(text) };
+};
+
+const issuesOf = (body: unknown): readonly Readonly<{ row: number; path: string }>[] =>
+  (body as Readonly<{ issues?: readonly Readonly<{ row: number; path: string }>[] }>).issues ?? [];
+
+/**
+ * A file with some of its columns taken out, read as the list writes one: a
+ * byte order mark, CR LF, and a cell in quotes where it has to be. Cells are
+ * cut at a comma outside quotes, and rows at CR LF outside them.
+ */
+const withoutColumns = (file: string, columns: readonly string[]): string => {
+  const pieces = file.replace(/^\uFEFF/, "").match(/"(?:[^"]|"")*"|[^,\r\n]+|,|\r\n/g) ?? [];
+  // Each row is its cells, the last of them the one being read.
+  const rows = pieces.reduce<readonly (readonly string[])[]>(
+    (done, piece) => {
+      const row = done.at(-1) ?? [""];
+      const rest = done.slice(0, -1);
+
+      return piece === "\r\n"
+        ? [...done, [""]]
+        : piece === ","
+          ? [...rest, [...row, ""]]
+          : [...rest, [...row.slice(0, -1), `${row.at(-1) ?? ""}${piece}`]];
+    },
+    [[""]],
+  );
+  const header = rows[0] ?? [];
+  const kept = header.flatMap((name, at) => (columns.includes(name) ? [] : [at]));
+
+  return rows
+    .filter((row) => row.length > 1 || row[0] !== "")
+    .map((row) => kept.map((at) => row[at] ?? "").join(","))
+    .join("\r\n");
+};
 
 describe("a Postgres server", () => {
   // The cases above that need one are simply absent without it, and an absent

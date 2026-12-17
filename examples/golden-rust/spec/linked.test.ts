@@ -60,13 +60,15 @@ const transcript = async (ask: Ask, journey: Journey): Promise<readonly Said[]> 
     body?: Json,
     headers: Readonly<Record<string, string>> = {},
   ): Promise<Said> => {
+    // Text sent as a file of records goes as the text it is.
+    const file = typeof body === "string" && headers["content-type"] === "text/csv";
     const answer = await ask(path, {
       method,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
         ...headers,
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
     });
     const text = await answer.text();
 
@@ -144,6 +146,40 @@ const started = async (step: Step): Promise<string> => {
 
 // The golden API's cases (src/linked.test.ts there), each as what it asks.
 const JOURNEYS: readonly (readonly [name: string, journey: Journey])[] = [
+  [
+    "takes in a file of members whose every row points at records there are, and none of one that does not",
+    async (step) => {
+      const team = await started(step);
+      const csv = { "content-type": "text/csv" };
+      const header = "name,teamId,mentorId,badgeCode,deskNumber";
+
+      // A team there is not, a badge and a desk there are not, and a mentor
+      // there is not: each refused on its row, and nothing stored.
+      await step(
+        "POST",
+        "/members",
+        [
+          header,
+          `Ada,${team},,B-7,12`,
+          `Bea,${NOBODY},,,`,
+          `Cy,${team},,B-9,13`,
+          `Di,${team},${NOBODY},,`,
+        ].join("\r\n"),
+        csv,
+      );
+      await step("GET", "/members");
+      // The same file with the rows that were refused taken out: all stored.
+      await step(
+        "POST",
+        "/members",
+        [header, `Ada,${team},,B-7,12`, `Eve,${team},,,`].join("\r\n"),
+        csv,
+      );
+      // By name: in the order of their keys, two that each server minted at
+      // random would come in either order.
+      await step("GET", "/members?sort=name");
+    },
+  ],
   [
     "writes a record that points at records there are, and asks nothing of a blank one",
     async (step) => {

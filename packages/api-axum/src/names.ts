@@ -63,6 +63,14 @@ export type RustNames = Readonly<{
   problem: string;
   answer: string;
   body: string;
+  /** A file of records, as a binding hands it over: `OrderFile`. */
+  file: string;
+  /** One thing wrong with a file of records, with its row: `OrderRowIssue`. */
+  rowIssue: string;
+  /** What storing a file of records came to: `OrderImported`. */
+  imported: string;
+  /** Why a record of a file was not stored: `OrderImportRefusal`. */
+  importRefusal: string;
   exampleType: string;
   /** `parse_order_input` */
   parse: string;
@@ -147,6 +155,10 @@ export const namesFor = (resource: Resource): RustNames => {
     problem: `${name}Problem`,
     answer: `${name}Answer`,
     body: `${name}Body`,
+    file: `${name}File`,
+    rowIssue: `${name}RowIssue`,
+    imported: `${name}Imported`,
+    importRefusal: `${name}ImportRefusal`,
     exampleType: `${name}Example`,
     parse: `parse_${snake}_input`,
     routes: startingName(`${snake}_routes`),
@@ -192,6 +204,10 @@ export const fixedTypeNames = (names: RustNames): readonly string[] => [
   names.problem,
   names.answer,
   names.body,
+  names.file,
+  names.rowIssue,
+  names.imported,
+  names.importRefusal,
   names.exampleType,
 ];
 
@@ -235,6 +251,9 @@ export const TAKEN_TYPE_NAMES: readonly string[] = [
   "BTreeMap",
   "Claimed",
   "Clone",
+  // What a file of records taken in is read as, in the handlers.
+  "CsvCell",
+  "CsvRow",
   "Deserialize",
   "Deserializer",
   "Duration",

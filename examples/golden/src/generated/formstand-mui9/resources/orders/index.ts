@@ -19,6 +19,7 @@ export type {
 export { createOrderHandlers } from "./handlers";
 export type {
   OrderIssue,
+  OrderRowIssue,
   OrderProblem,
   OrderAnswer,
   Arrived,
@@ -40,6 +41,7 @@ export type {
   OrderListCsvReply,
   OrderReadReply,
   OrderCreateReply,
+  OrderImportReply,
   OrderUpdateReply,
   OrderReviseReply,
   OrderRemoveReply,

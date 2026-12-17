@@ -6,7 +6,7 @@ import type {
   ClientAdapterOutput,
   ServerBinding,
 } from "@formationjs/server-kit";
-import { CSV_LIMIT, CSV_MEDIA_TYPE, nounOf } from "@formationjs/server-kit";
+import { CSV_LIMIT, CSV_MEDIA_TYPE, MAX_CSV_BYTES, nounOf } from "@formationjs/server-kit";
 import { tsString } from "@formationjs/core";
 
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
@@ -81,6 +81,8 @@ type ClientNames = Readonly<{
   replies: Readonly<Record<Operation, string>>;
   /** What `listCsv` is answered; only declared beside a list of formation's own. */
   csvReply: string;
+  /** What `createFromCsv` is answered; only declared beside a create of formation's own. */
+  importReply: string;
 }>;
 
 const clientNames = (resource: Resource): ClientNames => {
@@ -104,6 +106,7 @@ const clientNames = (resource: Resource): ClientNames => {
       delete: `${name}RemoveReply`,
     },
     csvReply: `${name}ListCsvReply`,
+    importReply: `${name}ImportReply`,
   };
 };
 
@@ -194,6 +197,13 @@ const referrerType = (resource: Resource): string =>
 const exportsCsv = (input: ClientAdapterInput): boolean =>
   supports(input.resource, "list") && isOurs(input);
 
+/**
+ * Whether a create can be sent a file of records: formation's own routes take
+ * one where they take a create. An API that is not its has said nothing of it.
+ */
+const importsCsv = (input: ClientAdapterInput): boolean =>
+  supports(input.resource, "create") && isOurs(input);
+
 /** Whether any reply carries one record, as opposed to a page of them. */
 const carriesRecord = (resource: Resource): boolean =>
   supports(resource, "read") || writes(resource);
@@ -269,7 +279,7 @@ type Replies = Readonly<{ done: Reply; others: readonly Reply[] }>;
 const repliesOf = (
   input: ClientAdapterInput,
   names: ClientNames,
-): Readonly<Record<Operation | "revise", Replies>> => {
+): Readonly<Record<Operation | "revise" | "import", Replies>> => {
   const { resource, server } = input;
   const refused = (operation: Operation): readonly Reply[] =>
     isOurs(input) ? refusals(server, operation) : REFUSALS.role;
@@ -331,6 +341,21 @@ const repliesOf = (
         bare("not_found"),
         // An API with rules of its own can refuse a replace by them.
         ...(isOurs(input) ? held : [bare("conflict")]),
+      ],
+    },
+    // A file of records: how many were stored, or why none was. Not a 409: a
+    // key that is taken is an issue of its row, as every refusal of a row is.
+    import: {
+      done: { kind: "ok", type: `Readonly<{ kind: "ok"; created: number }>` },
+      others: [
+        ...refused("create"),
+        {
+          kind: "invalid",
+          type: `Readonly<{ kind: "invalid"; issues: readonly ${server.names.rowIssueType}[]; total: number }>`,
+        },
+        // The file was not CSV, or not UTF-8, from this row on.
+        { kind: "malformed", type: `Readonly<{ kind: "malformed"; row: number }>` },
+        tooLarge,
       ],
     },
     revise: {
@@ -398,7 +423,10 @@ const replyTypes = (
         : []),
     ],
     read: union(names.replies.read, replies.read),
-    create: union(names.replies.create, replies.create),
+    create: [
+      ...union(names.replies.create, replies.create),
+      ...(importsCsv(input) ? union(names.importReply, replies.import) : []),
+    ],
     update: [
       ...union(names.replies.update, replies.update),
       ...(isOurs(input) ? union(names.reviseReply, replies.revise) : []),
@@ -444,7 +472,20 @@ const members = (
         : []),
     ].join("\n"),
     read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
-    create: `create: (body: ${names.bodyType}) => Promise<${names.replies.create}>;`,
+    create: [
+      `create: (body: ${names.bodyType}) => Promise<${names.replies.create}>;`,
+      ...(importsCsv(input)
+        ? [
+            "/**",
+            "   * A file of records, taken in: every one, or none. Its first row names the",
+            "   * columns, each a field `create` takes; the rest are records, read as",
+            `   * \`listCsv\` writes them. Up to ${MAX_CSV_BYTES} bytes and ${CSV_LIMIT} records, and an`,
+            "   * issue of the file says the row it is on.",
+            "   */",
+            `createFromCsv: (csv: string) => Promise<${names.importReply}>;`,
+          ]
+        : []),
+    ].join("\n"),
     update: [
       `update: (id: ${server.names.keyType}, body: ${names.bodyType}${held}) => Promise<${names.replies.update}>;`,
       ...(isOurs(input)
@@ -634,6 +675,51 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly string
           "",
         ])
       : []),
+    ...(importsCsv(input)
+      ? [
+          "/** Whether a decoded value is a whole number of at least `least`. */",
+          "const isCount = (value: unknown, least: number): value is number =>",
+          `typeof value === "number" && Number.isSafeInteger(value) && value >= least;`,
+          "",
+          "/** How many records a file stored, out of its 201, or `UNDECODED`. */",
+          "const createdIn = async (response: Response): Promise<number | typeof UNDECODED> => {",
+          "const value = await decode(response);",
+          "",
+          `return isObject(value) && isCount(value["created"], 0) ? value["created"] : UNDECODED;`,
+          "};",
+          "",
+          "/**",
+          " * The row a file stopped being one on, out of its 400, or `UNDECODED` where",
+          " * the 400 is not the routes' own.",
+          " */",
+          "const rowIn = async (response: Response): Promise<number | typeof UNDECODED> => {",
+          "const value = await decode(response);",
+          "",
+          `return isObject(value) && value["error"] === "malformed" && isCount(value["row"], 1)`,
+          `? value["row"]`,
+          ": UNDECODED;",
+          "};",
+          "",
+          "/**",
+          " * A file's issues out of its 422, each with its row, and how many there were",
+          " * in all; or `UNDECODED` where the 422 is not the routes' own.",
+          " */",
+          "const rowIssuesIn = async (",
+          "response: Response,",
+          `): Promise<Readonly<{ issues: readonly ${server.names.rowIssueType}[]; total: number }> | typeof UNDECODED> => {`,
+          "const value = await decode(response);",
+          "",
+          "return isObject(value) &&",
+          `value["error"] === "invalid" &&`,
+          `Array.isArray(value["issues"]) &&`,
+          `value["issues"].every((issue) => isIssue(issue) && isObject(issue) && isCount(issue["row"], 1)) &&`,
+          `isCount(value["total"], value["issues"].length)`,
+          `? { issues: typed<readonly ${server.names.rowIssueType}[]>(value["issues"]), total: value["total"] }`,
+          ": UNDECODED;",
+          "};",
+          "",
+        ]
+      : []),
   ];
 };
 
@@ -812,6 +898,28 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       "  ? unexpected(reply.response)",
       `  : { kind: "created", record, ...versionIn(reply.response) };`,
       "},",
+      "createFromCsv: async (csv) => {",
+      "const reply = await sendCsv(csv);",
+      "",
+      `if (reply.kind === "unreachable") return reply;`,
+      ...refusalReplies(server, "create"),
+      `if (reply.response.status === 413) return { kind: "too_large" };`,
+      "if (reply.response.status === 400) {",
+      "const row = await rowIn(reply.response);",
+      "",
+      `return row === UNDECODED ? unexpected(reply.response) : { kind: "malformed", row };`,
+      "}",
+      "if (reply.response.status === 422) {",
+      "const refused = await rowIssuesIn(reply.response);",
+      "",
+      `return refused === UNDECODED ? unexpected(reply.response) : { kind: "invalid", ...refused };`,
+      "}",
+      "if (reply.response.status !== 201) return unexpected(reply.response);",
+      "",
+      "const created = await createdIn(reply.response);",
+      "",
+      `return created === UNDECODED ? unexpected(reply.response) : { kind: "ok", created };`,
+      "},",
     ],
     update: [
       "update: async (id, body, version) => {",
@@ -902,7 +1010,10 @@ export const emitClient = (input: ClientAdapterInput): string => {
     // which is declared there because that is where a request is rejected.
     {
       module: server.handlersModule,
-      types: carriesIssues(input) ? [server.names.issueType] : [],
+      types: [
+        ...(carriesIssues(input) ? [server.names.issueType] : []),
+        ...(importsCsv(input) ? [server.names.rowIssueType] : []),
+      ],
     },
   ];
 
@@ -1096,6 +1207,36 @@ export const emitClient = (input: ClientAdapterInput): string => {
     "}",
     "};",
     "",
+    ...(importsCsv(input)
+      ? [
+          "/**",
+          " * Sends a file of records, as `call` sends a body: everything that can go",
+          " * wrong before an answer arrives is a reply. The file is sent as the text it",
+          " * is, as UTF-8, which is what the routes read it as.",
+          " */",
+          "const sendCsv = async (",
+          "  csv: string,",
+          "): Promise<",
+          `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
+          "> => {",
+          "try {",
+          "const response = await send(collection, {",
+          `method: "POST",`,
+          "headers: {",
+          `...(typeof options.headers === "function" ? options.headers() : options.headers),`,
+          `"content-type": ${tsString(`${CSV_MEDIA_TYPE}; charset=utf-8`)},`,
+          "},",
+          "body: csv,",
+          "});",
+          "",
+          `return { kind: "answered", response };`,
+          "} catch (cause) {",
+          `return { kind: "unreachable", cause };`,
+          "}",
+          "};",
+          "",
+        ]
+      : []),
     "return {",
     ...resource.operations.flatMap((operation) => bodies[operation]),
     "};",
@@ -1195,7 +1336,9 @@ export const fetchAdapter: ClientAdapter = (input) => {
           ? [names.replies[operation], names.reviseReply]
           : operation === "list" && exportsCsv(input)
             ? [names.replies[operation], names.csvReply]
-            : [names.replies[operation]],
+            : operation === "create" && importsCsv(input)
+              ? [names.replies[operation], names.importReply]
+              : [names.replies[operation]],
       ),
     ],
   };

@@ -150,7 +150,8 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   ...(supports(resource, "create")
     ? [
         "// `baseUrl` is the path these routes were mounted under.",
-        "if (answer.status === 201) response.location(`${response.req.baseUrl}/${answer.location}`);",
+        "// A create's 201 has a location, and a file of records' has none.",
+        `if ("location" in answer) response.location(\`\${response.req.baseUrl}/\${answer.location}\`);`,
       ]
     : []),
   ...(answersRecord(resource)
@@ -323,6 +324,64 @@ const bodyOf: readonly string[] = [
 ];
 
 /**
+ * Reading a file of records, emitted only where a create takes one: by the
+ * same parser run the same way as `bodyOf`, Express's `raw`, which hands over
+ * the bytes as they were sent, up to `MAX_CSV_BYTES`. Bytes and not text: a
+ * file that is not UTF-8 is refused on the row where it stops being text,
+ * which the handlers find out from the bytes.
+ */
+const fileOf: readonly string[] = [
+  "/**",
+  " * Reads a body as bytes, whatever type the request claims for it, up to the",
+  " * limit the handlers declare for a file of records, and no further.",
+  " */",
+  "const asBytes = raw({ type: () => true, limit: MAX_CSV_BYTES });",
+  "",
+  "/**",
+  " * What the parser read, as bytes. A body an app-wide parser has already read",
+  " * as text is that text's bytes; anything else, no body among it, is a file of",
+  " * nothing.",
+  " */",
+  "const bytesIn = (body: unknown): Uint8Array =>",
+  "body instanceof Uint8Array",
+  "? body",
+  `: typeof body === "string"`,
+  "? new TextEncoder().encode(body)",
+  ": new Uint8Array(0);",
+  "",
+  "/**",
+  " * A request's body as the bytes of a file of records. In its place, `TOO_LARGE`",
+  " * for one over `MAX_CSV_BYTES`, `TIMED_OUT` for one the request ran out of time",
+  " * before reading, and `MALFORMED` for one the parser could not read: run as",
+  " * `bodyOf` runs its parser, and for the same reasons.",
+  " */",
+  "const fileOf = (",
+  "request: Request,",
+  "response: Response,",
+  "): Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED> =>",
+  "new Promise((resolve) => {",
+  "asBytes(request, response, (refused?: unknown) => {",
+  "if (refused !== undefined) {",
+  "// Let run out unread, as `bodyOf` does.",
+  "request.unpipe();",
+  "request.resume();",
+  "}",
+  "",
+  "resolve(",
+  "outOfTime(request.errored) || outOfTime(refused)",
+  "? TIMED_OUT",
+  ": refused === undefined",
+  "? bytesIn(request.body)",
+  ": tooLarge(refused)",
+  "? TOO_LARGE",
+  ": MALFORMED,",
+  ");",
+  "});",
+  "});",
+  "",
+];
+
+/**
  * `who` is the caller as a handler's first argument, with its comma, where the
  * resource asks who is calling, and nothing where it does not.
  *
@@ -358,7 +417,14 @@ const routes = (
     `router.post("/", async (request, response) => {`,
     // A body is handed over as a way of reading it. The handlers call it once
     // they know the caller may, so one who may not is refused with it unread.
-    `send(response, await handlers.create(${who}() => bodyOf(request, response)${how("create")}));`,
+    // A body whose `Content-Type` is `text/csv` is a file of records, and any
+    // other is a create's, read as JSON as it always was.
+    "send(",
+    "response,",
+    `sendsCsv(request.get("Content-Type"))`,
+    `? await handlers.createFromCsv(${who}() => fileOf(request, response)${how("create")})`,
+    `: await handlers.create(${who}() => bodyOf(request, response)${how("create")}),`,
+    ");",
     "});",
   ],
   update: [
@@ -401,8 +467,8 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
     // description says, too.
     create:
       resource.key.mintedBy === "client"
-        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409`
-        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues`,
+        ? `POST   ${collection}  create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none`
+        : `POST   ${collection}  create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none`,
     update: [
       `PUT    ${one}  replace from a JSON body: 200, 422 with issues, 404, 409, or 412`,
       ` *   PATCH  ${one}  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412`,
@@ -428,16 +494,17 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
   return [
     // Node's own: the id a request is given is made with it (`arrivalOf`).
     ...(recorded ? [arrivalImport, ""] : []),
-    `import { ${["Router", ...(readsBody(resource) ? ["text"] : [])].join(", ")} } from "express";`,
+    `import { ${["Router", ...(supports(resource, "create") ? ["raw"] : []), ...(readsBody(resource) ? ["text"] : [])].join(", ")} } from "express";`,
     `import type { ${[...(readsBody(resource) || guarded || recorded ? ["Request"] : []), "Response"].join(", ")} } from "express";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : [])].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
     ...(addressesOne(resource) ? decodable : []),
     ...(readsBody(resource) ? bodyOf : []),
+    ...(supports(resource, "create") ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
     ...(guarded || recorded ? sentOnce : []),

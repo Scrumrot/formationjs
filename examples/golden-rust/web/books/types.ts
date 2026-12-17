@@ -37,3 +37,11 @@ export type BookPage = Readonly<{ items: readonly Book[]; total: number }>;
  * form field is bound by, or a parameter in a list's query, by its name.
  */
 export type BookIssue = Readonly<{ path: string; message: string }>;
+
+/**
+ * One thing wrong with a file of records: what an issue says, and the row of
+ * the file it is on, as a spreadsheet numbers it. The first row, which names
+ * the columns, is row 1, and an empty line is a row. A path is a column's
+ * name, or a field's at its dotted path, or empty where the row is at fault.
+ */
+export type BookRowIssue = Readonly<{ row: number; path: string; message: string }>;

@@ -54,6 +54,25 @@ export type MemberCreateResult =
   | Readonly<{ kind: "dangling"; field: MemberReference }>;
 
 /**
+ * Why one record of a file was not stored, by its place among the records
+ * handed over (`index`, from 0).
+ * `dangling`: a field of it names a record there is not, and which field.
+ */
+export type MemberImportRefusal = Readonly<{
+  index: number;
+  kind: "dangling";
+  field: MemberReference;
+}>;
+
+/**
+ * What storing a file's records came to: every one of them stored, and how
+ * many, or none of them, and why each that was refused was.
+ */
+export type MemberImportResult =
+  | Readonly<{ kind: "created"; count: number }>
+  | Readonly<{ kind: "refused"; refusals: readonly MemberImportRefusal[] }>;
+
+/**
  * What a replace came to. No record with that key is an ordinary answer to
  * one, as a key already taken is to a create: callers switch on `kind`.
  */
@@ -288,6 +307,7 @@ export type MemberRepository = Readonly<{
   list: (query: MemberListQuery) => Promise<MemberPage>;
   read: (id: MemberKey) => Promise<Member | undefined>;
   create: (input: MemberInput) => Promise<MemberCreateResult>;
+  createAll: (inputs: readonly MemberInput[]) => Promise<MemberImportResult>;
   update: (id: MemberKey, input: MemberInput) => Promise<MemberUpdateResult>;
   revise: <Refusal>(
     id: MemberKey,
@@ -361,7 +381,8 @@ export const createMemoryMemberRepository = (
       : undefined;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: MemberRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -383,6 +404,24 @@ export const createMemoryMemberRepository = (
 
       records.set(record.id, record);
       return { kind: "created", record };
+    },
+    createAll: async (inputs) => {
+      const keyed = inputs.map((input) => ({ input }));
+      const refusals = keyed.flatMap((entry, index): readonly MemberImportRefusal[] => {
+        const astray = dangling(entry.input);
+
+        return [
+          ...(astray !== undefined ? [{ index, kind: "dangling" as const, field: astray }] : []),
+        ];
+      });
+
+      if (refusals.length > 0) return { kind: "refused", refusals };
+
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
     },
     update: async (id, input) => {
       const existing = records.get(id);

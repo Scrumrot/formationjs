@@ -225,6 +225,11 @@ select jsonb_build_object(
 )
 from "row""#;
 
+const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "oddities" ("type", "path", "value", "pair", "issues", "fields", "ratio", "level", "mixed", "codes", "matrix", "maybe", "others", "flag", "rank", "mode", "retries", "label", "weight", "active", "value_from", "wish", "sign", "letters") select ("sent"."value"->>'type')::text, ("sent"."value"->>'path')::text, ("sent"."value"->>'value')::bigint, ("sent"."value"->>'pair')::text, case when jsonb_typeof("sent"."value"->'issues') = 'array' then array(select "item" from jsonb_array_elements_text("sent"."value"->'issues') with ordinality as "items"("item", "at") order by "at")::text[] end, nullif("sent"."value"->'fields', 'null'::jsonb), ("sent"."value"->>'ratio')::double precision, ("sent"."value"->>'level')::double precision, nullif("sent"."value"->'mixed', 'null'::jsonb), case when jsonb_typeof("sent"."value"->'codes') = 'array' then array(select "item" from jsonb_array_elements_text("sent"."value"->'codes') with ordinality as "items"("item", "at") order by "at")::text[] end, nullif("sent"."value"->'matrix', 'null'::jsonb), ("sent"."value"->>'maybe')::uuid, case when jsonb_typeof("sent"."value"->'others') = 'array' then array(select "item" from jsonb_array_elements_text("sent"."value"->'others') with ordinality as "items"("item", "at") order by "at")::uuid[] end, ("sent"."value"->>'flag')::boolean, ("sent"."value"->>'-rank')::bigint, ("sent"."value"->>'mode')::text, ("sent"."value"->>'retries')::bigint, ("sent"."value"->>'label')::text, ("sent"."value"->>'weight')::double precision, ("sent"."value"->>'active')::boolean, nullif("sent"."value"->'value.from', 'null'::jsonb), ("sent"."value"->>'wish')::text, ("sent"."value"->>'sign')::text, ("sent"."value"->>'letters')::text from "sent" where not exists (select from "refused") order by "at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
+
 const UPDATE: &str = r#"with "row" as (
   update "oddities"
   set
@@ -431,6 +436,40 @@ impl OddityRepository for PostgresOddityRepository {
             .await?;
 
         Ok(OddityCreated::Created(record))
+    }
+
+    // The row it answers with is how many, and what was refused, as JSON.
+    #[allow(clippy::type_complexity)]
+    async fn create_all(&self, inputs: Vec<OddityInput>) -> Result<usize, OddityStorageError> {
+        /// How many times the statement is run before a write that keeps coming
+        /// between is passed on as the error it is.
+        const ATTEMPTS: usize = 3;
+
+        let mut attempt = 1;
+
+        loop {
+            let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> =
+                sqlx::query_as(CREATE_ALL)
+                    .bind(Json(&inputs))
+                    .fetch_one(&self.pool)
+                    .await;
+
+            match row {
+                Ok((created, _)) => {
+                    return Ok(usize::try_from(created).unwrap_or_default());
+                }
+                Err(error)
+                    if attempt < ATTEMPTS
+                        && error
+                            .as_database_error()
+                            .and_then(|refusal| refusal.code())
+                            .is_some_and(|code| code == "23505" || code == "23503") =>
+                {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
 
     async fn update(

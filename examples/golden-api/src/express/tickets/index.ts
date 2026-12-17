@@ -20,6 +20,7 @@ export type {
 export { createTicketHandlers } from "./handlers";
 export type {
   TicketIssue,
+  TicketRowIssue,
   TicketProblem,
   TicketAnswer,
   Arrived,

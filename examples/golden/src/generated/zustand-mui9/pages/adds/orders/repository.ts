@@ -65,6 +65,9 @@ export type OrderPage = Readonly<{ items: readonly Order[]; total: number }>;
 export type OrderCreateResult =
   Readonly<{ kind: "created"; record: Order }> | Readonly<{ kind: "conflict" }>;
 
+/** What storing a file's records came to: every one of them stored, and how many. */
+export type OrderImportResult = Readonly<{ kind: "created"; count: number }>;
+
 const SUB_SECOND = /\.\d+/;
 
 /**
@@ -243,6 +246,7 @@ const holds =
 export type OrderRepository = Readonly<{
   list: (query: OrderListQuery) => Promise<OrderPage>;
   create: (input: OrderInput) => Promise<OrderCreateResult>;
+  createAll: (inputs: readonly OrderInput[]) => Promise<OrderImportResult>;
 }>;
 
 /**
@@ -260,7 +264,9 @@ export const createMemoryOrderRepository = (
       .map((record) => [record.id, record]),
   );
 
-  return {
+  // Named, where it would otherwise be returned as it is written, because a
+  // file of records is stored a create at a time.
+  const repository: OrderRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
         .filter(holds(filter))
@@ -277,5 +283,14 @@ export const createMemoryOrderRepository = (
       records.set(record.id, record);
       return { kind: "created", record };
     },
+    createAll: async (inputs) => {
+      // Every create is called before any is awaited: each stores its record as it
+      // is called, so they are all stored before another request is served.
+      await Promise.all(inputs.map((input) => repository.create(input)));
+
+      return { kind: "created", count: inputs.length };
+    },
   };
+
+  return repository;
 };

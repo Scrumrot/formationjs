@@ -1170,6 +1170,32 @@ export const foreignKeyFields = (
   });
 };
 
+/**
+ * Each field that points at another record, with its column and what the
+ * column is held to: the table and the key column there. What a statement
+ * that asks before it writes asks of each, as the foreign key would.
+ */
+export const pointingColumns = (
+  resource: Resource,
+): readonly Readonly<{ field: string; column: string; table: string; key: string }>[] => {
+  const columns = draft(resource).map((entry) => entry.column);
+
+  return resource.references.flatMap((reference) => {
+    const column = columns.find((candidate) => candidate.field === reference.field);
+
+    return column === undefined
+      ? []
+      : [
+          {
+            field: reference.field,
+            column: column.name,
+            table: tableName(reference.to),
+            key: keyColumnName(reference.to.key),
+          },
+        ];
+  });
+};
+
 /** The table as a database would hold it: what a migration compares. */
 export const tableDefinition = (resource: Resource): TableDefinition => {
   const held = heldTo(resource);

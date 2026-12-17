@@ -2,7 +2,7 @@
 export { odditySchema } from "./schema";
 export { oddityInputSchema } from "./model";
 export type { Oddity, OddityInput, OddityKey } from "./model";
-export type { OddityFilter, OdditySort, OddityPage, OddityIssue } from "./types";
+export type { OddityFilter, OdditySort, OddityPage, OddityIssue, OddityRowIssue } from "./types";
 export { createOddityClient } from "./client";
 export type {
   OddityClient,
@@ -15,6 +15,7 @@ export type {
   OddityListCsvReply,
   OddityReadReply,
   OddityCreateReply,
+  OddityImportReply,
   OddityUpdateReply,
   OddityReviseReply,
   OddityRemoveReply,

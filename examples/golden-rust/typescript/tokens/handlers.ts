@@ -11,12 +11,22 @@ import type { TokenPage, TokenSort, TokenRepository, TokenRevision } from "./rep
  */
 export type TokenIssue = Readonly<{ path: string; message: string }>;
 
+/**
+ * One thing wrong with a file of records: what an issue says, and the row of
+ * the file it is on, as a spreadsheet numbers it. The first row, which names
+ * the columns, is row 1, and an empty line is a row. A path is a column's
+ * name, or a field's at its dotted path, or empty where the row is at fault.
+ */
+export type TokenRowIssue = Readonly<{ row: number; path: string; message: string }>;
+
 /** What an answer that is not a success carries. */
 export type TokenProblem =
   | Readonly<{ error: "malformed" }>
   | Readonly<{ error: "timed_out" }>
   | Readonly<{ error: "too_large" }>
   | Readonly<{ error: "invalid"; issues: readonly TokenIssue[] }>
+  | Readonly<{ error: "malformed"; row: number }>
+  | Readonly<{ error: "invalid"; issues: readonly TokenRowIssue[]; total: number }>
   | Readonly<{ error: "not_found" }>
   | Readonly<{ error: "conflict" }>
   | Readonly<{ error: "changed" }>;
@@ -44,6 +54,11 @@ export type TokenAnswer =
    * address, and `etag` its version.
    */
   | Readonly<{ status: 201; body: Token; location: string; etag: string }>
+  /**
+   * A file of records taken in: every one of them stored, and how many. It has
+   * no `location`, which is how a binding tells it from a create's.
+   */
+  | Readonly<{ status: 201; body: Readonly<{ created: number }> }>
   | Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: TokenProblem }>
   /** Done, with nothing to say. */
   | Readonly<{ status: 204 }>;
@@ -142,6 +157,12 @@ export type AuditEntry = Readonly<{
    * 204, and for nothing else.
    */
   status: number;
+  /**
+   * How many records a file of them stored: there for a create from a file
+   * that stored them (201), and for nothing else. Which records, and what
+   * they hold, is not said.
+   */
+  created?: number;
 }> &
   Arrived;
 
@@ -160,6 +181,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  *   list     200 with a page: limit (1 to 200, default 50) and offset, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
  *   read     200 with the record and its version, or 404
  *   create   201 with the record and its location, or 422 with issues
+ *   createFromCsv   a file of records: 201 with how many it stored, 400 with the row it is no CSV on, or 422 with issues and their rows, and none stored
  *   update   replaces: 200 with the record, 422 with issues, 404, 409, or 412
  *   revise   replaces the fields a body names: 200 with the record, 422 with issues, 404, 409, or 412
  *   remove   204, 404, 409, or 412
@@ -194,6 +216,12 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * same records as CSV: narrowed and sorted alike, and refused alike, in JSON.
  * Its `limit` is up to 10000, and that when none is given.
  *
+ * `createFromCsv` takes what a binding read of a body whose `Content-Type` is
+ * `text/csv` (`sendsCsv`), up to `MAX_CSV_BYTES`: a file of records, its first
+ * row naming the columns, each a field a create takes. Each row is the body of
+ * a create, held to all a create's body is held to, and every one of them is
+ * stored or none is.
+ *
  * A body is read last, by calling `sent`: after the key is known to be one,
  * and before the repository is asked anything. Whatever refuses a request
  * without its body does so with the body unread. One that could not be
@@ -210,6 +238,10 @@ export type TokenHandlers = Readonly<{
   list: (url: string, accept: string | undefined) => Promise<TokenAnswer>;
   read: (id: string) => Promise<TokenAnswer>;
   create: (sent: () => Promise<unknown>, arrived: Arrived) => Promise<TokenAnswer>;
+  createFromCsv: (
+    sent: () => Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED>,
+    arrived: Arrived,
+  ) => Promise<TokenAnswer>;
   update: (
     id: string,
     sent: () => Promise<unknown>,
@@ -550,6 +582,467 @@ const unstorable = (input: unknown): readonly TokenIssue[] => {
   ];
 };
 
+/**
+ * The most bytes a file of records may be (5 MiB), as `MAX_BODY_BYTES` is for a
+ * JSON body: a binding reads a body it hands `createFromCsv` up to this and no
+ * further, and passes `TOO_LARGE` in place of one that is more.
+ */
+export const MAX_CSV_BYTES = 5242880;
+
+/**
+ * Whether a request's `Content-Type` says its body is a file of records: whether
+ * its type is `text/csv`, in any case and whatever parameters follow it. Any
+ * other body is a create's, read as JSON as it always was.
+ *
+ * A header that holds anything but printable ASCII, spaces and tabs is read as
+ * none, as an `Accept` is: the Rust output cannot read such a header as text.
+ */
+export const sendsCsv = (contentType: string | undefined): boolean =>
+  contentType !== undefined &&
+  /^[\t\x20-\x7e]*$/.test(contentType) &&
+  (contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() === "text/csv";
+
+/**
+ * How many issues a file's 422 lists: the first, in the order of the file,
+ * with how many there were in all beside them.
+ */
+const ISSUES_SHOWN = 100;
+
+/** The most records a file may hold, as a list answered as CSV holds at most. */
+const CSV_IMPORT_LIMIT = 10000;
+
+/** One cell as it was read: its text, and whether it was in quotes. */
+type CsvCell = Readonly<{ text: string; quoted: boolean }>;
+
+/**
+ * One row of a file: the row a spreadsheet would show it on, its cells, and
+ * whether it had more cells than the first row has columns (`over`), which are
+ * counted and not kept.
+ */
+type CsvRow = Readonly<{ row: number; cells: readonly CsvCell[]; over: boolean }>;
+
+/** A cell with nothing in it, and no quotes. */
+const EMPTY_CELL: CsvCell = { text: "", quoted: false };
+
+/**
+ * The pieces a file is read in: a run in quotes, up to the next quote; a quote
+ * that opens a run that never closes; a comma; a line ending, CR LF or LF; a CR
+ * that no LF follows, with the text after it; and a run of text that is none
+ * of those, which may hold a quote after its first character. Every character
+ * of a file is in exactly one piece, so nothing is passed over.
+ *
+ * A doubled quote inside quotes is where one run in quotes ends and the next
+ * begins, with nothing between them: `"a""b"` is the runs `"a"` and `"b"`, read
+ * as one cell with a quote where they meet. So nothing in the pattern repeats
+ * a group: each repetition is of one character, read in one pass, holding
+ * nothing back for what it reads. A pattern that repeated a group, as
+ * `"(?:[^"]|"")*"` does, would hold a place for every turn of it, and five
+ * mebibytes of quotes would be more places than there is room for.
+ */
+const CSV_PIECES = /"[^"]*"|"|,|\r?\n|\r[^,\r\n]*|[^",\r\n][^,\r\n]*/g;
+
+/** How far a file has been read: see `csvRows`. */
+type CsvReading = Readonly<{
+  /** The row the row being read is on: the header is 1, and an empty line counts. */
+  row: number;
+  /** The cells of the row being read so far. Pushed into, and a new one for each row. */
+  cells: CsvCell[];
+  /** The cell being read, once something of it has been. */
+  cell: CsvCell | undefined;
+  /** Whether the row being read has begun: a line with nothing on it is skipped. */
+  open: boolean;
+  over: boolean;
+  /** The first row, once it has been read, and how many columns it names. */
+  header: CsvRow | undefined;
+  /** The rows after it, up to one past the most a file may hold. Pushed into. */
+  rows: CsvRow[];
+  /** Where the file stopped being a file, as the row: a quote that never closes, or text after one that does. */
+  malformed: number | undefined;
+}>;
+
+/**
+ * A row read whole: the first is the header, and each after it is kept until
+ * one past the most a file may hold, which is enough to say where the file
+ * went past it. A row is held to as many cells as the header has columns, and
+ * the rest are counted and not kept.
+ */
+const ended = (state: CsvReading, last: CsvCell): CsvReading => {
+  const width = state.header?.cells.length;
+  const over = state.over || (width !== undefined && state.cells.length >= width);
+  const cells = over ? state.cells : [...state.cells, last];
+  const read: CsvRow = { row: state.row, cells, over };
+
+  if (state.header === undefined) return { ...state, header: read };
+  if (state.rows.length <= CSV_IMPORT_LIMIT) state.rows.push(read);
+
+  return state;
+};
+
+/** The next line: a new row begun, on the row after the one that ended. */
+const nextLine = (state: CsvReading): CsvReading => ({
+  ...state,
+  row: state.row + 1,
+  cells: [],
+  cell: undefined,
+  open: false,
+  over: false,
+});
+
+/** A cell read whole, at a comma: kept, or counted where the row has had all it may hold. */
+const nextCell = (state: CsvReading): CsvReading => {
+  const width = state.header?.cells.length;
+
+  if (width !== undefined && state.cells.length >= width)
+    return { ...state, cell: undefined, open: true, over: true };
+
+  state.cells.push(state.cell ?? EMPTY_CELL);
+
+  return { ...state, cell: undefined, open: true };
+};
+
+/**
+ * The rows of a file, read piece by piece, one turn each, with nothing that
+ * calls itself: a file of five megabytes of commas is five million turns and
+ * not five million frames.
+ *
+ * RFC 4180, read as a spreadsheet writes it. A cell in quotes may hold commas,
+ * line breaks and doubled quotes. A row ends with CR LF or LF, and a CR alone
+ * is text. A last row with no line ending is a row; a file that ends with one
+ * has no empty row after it; a wholly empty line is skipped, and still counts
+ * as a row, so that a row is the line a person sees it on. A quote that never
+ * closes, and text after one that does, are where the file stops being one.
+ */
+const csvRows = (text: string): CsvReading => {
+  const start: CsvReading = {
+    row: 1,
+    cells: [],
+    cell: undefined,
+    open: false,
+    over: false,
+    header: undefined,
+    rows: [],
+    malformed: undefined,
+  };
+  const read = (text.match(CSV_PIECES) ?? []).reduce<CsvReading>((state, piece) => {
+    if (state.malformed !== undefined) return state;
+    if (piece === ",") return nextCell(state);
+    if (piece === "\n" || piece === "\r\n")
+      return !state.open && state.cell === undefined
+        ? nextLine(state)
+        : nextLine(ended(state, state.cell ?? EMPTY_CELL));
+    // A quote that never closes.
+    if (piece === '"') return { ...state, malformed: state.row };
+    if (piece.startsWith('"')) {
+      const text = piece.slice(1, -1);
+
+      // A run in quotes right after one: the doubled quote between them is one.
+      return state.cell === undefined
+        ? { ...state, open: true, cell: { text, quoted: true } }
+        : state.cell.quoted
+          ? { ...state, cell: { text: state.cell.text.concat('"', text), quoted: true } }
+          : { ...state, malformed: state.row };
+    }
+
+    // Text after a cell that was in quotes, before the comma or the line ending
+    // that should follow it; and the text after a CR that no LF follows, which
+    // is more of the cell it is in.
+    return state.cell === undefined
+      ? { ...state, open: true, cell: { text: piece, quoted: false } }
+      : state.cell.quoted
+        ? { ...state, malformed: state.row }
+        : { ...state, cell: { text: state.cell.text.concat(piece), quoted: false } };
+  }, start);
+
+  return read.malformed === undefined && (read.open || read.cell !== undefined)
+    ? ended(read, read.cell ?? EMPTY_CELL)
+    : read;
+};
+
+/**
+ * How many bytes from the start of a file are UTF-8, as Rust's `str::from_utf8`
+ * counts them: up to the first byte of the first sequence that is not one. An
+ * overlong form, a surrogate, a code point past U+10FFFF and a sequence cut
+ * short are none, as the TextDecoder's own fatal mode has them.
+ *
+ * Asked only of a file the decoder has already refused, to say where.
+ */
+const validUpTo = (bytes: Uint8Array): number => {
+  const scanned = bytes.reduce<
+    Readonly<{ start: number; need: number; low: number; high: number; bad: number }>
+  >(
+    (state, byte, at) => {
+      if (state.bad !== -1) return state;
+      if (state.need > 0)
+        return byte >= state.low && byte <= state.high
+          ? { ...state, need: state.need - 1, low: 0x80, high: 0xbf }
+          : { ...state, bad: state.start };
+
+      const opens = (need: number, low = 0x80, high = 0xbf) => ({
+        ...state,
+        start: at,
+        need,
+        low,
+        high,
+      });
+
+      return byte < 0x80
+        ? { ...state, start: at }
+        : byte >= 0xc2 && byte <= 0xdf
+          ? opens(1)
+          : byte === 0xe0
+            ? opens(2, 0xa0)
+            : byte === 0xed
+              ? opens(2, 0x80, 0x9f)
+              : byte >= 0xe1 && byte <= 0xef
+                ? opens(2)
+                : byte === 0xf0
+                  ? opens(3, 0x90)
+                  : byte === 0xf4
+                    ? opens(3, 0x80, 0x8f)
+                    : byte >= 0xf1 && byte <= 0xf3
+                      ? opens(3)
+                      : { ...state, bad: at };
+    },
+    { start: 0, need: 0, low: 0x80, high: 0xbf, bad: -1 },
+  );
+
+  return scanned.bad !== -1 ? scanned.bad : scanned.need > 0 ? scanned.start : bytes.length;
+};
+
+/**
+ * A file's bytes as rows, or the row where it stopped being a file. A byte
+ * order mark at its start is taken off, and one anywhere else is text. Bytes
+ * that are not UTF-8 are such a stop, on the row they are on: what comes
+ * before them is read, and the first stop in it, or else the row being read
+ * where they begin, is the answer.
+ */
+const csvRead = (
+  bytes: Uint8Array,
+):
+  | Readonly<{ kind: "malformed"; row: number }>
+  | Readonly<{ kind: "read"; header: CsvRow | undefined; rows: readonly CsvRow[] }> => {
+  const body =
+    bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? bytes.subarray(3) : bytes;
+  const whole = (() => {
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
+    } catch {
+      return undefined;
+    }
+  })();
+  const read = csvRows(
+    whole ??
+      new TextDecoder("utf-8", { ignoreBOM: true }).decode(body.subarray(0, validUpTo(body))),
+  );
+
+  return read.malformed !== undefined
+    ? { kind: "malformed", row: read.malformed }
+    : whole === undefined
+      ? { kind: "malformed", row: read.row }
+      : { kind: "read", header: read.header, rows: read.rows };
+};
+
+/**
+ * One quote taken off text that starts with one and then with what the way out
+ * guards (`=`, `+`, `-`, `@`, a tab or a CR, with quotes of its own before it): the
+ * quote the way out put there so that a spreadsheet would not run the text. It
+ * is exactly that undone, so `'=1` in a file is `=1`, and `''=1` is `'=1`.
+ */
+const unguarded = (text: string): string => (/^''*[=+\-@\t\r]/.test(text) ? text.slice(1) : text);
+
+/**
+ * A number as JSON spells one, and nothing looser: no sign before it but a
+ * minus, no noughts in front, no point without digits on both sides, no
+ * blanks, no thousands separators.
+ */
+const JSON_NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+/**
+ * How deep a cell's JSON nests, counted before it is parsed, as a body's is
+ * held to: a document deeper than a body may be is refused for that, in
+ * those words, whatever reads it. Brackets inside a string are not counted.
+ */
+const nesting = (json: string): number =>
+  // Escapes first, so that what is left of a string is quote, text, quote.
+  (
+    json
+      .replace(/\\[\s\S]/g, "")
+      .replace(/"[^"]*"/g, "")
+      .match(/[[\]{}]/g) ?? []
+  ).reduce<Readonly<{ depth: number; most: number }>>(
+    (state, bracket) => {
+      const depth = bracket === "[" || bracket === "{" ? state.depth + 1 : state.depth - 1;
+
+      return { depth, most: Math.max(state.most, depth) };
+    },
+    { depth: 0, most: 0 },
+  ).most;
+
+/**
+ * What one cell is read as: its field's value (`value`), its field left out
+ * (`undefined`), or what is wrong with it (`message`).
+ *
+ * An empty cell with no quotes is nothing: the field left out where a create
+ * may leave it out, and null where it may not, which the validator then
+ * refuses in its own words unless null is one of the field's values. `""` is
+ * empty text. Every other cell has the way out's guard taken off it first, a
+ * number's too, so that `'-5` is -5 in a number column.
+ *
+ * A choice is among options some of which are numbers, and a cell is the
+ * option it spells as the way out writes it (`2` is the option 2), or else
+ * the text it holds, which the validator refuses in its own words.
+ */
+const cellValue = (
+  kind: "text" | "choice" | "number" | "integer" | "boolean" | "json",
+  optional: boolean,
+  cell: CsvCell,
+  choices: readonly number[] = [],
+): Readonly<{ value: unknown }> | Readonly<{ message: string }> | undefined => {
+  if (cell.text === "" && !cell.quoted) return optional ? undefined : { value: null };
+
+  const text = unguarded(cell.text);
+
+  // No `default`: a new kind of cell has to say how it is read.
+  switch (kind) {
+    case "text":
+      return { value: text };
+    case "choice":
+      return { value: choices.find((choice) => String(choice) === text) ?? text };
+    case "number":
+    case "integer": {
+      const number: unknown = JSON_NUMBER.test(text) ? JSON.parse(text) : undefined;
+
+      return typeof number !== "number" || !Number.isFinite(number)
+        ? { message: "Must be a number" }
+        : kind === "integer" && !Number.isInteger(number)
+          ? { message: "Must be a whole number" }
+          : { value: number };
+    }
+    case "boolean":
+      return /^(?:true|false)$/i.test(text)
+        ? { value: text.toLowerCase() === "true" }
+        : { message: "Must be true or false" };
+    case "json": {
+      if (new TextEncoder().encode(text).length > MAX_BODY_BYTES)
+        return { message: "Must be JSON" };
+      if (nesting(text) > MAX_DEPTH) return { message: "Nested more than 64 levels deep" };
+
+      try {
+        return { value: JSON.parse(text) as unknown };
+      } catch {
+        return { message: "Must be JSON" };
+      }
+    }
+  }
+};
+
+/**
+ * Each column a file may have: a field a create takes, with how its cell is
+ * read and whether a create may leave it out. A `Map`, so that a column named
+ * `constructor` is looked for among these names and nowhere else.
+ */
+const CSV_FIELDS: ReadonlyMap<
+  string,
+  Readonly<{
+    kind: "text" | "choice" | "number" | "integer" | "boolean" | "json";
+    optional: boolean;
+    choices?: readonly number[];
+  }>
+> = new Map([] as const);
+
+/**
+ * What is wrong with a file's first row: each column that is no field a
+ * create takes, a key the server mints or a stamp it writes among them, and
+ * each named a second time. A file the list wrote has the server's columns,
+ * and taken back in as it is would store every record again, so it is refused
+ * with the names of the columns to take out.
+ *
+ * Only the first issues are kept, and the rest counted: a header can be a
+ * million columns long.
+ */
+const unnamed = (
+  header: CsvRow,
+  columns: readonly string[],
+): Readonly<{ shown: readonly TokenRowIssue[]; total: number }> => {
+  const { shown, total } = columns.reduce<
+    Readonly<{ seen: Set<string>; shown: TokenRowIssue[]; total: number }>
+  >(
+    (state, column) => {
+      const message = !CSV_FIELDS.has(column)
+        ? "Not a field a record is created with"
+        : state.seen.has(column)
+          ? "Named more than once"
+          : undefined;
+
+      state.seen.add(column);
+      if (message === undefined) return state;
+      if (state.shown.length < ISSUES_SHOWN)
+        state.shown.push({ row: header.row, path: column, message });
+
+      return { ...state, total: state.total + 1 };
+    },
+    { seen: new Set<string>(), shown: [], total: 0 },
+  );
+
+  return { shown, total };
+};
+
+/**
+ * One row as the body a create is sent, or what is wrong with its cells: a
+ * row with more cells than there are columns, or a cell its field cannot
+ * read. A field with no column is left out, and so is one whose cell a row
+ * does not reach. Built as a `Map` and then an object, so that a column named
+ * `__proto__` is a property like any other.
+ */
+const csvBody = (
+  columns: readonly string[],
+  row: CsvRow,
+):
+  | Readonly<{ body: Readonly<Record<string, unknown>> }>
+  | Readonly<{ issues: readonly TokenRowIssue[] }> => {
+  if (row.over)
+    return {
+      issues: [
+        { row: row.row, path: "", message: "Has more cells than the first row has columns" },
+      ],
+    };
+
+  const read = columns.map((column, at) => {
+    const field = CSV_FIELDS.get(column);
+
+    return {
+      column,
+      value:
+        field === undefined
+          ? undefined
+          : cellValue(field.kind, field.optional, row.cells[at] ?? EMPTY_CELL, field.choices),
+    };
+  });
+  const issues = read.flatMap(({ column, value }) =>
+    value !== undefined && "message" in value
+      ? [{ row: row.row, path: column, message: value.message }]
+      : [],
+  );
+
+  return issues.length > 0
+    ? { issues }
+    : {
+        body: Object.fromEntries(
+          new Map(
+            read.flatMap(({ column, value }) =>
+              value !== undefined && "value" in value ? [[column, value.value] as const] : [],
+            ),
+          ),
+        ),
+      };
+};
+
+/** A file refused: the first of its issues, and how many there were. */
+const fileRejected = (issues: readonly TokenRowIssue[]): TokenAnswer => ({
+  status: 422,
+  body: { error: "invalid", issues: issues.slice(0, ISSUES_SHOWN), total: issues.length },
+});
+
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -662,6 +1155,76 @@ const answering = (repository: TokenRepository): TokenHandlers => ({
           etag: versionOf(result.record),
           location: encodeURIComponent(String(result.record.id)),
         };
+  },
+  createFromCsv: async (sent) => {
+    const file = await sent();
+
+    if (file === TIMED_OUT) return OUT_OF_TIME;
+    if (file === TOO_LARGE) return OVER_LIMIT;
+    // A body that stopped arriving part way: what there is of it is no file.
+    if (file === MALFORMED) return NOT_JSON;
+
+    const read = csvRead(file);
+
+    if (read.kind === "malformed")
+      return { status: 400, body: { error: "malformed", row: read.row } };
+    if (read.header === undefined)
+      return fileRejected([{ row: 1, path: "", message: "Has no row naming the columns" }]);
+
+    // The first row names the columns. Where any is no field a create takes, or is
+    // named twice, nothing further is read: what the rows hold is not said of
+    // columns that would not be stored.
+    const columns = read.header.cells.map((cell) => unguarded(cell.text));
+    const misnamed = unnamed(read.header, columns);
+
+    if (misnamed.total > 0)
+      return {
+        status: 422,
+        body: { error: "invalid", issues: misnamed.shown, total: misnamed.total },
+      };
+
+    const past = read.rows[CSV_IMPORT_LIMIT];
+
+    if (past !== undefined)
+      return fileRejected([
+        { row: past.row, path: "", message: "Is past the 10000 records a file may hold" },
+      ]);
+
+    // Each row as the body of a create, through the validator and the checks a
+    // create's body goes through, in the order a create goes through them.
+    const checked = await Promise.all(
+      read.rows.map(async (row) => {
+        const made = csvBody(columns, row);
+
+        if ("issues" in made) return made;
+
+        const parsed = await tokenInputSchema.safeParseAsync(made.body);
+
+        if (!parsed.success)
+          return {
+            issues: parsed.error.issues.map((issue) => ({
+              row: row.row,
+              path: issue.path.map(String).join("."),
+              message: issue.message,
+            })),
+          };
+
+        const refused = unstorable(parsed.data);
+
+        return refused.length > 0
+          ? { issues: refused.map((issue) => ({ row: row.row, ...issue })) }
+          : { input: parsed.data };
+      }),
+    );
+    const issues = checked.flatMap((entry) => ("issues" in entry ? entry.issues : []));
+
+    if (issues.length > 0) return fileRejected(issues);
+
+    const result = await repository.createAll(
+      checked.flatMap((entry) => ("input" in entry ? [entry.input] : [])),
+    );
+
+    return { status: 201, body: { created: result.count } };
   },
   update: async (raw, sent, ifMatch) => {
     const id = keyOf(raw);
@@ -792,11 +1355,12 @@ export const createTokenHandlers = (repository: TokenRepository, audit?: Audit):
     // An entry, with its parts in the one order every entry has them in: what
     // was asked for, of which record, what it was answered with, and
     // how the request arrived.
-    const entry = (which: string | undefined, status: number): AuditEntry => ({
+    const entry = (which: string | undefined, status: number, created?: number): AuditEntry => ({
       resource: "tokens",
       operation,
       ...(which === undefined ? {} : { key: which }),
       status,
+      ...(created === undefined ? {} : { created }),
       ...arrived,
     });
     // An attempt that failed here, and not for anything that was sent, is on
@@ -811,8 +1375,12 @@ export const createTokenHandlers = (repository: TokenRepository, audit?: Audit):
     await audit(
       entry(
         // A create is told its record's key by nobody: it is the one the record got.
-        answer.status === 201 ? decodeURIComponent(answer.location) : key,
+        // A file of records taken in has no one key, and names none.
+        "location" in answer ? decodeURIComponent(answer.location) : key,
         answer.status,
+        // How many records a file taken in stored: an import's 201, which has no
+        // location, and nothing else.
+        answer.status === 201 && !("location" in answer) ? answer.body.created : undefined,
       ),
     );
 
@@ -829,5 +1397,7 @@ export const createTokenHandlers = (repository: TokenRepository, audit?: Audit):
       recorded("revise", raw, arrived, handlers.revise(raw, sent, ifMatch, arrived)),
     remove: (raw, ifMatch, arrived) =>
       recorded("remove", raw, arrived, handlers.remove(raw, ifMatch, arrived)),
+    createFromCsv: (sent, arrived) =>
+      recorded("create", undefined, arrived, handlers.createFromCsv(sent, arrived)),
   };
 };

@@ -69,6 +69,10 @@ const SORTED: Readonly<Record<TicketSort["by"], readonly [ascending: string, des
 const CREATE = `insert into "tickets" ("subject", "body", "priority", "email", "status")
 values ($1, $2, $3, $4, $5)
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"tickets", "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "tickets" ("subject", "body", "priority", "email", "status") select "subject", "body", "priority", "email", "status" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "tickets"
 set "subject" = $2, "body" = $3, "priority" = $4, "email" = $5
 where "id" = $1
@@ -147,6 +151,24 @@ export const createPostgresTicketRepository = (
       ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => {
+          const supplied = options.managed(input);
+          return {
+            subject: input.subject,
+            body: input.body,
+            priority: input.priority,
+            email: input.email,
+            status: supplied.status,
+          };
+        }),
+      );
+      const [row] = await rows(CREATE_ALL, [sent]);
+
+      return { kind: "created", count: Number(row?.["created"] ?? 0) };
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [

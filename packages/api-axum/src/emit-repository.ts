@@ -19,6 +19,7 @@ import {
 } from "@formationjs/resource";
 
 import type { FieldPlan, ModelPlan } from "./emit-model.js";
+import { refusesImport } from "./emit-import.js";
 import { readsBody } from "./emit-model.js";
 import type { RustNames } from "./names.js";
 import { sortVariants } from "./names.js";
@@ -238,7 +239,12 @@ const traitMembers = (
   return {
     list: [`fn list(&self, query: ${names.listQuery}) -> ${result(names.page)};`],
     read: [`fn read(&self, key: ${names.key}) -> ${result(`Option<${names.record}>`)};`],
-    create: [`fn create(&self, input: ${names.input}) -> ${result(names.created)};`],
+    create: [
+      `fn create(&self, input: ${names.input}) -> ${result(names.created)};`,
+      "/// Every record of a file of them, or none: each is asked what a create",
+      "/// asks of it, and of the ones before it in the file, before any is stored.",
+      `fn create_all(&self, inputs: Vec<${names.input}>) -> ${result(refusesImport(resource) ? names.imported : "usize")};`,
+    ],
     update: [
       `fn update(&self, key: ${names.key}, input: ${names.input}) -> ${result(updatedType(resource, names))};`,
       `fn revise<E: Send, F: Fn(&${names.record}) -> Result<${names.input}, E> + Send>(&self, key: ${names.key}, change: F) -> ${result(`${names.revised}<E>`)};`,
@@ -765,6 +771,89 @@ const listMethod = (resource: Resource, plan: ModelPlan, names: RustNames): read
   ];
 };
 
+/**
+ * Storing a file of records in memory: each is asked what a create asks of it
+ * (a key held already, a field that names a record there is not), and of the
+ * records before it in the file (the same key), all under the one lock that
+ * then stores them. So nothing is stored unless all of them are, and nothing
+ * comes between what was asked and what was stored.
+ *
+ * A record may point at itself, where its key is the client's, as a create's
+ * may; not at another record of the same file, which is not there yet.
+ */
+const createAllMethod = (
+  resource: Resource,
+  plan: ModelPlan,
+  names: RustNames,
+): readonly string[] => {
+  const key = resource.key;
+  const client = key.mintedBy === "client";
+  const refuses = refusesImport(resource);
+  const keyOf = (input: string): string =>
+    key.type === "uuid"
+      ? `${input}.${plan.key.ident}.to_ascii_lowercase()`
+      : `${input}.${plan.key.ident}${key.type === "string" ? ".clone()" : ""}`;
+
+  return [
+    `async fn create_all(&self, inputs: Vec<${names.input}>) -> Result<${refuses ? names.imported : "usize"}, ${names.storageError}> {`,
+    ...gated(resource, "write"),
+    "let mut held = self.held();",
+    ...(refuses
+      ? [
+          ...(client ? ["let mut seen = std::collections::HashSet::new();"] : []),
+          "let mut refused = Vec::new();",
+          "",
+          "for (index, input) in inputs.iter().enumerate() {",
+          ...(client
+            ? [
+                `let key = ${keyOf("input")};`,
+                "",
+                "if held.records.contains_key(&key) {",
+                `refused.push(${names.importRefusal}::Taken(index));`,
+                `} else if !seen.insert(${key.type === "integer" ? "key" : "key.clone()"}) {`,
+                `refused.push(${names.importRefusal}::Repeated(index));`,
+                "}",
+                ...(dangles(resource)
+                  ? [
+                      `else if let Some(field) = ${danglingCall(resource, "Some(&key)").replace("&input", "input")} {`,
+                      `refused.push(${names.importRefusal}::Dangling(index, field));`,
+                      "}",
+                    ]
+                  : []),
+              ]
+            : [
+                `if let Some(field) = ${danglingCall(resource, undefined).replace("&input", "input")} {`,
+                `refused.push(${names.importRefusal}::Dangling(index, field));`,
+                "}",
+              ]),
+          "}",
+          "",
+          "if !refused.is_empty() {",
+          `return Ok(${names.imported}::Refused(refused));`,
+          "}",
+          "",
+        ]
+      : []),
+    "let count = inputs.len();",
+    "",
+    `for ${taken(plan)} in inputs {`,
+    ...(client
+      ? [`let key = ${keyOf("input")};`]
+      : key.type === "integer"
+        ? ["held.last += 1;", "", "let key = held.last;"]
+        : ["let key = uuid::Uuid::new_v4().to_string();"]),
+    ...(stampedOnCreate(resource) ? ["let now = now();"] : []),
+    `let record = ${recordLiteral(resource, plan, names, "create").join("\n")};`,
+    "",
+    `held.records.insert(${key.type === "integer" ? "key" : "record." + plan.key.ident + ".clone()"}, record);`,
+    "}",
+    "",
+    refuses ? `Ok(${names.imported}::Created(count))` : "Ok(count)",
+    "}",
+    "",
+  ];
+};
+
 const createMethod = (resource: Resource, plan: ModelPlan, names: RustNames): readonly string[] => {
   const key = resource.key;
   const sentKey = `input.${plan.key.ident}`;
@@ -916,7 +1005,7 @@ const methods = (
     "}",
     "",
   ],
-  create: createMethod(resource, plan, names),
+  create: [...createMethod(resource, plan, names), ...createAllMethod(resource, plan, names)],
   update: updateMethod(resource, plan, names),
   delete: [
     ...(pinned(resource)
@@ -1140,6 +1229,27 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           ...(dangles(resource) ? [`Dangling(${names.reference}),`] : []),
           "}",
           "",
+          ...(refusesImport(resource)
+            ? [
+                "/// Why a record of a file of them was not stored, with its place in the",
+                "/// file, from 0: its key held already, or by a record before it in the",
+                "/// file, or a field naming a record there is not.",
+                "#[derive(Debug, Clone, PartialEq)]",
+                `pub enum ${names.importRefusal} {`,
+                ...(client ? ["Taken(usize),", "Repeated(usize),"] : []),
+                ...(dangles(resource) ? [`Dangling(usize, ${names.reference}),`] : []),
+                "}",
+                "",
+                "/// What storing a file of records came to: all of them, or, for what was",
+                "/// refused, none.",
+                "#[derive(Debug, Clone, PartialEq)]",
+                `pub enum ${names.imported} {`,
+                "Created(usize),",
+                `Refused(Vec<${names.importRefusal}>),`,
+                "}",
+                "",
+              ]
+            : []),
         ]
       : []),
     ...(updateDangles(resource)

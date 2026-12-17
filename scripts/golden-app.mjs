@@ -420,6 +420,31 @@ const faults = [
     from: "      filter,\n      // Only where one was asked for",
     to: "      filter: csv ? {} : filter,\n      // Only where one was asked for",
   },
+  // A file of records taken in is the way out read back. The project's tests
+  // send every list's file back to a service that holds nothing, with a row
+  // spoiled and then whole, and hold what is stored to what was listed.
+  {
+    name: "a file of records half stored: the good rows kept though a row was refused",
+    file: HANDLERS,
+    from: "    if (issues.length > 0) return fileRejected(issues);\n",
+    to:
+      "    if (issues.length > 0)\n" +
+      "      return repository\n" +
+      '        .createAll(checked.flatMap((entry) => ("input" in entry ? [entry.input] : [])))\n' +
+      "        .then(() => fileRejected(issues));\n",
+  },
+  {
+    name: "a file of records whose text keeps the guard the way out put on it",
+    file: HANDLERS,
+    from: "/^''*[=+\\-@\\t\\r]/.test(text) ? text.slice(1) : text",
+    to: "/^''*[=+\\-@\\t\\r]/.test(text) ? text.slice(0) : text",
+  },
+  {
+    name: "a file of records whose rows are numbered one off",
+    file: HANDLERS,
+    from: "  const start: CsvReading = {\n    row: 1,",
+    to: "  const start: CsvReading = {\n    row: 0,",
+  },
   {
     name: "an insert that stores two values in each other's columns",
     file: POSTGRES,
@@ -794,7 +819,7 @@ const auditFaults = [
   {
     name: "an entry for a create that does not say which record it made",
     file: HANDLERS,
-    from: "        answer.status === 201 ? decodeURIComponent(answer.location) : key,\n",
+    from: '        "location" in answer ? decodeURIComponent(answer.location) : key,\n',
     to: "        key,\n",
   },
   {

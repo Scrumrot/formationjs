@@ -2783,6 +2783,231 @@ describe("a body at the edge of what is taken", () => {
   });
 });
 
+/** A file of records sent to a create, and the reply read as JSON. */
+const sendFile = async (ask: Ask, path: string, file: string | Uint8Array): Promise<Answer> => {
+  const response = await ask(path, {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8" },
+    body: typeof file === "string" ? file : new Uint8Array(file),
+  });
+  const text = await response.text();
+
+  return {
+    status: response.status,
+    location: response.headers.get("location"),
+    body: text === "" ? undefined : (JSON.parse(text) as unknown),
+  };
+};
+
+/** A cell as the way out writes one: in quotes where it has to be. */
+const cellOf = (value: unknown): string => {
+  const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+describe.each(STORAGES)("a file of records, $name", (storage) => {
+  afterAll(() => (DATABASE_URL === undefined ? undefined : dropSchemas(DATABASE_URL)));
+
+  // Every resource's example as a file: the example's own row, and a row for
+  // each of its fields with that cell empty, empty text, and not of its kind,
+  // so that every way a cell is read is read by both, and every issue a row
+  // can have is said by both in the same words at the same row. Then the
+  // example's row alone, which both store, and list alike.
+  it.each(RESOURCES)("$slug: is read and refused alike, and stored alike", async (resource) => {
+    const rust = await storage.service();
+    const ts = resource.typescript();
+    const body = resource.example.create as Readonly<Record<string, unknown>>;
+    const columns = Object.keys(body);
+    const row = (field?: string, cell?: string): string =>
+      columns.map((column) => (column === field ? (cell ?? "") : cellOf(body[column]))).join(",");
+    const file = [
+      columns.join(","),
+      ...columns.flatMap((field) => [row(field, ""), row(field, '""'), row(field, `"x,'=1"`)]),
+      row(),
+    ].join("\r\n");
+    const [fromTs, fromRust] = await Promise.all([
+      sendFile(ts, `/${resource.slug}`, file),
+      sendFile(rust, `/${resource.slug}`, file),
+    ]);
+
+    expect(saidOf(fromRust)).toEqual(saidOf(fromTs));
+
+    const whole = [columns.join(","), row()].join("\r\n");
+    const [storedTs, storedRust] = await Promise.all([
+      sendFile(ts, `/${resource.slug}`, whole),
+      sendFile(rust, `/${resource.slug}`, whole),
+    ]);
+
+    expect(saidOf(storedRust)).toEqual(saidOf(storedTs));
+    // A resource a client sends nothing of has no column a file could name,
+    // and a file with no columns is a file with no first row.
+    expect(storedTs).toMatchObject(
+      columns.length === 0
+        ? { status: 422, body: { issues: [{ row: 1, message: "Has no row naming the columns" }] } }
+        : { status: 201, body: { created: 1 } },
+    );
+    expect(storedRust.body).toEqual(storedTs.body);
+
+    const [listedTs, listedRust] = await Promise.all([
+      send(ts, "GET", `/${resource.slug}`),
+      send(rust, "GET", `/${resource.slug}`),
+    ]);
+
+    expect(told([listedRust], resource.made)).toEqual(told([listedTs], resource.made));
+
+    // Again, with the record already there, and twice in one file: a key the
+    // client mints is then taken, and given twice, on its rows; one the
+    // server mints is stored again, under keys of its own.
+    // One file after the other, so that the second finds what the first stored.
+    const again = await [whole, [columns.join(","), row(), row()].join("\r\n")].reduce<
+      Promise<readonly Readonly<{ typescript: string; rust: string }>[]>
+    >(async (before, sent) => {
+      const done = await before;
+      const fromTs = await sendFile(ts, `/${resource.slug}`, sent);
+      const fromRust = await sendFile(rust, `/${resource.slug}`, sent);
+
+      return [...done, { typescript: saidOf(fromTs), rust: saidOf(fromRust) }];
+    }, Promise.resolve([]));
+
+    expect(again.map(({ rust }) => rust)).toEqual(again.map(({ typescript }) => typescript));
+  });
+
+  // What a file is made of, at its edges, and what an attacker would send:
+  // each to orders, whose columns are of every kind, and each answered by
+  // both in the same bytes.
+  const orders = RESOURCES.find((resource) => resource.slug === "orders");
+
+  if (orders === undefined) throw new Error("the fixtures are missing");
+
+  // The example, with a value where it has none for a field that takes any JSON.
+  const body: Readonly<Record<string, unknown>> = {
+    ...(orders.example.create as Readonly<Record<string, unknown>>),
+    metadata: { a: "b" },
+  };
+  const columns = Object.keys(body);
+  const header = columns.join(",");
+  const example = columns.map((column) => cellOf(body[column])).join(",");
+  const at = (field: string, cell: string): string =>
+    columns.map((column) => (column === field ? cell : cellOf(body[column]))).join(",");
+  const bytes = (...parts: readonly (string | readonly number[])[]): Uint8Array =>
+    new Uint8Array(
+      parts.flatMap((part) =>
+        typeof part === "string" ? [...new TextEncoder().encode(part)] : [...part],
+      ),
+    );
+  const lines = (...rows: readonly string[]): string => rows.join("\r\n");
+  const MIB = 1024 * 1024;
+  const FILES: readonly Readonly<{ name: string; file: string | Uint8Array }>[] = [
+    { name: "nothing", file: "" },
+    { name: "a byte order mark alone", file: "﻿" },
+    { name: "empty lines alone", file: "\r\n\n\r\n" },
+    { name: "a header alone", file: header },
+    { name: "a header and a line ending", file: `${header}\r\n` },
+    { name: "LF, CR LF and a last row with neither", file: `${header}\n${example}\r\n${example}` },
+    { name: "empty lines between rows", file: `\r\n${header}\r\n\r\n${example}\n\n` },
+    { name: "a quote that never closes", file: lines(header, example, `"${example}`) },
+    { name: "text after a closing quote", file: lines(header, "", `"a"b,${example}`) },
+    { name: "a CR alone after a closing quote", file: lines(header, `"a"\r,${example}`) },
+    { name: "a CR alone inside text", file: lines(header, at("notes", "a\rb")) },
+    { name: "a quote inside text", file: lines(header, at("notes", 'a"b')) },
+    { name: "a byte order mark inside", file: lines(`﻿${header}`, at("notes", "﻿a")) },
+    { name: "a NUL", file: lines(header, at("notes", "a\u0000b")) },
+    {
+      name: "a lone surrogate as UTF-8",
+      file: bytes(`${header}\r\n`, at("notes", "a"), [0xed, 0xa0, 0x80]),
+    },
+    {
+      name: "a byte that is not UTF-8, two rows on",
+      file: bytes(lines(header, example, example, ""), [0xff]),
+    },
+    { name: "a sequence cut short at the end", file: bytes(lines(header, example), [0xe2, 0x82]) },
+    {
+      name: "more cells than columns, and fewer",
+      file: lines(
+        header,
+        `${example},x`,
+        columns
+          .slice(0, 2)
+          .map((column) => cellOf(body[column]))
+          .join(","),
+      ),
+    },
+    {
+      name: "a column that is no field, and one named twice",
+      file: lines(`${header},nothing,${columns[0] ?? ""}`, example),
+    },
+    { name: "a guarded column name", file: lines(`'${header}`, example) },
+    {
+      name: "text the way out guarded",
+      file: lines(
+        header,
+        ...["'=1+1", "''=1", "'''-1", "-5", "'a", "'"].map((cell) => at("notes", cell)),
+      ),
+    },
+    {
+      name: "numbers as JSON spells them, and not",
+      file: lines(
+        header,
+        ...["1", "1.0", "1e2", "-0", "'-5", "007", "1e400", " 1", "+1", "1,5", "0x1", ".5"].map(
+          (cell) => at("discount", cellOf(cell)),
+        ),
+      ),
+    },
+    {
+      name: "a choice as the number it spells",
+      file: lines(header, ...["1", "2.0", "Low", "'1", "4"].map((cell) => at("priority", cell))),
+    },
+    {
+      name: "booleans in any case",
+      file: lines(header, ...["TRUE", "False", "yes", "1"].map((cell) => at("express", cell))),
+    },
+    {
+      name: "JSON at the edge of how deep",
+      file: lines(
+        header,
+        ...[62, 63, 64, 65].map((depth) =>
+          at("metadata", cellOf(`${"[".repeat(depth)}${"]".repeat(depth)}`)),
+        ),
+        at("metadata", "{bad"),
+        at("metadata", cellOf('"[\\"')),
+      ),
+    },
+    {
+      name: "more issues than are shown",
+      file: lines(header, ...Array.from({ length: 150 }, () => at("currency", "x"))),
+    },
+    {
+      name: "a row past the most a file may hold, after empty lines",
+      file: lines(header, ...Array.from({ length: 10_001 }, () => ""), example),
+    },
+    {
+      name: "10,001 records",
+      file: lines(header, ...Array.from({ length: 10_001 }, () => example)),
+    },
+    {
+      name: "a header of 10,000 columns",
+      file: Array.from({ length: 10_000 }, (_, index) => `c${index}`).join(","),
+    },
+    {
+      name: "five mebibytes of one cell",
+      file: lines(header, `"${"x".repeat(5 * MIB - header.length - 8)}"`),
+    },
+    { name: "five mebibytes of commas", file: ",".repeat(5 * MIB) },
+    { name: "five mebibytes of quotes", file: '"'.repeat(5 * MIB) },
+    { name: "five mebibytes and a byte", file: "x".repeat(5 * MIB + 1) },
+  ];
+
+  it.each(FILES)("$name: is answered alike", async ({ file }) => {
+    const [fromTs, fromRust] = await Promise.all([
+      sendFile(orders.typescript(), "/orders", file),
+      sendFile(await storage.service(), "/orders", file),
+    ]);
+
+    expect(saidOf(fromRust)).toEqual(saidOf(fromTs));
+  });
+});
+
 /** A reply as its status and, when it refuses, what it says. */
 const saidOf = (answer: Answer): string =>
   answer.status < 300 ? String(answer.status) : `${answer.status} ${JSON.stringify(answer.body)}`;

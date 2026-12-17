@@ -81,7 +81,7 @@ describe("the operations decide what is emitted", () => {
     expect(readOnly).not.toContain("MALFORMED");
     expect(readOnly).not.toContain("bodyOf");
     expect(writing).toContain(
-      'import { MALFORMED, MAX_BODY_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers } from "./handlers";',
+      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers, sendsCsv } from "./handlers";',
     );
     // Handed over as a way of reading it, and not read here: the handlers
     // call it once they know the caller may. Read in the route, a body was
@@ -130,9 +130,11 @@ describe("the operations decide what is emitted", () => {
     // In the project this lands in, comparing a status the answer type does
     // not have is a compile error, so the branch must not be there at all.
     expect(readOnly).not.toContain("answer.status === 204");
-    expect(readOnly).not.toContain("answer.status === 201");
     expect(everything).toContain("answer.status === 204");
-    expect(everything).toContain("answer.status === 201");
+    // A created record's Location is read off the answer that has one: a
+    // file taken in is a 201 too, and has none.
+    expect(readOnly).not.toContain('"location" in answer');
+    expect(everything).toContain('"location" in answer');
   });
 });
 
@@ -222,6 +224,8 @@ describe("the routes of a resource that asks who is calling, as written", () => 
       source
         .replaceAll('c.req.header("If-Match")', "")
         .replaceAll('c.req.header("Accept")', "")
+        // And whether a create's body is a file of records or one record.
+        .replaceAll('c.req.header("Content-Type")', "")
         .split("c.req.header(").length,
     ).toBe(2);
     expect(source).not.toContain("c.req.header(name)");
@@ -401,10 +405,10 @@ describe("how a request arrived, as the routes find it out", () => {
     const writes = written();
     const reads = written({}, undefined, "reads-and-writes");
 
-    // Create, replace, revise and remove; and a list and a read beside them
-    // where reads are kept.
-    expect(writes.split(", arrival(c))").length).toBe(5);
-    expect(reads.split(", arrival(c))").length).toBe(7);
+    // Create from a body and from a file, replace, revise and remove; and a
+    // list and a read beside them where reads are kept.
+    expect(writes.split(", arrival(c))").length).toBe(6);
+    expect(reads.split(", arrival(c))").length).toBe(8);
     expect(writes).toContain('send(c, await handlers.list(c.req.url, c.req.header("Accept")))');
     expect(reads).toContain(
       'send(c, await handlers.list(c.req.url, c.req.header("Accept"), arrival(c)))',

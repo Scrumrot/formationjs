@@ -2,7 +2,7 @@
 export { orderSchema } from "./schema";
 export { orderInputSchema } from "./model";
 export type { Order, OrderInput, OrderKey } from "./model";
-export type { OrderFilter, OrderSort, OrderPage, OrderIssue } from "./types";
+export type { OrderFilter, OrderSort, OrderPage, OrderIssue, OrderRowIssue } from "./types";
 export { createOrderClient } from "./client";
 export type {
   OrderClient,
@@ -15,6 +15,7 @@ export type {
   OrderListCsvReply,
   OrderReadReply,
   OrderCreateReply,
+  OrderImportReply,
   OrderUpdateReply,
   OrderReviseReply,
   OrderRemoveReply,

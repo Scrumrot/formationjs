@@ -294,7 +294,8 @@ export const createMemoryOrderRepository = (
   const ATTEMPTS = 5;
 
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it.
+  // revise ends in a replace and asks this repository for it, and a file of
+  // records is stored a create at a time.
   const repository: OrderRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]

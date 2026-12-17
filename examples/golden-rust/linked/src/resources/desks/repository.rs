@@ -93,6 +93,23 @@ pub enum DeskCreated {
     Conflict,
 }
 
+/// Why a record of a file of them was not stored, with its place in the
+/// file, from 0: its key held already, or by a record before it in the
+/// file, or a field naming a record there is not.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeskImportRefusal {
+    Taken(usize),
+    Repeated(usize),
+}
+
+/// What storing a file of records came to: all of them, or, for what was
+/// refused, none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DeskImported {
+    Created(usize),
+    Refused(Vec<DeskImportRefusal>),
+}
+
 /// What a revise came to. `E` is whatever `change` refuses with: the repository
 /// hands it back and does not look at it.
 #[allow(clippy::large_enum_variant)]
@@ -179,6 +196,12 @@ pub trait DeskRepository: Send + Sync + 'static {
         &self,
         input: DeskInput,
     ) -> impl Future<Output = Result<DeskCreated, DeskStorageError>> + Send;
+    /// Every record of a file of them, or none: each is asked what a create
+    /// asks of it, and of the ones before it in the file, before any is stored.
+    fn create_all(
+        &self,
+        inputs: Vec<DeskInput>,
+    ) -> impl Future<Output = Result<DeskImported, DeskStorageError>> + Send;
     fn update(
         &self,
         key: DeskKey,
@@ -411,6 +434,40 @@ impl DeskRepository for MemoryDeskRepository {
 
         held.records.insert(key, record.clone());
         Ok(DeskCreated::Created(record))
+    }
+
+    async fn create_all(&self, inputs: Vec<DeskInput>) -> Result<DeskImported, DeskStorageError> {
+        let mut held = self.held();
+        let mut seen = std::collections::HashSet::new();
+        let mut refused = Vec::new();
+
+        for (index, input) in inputs.iter().enumerate() {
+            let key = input.number;
+
+            if held.records.contains_key(&key) {
+                refused.push(DeskImportRefusal::Taken(index));
+            } else if !seen.insert(key) {
+                refused.push(DeskImportRefusal::Repeated(index));
+            }
+        }
+
+        if !refused.is_empty() {
+            return Ok(DeskImported::Refused(refused));
+        }
+
+        let count = inputs.len();
+
+        for input in inputs {
+            let key = input.number;
+            let record = Desk {
+                number: key,
+                floor: input.floor,
+            };
+
+            held.records.insert(key, record);
+        }
+
+        Ok(DeskImported::Created(count))
     }
 
     async fn update(

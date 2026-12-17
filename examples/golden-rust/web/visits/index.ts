@@ -2,7 +2,7 @@
 export { visitSchema } from "./schema";
 export { visitInputSchema } from "./model";
 export type { Visit, VisitInput, VisitKey } from "./model";
-export type { VisitFilter, VisitSort, VisitPage, VisitIssue } from "./types";
+export type { VisitFilter, VisitSort, VisitPage, VisitIssue, VisitRowIssue } from "./types";
 export { createVisitClient } from "./client";
 export type {
   VisitClient,
@@ -15,6 +15,7 @@ export type {
   VisitListCsvReply,
   VisitReadReply,
   VisitCreateReply,
+  VisitImportReply,
   VisitUpdateReply,
   VisitReviseReply,
   VisitRemoveReply,

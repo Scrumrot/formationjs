@@ -2,7 +2,7 @@
 export { taskSchema } from "./schema";
 export { taskInputSchema } from "./model";
 export type { Task, TaskInput, TaskKey } from "./model";
-export type { TaskFilter, TaskSort, TaskPage, TaskIssue } from "./types";
+export type { TaskFilter, TaskSort, TaskPage, TaskIssue, TaskRowIssue } from "./types";
 export { createTaskClient } from "./client";
 export type {
   TaskClient,
@@ -15,6 +15,7 @@ export type {
   TaskListCsvReply,
   TaskReadReply,
   TaskCreateReply,
+  TaskImportReply,
   TaskUpdateReply,
   TaskReviseReply,
   TaskRemoveReply,

@@ -44,6 +44,12 @@ export type ServerNames = Readonly<{
   memoryRepository: string;
   /** One thing wrong with a request; only declared when an operation can refuse one. */
   issueType: string;
+  /** One thing wrong with a file of records, with the row it is in; only declared with a create. */
+  rowIssueType: string;
+  /** What storing a file's records came to; only declared with a create. */
+  importResultType: string;
+  /** Why one of a file's records was not stored; only declared where one can be refused. */
+  importRefusalType: string;
   /** What an answer that is not a success carries. */
   problemType: string;
   /** An HTTP answer as data: what every handler resolves. */
@@ -148,6 +154,9 @@ export const serverNames = (resource: Resource): ServerNames => {
     managedType: `${name}Managed`,
     memoryRepository: `createMemory${name}Repository`,
     issueType: `${name}Issue`,
+    rowIssueType: `${name}RowIssue`,
+    importResultType: `${name}ImportResult`,
+    importRefusalType: `${name}ImportRefusal`,
     problemType: `${name}Problem`,
     answerType: `${name}Answer`,
     handlersType: `${name}Handlers`,

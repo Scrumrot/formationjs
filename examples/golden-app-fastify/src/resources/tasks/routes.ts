@@ -4,7 +4,15 @@ import type { IncomingMessage } from "node:http";
 
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 
-import { MALFORMED, MAX_BODY_BYTES, TIMED_OUT, TOO_LARGE, createTaskHandlers } from "./handlers";
+import {
+  MALFORMED,
+  MAX_BODY_BYTES,
+  MAX_CSV_BYTES,
+  TIMED_OUT,
+  TOO_LARGE,
+  createTaskHandlers,
+  sendsCsv,
+} from "./handlers";
 import type { Arrived, Audit, TaskAnswer } from "./handlers";
 import type { TaskRepository } from "./repository";
 
@@ -22,7 +30,8 @@ const send = (request: FastifyRequest, reply: FastifyReply, answer: TaskAnswer):
       })
       .send(answer.csv);
   if (answer.status === 204) return reply.code(204).send();
-  if (answer.status === 201) {
+  // A create's 201 has a location, and a file of records' has none.
+  if ("location" in answer) {
     // The path the request came to is the path these routes are registered
     // under, as it was asked for and not as a pattern.
     const [path = ""] = request.url.split("?");
@@ -93,6 +102,61 @@ const bodyOf = async (payload: IncomingMessage): Promise<unknown> => {
   } catch (cause) {
     // Out of time, or else not JSON, nothing at all, or a body that stopped
     // arriving part way: no JSON was sent.
+    return outOfTime(cause) ? TIMED_OUT : MALFORMED;
+  }
+};
+
+/**
+ * A body as bytes, counted as it arrives and kept no further once it is over
+ * `MAX_CSV_BYTES`: then `TOO_LARGE`. The chunks are joined once, at the end.
+ */
+const bytesOf = async (payload: IncomingMessage): Promise<Uint8Array | typeof TOO_LARGE> => {
+  const chunks = payload.iterator({ destroyOnReturn: false });
+  // One chunk per turn, carrying the chunks so far and how many bytes they are.
+  const read = async (
+    kept: readonly Uint8Array[],
+    size: number,
+  ): Promise<Uint8Array | typeof TOO_LARGE> => {
+    const chunk = await chunks.next();
+
+    if (chunk.done === true)
+      return kept.reduce<Readonly<{ whole: Uint8Array; at: number }>>(
+        ({ whole, at }, part) => {
+          whole.set(part, at);
+
+          return { whole, at: at + part.byteLength };
+        },
+        { whole: new Uint8Array(size), at: 0 },
+      ).whole;
+
+    const bytes: Uint8Array = chunk.value;
+
+    if (size + bytes.byteLength > MAX_CSV_BYTES) {
+      // Let run out unread, and not destroyed, as `textOf` does.
+      await chunks.return?.();
+      payload.resume();
+
+      return TOO_LARGE;
+    }
+
+    return read([...kept, bytes], size + bytes.byteLength);
+  };
+
+  return read([], 0);
+};
+
+/**
+ * A request's body as the bytes of a file of records, read off the request as
+ * Node has it when this is called and not before. In its place, `TOO_LARGE`
+ * for one over `MAX_CSV_BYTES`, `TIMED_OUT` for one the request ran out of time
+ * before reading, and `MALFORMED` for one that stopped arriving part way.
+ */
+const fileOf = async (
+  payload: IncomingMessage,
+): Promise<Uint8Array | typeof TOO_LARGE | typeof TIMED_OUT | typeof MALFORMED> => {
+  try {
+    return await bytesOf(payload);
+  } catch (cause) {
     return outOfTime(cause) ? TIMED_OUT : MALFORMED;
   }
 };
@@ -366,7 +430,7 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  *   GET    /          a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:taskKey  one record, with its version as its ETag, or 404
- *   POST   /          create from a JSON body: 201 with a Location, or 422 with issues
+ *   POST   /          create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none
  *   PUT    /:taskKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412
  *   PATCH  /:taskKey  replace the fields a JSON body names: 200, 422 with issues, 404, 409, or 412
  *   DELETE /:taskKey  204, 404, 409, or 412
@@ -426,7 +490,9 @@ export const createTaskRoutes =
       send(
         request,
         reply,
-        await handlers.create(() => bodyOf(request.raw), arrival(request, reply)),
+        sendsCsv(request.headers["content-type"])
+          ? await handlers.createFromCsv(() => fileOf(request.raw), arrival(request, reply))
+          : await handlers.create(() => bodyOf(request.raw), arrival(request, reply)),
       ),
     );
     app.put<{ Params: Readonly<{ taskKey: string }> }>("/:taskKey", async (request, reply) =>

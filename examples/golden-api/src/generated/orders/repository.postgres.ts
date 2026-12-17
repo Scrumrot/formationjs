@@ -81,6 +81,10 @@ const SORTED: Readonly<Record<OrderSort["by"], readonly [ascending: string, desc
 const CREATE = `insert into "orders" ("customer", "currency", "priority", "placed_at", "deliver_by", "express", "discount", "notes", "reference", "lines", "metadata")
 values ($1::jsonb, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb)
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"orders", "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "orders" ("customer", "currency", "priority", "placed_at", "deliver_by", "express", "discount", "notes", "reference", "lines", "metadata") select "customer", "currency", "priority", "placed_at", "deliver_by", "express", "discount", "notes", "reference", "lines", "metadata" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "orders"
 set "customer" = $2::jsonb, "currency" = $3, "priority" = $4, "placed_at" = $5, "deliver_by" = $6, "express" = $7, "discount" = $8, "notes" = $9, "reference" = $10, "lines" = $11::jsonb, "metadata" = $12::jsonb
 where "id" = $1
@@ -180,6 +184,27 @@ export const createPostgresOrderRepository = (client: SqlClient): OrderRepositor
       ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({
+          customer: input.customer,
+          currency: input.currency,
+          priority: input.priority,
+          placed_at: input.placedAt,
+          deliver_by: input.deliverBy,
+          express: input.express,
+          discount: input.discount,
+          notes: input.notes,
+          reference: input.reference,
+          lines: input.lines,
+          metadata: input.metadata,
+        })),
+      );
+      const [row] = await rows(CREATE_ALL, [sent]);
+
+      return { kind: "created", count: Number(row?.["created"] ?? 0) };
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [

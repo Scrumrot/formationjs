@@ -18,6 +18,7 @@ export type {
 export { createTokenHandlers } from "./handlers";
 export type {
   TokenIssue,
+  TokenRowIssue,
   TokenProblem,
   TokenAnswer,
   Arrived,
@@ -42,6 +43,7 @@ export type {
   TokenListCsvReply,
   TokenReadReply,
   TokenCreateReply,
+  TokenImportReply,
   TokenUpdateReply,
   TokenReviseReply,
   TokenRemoveReply,

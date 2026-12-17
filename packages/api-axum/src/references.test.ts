@@ -153,7 +153,8 @@ describe("a resource whose records point at others", () => {
     expect(repository).toContain(
       "async fn create(&self, input: MemberInput) -> Result<MemberCreated, MemberStorageError> {\nlet _gate = self.gate();\nlet mut held = self.held();",
     );
-    expect(repository.match(/let _gate = self\.gate\(\);/g)).toHaveLength(3);
+    // A create, a file of them, a replace and a revise.
+    expect(repository.match(/let _gate = self\.gate\(\);/g)).toHaveLength(4);
     // Pointed at by its own kind alone: a remove asks nobody else, and takes no gate.
     expect(repository).toContain(
       "async fn remove<E: Send>(&self, key: MemberKey) -> Result<MemberRemoved<E>, MemberStorageError> {\nlet mut held = self.held();",

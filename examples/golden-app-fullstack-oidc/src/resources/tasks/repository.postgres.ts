@@ -77,6 +77,10 @@ const SORTED: Readonly<Record<TaskSort["by"], readonly [ascending: string, desce
 const CREATE = `insert into "tasks" ("title", "notes", "done", "priority", "due_on")
 values ($1, $2, $3, $4, $5)
 returning ${COLUMNS}`;
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"tasks", "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why" where false),
+"stored" as (insert into "tasks" ("title", "notes", "done", "priority", "due_on") select "title", "notes", "done", "priority", "due_on" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "tasks"
 set "title" = $2, "notes" = $3, "done" = $4, "priority" = $5, "due_on" = $6, "updated_at" = now()
 where "id" = $1
@@ -158,6 +162,21 @@ export const createPostgresTaskRepository = (client: SqlClient): TaskRepository 
       ]);
 
       return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };
+    },
+    createAll: async (inputs) => {
+      // The records as one JSON array, each keyed by the columns a create writes.
+      const sent = JSON.stringify(
+        inputs.map((input) => ({
+          title: input.title,
+          notes: input.notes,
+          done: input.done,
+          priority: input.priority,
+          due_on: input.dueOn,
+        })),
+      );
+      const [row] = await rows(CREATE_ALL, [sent]);
+
+      return { kind: "created", count: Number(row?.["created"] ?? 0) };
     },
     update: async (id, input) => {
       const [row] = await rows(UPDATE, [
