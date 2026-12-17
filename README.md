@@ -1891,9 +1891,22 @@ answered 422 at create.
   record has to point says which records it needs first: the app module publishes those
   apart, as `linked`, each with its `needs`, and a created project's tests make the
   records needed and then ask what a foreign key keeps. Refusing is the one rule for a
-  delete: no record is deleted along with another, and no field is blanked. A form does
-  not yet pick the record and a list does not yet show its name: the field is the key,
-  as typed.
+  delete: no record is deleted along with another, and no field is blanked. In a
+  project's web app the record pointed at is shown by what it is called: a resource's
+  `label` in `formation.config.json` names the top-level field (text or a number) a
+  record is known by, and left out it is the first of `name`, `title`, `label` and
+  `displayName` that is required text, or none, and then the key is shown
+  (`resource/label-unusable` for one that names no such field). `src/web/pages.tsx`
+  hands each list page and record page the other resources' clients (`related`); a
+  page asks each for its first 200 records, and then for any key in view that was not
+  among them, one at a time, and shows the label, linked to that record's own page.
+  Where those 200 were all there are, the form picks the record from them: the
+  generated form takes `choices`, and draws a select (blank where the field may be
+  empty) that keeps the record the field holds even where it is not among them.
+  Otherwise, and for a page that is not handed them, the key is typed as before.
+  There is no searching picker yet, so past 200 records the field is typed. A record
+  that somebody else changed while it was being edited is not saved over: the form
+  keeps what was typed, and the save is answered `changed` without being sent.
 - **A keyword of formation's own is read or refused.** A key of a schema that starts
   `x-formation-` and that nothing reads (`x-formation-refrences`) stops the run
   (`schema/keyword-unknown`), and so does one said of something that is not a field (a

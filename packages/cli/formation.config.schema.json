@@ -196,6 +196,11 @@
             "type": "string",
             "minLength": 1
           },
+          "label": {
+            "description": "The top-level field a record is shown by where another record points at it: text or a number. Left out, the first of name, title, label and displayName that is required text, and with none, the key.",
+            "type": "string",
+            "minLength": 1
+          },
           "operations": {
             "description": "Which operations the resource has. Left out, it has all of them.",
             "type": "array",

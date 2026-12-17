@@ -349,8 +349,19 @@ type View = Readonly<{
    * the record's own answer has said: a save names it, and is refused where
    * the record is no longer that one. Until then, and where the answer never
    * comes, a save names none and writes over whatever is there.
+   *
+   * `answered` is that answer, from when it arrives until it has been acted
+   * on. `behind` holds where it said the row was out of date and somebody had
+   * already started typing over it: what they typed is kept, and a save is
+   * not sent.
    */
-  editing: Readonly<{ open: boolean; record: TaskWire | undefined; version: string | undefined }>;
+  editing: Readonly<{
+    open: boolean;
+    record: TaskWire | undefined;
+    version: string | undefined;
+    behind: boolean;
+    answered: Readonly<{ record: TaskWire; version: string | undefined }> | undefined;
+  }>;
   /** The record whose removal is being asked about. */
   removing: TaskWire | undefined;
 }>;
@@ -365,7 +376,13 @@ const START: View = {
   problem: undefined,
   narrowing: UNNARROWED,
   viewing: { open: false, record: undefined },
-  editing: { open: false, record: undefined, version: undefined },
+  editing: {
+    open: false,
+    record: undefined,
+    version: undefined,
+    behind: false,
+    answered: undefined,
+  },
   removing: undefined,
 };
 
@@ -459,22 +476,50 @@ export const useTaskListPage = ({ client, pageSize, may }: TaskListPageOptions) 
     void client.read(opened.id).then((reply) => {
       if (question.signal.aborted || reply.kind !== "found") return;
 
-      // The row was behind: the record was written to after the list was
-      // fetched. The form is put on what is there now, because a version
-      // beside values somebody has since replaced would let the save undo
-      // their work, which is the thing a version is there to stop. Compared
-      // as text: both are what one server wrote, a moment apart.
-      if (JSON.stringify(reply.record) !== JSON.stringify(opened)) {
-        form.reset(taskValuesFrom(reply.record));
-      }
-
-      setView((held) => ({ ...held, editing: { ...held.editing, version: reply.version } }));
+      setView((held) => ({
+        ...held,
+        editing: {
+          ...held.editing,
+          answered: { record: reply.record, version: reply.version },
+        },
+      }));
     });
 
     return () => question.abort();
-    // Not `form`: it is asked once for each record the dialog opens on, and
-    // not again each time the form is drawn.
   }, [client, opened]);
+
+  // What the record's own answer comes to, once it is here. Decided here and
+  // not where it arrives, because whether somebody has started typing is the
+  // form's to say as it is now, and not as it was when the question was asked.
+  const { answered } = view.editing;
+
+  useEffect(() => {
+    if (answered === undefined || opened === undefined) return;
+
+    // The row was behind: the record was written to after the list was
+    // fetched. Compared as text: both are what one server wrote, a moment
+    // apart.
+    const behind = JSON.stringify(answered.record) !== JSON.stringify(opened);
+
+    // Nobody has typed yet, so the form is put on what is there now: a
+    // version beside values somebody has since replaced would let the save
+    // undo their work, which is the thing a version is there to stop. Where
+    // somebody has typed, what they typed is not taken from under them, and
+    // the save is refused instead (`behind`).
+    if (behind && !form.edited) form.reset(taskValuesFrom(answered.record));
+
+    setView((held) => ({
+      ...held,
+      editing: {
+        ...held.editing,
+        version: answered.version,
+        behind: behind && form.edited,
+        answered: undefined,
+      },
+    }));
+    // Only `answered`: it is acted on once, as it arrives, with the form and
+    // the record the dialog is open on as they are then.
+  }, [answered]);
 
   const hold = (name: Narrowed, value: string): void =>
     setView((held) => ({ ...held, narrowing: { ...held.narrowing, [name]: value } }));
@@ -542,7 +587,15 @@ export const useTaskListPage = ({ client, pageSize, may }: TaskListPageOptions) 
   const create = (): void => {
     // Blank, whatever the form was last open on.
     form.reset();
-    change({ editing: { open: true, record: undefined, version: undefined } });
+    change({
+      editing: {
+        open: true,
+        record: undefined,
+        version: undefined,
+        behind: false,
+        answered: undefined,
+      },
+    });
   };
 
   const edit = (record: TaskWire): void => {
@@ -550,7 +603,7 @@ export const useTaskListPage = ({ client, pageSize, may }: TaskListPageOptions) 
     // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record, version: undefined },
+      editing: { open: true, record, version: undefined, behind: false, answered: undefined },
       viewing: { ...held.viewing, open: false },
     }));
   };
@@ -567,7 +620,15 @@ export const useTaskListPage = ({ client, pageSize, may }: TaskListPageOptions) 
    * to be said: the list's banner is behind the dialog.
    */
   const save = async (data: TaskData) => {
-    const { record, version } = view.editing;
+    const { record, version, behind } = view.editing;
+
+    // Somebody else's change came in while this was being typed over the
+    // record as it was. Sent, what was typed would undo theirs, whatever
+    // version it named: so it is not, and the form says why.
+    if (record !== undefined && behind) {
+      return [{ path: "", message: SAID.changed }];
+    }
+
     const reply =
       record === undefined
         ? await client.create(data)

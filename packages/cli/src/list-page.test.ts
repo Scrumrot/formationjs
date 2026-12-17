@@ -866,3 +866,82 @@ describe("a page, in each UI kit", () => {
     expect(written(source(), shadcn).state).toBe(written(source(), mui).state);
   });
 });
+
+describe("a page whose records point at others", () => {
+  const pointing = [
+    field(["reason"], text),
+    field(["wardId"], { kind: "string", format: "uuid" }, { references: { resource: "Ward" } }),
+  ];
+  const related: NonNullable<ListPageSource["related"]> = {
+    limit: 200,
+    fields: [
+      {
+        field: "wardId",
+        key: "string",
+        to: { noun: "ward", key: "id", label: "name" },
+        picked: true,
+        own: false,
+      },
+    ],
+  };
+  const read = { name: "read", done: "found", others: ["not_found", ...FAILURES] };
+  const linked = {
+    ...source({ ...calls, read }),
+    details: { record: details.record, fields: pointing },
+    record: { key: "uuid" as const, read },
+    related,
+  };
+
+  it("takes the other resources, and hands them to its table, its record and its form", () => {
+    const { page, markup } = written(linked);
+
+    expect(page.related).toBe(true);
+    expect(markup).toContain("related?: VisitListPageRelated;");
+    expect(markup).toContain("const page = useVisitListPage({ client, pageSize, may, related });");
+    expect(markup).toContain("onRemove={page.remove} related={page.related} />");
+    expect(markup).toContain(
+      "<VisitDetails record={page.viewing.record} related={page.related} />",
+    );
+    expect(markup).toContain("choices={page.choices} />");
+  });
+
+  it("shows the record pointed at by what it is called where it is handed one, and the key where not", () => {
+    const { record } = written(linked);
+
+    expect(record).toContain(
+      "<dd>{related.wardId !== undefined ? (<VisitDetailsRelated shown={related.wardId(record.wardId)} />) : (<>{record.wardId}</>)}</dd>",
+    );
+    expect(record).toContain(
+      '<Link href={shown.link.href} onClick={shown.link.onClick} underline="hover">',
+    );
+    expect(written(linked, shadcn).record).toContain(
+      '<a href={shown.link.href} onClick={shown.link.onClick} className="underline-offset-4 hover:underline">',
+    );
+  });
+
+  it("hands its page for one record the other resources too", () => {
+    const recordPage = listPageFrom(linked, mui);
+    const files = recordPage.kind === "failed" ? [] : recordPage.value.files;
+    const drawn = files.find((file) => file.path === "VisitDetailsPage.tsx")?.content ?? "";
+
+    expect(drawn).toContain("related?: VisitDetailsPageRelated;");
+    expect(drawn).toContain("<VisitDetails record={page.record} related={page.related} />");
+  });
+
+  it("gives the form nothing to pick from where no field it points with is in the form", () => {
+    const { markup } = written({
+      ...linked,
+      related: { ...related, fields: related.fields.map((one) => ({ ...one, picked: false })) },
+    });
+
+    expect(markup).not.toContain("choices=");
+    expect(markup).toContain("related={page.related}");
+  });
+
+  it("is the page as it was where it is handed none", () => {
+    const { related: _related, ...alone } = linked;
+
+    expect(written(alone).markup).not.toContain("related");
+    expect(written(alone).page.related).toBe(false);
+  });
+});

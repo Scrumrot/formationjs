@@ -144,6 +144,20 @@ The in-memory repositories a project's tests use keep the same two rules, so a t
 no database to be refused as Postgres would refuse it, and a Rust service answers as a
 TypeScript one does.
 
+In a project's web app, from 0.5.0, the record pointed at is shown by what it is called
+and not by its key:
+
+- **What a record is called** is its resource's `label` in `formation.config.json`: a
+  top-level field of text or a number. Left out, it is the first of `name`, `title`,
+  `label` and `displayName` that is required text. With none of those the key is shown.
+- **A list and a record's page** show the label, linked to that record's own page.
+  `src/web/pages.tsx` hands each page the clients of the resources its records point at.
+- **The form picks the record** from a select, where the other resource has no more than
+  200 records. Past that the key is typed as before: there is no picker that searches
+  yet.
+- **A page that is refused the other resource's list**, or handed no client for it, shows
+  keys and takes a typed key. Nothing is said about it to the person looking.
+
 An example record that has to point at another cannot be sent as it stands, since the key
 written in it is the key of no record. A project's app module publishes those examples
 apart from the rest, as `linked`, each saying in `needs` which records to make first. The

@@ -52,6 +52,7 @@ export const assembleDetailsPage = (
 ): AssembledDetailsPage => {
   const componentName = `${input.name}DetailsPage`;
   const record = handle("record");
+  const related = input.state.related;
 
   const root: ComponentIR = {
     name: componentName,
@@ -80,11 +81,28 @@ export const assembleDetailsPage = (
         optional: true,
         doc: "Given, a link back to the list is drawn over the page: where it leads, and what a click on it does (in an app that changes page without loading again, that). Left out, there is no link.",
       },
+      ...(related === undefined
+        ? []
+        : [
+            {
+              name: "related",
+              type: related.type,
+              uses: [related.type],
+              optional: true,
+              doc: `For each field whose value is another record's key, that resource's client (and, where there is one, how to link to one of its records): the ${input.noun} then shows each record it points at by what it is called. Left out, every key is shown as it is.`,
+            },
+          ]),
     ],
     setup: [
       {
         name: PAGE,
-        init: call(ref(input.state.hook), [object({ client: ref("client"), id: ref("id") })]),
+        init: call(ref(input.state.hook), [
+          object({
+            client: ref("client"),
+            id: ref("id"),
+            ...(related === undefined ? {} : { related: ref("related") }),
+          }),
+        ]),
       },
     ],
     root: ui.detailsPage({
@@ -99,7 +117,13 @@ export const assembleDetailsPage = (
       problem: handle("problem"),
       reload: handle("reload"),
       // Nothing until it has arrived, and nothing where it did not.
-      body: when(isDefined(record), element(input.details.component, [exprProp("record", record)])),
+      body: when(
+        isDefined(record),
+        element(input.details.component, [
+          exprProp("record", record),
+          ...(related === undefined ? [] : [exprProp("related", handle("related"))]),
+        ]),
+      ),
     }),
   };
 
@@ -112,6 +136,9 @@ export const assembleDetailsPage = (
       [input.client.type]: { from: input.client.from, typeOnly: true },
       [input.details.component]: { from: input.details.from, typeOnly: false },
       [input.state.hook]: { from: `./${input.state.module}`, typeOnly: false },
+      ...(related === undefined
+        ? {}
+        : { [related.type]: { from: `./${input.state.module}`, typeOnly: true } }),
     },
   };
 };

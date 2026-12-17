@@ -275,3 +275,12 @@ describe("opening the form on a record", () => {
     expect(source).toContain("reset: (values = sampleInitialValues) => sampleForm.reset(values),");
   });
 });
+
+describe("whether anybody has typed since the form was opened", () => {
+  it("is TanStack Form's own dirty state, read from its store, which a reset clears", () => {
+    const source = moduleFor([field(["title"], { kind: "string" })]);
+
+    expect(source).toContain("const edited = useStore(untyped.store, (state) => state.isDirty);");
+    expect(source).toMatch(/return \{[^}]*\bedited,/s);
+  });
+});

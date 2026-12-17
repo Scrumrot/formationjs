@@ -1364,12 +1364,11 @@ describe("a save that would undo somebody else's", () => {
     expect(source).toContain("const opened = view.editing.open ? view.editing.record : undefined;");
     expect(source).toContain("void client.read(opened.id).then((reply) => {");
     expect(source).toContain('if (question.signal.aborted || reply.kind !== "found") return;');
-    expect(source).toContain(
-      "setView((held) => ({ ...held, editing: { ...held.editing, version: reply.version } }));",
-    );
+    expect(source).toContain("answered: { record: reply.record, version: reply.version },");
+    expect(source).toContain("version: answered.version,");
     // Once for each record the dialog opens on.
     expect(source).toContain("}, [client, opened]);");
-    expect(source).toContain("const { record, version } = view.editing;");
+    expect(source).toContain("const { record, version, behind } = view.editing;");
     expect(source).toContain(": await client.update(record.id, data, version);");
     // A create writes over nothing.
     expect(source).toContain("? await client.create(data)");
@@ -1378,26 +1377,42 @@ describe("a save that would undo somebody else's", () => {
   it("starts each edit with no version, so that one record's is never sent for another", () => {
     const source = written(kept);
 
+    const afresh = "version: undefined, behind: false, answered: undefined";
+
     expect(source).toContain(
-      "editing: Readonly<{ open: boolean; record: VisitWire | undefined; version: string | undefined }>;",
+      "editing: Readonly<{ open: boolean; record: VisitWire | undefined; version: string | undefined; behind: boolean; answered: Readonly<{ record: VisitWire; version: string | undefined }> | undefined }>;",
     );
-    expect(source).toContain("editing: { open: false, record: undefined, version: undefined },");
-    expect(source).toContain(
-      "change({ editing: { open: true, record: undefined, version: undefined } });",
-    );
-    expect(source).toContain("change({ editing: { open: true, record, version: undefined } });");
+    expect(source).toContain(`editing: { open: false, record: undefined, ${afresh} },`);
+    expect(source).toContain(`change({ editing: { open: true, record: undefined, ${afresh} } });`);
+    expect(source).toContain(`change({ editing: { open: true, record, ${afresh} } });`);
   });
 
-  it("puts the form on what is there now, where the row it opened on was behind", () => {
+  it("puts the form on what is there now, where the row it opened on was behind and nothing was typed", () => {
     const source = written(kept);
 
     expect(source).toContain(
+      "const behind = JSON.stringify(answered.record) !== JSON.stringify(opened);",
+    );
+    expect(source).toContain(
+      "if (behind && !form.edited) form.reset(visitValuesFrom(answered.record));",
+    );
+    // Acted on once, with the form as it is when the answer comes.
+    expect(source).toContain("}, [answered]);");
+  });
+
+  it("keeps what was typed over a row that was behind, and does not send it", () => {
+    const source = written(kept);
+
+    expect(source).toContain("behind: behind && form.edited,");
+    expect(source).toContain(
       [
-        "      if (JSON.stringify(reply.record) !== JSON.stringify(opened)) {",
-        "        form.reset(visitValuesFrom(reply.record));",
-        "      }",
+        "    if (record !== undefined && behind) {",
+        '      return [{ path: "", message: SAID.changed }];',
+        "    }",
       ].join("\n"),
     );
+    // Before anything is sent.
+    expect(source.indexOf("SAID.changed")).toBeLessThan(source.indexOf("await client.update("));
   });
 
   it("says so in the form where the record is no longer the one that was opened", () => {
@@ -1445,5 +1460,142 @@ describe("a save that would undo somebody else's", () => {
     expect(chosen).toContain(
       'problem: reply.kind === "removed" ? undefined : reply.kind === "conflict" ? CONTENDED : SAID[reply.kind],',
     );
+  });
+});
+
+describe("a page whose records point at others", () => {
+  const related: NonNullable<ListPageStateInput["related"]> = {
+    limit: 200,
+    fields: [
+      {
+        field: "wardId",
+        key: "string",
+        to: { noun: "ward", key: "id", label: "name" },
+        picked: true,
+        own: false,
+      },
+      // Filled by the server: shown, and not in the form to pick.
+      {
+        field: "seen-by",
+        key: "number",
+        to: { noun: "nurse", key: "badge" },
+        picked: false,
+        own: false,
+      },
+    ],
+  };
+  const emitted = emitListPageState(input(everything, { form, related }));
+  const source = emitted.file.content;
+
+  it("parses, and with a version kept", () => {
+    expect(syntaxErrors(source)).toEqual([]);
+    expect(
+      syntaxErrors(
+        emitListPageState(
+          input(
+            {
+              ...everything,
+              read: call("read", "found", ["not_found"]),
+              update: call("update", "replaced", ["invalid", "not_found", "changed"]),
+            },
+            { form, related },
+          ),
+        ).file.content,
+      ),
+    ).toEqual([]);
+  });
+
+  it("takes the other resources, each optional, and says so to the page", () => {
+    expect(source).toContain("related?: VisitListPageRelated | undefined;");
+    expect(source).toContain('import type { MouseEvent } from "react";');
+    expect(source).toContain(
+      "export const useVisitListPage = ({ client, pageSize, may, related = {} }: VisitListPageOptions) => {",
+    );
+    expect(emitted.binding.related).toEqual({ type: "VisitListPageRelated", choices: true });
+  });
+
+  it("asks each for as many of its records as a list gives at once, and for each key in view that was not among them", () => {
+    expect(source).toContain("const ALL_AT_ONCE = 200;");
+    expect(source).toContain(
+      "void client.list({ limit: ALL_AT_ONCE, offset: 0 }).then(({ page }) => {",
+    );
+    expect(source).toContain("void read(key).then(({ record }) => {");
+    expect(source).toContain(
+      'row["seen-by"] === undefined || row["seen-by"] === null ? [] : [row["seen-by"]],',
+    );
+    expect(source).toContain('const wanted = missing.map(([text]) => text).join("\\n");');
+  });
+
+  it("offers every record to pick only where the first page held them all", () => {
+    expect(source).toContain("page !== undefined && page.total <= items.length");
+    expect(source).toContain("choices: {\n      wardId: pointed.wardId.choices,\n    },");
+    // Not a field the form does not have.
+    expect(source).not.toContain('pointed["seen-by"].choices');
+  });
+
+  it("shows each record by what it is called, and its key until then", () => {
+    expect(source).toContain(
+      "(item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),",
+    );
+    expect(source).toContain("(item) => String(item.badge),");
+    expect(source).toContain("label: known.labels.get(String(key)) ?? String(key),");
+    expect(source).toContain('"seen-by": pointed["seen-by"].shown,');
+  });
+
+  it("offers nothing to pick where no field is in the form", () => {
+    const shownOnly = emitListPageState(
+      input(everything, {
+        form,
+        related: { ...related, fields: related.fields.map((one) => ({ ...one, picked: false })) },
+      }),
+    );
+
+    expect(shownOnly.file.content).not.toContain("choices: {");
+    expect(shownOnly.binding.related).toEqual({ type: "VisitListPageRelated", choices: false });
+  });
+
+  it("asks again for its own records after each write, where a field points at one of them", () => {
+    // A visit that follows another visit: the one just made on this page has
+    // to be there to pick for the next, without the page being opened again.
+    const own = emitListPageState(
+      input(everything, {
+        form,
+        related: {
+          limit: 200,
+          fields: [
+            {
+              field: "follows",
+              key: "string",
+              to: { noun: "visit", key: "id" },
+              picked: true,
+              own: true,
+            },
+            ...related.fields,
+          ],
+        },
+      }),
+    ).file.content;
+
+    expect(syntaxErrors(own)).toEqual([]);
+    expect(own).toContain("  written: number;\n");
+    expect(own).toContain("  written: 0,\n");
+    expect(own).toContain("(item) => String(item.id),\n      view.written,\n    ),");
+    expect(own).toContain("  }, [client, written]);");
+    // A save and a removal, each counted where it is answered.
+    expect(own.match(/written: held\.written \+ 1,/g)).toHaveLength(2);
+    // Only the field that points at the page's own: a ward is not asked
+    // about again because a visit was written.
+    expect(own.match(/view\.written,/g)).toHaveLength(1);
+
+    // And no count kept by a page none of whose fields does.
+    expect(source).not.toContain("written: number;");
+    expect(source).not.toContain("view.written");
+  });
+
+  it("is the hook as it was for records that point at nothing", () => {
+    expect(
+      emitListPageState(input(everything, { form, related: { limit: 200, fields: [] } })),
+    ).toEqual(emitListPageState(input(everything, { form })));
+    expect(written()).not.toMatch(/related|useRelated|MouseEvent/);
   });
 });

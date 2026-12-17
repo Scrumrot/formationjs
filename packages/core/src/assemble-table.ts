@@ -4,6 +4,7 @@ import { cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
 import type {
   ComponentIR,
   ComponentModule,
+  ElementNode,
   Expr,
   ImportMap,
   PropDecl,
@@ -21,6 +22,7 @@ import {
   undefinedExpr,
 } from "./component-ir.js";
 import type { FieldNode } from "./form-ir.js";
+import { pointedComponent, relatedContent, relatedFields, relatedProp } from "./related.js";
 
 /**
  * A table of records, assembled the way `assembleForm` assembles a form: this
@@ -70,6 +72,13 @@ export type ListTableInput = Readonly<{
    * without: no prop for an order nothing here could ask for.
    */
   sort?: Readonly<{ type: string; from: string; fields: readonly string[] }>;
+  /**
+   * The top-level fields that point at another resource's record and are
+   * shown as that record where the table is told what it is (`related`, a
+   * prop the table then takes). Absent or empty, the table takes no such
+   * prop, and is the file it is without.
+   */
+  related?: readonly string[];
 }>;
 
 export type AssembledListTable = Readonly<{
@@ -108,6 +117,8 @@ type Placed =
        * reached into a group, which is a part of a field and not one.
        */
       of?: string;
+      /** What the cell draws in place of its text: the record a field points at. */
+      content?: ElementNode;
     }>
   | Readonly<{ kind: "omitted"; field: FieldNode; reason: string }>;
 
@@ -117,12 +128,21 @@ const placeIn = (
   header: string,
   wire: boolean,
   of?: string,
+  pointed?: string,
 ): Placed | undefined => {
   const cell = cellOf(field, access, wire);
 
   return cell === undefined
     ? undefined
-    : { kind: "column", header, cell, ...(of === undefined ? {} : { of }) };
+    : {
+        kind: "column",
+        header,
+        cell,
+        ...(of === undefined ? {} : { of }),
+        ...(pointed === undefined
+          ? {}
+          : { content: relatedContent(field, access, cell.cell, pointed) }),
+      };
 };
 
 /**
@@ -133,10 +153,22 @@ const placeIn = (
  * that may be absent is not: reaching into it needs a check per cell that a
  * reader of the generated table would have to see through.
  */
-const place = (fields: readonly FieldNode[], wire: boolean): readonly Placed[] =>
+const place = (
+  fields: readonly FieldNode[],
+  wire: boolean,
+  pointing: readonly FieldNode[],
+  pointed: string,
+): readonly Placed[] =>
   fields.flatMap((field): readonly Placed[] => {
     const access = member(ref(ROW), lastSegment(field));
-    const own = placeIn(field, access, field.label, wire, lastSegment(field));
+    const own = placeIn(
+      field,
+      access,
+      field.label,
+      wire,
+      lastSegment(field),
+      pointing.includes(field) ? pointed : undefined,
+    );
 
     if (own !== undefined) return [own];
 
@@ -248,7 +280,11 @@ const docOf = (
 
 export const assembleListTable = (input: ListTableInput, ui: UiAdapter): AssembledListTable => {
   const componentName = `${input.name}ListTable`;
-  const placed = place(input.fields, input.record.wire);
+  // The one component beside the table, for a cell that shows a record
+  // another points at. Named after the table, as a form's lists are after it.
+  const pointed = `${componentName}Related`;
+  const pointing = relatedFields(input.fields, input.related);
+  const placed = place(input.fields, input.record.wire, pointing, pointed);
   const columns = placed.flatMap((entry) => (entry.kind === "column" ? [entry] : []));
   const omitted = placed.flatMap((entry) =>
     entry.kind === "omitted" ? [{ field: entry.field, reason: entry.reason }] : [],
@@ -268,7 +304,10 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
     cell: column.cell.cell,
     numeric: column.cell.numeric,
     ...(column.of !== undefined && sorts.includes(column.of) ? { sort: sortOf(column.of) } : {}),
+    ...(column.content === undefined ? {} : { content: column.content }),
   }));
+  // Only where a column draws one: a table with none takes no prop for it.
+  const related = columns.some((column) => column.content !== undefined);
 
   const root: ComponentIR = {
     name: componentName,
@@ -289,6 +328,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
         doc: "What stands in place of the rows when there are none.",
       },
       ...(sort === undefined ? [] : sortProps(sort.type)),
+      ...(related ? [relatedProp(pointing, "row")] : []),
       {
         name: "onView",
         type: `((record: ${record}) => void) | undefined`,
@@ -336,11 +376,16 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
 
   return {
     componentName,
-    module: { name: componentName, components: [root] },
+    module: {
+      name: componentName,
+      // Above the table, which draws it.
+      components: related ? [pointedComponent(pointed, ui), root] : [root],
+    },
     imports: {
       ...ui.imports,
       [record]: { from: input.record.from, typeOnly: true },
       ...(sort === undefined ? {} : { [sort.type]: { from: sort.from, typeOnly: true } }),
+      ...(related ? { MouseEvent: { from: "react", typeOnly: true } } : {}),
     },
     sorts,
     omitted,

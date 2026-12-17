@@ -72,6 +72,9 @@ export type DiagnosticCode =
   | "resource/example-missing"
   | "resource/example-ignored"
   | "resource/reference-unusable"
+  // The field a record is known by where another points at it, stated and
+  // not one that can be shown as a line of text.
+  | "resource/label-unusable"
   // Project: a directory of resources described by one config file
   | "project/config-missing"
   | "project/config-invalid"

@@ -101,6 +101,39 @@ export type ControlSite = Readonly<{
 }>;
 
 /**
+ * The kinds of control a field that points at another record is drawn with,
+ * where it is not picked: the key is text (a UUID, or text of its own) or a
+ * whole number. The same hooks hold it whether it is typed or picked, which
+ * is why a pick needs nothing new of a state adapter.
+ */
+export type PickKind = Extract<ControlKind, "text" | "number">;
+
+export const pickKinds: readonly PickKind[] = ["text", "number"];
+
+/**
+ * One use of a bound pick: a field that points at another record, picked from
+ * the records there are. `choices` evaluates to the list of them, each
+ * `{ value, label }` with the key as `value`; `clearable` says whether a blank
+ * choice is offered, for a field that may be left out or be null.
+ */
+export type PickSite = Readonly<{
+  kind: PickKind;
+  field: FieldNode;
+  /** Evaluates to the field's path at this site. */
+  path: Expr;
+  choices: Expr;
+  clearable: boolean;
+}>;
+
+/**
+ * A record another one points at, as a line of text: what it is called, and
+ * a link to its own page where there is one. `link` evaluates to
+ * `{ href, onClick }` or `undefined`, and is a name or a member of one, so
+ * that a test of it narrows it where it is read again.
+ */
+export type PointedSite = Readonly<{ label: Expr; link: Expr }>;
+
+/**
  * What the heading of a column says and does where the list can be put in
  * order of that column. Which columns those are, what a press asks for and
  * what the heading says of itself to assistive technology are decided before
@@ -146,6 +179,12 @@ export type TableColumn = Readonly<{
   numeric: boolean;
   /** Given for a column the list can be put in order of. Absent, the heading is its words and nothing else. */
   sort?: TableColumnSort;
+  /**
+   * Drawn in the cell in place of `cell`, where given: an element and not a
+   * line of text, for a value that is better drawn than written. A field that
+   * points at another record is the one: what it shows may be a link.
+   */
+  content?: ElementNode;
 }>;
 
 /**
@@ -181,7 +220,8 @@ export type DetailsPart =
   /** Fields one under another, each a name and the one line of text it holds. */
   | Readonly<{
       kind: "entries";
-      entries: readonly Readonly<{ term: string; value: Expr }>[];
+      /** `content`, where given, is drawn in place of `value`, as a table's column's is. */
+      entries: readonly Readonly<{ term: string; value: Expr; content?: ElementNode }>[];
     }>
   /**
    * A group of the record's: its name over what is in it. `present` is given
@@ -341,6 +381,15 @@ export type ListPageBinding = Readonly<{
   sorts: boolean;
   /** Whether the state can hold one record up to be read on its own. */
   details: boolean;
+  /**
+   * Given where the resource's records point at other resources' and the
+   * state asks those about them. The page then takes `related` (of `type`,
+   * exported by the state module) and hands it to the state; the page's
+   * handle has `related`, for the table and the record in view, and where
+   * `choices` holds, `choices`, for the form. Absent, the page takes and
+   * hands on neither.
+   */
+  related?: Readonly<{ type: string; choices: boolean }>;
 }>;
 
 /**
@@ -497,6 +546,12 @@ export type DetailsPageBinding = Readonly<{
   module: string;
   /** Name of the hook that returns the page's handle. */
   hook: string;
+  /**
+   * As a list page's: the exported type of what the page takes for the
+   * records its record points at, which it hands to the state, and whose
+   * answers (the handle's `related`) it hands to the record. Absent, neither.
+   */
+  related?: Readonly<{ type: string }>;
 }>;
 
 /**
@@ -534,6 +589,18 @@ export type UiAdapter = Readonly<{
   controls: (kinds: readonly ControlKind[], state: StateBinding) => readonly ComponentIR[];
   /** One use of a bound control. */
   control: (site: ControlSite) => ElementNode;
+  /** Name of the bound pick for each kind: the single-choice select a field that points at a record is drawn with, where it is handed what to pick from. */
+  pickNames: Readonly<Record<PickKind, string>>;
+  /**
+   * The bound picks, for the kinds this form picks a record with. Bound to
+   * the hook of their kind, as the control beside them is: a pick holds the
+   * key as text, as the field's own control does, and nothing else.
+   */
+  picks: (kinds: readonly PickKind[], state: StateBinding) => readonly ComponentIR[];
+  /** One use of a bound pick. */
+  pick: (site: PickSite) => ElementNode;
+  /** A record another one points at: its label, a link where there is one. */
+  pointed: (site: PointedSite) => ElementNode;
   /** Chrome around a nested object's fields. */
   section: (args: Readonly<{ field: FieldNode; children: readonly ElementNode[] }>) => ElementNode;
   /** Chrome around a list: heading, rows with a remove control, the add control. */

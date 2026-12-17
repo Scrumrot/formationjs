@@ -115,6 +115,11 @@ const errorsOf = (values: ${names.valuesType}): Dict<string> => {
 ${section("Store")}
 type ${names.stateType} = Readonly<{
   values: ${names.valuesType};
+  /**
+   * What the form was last reset to. Every change makes \`values\` a new
+   * object, so while the two are one the form has not been edited.
+   */
+  opened: ${names.valuesType};
   /** Validation's channel: rebuilt from the schema on every change. */
   errors: Dict<string>;
   /**
@@ -148,6 +153,7 @@ type ${names.stateType} = Readonly<{
 
 const idle = (values: ${names.valuesType}) => ({
   values,
+  opened: values,
   errors: errorsOf(values),
   serverErrors: {},
   touched: {},
@@ -468,6 +474,7 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
 )}
 export const ${names.form} = (): FormHandle => {
   const submitting = ${names.store}((state) => state.submitting);
+  const edited = ${names.store}((state) => state.values !== state.opened);
   const error = ${names.store}(
     (state) => state.serverErrors[""] ?? (state.submitCount > 0 ? state.errors[""] : undefined),
   );
@@ -476,6 +483,7 @@ export const ${names.form} = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

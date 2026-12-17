@@ -349,6 +349,11 @@ const errorsOf = (values: NewPetValues): Dict<string> => {
 
 type NewPetState = Readonly<{
   values: NewPetValues;
+  /**
+   * What the form was last reset to. Every change makes `values` a new
+   * object, so while the two are one the form has not been edited.
+   */
+  opened: NewPetValues;
   /** Validation's channel: rebuilt from the schema on every change. */
   errors: Dict<string>;
   /**
@@ -374,6 +379,7 @@ type NewPetState = Readonly<{
 
 const idle = (values: NewPetValues) => ({
   values,
+  opened: values,
   errors: errorsOf(values),
   serverErrors: {},
   touched: {},
@@ -531,6 +537,13 @@ export type SubmitOutcome = void | readonly SubmitIssue[];
 
 export type FormHandle = Readonly<{
   submitting: boolean;
+  /**
+   * Whether anything has been changed since the form was last reset: by
+   * typing, picking, adding a row or taking one out. For whoever opened it on
+   * a record, to tell a form somebody is working in from one that is only
+   * open, before putting other values in front of them.
+   */
+  edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
   handleSubmit: (
@@ -736,6 +749,7 @@ export const useNewPetVariant = (path: NewPetVariantPath): FieldHandle<string> =
 
 export const useNewPetForm = (): FormHandle => {
   const submitting = useNewPetStore((state) => state.submitting);
+  const edited = useNewPetStore((state) => state.values !== state.opened);
   const error = useNewPetStore(
     (state) => state.serverErrors[""] ?? (state.submitCount > 0 ? state.errors[""] : undefined),
   );
@@ -744,6 +758,7 @@ export const useNewPetForm = (): FormHandle => {
 
   return {
     submitting,
+    edited,
     error,
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();

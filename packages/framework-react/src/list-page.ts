@@ -6,6 +6,7 @@ import type {
 } from "@formationjs/core";
 import { LIST_RANGE_DAYS, ZOD_DATE } from "@formationjs/core";
 
+import { RELATED_TYPES, keyOf, labelOf, relatedOptionsType } from "./related.js";
 import { inOrder, quoted, sayingFor, sayingForWrite } from "./sayings.js";
 
 /**
@@ -69,6 +70,42 @@ export type ListPageFilterRules = Readonly<{
    * it is a day that its control is told it must be.
    */
   said: Readonly<{ integer: string; number: string; day: string }>;
+}>;
+
+/**
+ * A field of the page's records whose value is the key of another resource's
+ * record, which the page asks that resource about: to show each record by
+ * what it is called, and to offer the form every one there is to pick from.
+ */
+export type ListPageRelated = Readonly<{
+  /** The field: top-level, as only those can point. */
+  field: string;
+  /** How a key is typed where the page has one: text (a UUID is text there) or a whole number. */
+  key: RelatedKey;
+  /** The other resource's records, as far as this page reads one. */
+  to: RelatedTarget;
+  /** Whether the form has the field, and is handed what to pick it from. */
+  picked: boolean;
+  /**
+   * Whether the other resource is the page's own: a card blocked by a card.
+   * The page then asks for them again after each write it makes. Asked once,
+   * a card made on the page was not offered as what blocks the next one
+   * until the page was opened again.
+   */
+  own: boolean;
+}>;
+
+/** How a key that points at another record is typed in a page: text, or a whole number. */
+export type RelatedKey = "string" | "number";
+
+/** The other resource of a field that points at its records, as a page reads one of them. */
+export type RelatedTarget = Readonly<{
+  /** One of its records, as it is said mid-sentence: `customer`. */
+  noun: string;
+  /** The property of one of its records that is its key. */
+  key: string;
+  /** The property it is known by, where it has one. Absent, a record is shown by its key. */
+  label?: string;
 }>;
 
 export type ListPageStateInput = Readonly<{
@@ -179,6 +216,14 @@ export type ListPageStateInput = Readonly<{
    * fetched for it: it is the row the list already has.
    */
   details?: boolean;
+  /**
+   * The fields whose value is another resource's record's key, in the order
+   * of the record's fields. Given and not empty, the page takes the other
+   * resources (`related`) and asks each about what its rows point at: the
+   * first page of its records, as many as a list gives at once (`limit`),
+   * and then each key in view that was not among them.
+   */
+  related?: Readonly<{ fields: readonly ListPageRelated[]; limit: number }>;
 }>;
 
 export type ListPageState = Readonly<{
@@ -188,6 +233,9 @@ export type ListPageState = Readonly<{
 }>;
 
 const INVALID = "invalid";
+
+/** What an edit knows of its record's own answer as the form opens: nothing yet. */
+const AFRESH = ", version: undefined, behind: false, answered: undefined";
 
 /** What a write is told when the record is not the version it named. */
 const CHANGED = "changed";
@@ -278,10 +326,146 @@ const ASKED: Readonly<
   },
 };
 
+/**
+ * The hook a list page asks another resource with, written once into a page
+ * that has a field pointing at one and called once for each such field.
+ * `limit` is the most records the routes give in one reply.
+ */
+const useRelatedText = (limit: number): string => `
+/**
+ * The most records a list gives in one reply, which is how many are asked for:
+ * where there are no more than that, every record there is comes at once.
+ */
+const ALL_AT_ONCE = ${limit};
+
+/**
+ * What the page knows of the records one field points at. Kept beside the
+ * client it is about (\`of\`): a client handed in later knows nothing yet.
+ */
+type Known<Key> = Readonly<{
+  of: unknown;
+  /** Whether the first page of them came: \`refused\` for an answer that was not the records. */
+  listed: "asking" | "listed" | "refused";
+  /** What each record that came is called, by its key as text. */
+  labels: ReadonlyMap<string, string>;
+  /** Every record there is, to pick from, where the first page held them all. */
+  choices: readonly Readonly<{ value: Key; label: string }>[] | undefined;
+  /** The keys already asked for one at a time, whatever came of it. */
+  asked: ReadonlySet<string>;
+}>;
+
+const knowing = <Key>(of: unknown): Known<Key> => ({
+  of,
+  listed: "asking",
+  labels: new Map(),
+  choices: undefined,
+  asked: new Set(),
+});
+
+/**
+ * Asks another resource about the records one field points at: the first page
+ * of them, as many as a list gives at once, and then each key in view that was
+ * not on it, once. What comes of it is a label for any key (the key itself
+ * until it is known, and where it cannot be) and, where that page held every
+ * record there is, all of them to pick from. With more than that, nothing is
+ * offered to pick: a form that offered some would hide the rest.
+ *
+ * Nothing here is said to the person looking. An answer that is not the
+ * records (they may not list them, the server did not answer) leaves every key
+ * as it is and the field typed, which is the page as it is without this.
+ */
+const useRelated = <Key extends string | number, Item>(
+  related: Related<Key, Item> | undefined,
+  inView: readonly Key[],
+  keyOf: (item: Item) => Key,
+  labelOf: (item: Item) => string,
+  // How many times the page has written to the records asked about, where
+  // they are its own: each write is a reason to ask again.
+  written = 0,
+) => {
+  const client = related?.client;
+  const [held, setHeld] = useState<Known<Key>>(() => knowing(client));
+  const known = held.of === client ? held : knowing<Key>(client);
+
+  useEffect(() => {
+    if (client === undefined) return undefined;
+
+    // Called off when the client is replaced and when the page goes away, as
+    // the list's own question is.
+    const question = new AbortController();
+
+    void client.list({ limit: ALL_AT_ONCE, offset: 0 }).then(({ page }) => {
+      if (question.signal.aborted) return;
+
+      const items = page?.items ?? [];
+
+      setHeld({
+        of: client,
+        listed: page === undefined ? "refused" : "listed",
+        labels: new Map(items.map((item) => [String(keyOf(item)), labelOf(item)])),
+        choices:
+          page !== undefined && page.total <= items.length
+            ? items.map((item) => ({ value: keyOf(item), label: labelOf(item) }))
+            : undefined,
+        asked: new Set(),
+      });
+    });
+
+    return () => question.abort();
+    // Not \`keyOf\` and \`labelOf\`: they read a record the same way every time,
+    // and are made again on every render.
+  }, [client, written]);
+
+  // Each key in view that the first page did not hold and nobody has asked
+  // for yet, once each. Not while the first page is on its way, which may
+  // hold it, nor where it was refused, which this would be too.
+  const read = client?.read;
+  const missing =
+    known.listed === "listed" && read !== undefined
+      ? [...new Map(inView.map((key) => [String(key), key])).entries()].filter(
+          ([text]) => !known.labels.has(text) && !known.asked.has(text),
+        )
+      : [];
+  const wanted = missing.map(([text]) => text).join("\\n");
+
+  useEffect(() => {
+    if (read === undefined || missing.length === 0) return;
+
+    setHeld((before) =>
+      before.of === client
+        ? { ...before, asked: new Set([...before.asked, ...missing.map(([text]) => text)]) }
+        : before,
+    );
+    missing.forEach(([text, key]) => {
+      void read(key).then(({ record }) => {
+        if (record === undefined) return;
+
+        setHeld((before) =>
+          before.of === client
+            ? { ...before, labels: new Map([...before.labels, [text, labelOf(record)]]) }
+            : before,
+        );
+      });
+    });
+    // \`wanted\` is \`missing\` as text, which is the same from one render to
+    // the next while the keys are.
+  }, [client, read, wanted]);
+
+  return {
+    shown: (key: Key): RelatedShown => ({
+      label: known.labels.get(String(key)) ?? String(key),
+      link: related?.linkTo?.(key),
+    }),
+    choices: known.choices,
+  };
+};
+`;
+
 export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const hook = `use${input.name}ListPage`;
   const mayType = `${input.name}ListPageMay`;
   const optionsType = `${input.name}ListPageOptions`;
+  const relatedType = `${input.name}ListPageRelated`;
   const { calls, record, type: clientType } = input.client;
   const { form, noun } = input;
   // A page can only do what the client has a method for, and can only create
@@ -310,7 +494,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   // either, an edit writes over whatever is there, as every edit once did.
   const read = update?.others.includes(CHANGED) === true ? calls.read : undefined;
   const kept = read !== undefined;
-  const version = when(kept, ", version");
+  const version = when(kept, ", version, behind");
   // `conflict` from a create is a key that is taken. From anything that
   // writes over a record it is a write that could not be made as things
   // stood. Where a page can be told both, the second has a sentence of its
@@ -383,13 +567,31 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     )
     .join("\n");
 
+  // Where somebody else's change came in while this one was being typed over
+  // the record as it was, nothing is sent (\`behind\`, set as the record's own
+  // answer arrives). Sent with no version it would write over theirs, and
+  // with the version that answer named it would write over theirs as well:
+  // what was typed was typed over what they replaced.
+  const unsent = `// Somebody else's change came in while this was being typed over the
+    // record as it was. Sent, what was typed would undo theirs, whatever
+    // version it named: so it is not, and the form says why.
+    if (${when(create !== undefined, "record !== undefined && ")}behind) {
+      return [{ path: "", message: SAID.${CHANGED} }];
+    }
+
+    `;
+  const sent = (call: string): string => `client.${call}(${id}, data${when(kept, ", version")})`;
   const save =
     create !== undefined && update !== undefined
       ? `const { record${version} } = view.editing;
-    const reply =
+${when(
+  kept,
+  `
+    ${unsent}`,
+)}${when(!kept, "    ")}const reply =
       record === undefined
         ? await client.${create.name}(data)
-        : await client.${update.name}(${id}, data${version});`
+        : await ${sent(update.name)};`
       : create !== undefined
         ? `const reply = await client.${create.name}(data);`
         : `const { record${version} } = view.editing;
@@ -398,7 +600,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     // compiler, which sees a dialog that starts shut.
     if (record === undefined) return undefined;
 
-    const reply = await client.${update?.name ?? "update"}(${id}, data${version});`;
+    ${when(kept, unsent)}const reply = await ${sent(update?.name ?? "update")};`;
   // What a save that did not go through says. Only an edit can be told the
   // second kind of conflict, and with a create beside it \`record\` is what
   // says which of the two this save was.
@@ -671,8 +873,29 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
 };
 `;
 
+  const pointing = input.related?.fields ?? [];
+  const relates = pointing.length > 0;
+  const picks = edits ? pointing.filter((related) => related.picked) : [];
+  // Whether any field points at the page's own records, and the page can
+  // write one: only then is there a count of its writes to keep.
+  const counts = (edits || can.remove) && pointing.some((related) => related.own);
+  // Each field's own: which other resource it asks, and with which keys. The
+  // keys are the ones on the page in view, where the rows are.
+  const asking = pointing
+    .map(
+      (related) => `    ${keyed(related.field)}: useRelated(
+      ${at("related", related.field)},
+      view.rows.flatMap((row) =>
+        ${at("row", related.field)} === undefined || ${at("row", related.field)} === null ? [] : [${at("row", related.field)}],
+      ),
+      (item) => ${keyOf(related)},
+      (item) => ${labelOf(related)},${when(related.own, "\n      view.written,")}
+    ),`,
+    )
+    .join("\n");
+
   const content = `import { useEffect, useState } from "react";
-${typeImports}
+${when(relates, 'import type { MouseEvent } from "react";\n')}${typeImports}
 ${when(
   form !== undefined && edits,
   `import { type ${form?.dataType ?? ""}, ${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
@@ -704,8 +927,17 @@ export type ${optionsType} = Readonly<{
   client: ${clientType};
   /** How many records are asked for at a time. */
   pageSize: number;
-${when(guarded, `  may: ${mayType};\n`)}}>;
-
+${when(guarded, `  may: ${mayType};\n`)}${when(
+    relates,
+    `  /**
+   * The other resources the ${noun}'s fields point at, for the table and the
+   * record in view to show each record by what it is called, and the form to
+   * offer what there is to pick. Left out, each key is shown and typed as it is.
+   */
+  related?: ${relatedType} | undefined;
+`,
+  )}}>;
+${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${useRelatedText(input.related?.limit ?? 0)}`)}
 /** Every way a call made here can end other than with what it was made for. */
 type Refused = ${refused.map(quoted).join(" | ")};
 
@@ -804,7 +1036,15 @@ type View = Readonly<{
   offset: number;
   /** How many records there are in all, as of that page. */
   total: number;
-  /**
+${when(
+  counts,
+  `  /**
+   * How many times the page has written to its own records. A field that
+   * points at one of them is told, and asks again what there is to pick.
+   */
+  written: number;
+`,
+)}  /**
    * The question \`rows\` is the answer to. It is \`asked\` once an answer has
    * arrived, and after a load that failed it is still the one before: the
    * rows in view are a page of that list, and not of the one last asked for.
@@ -836,9 +1076,9 @@ ${when(
     edits,
     `  /**
    * The form's dialog. \`record\` outlives \`open\`, so that a dialog on its way
-   * shut still says what it was opened on.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.")}
+   * shut still says what it was opened on.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `behind` holds where it said the row was out of date and somebody had\n   * already started typing over it: what they typed is kept, and a save is\n   * not sent.")}
    */
-  editing: Readonly<{ open: boolean; record: ${record} | undefined${when(kept, "; version: string | undefined")} }>;
+  editing: Readonly<{ open: boolean; record: ${record} | undefined${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined`)} }>;
 `,
   )}${when(
     can.remove,
@@ -853,9 +1093,9 @@ const START: View = {
   rows: [],
   offset: 0,
   total: 0,
-  answered: undefined,
+${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${when(kept, ", version: undefined")} },\n`)}${when(can.remove, "  removing: undefined,\n")}};
+${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -872,9 +1112,16 @@ const lastOffset = (total: number, pageSize: number): number =>
 const shown = (view: View): Asked =>
   view.loading ? view.asked : (view.answered ?? view.asked);
 
-export const ${hook} = ({ client, pageSize${when(guarded, ", may")} }: ${optionsType}) => {
+export const ${hook} = ({ client, pageSize${when(guarded, ", may")}${when(relates, ", related = {}")} }: ${optionsType}) => {
 ${when(edits, `  const form = ${form?.hook ?? ""}();\n`)}  const [view, setView] = useState<View>(START);
-  const { asked } = view;
+  const { asked } = view;${when(
+    relates,
+    `
+  // What is known of the records the rows point at, one field at a time.
+  const pointed = {
+${asking}
+  };`,
+  )}
   const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
   /** Asks for another page of the list the page is showing (\`shown\`). */
   const ask = (offset: number): void =>
@@ -941,22 +1188,50 @@ ${when(
     void client.${read?.name ?? "read"}(${at("opened", input.key)}).then((reply) => {
       if (question.signal.aborted || reply.kind !== ${quoted(read?.done ?? "")}) return;
 
-      // The row was behind: the record was written to after the list was
-      // fetched. The form is put on what is there now, because a version
-      // beside values somebody has since replaced would let the save undo
-      // their work, which is the thing a version is there to stop. Compared
-      // as text: both are what one server wrote, a moment apart.
-      if (JSON.stringify(reply.record) !== JSON.stringify(opened)) {
-        form.reset(${form?.valuesFrom ?? ""}(reply.record));
-      }
-
-      setView((held) => ({ ...held, editing: { ...held.editing, version: reply.version } }));
+      setView((held) => ({
+        ...held,
+        editing: {
+          ...held.editing,
+          answered: { record: reply.record, version: reply.version },
+        },
+      }));
     });
 
     return () => question.abort();
-    // Not \`form\`: it is asked once for each record the dialog opens on, and
-    // not again each time the form is drawn.
   }, [client, opened]);
+
+  // What the record's own answer comes to, once it is here. Decided here and
+  // not where it arrives, because whether somebody has started typing is the
+  // form's to say as it is now, and not as it was when the question was asked.
+  const { answered } = view.editing;
+
+  useEffect(() => {
+    if (answered === undefined || opened === undefined) return;
+
+    // The row was behind: the record was written to after the list was
+    // fetched. Compared as text: both are what one server wrote, a moment
+    // apart.
+    const behind = JSON.stringify(answered.record) !== JSON.stringify(opened);
+
+    // Nobody has typed yet, so the form is put on what is there now: a
+    // version beside values somebody has since replaced would let the save
+    // undo their work, which is the thing a version is there to stop. Where
+    // somebody has typed, what they typed is not taken from under them, and
+    // the save is refused instead (\`behind\`).
+    if (behind && !form.edited) form.reset(${form?.valuesFrom ?? ""}(answered.record));
+
+    setView((held) => ({
+      ...held,
+      editing: {
+        ...held.editing,
+        version: answered.version,
+        behind: behind && form.edited,
+        answered: undefined,
+      },
+    }));
+    // Only \`answered\`: it is acted on once, as it arrives, with the form and
+    // the record the dialog is open on as they are then.
+  }, [answered]);
 `,
 )}${when(
     narrows,
@@ -1042,7 +1317,7 @@ ${
   const create = (): void => {
     // Blank, whatever the form was last open on.
     form.reset();
-    change({ editing: { open: true, record: undefined${when(kept, ", version: undefined")} } });
+    change({ editing: { open: true, record: undefined${when(kept, AFRESH)} } });
   };
 `,
   )}${when(
@@ -1055,10 +1330,10 @@ ${
     ? `    // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record${when(kept, ", version: undefined")} },
+      editing: { open: true, record${when(kept, AFRESH)} },
       viewing: { ...held.viewing, open: false },
     }));`
-    : `    change({ editing: { open: true, record${when(kept, ", version: undefined")} } });`
+    : `    change({ editing: { open: true, record${when(kept, AFRESH)} } });`
 }
   };
 `,
@@ -1084,7 +1359,7 @@ ${
         editing: { ...held.editing, open: false },
         asked: { ...held.asked },
         loading: true,
-        problem: undefined,
+        problem: undefined,${when(counts, "\n        written: held.written + 1,")}
       }));
 
       return undefined;
@@ -1113,7 +1388,7 @@ ${
         ...held,
         asked: { ...held.asked },
         loading: true,
-        problem: reply.kind === ${quoted(remove?.done ?? "")} ? undefined : ${saidOf(remove, "reply")},
+        problem: reply.kind === ${quoted(remove?.done ?? "")} ? undefined : ${saidOf(remove, "reply")},${when(counts, "\n        written: held.written + 1,")}
       })),
     );
   };
@@ -1125,7 +1400,29 @@ ${
 `,
   )}
   return {
-    rows: view.rows,
+    rows: view.rows,${when(
+      relates,
+      `
+    /**
+     * What each field that points at another record shows for a key: the
+     * record's label, and a link to it where the page was given one. For the
+     * table, and the record in view.
+     */
+    related: {
+${pointing.map((related) => `      ${keyed(related.field)}: ${at("pointed", related.field)}.shown,`).join("\n")}
+    },`,
+    )}${when(
+      picks.length > 0,
+      `
+    /**
+     * What the form picks each such field from: every record there is, where
+     * they all came at once, and otherwise nothing, so that the key is typed
+     * and every record stays within reach.
+     */
+    choices: {
+${picks.map((related) => `      ${keyed(related.field)}: ${at("pointed", related.field)}.choices,`).join("\n")}
+    },`,
+    )}
     loading: view.loading,
     problem: view.problem,
 ${when(
@@ -1223,6 +1520,7 @@ ${when(
       ranges: filter === undefined ? [] : rangedBy,
       sorts,
       details: views,
+      ...(relates ? { related: { type: relatedType, choices: picks.length > 0 } } : {}),
     },
     file: { path: `${hook}.ts`, content },
   };
