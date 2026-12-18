@@ -31,7 +31,8 @@ axum, and `rust-fullstack` puts a React app in front of the Rust one.
 
 ## Add a resource
 
-A resource is a kind of record: its form, its table, its page, its routes. Write a schema
+A resource is a kind of record: its form, its list page, its routes and its database
+table. Write a schema
 for it. This one is JSON Schema:
 
 ```json title="schemas/customer.json"
@@ -50,8 +51,8 @@ for it. This one is JSON Schema:
 ```
 
 `id` is `readOnly` and in `required`, and both are meant. Read-only says a client never
-sends it: the server makes one when a record is created, and a request to create a
-customer without an `id` is the right one. Required says every record that comes back has
+sends it: the server makes one when a record is created, so a request to create a
+customer leaves `id` out. Required says every record that comes back has
 one.
 
 Stop `npm run dev`, then:
@@ -63,11 +64,11 @@ npm run dev
 ```
 
 The first line adds the resource to `formation.config.json` and writes its code and a
-migration for its table. The second applies the migration. A server that finds a
-migration it has not had does not start, and says to run this: it sets up a database
-that is empty and never changes one that is not.
+migration for its database table. The second applies the migration. The server will not
+start while a migration is waiting, and says to run `npm run migrate`. It sets up an
+empty database by itself, but never changes one that has data.
 
-The app now has a Customers tab, with a table to filter and sort and a form to add one.
+The app now has a Customers tab, with a list to filter and sort and a form to add one.
 What was written, all of it source in your repository:
 
 <FileTree>
@@ -78,7 +79,7 @@ What was written, all of it source in your repository:
   - model.ts the validation, and the record's types
   - repository.ts the repository, and one kept in memory
   - repository.postgres.ts the same on Postgres
-  - table.sql
+  - table.sql the database table
   - client.ts a typed client for the routes
   - openapi.ts
   - example.ts
@@ -90,7 +91,7 @@ What was written, all of it source in your repository:
     - store.ts
     - schema.ts
     - index.ts
-  - CustomerListTable.tsx the table
+  - CustomerListTable.tsx the list
   - CustomerListPage.tsx the page it is on
   - useCustomerListPage.ts
   - CustomerDetails.tsx
@@ -104,9 +105,9 @@ What was written, all of it source in your repository:
 
 [See it work](/formationjs/see-it-work/) has a generated form running in the page.
 
-Two kinds of command are on this page. `npx formation add` runs the tool itself, which the project
-has installed. `npm run sync` is the tool's `sync` as a script of the project's, and
-`npm run migrate` and `npm run dev` are programs of the project's own.
+Two kinds of command are on this page. `npx formation add` runs the tool itself, which the
+project has installed. `npm run migrate` and `npm run dev` are programs of the project's
+own.
 
 ## Change a schema
 
@@ -116,12 +117,12 @@ Edit the schema, stop `npm run dev`, and run:
 npm run sync
 ```
 
-Everything that follows from the schema is written again, and where the table changed, a
-migration is written for the difference.
+`npm run sync` is the tool's `sync`, as a script of the project's. Everything that follows
+from the schema is written again, and where the database table changed, a migration is
+written for the difference.
 
 :::caution[Read the migration before you run it]
-It is the newest file in `migrations/`. It is written once and never again, so it is the
-place to correct it. One that deletes data says so at the top, and a field you renamed is
+It is the newest file in `migrations/`. It is written once, so correct it there. One that deletes data says so at the top, and a field you renamed is
 written as a column dropped and a column added unless you say otherwise there.
 :::
 
@@ -133,8 +134,7 @@ npm run dev
 ```
 
 A file you have edited since formation wrote it is not written over: the run stops and
-names it. To replace it anyway, `npm run sync -- --force`. The `--` is npm's, and without
-it npm keeps the flag for itself.
+names it. To replace it anyway, `npx formation sync --force`.
 
 ## Signing in
 
@@ -158,9 +158,11 @@ as somebody without. [Signing in](/formationjs/guides/signing-in/) has the rest.
 - [Deploying](/formationjs/guides/deploying/): the container, Kubernetes and AWS.
 
 :::note[What was tried]
-The steps on this page were run on 10 December 2026 with version 0.1.0 from npm, on
-Windows with Node 22: a `fullstack` project with `--auth oidc`, three resources added
-with the server stopped, the type check, the project's own tests, `npm run dev` with
-somebody signed in and a record made through a form, and `docker build`. Changing a
-schema and `npm run sync -- --force` were not part of that run.
+The formation commands on this page (`create-formation`, `add`, `sync`) are run with
+version 0.5.0 from npm every time this site is built. The whole walk was last done by hand
+on 10 December 2026 with version 0.1.0 from npm, on Windows with Node 22: a `fullstack`
+project with `--auth oidc`, three resources added with the server stopped, the type
+check, the project's own tests, `npm run dev` with somebody signed in and a record made
+through a form, and `docker build`. Changing a schema and `sync --force` were not part of
+that walk.
 :::
