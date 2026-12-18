@@ -41,6 +41,68 @@ describe("reading statements", () => {
     expect(texts(statements[5])).toContain("symbol:;");
   });
 
+  it("closes a comment whose last word is an operator that ends in a star", () => {
+    // `~*` and `!~*` are operators in SQL and nothing at all in a comment:
+    // read as operators there, their `*` is lost to the `*/` after it, the
+    // comment never closes, and every table after it is lost with it.
+    const statements = statementsOf(
+      [
+        "/* regex match ~*/",
+        "CREATE TABLE a (x int);",
+        "/* and not !~*/ CREATE TABLE b (y int);",
+        "/* outer /* inner ~*/ still outer ~*/ CREATE TABLE c (z int);",
+        "CREATE TABLE d (w text CHECK (w ~* 'x' /* matched with ~*/));",
+      ].join("\n"),
+    );
+
+    expect(statements.map((statement) => statement.end)).toEqual([
+      "semicolon",
+      "semicolon",
+      "semicolon",
+      "semicolon",
+    ]);
+    expect(statements.map((statement) => texts(statement)[2])).toEqual([
+      "word:a",
+      "word:b",
+      "word:c",
+      "word:d",
+    ]);
+    // Outside a comment the operator is still one token.
+    expect(texts(statements[3])).toContain("symbol:~*");
+    expect(texts(statements[3])).not.toContain("word:matched");
+  });
+
+  it("opens a comment straight after a star, and closes one only at a mark of its own", () => {
+    // `2*/* ... */3`: a `*`, then a comment. Read as `*/` and `*`, the
+    // comment's words are the statement's, and its `)` closes the table.
+    const [times, after] = statementsOf(
+      "CREATE TABLE t (a int DEFAULT 2*/* ) twice */3, b int); CREATE TABLE u (c int);",
+    );
+
+    expect(texts(times).slice(3)).toEqual([
+      "symbol:(",
+      "word:a",
+      "word:int",
+      "word:DEFAULT",
+      "number:2",
+      "symbol:*",
+      "number:3",
+      "symbol:,",
+      "word:b",
+      "word:int",
+      "symbol:)",
+    ]);
+    expect(texts(after)[2]).toBe("word:u");
+    // The `*` of an opening is not also the `*` of a closing: `/*/` is a
+    // comment still open, after a star as anywhere else.
+    expect(statementsOf("CREATE TABLE t (a int DEFAULT 2*/*/ 3);").map((each) => each.end)).toEqual(
+      ["unterminated"],
+    );
+    expect(statementsOf("/*/ CREATE TABLE t (a int);").map((each) => each.end)).toEqual([
+      "unterminated",
+    ]);
+  });
+
   it("passes over psql's backslash lines, which pg_dump 17.6 and later writes", () => {
     const statements = statementsOf(
       "\\restrict AbC123\nCREATE TABLE a (x int);\n\\unrestrict AbC123\n",

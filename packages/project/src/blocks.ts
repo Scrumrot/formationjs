@@ -72,6 +72,31 @@ const OPENS = /^<!-- formation:block ([a-z0-9]+(?:-[a-z0-9]+)*) -->$/;
  */
 const bare = (line: string): string => (line.endsWith("\r") ? line.slice(0, -1) : line);
 
+/**
+ * The mark some editors begin a file with (a byte order mark, which Notepad
+ * writes and which reading a file as text keeps). It is not a character of
+ * the first line to anybody who wrote the file.
+ */
+const BOM = "\uFEFF";
+
+/**
+ * A file's text with that mark taken off, and the mark beside it to be put
+ * back where the file is written again.
+ *
+ * Everything below that reads a text takes one of these and not a string,
+ * and `stripped` is the only thing that makes one. The mark was first
+ * taken off where a file is asked whether it is blocks, and not where its
+ * lines are read: so a document that began with the mark and then, on the
+ * same line, with a block's opening had no block there to anything that
+ * looked, its layer's lines went nowhere, and the closing line was one with
+ * nothing open. A reader that cannot be handed the text with the mark on
+ * cannot be the next one to forget it.
+ */
+type Stripped = Readonly<{ bom: "" | typeof BOM; text: string }>;
+
+const stripped = (text: string): Stripped =>
+  text.startsWith(BOM) ? { bom: BOM, text: text.slice(BOM.length) } : { bom: "", text };
+
 type Block = Readonly<{
   kind: "block";
   name: string;
@@ -106,8 +131,8 @@ const isBlock = (segment: Segment): segment is Block => segment.kind === "block"
  * with nothing open, a block still open where the text ends, and a name
  * used twice.
  */
-const segmentsOf = (text: string): Read => {
-  const end = text.split("\n").reduce<Reading>(
+const segmentsOf = (file: Stripped): Read => {
+  const end = file.text.split("\n").reduce<Reading>(
     (so, line, at) => {
       if (so.why !== undefined) return so;
 
@@ -178,26 +203,16 @@ const linesOf = (segments: readonly Segment[]): readonly string[] =>
   );
 
 /**
- * The mark some editors begin a file with (a byte order mark, which Notepad
- * writes and which reading a file as text keeps). It is not a character of
- * the first line to anybody who wrote the file.
- */
-const BOM = "\uFEFF";
-
-/**
  * Whether a text begins with the line that says it is blocks, whatever follows.
  *
- * With that mark before it or not. A layer's file saved with one did not
- * begin with the line, so it was a document: it replaced the base's whole,
- * and the project's README was the layer's few paragraphs under a comment
- * that says "blocks", with nothing said. `finished` asks this too, which is
- * what would have said so.
+ * With a byte order mark before it or not, which is why it is asked of a
+ * text with that taken off. A layer's file saved with one did not begin
+ * with the line, so it was a document: it replaced the base's whole, and
+ * the project's README was the layer's few paragraphs under a comment that
+ * says "blocks", with nothing said. `finished` asks this too, which is what
+ * would have said so.
  */
-const saysBlocks = (text: string): boolean => {
-  const first = bare(text.split("\n", 1)[0] ?? "");
-
-  return (first.startsWith(BOM) ? first.slice(BOM.length) : first) === BLOCKS;
-};
+const saysBlocks = (file: Stripped): boolean => bare(file.text.split("\n", 1)[0] ?? "") === BLOCKS;
 
 /**
  * The blocks of a text that is blocks and nothing else, or nothing where it
@@ -205,10 +220,11 @@ const saysBlocks = (text: string): boolean => {
  * blocks there are only empty lines. A line of words between two blocks
  * would be words that go nowhere, so a file with one is not read as blocks.
  */
-const blocksOf = (text: string): readonly Block[] | undefined => {
-  if (!saysBlocks(text)) return undefined;
+const blocksOf = (file: Stripped): readonly Block[] | undefined => {
+  if (!saysBlocks(file)) return undefined;
 
-  const read = segmentsOf(text.split("\n").slice(1).join("\n"));
+  // What is after the first line begins with no mark, whatever the file did.
+  const read = segmentsOf({ bom: "", text: file.text.split("\n").slice(1).join("\n") });
 
   return read.kind === "read" &&
     read.segments.every(
@@ -238,11 +254,12 @@ export const hasBlocks = (path: string): boolean => path.toLowerCase().endsWith(
  *   something `finished` refuses, and putting lines into it would be a guess.
  */
 export const withBlocks = (below: string, layer: string): string => {
-  const blocks = blocksOf(layer);
+  const blocks = blocksOf(stripped(layer));
 
   if (blocks === undefined) return layer;
 
-  const read = segmentsOf(below);
+  const under = stripped(below);
+  const read = segmentsOf(under);
 
   if (read.kind === "broken") return below;
 
@@ -256,25 +273,27 @@ export const withBlocks = (below: string, layer: string): string => {
   );
   const lines = linesOf(put);
   const added =
-    blocksOf(below) === undefined
+    blocksOf(under) === undefined
       ? []
       : blocks.filter(
           (block) =>
             !read.segments.some((segment) => isBlock(segment) && segment.name === block.name),
         );
 
-  if (added.length === 0) return lines.join("\n");
+  // The mark the file below began with begins what it becomes: the layer's
+  // own, if it had one, was its file's and is not laid anywhere.
+  if (added.length === 0) return `${under.bom}${lines.join("\n")}`;
 
   // After the last block and before the line break the file ends with, an
   // empty line and then each: so that it comes to the same file whether
   // two layers' blocks were added one after the other or already as one.
   const ended = lines.at(-1) === "";
 
-  return [
+  return `${under.bom}${[
     ...(ended ? lines.slice(0, -1) : lines),
     ...added.flatMap((block) => ["", block.opens, ...block.lines, block.closes]),
     ...(ended ? [""] : []),
-  ].join("\n");
+  ].join("\n")}`;
 };
 
 /**
@@ -287,10 +306,11 @@ export const withBlocks = (below: string, layer: string): string => {
  * and not the document's), or below cannot be read (which `finished` says).
  */
 export const strangers = (below: string, layer: string): readonly string[] => {
-  const blocks = blocksOf(layer);
-  const read = segmentsOf(below);
+  const blocks = blocksOf(stripped(layer));
+  const under = stripped(below);
+  const read = segmentsOf(under);
 
-  return blocks === undefined || read.kind === "broken" || blocksOf(below) !== undefined
+  return blocks === undefined || read.kind === "broken" || blocksOf(under) !== undefined
     ? []
     : blocks
         .map((block) => block.name)
@@ -301,7 +321,7 @@ export const strangers = (below: string, layer: string): readonly string[] => {
 
 /** The names of the blocks a document marks, for a message that says which there are. */
 export const blockNames = (text: string): readonly string[] => {
-  const read = segmentsOf(text);
+  const read = segmentsOf(stripped(text));
 
   return read.kind === "read" ? read.segments.filter(isBlock).map((block) => block.name) : [];
 };
@@ -330,13 +350,14 @@ export type Finished =
  * Markdown file of a template written before there were blocks.
  */
 export const finished = (text: string): Finished => {
-  const read = segmentsOf(text);
+  const file = stripped(text);
+  const read = segmentsOf(file);
 
-  if (saysBlocks(text)) {
+  if (saysBlocks(file)) {
     return {
       kind: "unfinished",
       why:
-        blocksOf(text) !== undefined
+        blocksOf(file) !== undefined
           ? `it is blocks ("${BLOCKS}" is its first line), and nothing it is laid over has a file at this path for them to go in`
           : `its first line says it is blocks ("${BLOCKS}"), and it is not only that: ${read.kind === "broken" ? read.why : "there are words outside its blocks, which would go nowhere"}`,
     };
@@ -363,5 +384,7 @@ export const finished = (text: string): Finished => {
     { lines: [], closing: false },
   );
 
-  return { kind: "finished", text: kept.lines.join("\n") };
+  // With the mark the file began with, which is the file's and not its
+  // first line's: it stays where a mark that stood on that line is taken out.
+  return { kind: "finished", text: `${file.bom}${kept.lines.join("\n")}` };
 };

@@ -164,6 +164,198 @@ describe("a schema file written by hand", () => {
   });
 });
 
+describe("a word read by where it stands", () => {
+  const column = (dump: DumpRead, name: string, among = "t") =>
+    table(dump, among)?.columns.find((each) => each.name === name);
+
+  it("reads a column called what a constraint begins with as a column", () => {
+    const dump = read(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  exclude boolean NOT NULL,",
+        "  storage text,",
+        "  generated date,",
+        "  EXCLUDE USING gist (id WITH =),",
+        "  UNIQUE NULLS NOT DISTINCT (storage),",
+        "  CHECK (id > 0)",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(dump.unread).toEqual([]);
+    expect(table(dump, "t")?.columns.map((each) => each.name)).toEqual([
+      "id",
+      "exclude",
+      "storage",
+      "generated",
+    ]);
+    expect(column(dump, "exclude")).toMatchObject({ type: { name: "boolean" }, notNull: true });
+    expect(table(dump, "t")?.checks.map((check) => check.text)).toEqual(["CHECK (id > 0)"]);
+  });
+
+  it("reads SET DEFAULT and SET NULL after ON DELETE as what the key does, not as the column's", () => {
+    const dump = read(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  customer_id integer REFERENCES public.customers(id) ON DELETE SET DEFAULT NOT NULL,",
+        "  owner_id integer REFERENCES owners ON UPDATE SET NULL ON DELETE SET DEFAULT (owner_id) DEFAULT 7 NOT NULL,",
+        "  agent_id integer REFERENCES agents ON DELETE SET NULL NULL,",
+        "  code text UNIQUE NULLS NOT DISTINCT NOT NULL",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(column(dump, "customer_id")).toMatchObject({ notNull: true });
+    expect(column(dump, "customer_id")).not.toHaveProperty("default");
+    expect(column(dump, "owner_id")).toMatchObject({
+      notNull: true,
+      default: { kind: "literal", value: "7" },
+    });
+    expect(column(dump, "agent_id")).toMatchObject({ notNull: false });
+    expect(column(dump, "code")).toMatchObject({ notNull: true });
+    expect(
+      table(dump, "t")?.foreignKeys.map((key) => [key.table.name, key.onDelete, key.onUpdate]),
+    ).toEqual([
+      ["customers", "SET DEFAULT", undefined],
+      ["owners", "SET DEFAULT(OWNER_ID)", "SET NULL"],
+      ["agents", "SET NULL", undefined],
+    ]);
+  });
+
+  it("reads a type, a table and a constraint called what a clause begins with as names", () => {
+    const dump = read(
+      [
+        "CREATE TABLE public.files (",
+        "  id integer PRIMARY KEY,",
+        "  kind storage.file_kind NOT NULL,",
+        "  tier storage DEFAULT 'cold'::storage.tier NOT NULL,",
+        "  bin_id integer CONSTRAINT generated REFERENCES storage (id) NOT NULL,",
+        '  label text COLLATE pg_catalog."default" NOT NULL',
+        ");",
+        "CREATE DOMAIN public.kept AS storage.file_kind NOT NULL;",
+      ].join("\n"),
+    );
+    const files = (name: string) => column(dump, name, "files");
+
+    expect(dump.unread).toEqual([]);
+    expect(files("kind")).toMatchObject({ type: { name: "storage.file_kind" }, notNull: true });
+    expect(files("tier")).toMatchObject({
+      type: { name: "storage" },
+      notNull: true,
+      default: { kind: "literal", value: "cold" },
+    });
+    expect(files("bin_id")).toMatchObject({ notNull: true });
+    expect(files("label")).toMatchObject({ type: { name: "text" }, notNull: true });
+    expect(table(dump, "files")?.foreignKeys).toEqual([
+      expect.objectContaining({
+        columns: ["bin_id"],
+        table: { schema: "public", name: "storage" },
+      }),
+    ]);
+    expect(dump.domains).toEqual([
+      expect.objectContaining({ type: expect.objectContaining({ name: "storage.file_kind" }) }),
+    ]);
+    expect(dump.domains[0]?.notNull).toBe(true);
+  });
+
+  it("reads serial as the three things it says: an integer, NOT NULL, numbered by the database", () => {
+    const dump = read(
+      "CREATE TABLE t (id serial PRIMARY KEY, seq serial, big bigserial, small smallserial, n integer);",
+    );
+
+    expect(
+      table(dump, "t")?.columns.map((each) => [each.name, each.notNull, each.sequenced]),
+    ).toEqual([
+      ["id", true, true],
+      ["seq", true, true],
+      ["big", true, true],
+      ["small", true, true],
+      ["n", false, false],
+    ]);
+  });
+
+  it("reads a default that goes on after a cast as an expression, and not as the value before it", () => {
+    const dump = read(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  code text DEFAULT ('v1-'::text || (gen_random_uuid())::text),",
+        "  due date DEFAULT '2020-01-01'::date + 7,",
+        "  state text DEFAULT 'open'::character varying(8)::text NOT NULL,",
+        "  ratio numeric DEFAULT (0.5)::numeric(4,2)",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(column(dump, "code")?.default).toEqual({
+      kind: "expression",
+      call: "text",
+      text: "('v1-'::text || (gen_random_uuid())::text)",
+    });
+    expect(column(dump, "due")?.default).toMatchObject({ kind: "expression" });
+    // A cast of the whole value, and one after another, is still taken off.
+    expect(column(dump, "state")).toMatchObject({
+      notNull: true,
+      default: { kind: "literal", value: "open", quoted: true },
+    });
+    expect(column(dump, "ratio")?.default).toMatchObject({ kind: "literal", value: "0.5" });
+  });
+
+  it("reads NOT NULL written apart from its column, as Postgres 18 lets it be", () => {
+    const dump = read(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  a integer,",
+        "  b integer,",
+        "  c integer,",
+        "  d integer,",
+        "  NOT NULL a,",
+        "  CONSTRAINT b_is_set NOT NULL b NO INHERIT",
+        ");",
+        // As pg_dump writes one that is not yet held of the rows there are.
+        "ALTER TABLE ONLY t ADD CONSTRAINT c_is_set NOT NULL c NOT VALID;",
+      ].join("\n"),
+    );
+
+    expect(dump.unread).toEqual([]);
+    expect(table(dump, "t")?.columns.map((each) => [each.name, each.notNull])).toEqual([
+      ["id", true],
+      ["a", true],
+      ["b", true],
+      ["c", true],
+      ["d", false],
+    ]);
+  });
+
+  it("still says a column with no type is one it cannot read, whatever stands where the type would", () => {
+    // `NOT` and `DEFAULT` are words Postgres reserves: no type is called
+    // either, so neither is read as the type's name.
+    ["x NOT NULL", "x DEFAULT 5", "x PRIMARY KEY"].forEach((written) => {
+      expect(read(`CREATE TABLE t (id int, ${written});`)).toMatchObject({
+        tables: [],
+        unread: [
+          {
+            table: { schema: "public", name: "t" },
+            why: expect.stringContaining("one of its columns"),
+          },
+        ],
+      });
+    });
+  });
+
+  it("leaves out a table that takes its columns from another, and says so", () => {
+    const dump = read("CREATE TABLE t (LIKE other INCLUDING ALL, extra integer PRIMARY KEY);");
+
+    expect(dump.tables).toEqual([]);
+    expect(dump.unread).toEqual([
+      { table: { schema: "public", name: "t" }, why: expect.stringContaining("LIKE") },
+    ]);
+  });
+});
+
 describe("a dump that is wrong on purpose", () => {
   it("says which table a statement it could not read was creating, and reads the rest", () => {
     const dump = read(

@@ -13,11 +13,40 @@
 export type DiffLine = Readonly<{ kind: "same" | "added" | "removed"; text: string }>;
 
 /**
+ * A line without its end, and which end it had: a line break alone, one
+ * with a carriage return before it (CRLF, as Windows and a checkout that
+ * converts write it), or none, which only the last line of a text that does
+ * not end with a break has.
+ */
+type Line = Readonly<{ text: string; end: "lf" | "crlf" | "none" }>;
+
+/**
  * A text's lines. The break that ends the last one ends it and is not a line
  * after it, so a file is as many lines as an editor counts.
+ *
+ * The carriage return of a CRLF is taken off the line and kept beside it.
+ * Left on, a file checked out with CRLF set beside the same file generated
+ * with LF differs on every line, and is shown as every line gone and the
+ * same line come: a screen of pairs nobody can tell apart, with whatever
+ * did change somewhere among them.
  */
-const linesOf = (text: string): readonly string[] =>
-  text === "" ? [] : (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
+const linesOf = (text: string): readonly Line[] => {
+  const ended = text.endsWith("\n");
+
+  return text === ""
+    ? []
+    : (ended ? text.slice(0, -1) : text).split("\n").map((line, at, lines) =>
+        // A last line with no break after it has no end to take off: a
+        // carriage return there is a character of the line.
+        !ended && at === lines.length - 1
+          ? { text: line, end: "none" }
+          : line.endsWith("\r")
+            ? { text: line.slice(0, -1), end: "crlf" }
+            : { text: line, end: "lf" },
+      );
+};
+
+const textOf = (line: Line): string => line.text;
 
 const same = (text: string): DiffLine => ({ kind: "same", text });
 const added = (text: string): DiffLine => ({ kind: "added", text });
@@ -64,7 +93,11 @@ const shared = (
 
       return rows;
     },
-    [backAfter.reduce<number[]>((cells) => cells.concat(0), [0])],
+    // The first row, of nothing left of one text: made in one step. Made a
+    // cell at a time by `concat`, it was copied once for every line of the
+    // other text, and one line against twelve thousand was a third of a
+    // second of copying before anything was compared.
+    [Array.from({ length: after.length + 1 }, () => 0)],
   );
 };
 
@@ -119,10 +152,8 @@ const alikeFrom = (one: readonly string[], other: readonly string[]): number => 
   return differs === -1 ? Math.min(one.length, other.length) : differs;
 };
 
-/** Every line of the two texts, in order, with what became of it. */
-export const lineDiff = (before: string, after: string): readonly DiffLine[] => {
-  const old = linesOf(before);
-  const now = linesOf(after);
+/** Every line of two lists, in order, with what became of it. */
+const diffOf = (old: readonly string[], now: readonly string[]): readonly DiffLine[] => {
   const head = alikeFrom(old, now);
   const tail = alikeFrom([...old.slice(head)].reverse(), [...now.slice(head)].reverse());
 
@@ -132,6 +163,13 @@ export const lineDiff = (before: string, after: string): readonly DiffLine[] => 
     ...old.slice(old.length - tail).map(same),
   ];
 };
+
+/**
+ * Every line of the two texts, in order, with what became of it. Lines are
+ * set side by side without their ends: see `linesOf`.
+ */
+export const lineDiff = (before: string, after: string): readonly DiffLine[] =>
+  diffOf(linesOf(before).map(textOf), linesOf(after).map(textOf));
 
 /** Lines either side of a change that are shown with it, as `diff -u` shows three. */
 const CONTEXT = 3;
@@ -150,17 +188,19 @@ const span = (first: number, count: number): string =>
  * the lines around it. Empty where no line differs.
  *
  * Two texts can differ and have the same lines: one ends with a line break
- * and the other does not. That is said in words, since no line shows it.
+ * and the other does not, or one ends its lines CRLF and the other LF. That
+ * is said in words, since no line shows it: the bytes do differ, so saying
+ * nothing would be false, and no pair of lines would show how.
+ *
+ * Where lines differ too, they are shown as ever, and that the line ends
+ * differ is said once, after them: the last line and not the first, so that
+ * what begins the list is still its first `@@`.
  */
 export const unified = (before: string, after: string): readonly string[] => {
-  const lines = lineDiff(before, after);
+  const old = linesOf(before);
+  const now = linesOf(after);
+  const lines = diffOf(old.map(textOf), now.map(textOf));
   const changed = lines.flatMap((line, at) => (line.kind === "same" ? [] : [at]));
-
-  if (changed.length === 0) {
-    return before === after
-      ? []
-      : ["Only how the file ends differs: with a line break, or without."];
-  }
 
   // The lines of each text there are before a place in the list.
   const counts = lines.reduce<{ old: number[]; now: number[] }>(
@@ -175,6 +215,32 @@ export const unified = (before: string, after: string): readonly string[] => {
     },
     { old: [0], now: [0] },
   );
+  // A line both texts have, ended CRLF in one and LF in the other. A last
+  // line with no end is not one of them: that is how the file ends, which
+  // has its own sentence. Asked of the lines the two share, since those are
+  // the ones that would have been shown as changed with nothing to see; a
+  // line whose text changed is shown as changed either way.
+  const ends = lines.some((line, at) => {
+    const one = old[counts.old[at] ?? 0]?.end;
+    const other = now[counts.now[at] ?? 0]?.end;
+
+    return line.kind === "same" && one !== other && one !== "none" && other !== "none";
+  });
+
+  if (changed.length === 0) {
+    const last = before.endsWith("\n") !== after.endsWith("\n");
+
+    return before === after
+      ? []
+      : ends && last
+        ? [
+            "Only the line ends differ (CRLF, or LF), and how the file ends (with a line break, or without).",
+          ]
+        : ends
+          ? ["Only the line ends differ: CRLF, or LF."]
+          : ["Only how the file ends differs: with a line break, or without."];
+  }
+
   // Each change with what is around it, and two that touch as one.
   const ranges = changed.reduce<readonly Range[]>((ranges, at) => {
     const start = Math.max(0, at - CONTEXT);
@@ -186,20 +252,23 @@ export const unified = (before: string, after: string): readonly string[] => {
       : [...ranges, { start, end }];
   }, []);
 
-  return ranges.flatMap(({ start, end }) => {
-    const old = (counts.old[end] ?? 0) - (counts.old[start] ?? 0);
-    const now = (counts.now[end] ?? 0) - (counts.now[start] ?? 0);
+  return [
+    ...ranges.flatMap(({ start, end }) => {
+      const gone = (counts.old[end] ?? 0) - (counts.old[start] ?? 0);
+      const come = (counts.now[end] ?? 0) - (counts.now[start] ?? 0);
 
-    return [
-      `@@ -${span(counts.old[start] ?? 0, old)} +${span(counts.now[start] ?? 0, now)} @@`,
-      ...lines.slice(start, end).map((line) => `${MARK[line.kind]}${line.text}`),
-    ];
-  });
+      return [
+        `@@ -${span(counts.old[start] ?? 0, gone)} +${span(counts.now[start] ?? 0, come)} @@`,
+        ...lines.slice(start, end).map((line) => `${MARK[line.kind]}${line.text}`),
+      ];
+    }),
+    ...(ends ? ["The line ends differ too: CRLF, or LF."] : []),
+  ];
 };
 
 /** A whole text as one that was not there before: every line of it added. */
 export const allAdded = (text: string): readonly string[] => {
-  const lines = linesOf(text);
+  const lines = linesOf(text).map(textOf);
 
   return lines.length === 0
     ? []

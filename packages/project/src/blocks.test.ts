@@ -260,6 +260,39 @@ describe("a layer's file that is blocks", () => {
     expect(withBlocks(`\uFEFF${DOCUMENT}`, layer)).toBe(`\uFEFF${withBlocks(DOCUMENT, layer)}`);
   });
 
+  it("finds a block on a document's first line with that mark before it", () => {
+    // The mark was taken off where a file is asked whether it is blocks and
+    // not where its lines are read: the opening on the first line was no
+    // opening, the layer's lines went nowhere, and the closing line closed
+    // nothing, which is all that was said.
+    const opening = file(OPEN("intro"), "", "The base's words.", "", CLOSE, "", "The rest.");
+    const intro = file(BLOCKS, "", OPEN("intro"), "", "The layer's words.", "", CLOSE);
+    const marked = `\uFEFF${opening}`;
+
+    expect(blockNames(marked)).toEqual(["intro"]);
+    expect(strangers(marked, intro)).toEqual([]);
+    expect(written(marked)).toBe(`\uFEFF${file("The base's words.", "", "The rest.")}`);
+    // Laid over, it is the same file as without the mark, with the mark.
+    expect(withBlocks(marked, intro)).toBe(`\uFEFF${withBlocks(opening, intro)}`);
+    expect(written(withBlocks(marked, intro))).toBe(
+      `\uFEFF${file("The layer's words.", "", "The rest.")}`,
+    );
+    // With the line endings of the editor that writes the mark, and with a
+    // layer that has one too: the layer's is its own file's and goes nowhere.
+    expect(written(withBlocks(marked.split("\n").join("\r\n"), `\uFEFF${intro}`))).toBe(
+      "\uFEFFThe layer's words.\n\nThe rest.\r\n",
+    );
+    // Two layers' blocks with no document under them yet, the earlier with the mark.
+    expect(blockNames(withBlocks(`\uFEFF${intro}`, layer))).toEqual([
+      "intro",
+      "who-is-calling",
+      "signing-in",
+    ]);
+    // Only at the start of the file is it that mark: anywhere else it is a
+    // character of its line, and the line is not a block's.
+    expect(blockNames(file("# depot", `\uFEFF${OPEN("intro")}`, CLOSE))).toEqual([]);
+  });
+
   it("cannot be written with no document under it", () => {
     expect(written(layer)).toBe(
       `UNFINISHED: it is blocks ("${BLOCKS}" is its first line), and nothing it is laid over has a file at this path for them to go in`,

@@ -89,7 +89,7 @@ export type ColumnRead = Readonly<{
   identity: boolean;
   /** `GENERATED ALWAYS AS (...)`: the database works it out from the rest of the row, as written. */
   generated?: string;
-  /** Filled from a sequence the table owns (`OWNED BY`). */
+  /** Filled from a sequence the column owns: `OWNED BY`, or `serial` where the file was written by hand. */
   sequenced: boolean;
   comment?: string;
 }>;
@@ -212,15 +212,19 @@ const inside = (tokens: readonly Token[], open: number): readonly Token[] | unde
 };
 
 /**
- * Tokens split at a comma that stands at `depth`: the columns of a table,
- * the values of a list. The groups are this reduce's own and are pushed to.
+ * Tokens split at a symbol that stands at `depth`. The groups are this
+ * reduce's own and are pushed to.
  */
-const splitAt = (tokens: readonly Token[], depth: number): readonly (readonly Token[])[] =>
+const splitBy = (
+  tokens: readonly Token[],
+  symbol: string,
+  depth: number,
+): readonly (readonly Token[])[] =>
   tokens.length === 0
     ? []
     : tokens.reduce<Token[][]>(
         (groups, token) => {
-          if (isSymbol(token, ",") && token.depth === depth) {
+          if (isSymbol(token, symbol) && token.depth === depth) {
             groups.push([]);
           } else {
             groups[groups.length - 1]?.push(token);
@@ -230,6 +234,10 @@ const splitAt = (tokens: readonly Token[], depth: number): readonly (readonly To
         },
         [[]],
       );
+
+/** Tokens split at a comma that stands at `depth`: the columns of a table, the values of a list. */
+const splitAt = (tokens: readonly Token[], depth: number): readonly (readonly Token[])[] =>
+  splitBy(tokens, ",", depth);
 
 /** The keywords pg_dump writes a space after, before a parenthesis. */
 const SPACED = new Set([
@@ -335,13 +343,103 @@ const typeOf = (tokens: readonly Token[]): ColumnType => {
 
 // ---- Defaults -----------------------------------------------------------------
 
-/** Tokens before the first `::` at their own depth: a value without the cast pg_dump writes on it. */
-const uncast = (tokens: readonly Token[]): readonly Token[] => {
-  const depth = tokens[0]?.depth ?? 0;
-  const cast = tokens.findIndex((token) => isSymbol(token, "::") && token.depth === depth);
+/**
+ * The words a type's name goes on with after its first: `double precision`,
+ * `character varying`, `timestamp with time zone`, an interval's fields. A
+ * list of what may stand there, and not of what may not: any other word
+ * after a cast (`OR`, `AND`, `IS`, a column) is the expression going on, and
+ * no list of those would ever be whole.
+ */
+const TYPE_WORDS = new Set([
+  "precision",
+  "varying",
+  "character",
+  "char",
+  "with",
+  "without",
+  "time",
+  "zone",
+  "year",
+  "month",
+  "day",
+  "hour",
+  "minute",
+  "second",
+  "to",
+]);
 
-  return cast === -1 ? tokens : tokens.slice(0, cast);
+/**
+ * Whether tokens spell a type and nothing after it: a name, with a schema
+ * or without, the words such a name goes on with, its modifiers in
+ * parentheses (`numeric(10,2)`) and the brackets of an array (`text[]`).
+ */
+const spellsType = (tokens: readonly Token[]): boolean => {
+  const depth = tokens[0]?.depth ?? 0;
+  const named = dottedAt(tokens, 0);
+
+  return (
+    named.parts.length > 0 &&
+    tokens
+      .slice(named.next)
+      .every((token, at, rest) =>
+        token.depth === depth
+          ? (token.kind === "word" && TYPE_WORDS.has(folded(token))) ||
+            isSymbol(token, "(") ||
+            isSymbol(token, ")") ||
+            isSymbol(token, "[") ||
+            isSymbol(token, "]") ||
+            (token.kind === "number" && isSymbol(rest[at - 1], "["))
+          : token.depth === depth + 1 && (token.kind === "number" || isSymbol(token, ",")),
+      )
+  );
 };
+
+/**
+ * Whether tokens are one value and no more of an expression: a name, a
+ * literal, a call, or anything in parentheses of its own, with a sign
+ * before it or none. `a + b` is not, nor is `now() AT TIME ZONE 'utc'`.
+ */
+const oneValue = (tokens: readonly Token[]): boolean => {
+  const signed = isSymbol(tokens[0], "-") || isSymbol(tokens[0], "+") ? tokens.slice(1) : tokens;
+  const first = signed[0];
+  const named = dottedAt(signed, 0);
+
+  return first === undefined || first.kind === "symbol"
+    ? isSymbol(first, "(") && closing(signed, 0) === signed.length - 1
+    : signed.length === 1 ||
+        (named.parts.length > 0 &&
+          (named.next === signed.length ||
+            (isSymbol(signed[named.next], "(") &&
+              closing(signed, named.next) === signed.length - 1)));
+};
+
+/** A value and the types it is cast to, one after another: `('a'::character varying)::text` has one of each, twice. */
+export type CastRead = Readonly<{ value: readonly Token[]; types: readonly ColumnType[] }>;
+
+/**
+ * A cast, read as one only where it is a cast of everything before it: one
+ * value, then `::`, then a type and nothing more. `undefined` for anything
+ * else, a value with no cast among them.
+ *
+ * `::` binds tighter than every operator, so in `(amount)::numeric + credit`
+ * the cast is of `amount` and the expression is a sum, and in `10::numeric
+ * OR is_free` what follows the type is the rest of a condition. Taking
+ * everything from the first `::` on as "the cast" made the first a rule
+ * about `amount` alone and the second a bound that always holds, and made
+ * `'v1-'::text || ...` a default of `v1-`. So nothing is cut: tokens are a
+ * cast whole, or they are not one.
+ */
+export const castOf = (tokens: readonly Token[]): CastRead | undefined => {
+  const [value, ...types] = splitBy(tokens, "::", tokens[0]?.depth ?? 0);
+
+  return value === undefined || types.length === 0 || !oneValue(value) || !types.every(spellsType)
+    ? undefined
+    : { value, types: types.map(typeOf) };
+};
+
+/** A value without the cast pg_dump writes on it, where the cast is of the whole of it: see `castOf`. */
+export const uncast = (tokens: readonly Token[]): readonly Token[] =>
+  castOf(tokens)?.value ?? tokens;
 
 /**
  * As many parentheses as are taken off one value. pg_dump writes one or two
@@ -398,41 +496,84 @@ const defaultOf = (tokens: readonly Token[]): DefaultRead | undefined => {
 // ---- Constraints --------------------------------------------------------------
 
 /**
- * The words a column's constraint starts with. A column's type ends at the
- * first of them, and each begins a clause of its own, except where it is
- * the second word of something (`NOT NULL`, `SET NULL`, `BY DEFAULT`).
+ * The words a column's constraint starts with, each with how many of the
+ * tokens after it are its own by where they stand, whatever they are: the
+ * `NULL` of `NOT NULL`, the `KEY` of `PRIMARY KEY`, a constraint's name, the
+ * first token of a default's value (`DEFAULT NULL`), the `BY DEFAULT` of
+ * `GENERATED BY DEFAULT`, the table `REFERENCES` names.
+ *
+ * A word is one of these by where it stands and not by what it is. Some are
+ * words Postgres lets a person use as a name (`storage`, `generated`), and
+ * some mean another thing in another place (`default` after `SET`). So a
+ * reader that took every `storage` for the start of a clause lost a table
+ * whose column's type is `storage.file_kind`, and one that took every
+ * `default` for a default read `ON DELETE SET DEFAULT NOT NULL` as a column
+ * that allows null.
  */
-const CLAUSES = new Set([
-  "constraint",
-  "not",
-  "null",
-  "default",
-  "check",
-  "primary",
-  "unique",
-  "references",
-  "generated",
-  "collate",
-  "deferrable",
-  "initially",
-  "compression",
-  "storage",
+const CLAUSES: ReadonlyMap<string, number> = new Map([
+  ["constraint", 1],
+  ["not", 1],
+  ["null", 0],
+  ["default", 1],
+  ["check", 0],
+  ["primary", 1],
+  ["unique", 0],
+  ["references", 1],
+  ["generated", 2],
+  ["collate", 1],
+  ["deferrable", 0],
+  ["initially", 1],
+  ["compression", 1],
+  ["storage", 1],
 ]);
 
-/** The words after which one of `CLAUSES` is the same clause going on. */
-const JOINED = new Set(["not", "set", "by", "default", "is", "nulls", "on", "no"]);
+/**
+ * The words inside a clause that the token after belongs to: `SET NULL` and
+ * `SET DEFAULT`, which are what a foreign key does and neither a `NULL` nor
+ * a default of the column, and `NULLS NOT DISTINCT`.
+ */
+const HOLDS = new Set(["set", "nulls"]);
+
+/** Whether the token after this one is a name by where it stands: a name's next part, or a cast's type. */
+const namesNext = (token: Token): boolean => isSymbol(token, ".") || isSymbol(token, "::");
+
+/**
+ * The words of `CLAUSES` that Postgres lets be a name unquoted. The rest it
+ * reserves: `NOT` or `DEFAULT` where a type should begin is a column
+ * written with no type, and not a type called that.
+ */
+const NAMEABLE = new Set(["generated", "compression", "storage"]);
+
+/**
+ * Where a type that begins at `start` ends: at the first clause after its
+ * name. The name is read as one first, dots and all, since a type or its
+ * schema may be called what a clause is (`storage.file_kind`). Not where
+ * the word there is one no type can be called: the type is then missing,
+ * which is for whoever asked to say, as it was before names were read here.
+ */
+const typeEnd = (tokens: readonly Token[], start: number, depth: number): number => {
+  const first = folded(tokens[start]);
+  const from = CLAUSES.has(first) && !NAMEABLE.has(first) ? start : dottedAt(tokens, start).next;
+  const found = tokens.findIndex(
+    (token, at) => at >= from && token.depth === depth && CLAUSES.has(folded(token)),
+  );
+
+  return found === -1 ? tokens.length : found;
+};
 
 /**
  * Tokens at `depth` split where each clause starts. The groups are this
- * reduce's own and are pushed to; the word before is carried along rather
- * than looked back for, which on a column of a hundred thousand tokens would
- * be a hundred thousand looks back.
+ * reduce's own and are pushed to. How many tokens the clause being read
+ * still holds is carried along rather than looked back for, which on a
+ * column of a hundred thousand tokens would be a hundred thousand looks
+ * back; a token that is held starts nothing and holds nothing itself.
  */
 const clausesOf = (tokens: readonly Token[], depth: number): readonly (readonly Token[])[] =>
-  tokens.reduce<Readonly<{ clauses: Token[][]; before: string }>>(
+  tokens.reduce<Readonly<{ clauses: Token[][]; held: number }>>(
     (split, token) => {
       const own = token.depth === depth;
-      const starts = own && CLAUSES.has(folded(token)) && !JOINED.has(split.before);
+      const word = folded(token);
+      const starts = own && split.held === 0 && CLAUSES.has(word);
 
       if (starts || split.clauses.length === 0) {
         split.clauses.push([token]);
@@ -440,12 +581,29 @@ const clausesOf = (tokens: readonly Token[], depth: number): readonly (readonly 
         split.clauses[split.clauses.length - 1]?.push(token);
       }
 
-      return own ? { clauses: split.clauses, before: folded(token) } : split;
+      // What is inside parentheses is the clause's, and changes nothing here.
+      return !own
+        ? split
+        : {
+            clauses: split.clauses,
+            held: starts
+              ? (CLAUSES.get(word) ?? 0)
+              : split.held > 0
+                ? split.held - 1
+                : HOLDS.has(word) || namesNext(token)
+                  ? 1
+                  : 0,
+          };
     },
-    { clauses: [], before: "" },
+    { clauses: [], held: 0 },
   ).clauses;
 
-/** What a delete or an update of the row pointed at does, as written: `CASCADE`, `SET NULL`. */
+/**
+ * What a delete or an update of the row pointed at does, as written:
+ * `CASCADE`, `SET NULL`. Read by where it stands: one word, or two where
+ * the first is `NO` or `SET`, and after `SET NULL` or `SET DEFAULT` the
+ * columns it is said of, where it names any.
+ */
 const actionAfter = (tokens: readonly Token[], event: string): string | undefined => {
   const at = tokens.findIndex(
     (token, index) => isWord(token, "on") && isWord(tokens[index + 1], event),
@@ -453,17 +611,12 @@ const actionAfter = (tokens: readonly Token[], event: string): string | undefine
 
   if (at === -1) return undefined;
 
-  const rest = tokens.slice(at + 2);
-  const end = rest.findIndex(
-    (token) =>
-      isWord(token, "on") ||
-      isWord(token, "match") ||
-      isWord(token, "deferrable") ||
-      isWord(token, "initially") ||
-      (isWord(token, "not") && !isWord(rest[0], "no")),
-  );
+  const first = at + 2;
+  const sets = isWord(tokens[first], "set");
+  const words = first + (sets || isWord(tokens[first], "no") ? 2 : 1);
+  const listed = sets && isSymbol(tokens[words], "(") ? closing(tokens, words) : -1;
 
-  return sqlText(end === -1 ? rest : rest.slice(0, end)).toUpperCase();
+  return sqlText(tokens.slice(first, listed === -1 ? words : listed + 1)).toUpperCase();
 };
 
 /** `REFERENCES table [(columns)] [ON DELETE ...]`, the word itself at `at`. */
@@ -502,11 +655,14 @@ const checkAt = (tokens: readonly Token[], at: number): CheckRead | undefined =>
 /**
  * A constraint of a table, as `CREATE TABLE` lists one among its columns or
  * `ALTER TABLE ... ADD` adds one: `[CONSTRAINT name] PRIMARY KEY (...)`,
- * `FOREIGN KEY (...) REFERENCES ...`, `CHECK (...)`. A unique constraint, an
- * exclusion and anything else is no fact here.
+ * `FOREIGN KEY (...) REFERENCES ...`, `CHECK (...)`, and `NOT NULL column`,
+ * which Postgres 18 lets be written apart from the column and pg_dump
+ * writes so for one not yet validated. A unique constraint, an exclusion
+ * and anything else is no fact here.
  */
 type TableConstraint =
   | Readonly<{ kind: "primary-key"; columns: readonly string[] }>
+  | Readonly<{ kind: "not-null"; column: string }>
   | Readonly<{ kind: "foreign-key"; key: ForeignKeyRead }>
   | Readonly<{ kind: "check"; check: CheckRead }>
   | Readonly<{ kind: "other" }>
@@ -547,6 +703,16 @@ const tableConstraintOf = (tokens: readonly Token[]): TableConstraint => {
       ? { kind: "unread", why: `a check, ${sqlText(tokens)}, does not close` }
       : { kind: "check", check };
   }
+  if (wordsAt(tokens, start, ["not", "null"])) {
+    const column = nameOf(tokens[start + 2]);
+
+    return column === undefined
+      ? {
+          kind: "unread",
+          why: `a constraint, ${sqlText(tokens)}, does not name the column it is of`,
+        }
+      : { kind: "not-null", column };
+  }
 
   return { kind: "other" };
 };
@@ -576,16 +742,16 @@ type Fact =
 
 /** A column definition, `name type [constraints]`. `undefined` for one with no name or no type. */
 const columnOf = (tokens: readonly Token[]): ColumnListed | undefined => {
+  // The first token is the column's name, whatever word it is: a definition
+  // begins with one, and Postgres lets most of its keywords be one.
   const name = nameOf(tokens[0]);
   const depth = tokens[0]?.depth ?? 0;
-  const typeEnd = tokens.findIndex(
-    (token, at) => at > 0 && token.depth === depth && CLAUSES.has(folded(token)),
-  );
-  const typeTokens = tokens.slice(1, typeEnd === -1 ? tokens.length : typeEnd);
+  const end = typeEnd(tokens, 1, depth);
+  const typeTokens = tokens.slice(1, end);
 
   if (name === undefined || typeTokens.length === 0) return undefined;
 
-  const clauses = clausesOf(typeEnd === -1 ? [] : tokens.slice(typeEnd), depth);
+  const clauses = clausesOf(tokens.slice(end), depth);
   const said = (word: string): readonly (readonly Token[])[] =>
     clauses.filter((clause) => isWord(clause[0], word));
   const written = said("default")[0];
@@ -618,6 +784,50 @@ const columnOf = (tokens: readonly Token[]): ColumnListed | undefined => {
     ...(foreign === undefined ? {} : { references: foreign }),
   };
 };
+
+/**
+ * How a table's constraint begins, among its columns: its first word, and
+ * what has to stand after that word for it to be one. Empty where the word
+ * alone is enough, which is where Postgres does not let a column be called
+ * it.
+ *
+ * The word alone is not enough for the rest. `exclude` is a name anybody
+ * may give a column, and `exclude boolean NOT NULL` read as an exclusion
+ * constraint was a column dropped from its schema with nothing said. An
+ * exclusion is `EXCLUDE (` or `EXCLUDE USING`, and a column is a name and
+ * then a type, so what follows the word tells the two apart.
+ */
+const CONSTRAINT_BEGINS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["constraint", []],
+  ["not", ["null"]],
+  ["primary", ["key"]],
+  ["foreign", ["key"]],
+  ["check", ["("]],
+  ["unique", ["(", "nulls"]],
+  ["exclude", ["(", "using"]],
+]);
+
+/** Whether an element of a table's list is a constraint of the table, and not a column. */
+const isConstraint = (element: readonly Token[]): boolean => {
+  const first = element[0];
+  const next = element[1];
+  const after = first?.kind === "word" ? CONSTRAINT_BEGINS.get(folded(first)) : undefined;
+
+  return (
+    after !== undefined &&
+    (after.length === 0 || after.some((text) => isWord(next, text) || isSymbol(next, text)))
+  );
+};
+
+/**
+ * `serial` and its sizes are not types but three things said in a word: an
+ * integer column, `NOT NULL`, and a default from a sequence the column
+ * owns. pg_dump writes the three out, each as a statement that is read
+ * here; a file written by hand has the word, and means the same by it.
+ */
+const SERIAL = new Set(["smallserial", "serial", "bigserial", "serial2", "serial4", "serial8"]);
+
+const isSerial = (type: ColumnType): boolean => SERIAL.has(type.name) && !type.array;
 
 /** Words a `CREATE TABLE` may have before `TABLE`. */
 const TABLE_KINDS = new Set(["global", "local", "temporary", "temp", "unlogged"]);
@@ -671,17 +881,17 @@ const createTable = (
   const tail = tokens.slice(close + 1);
   const depth = (tokens[after]?.depth ?? 0) + 1;
   const elements = splitAt(body, depth).filter((element) => element.length > 0);
-  const constraintWords = new Set([
-    "constraint",
-    "primary",
-    "foreign",
-    "check",
-    "unique",
-    "exclude",
-    "like",
-  ]);
-  const isConstraint = (element: readonly Token[]): boolean =>
-    element[0]?.kind === "word" && constraintWords.has(folded(element[0]));
+
+  // Said, and the table left out, as one that inherits is: its columns are
+  // another table's and are not in the statement, so a schema written from
+  // it would be missing them with nothing to say so. pg_dump never writes
+  // this (it lists the columns); a file written by hand may.
+  if (elements.some((element) => isWord(element[0], "like"))) {
+    return unread(
+      "it takes columns from another table (LIKE), which the statement does not list, so its schema would be missing them",
+    );
+  }
+
   const constraints = elements.filter(isConstraint).map(tableConstraintOf);
   const listed = elements.filter((element) => !isConstraint(element)).map(columnOf);
   const unreadable = listed.findIndex((column) => column === undefined);
@@ -714,11 +924,11 @@ const createTable = (
         columns: columns.map((column) => ({
           name: column.name,
           type: column.type,
-          notNull: column.notNull || column.primaryKey,
+          notNull: column.notNull || column.primaryKey || isSerial(column.type),
           ...(column.default === undefined ? {} : { default: column.default }),
           identity: column.identity,
           ...(column.generated === undefined ? {} : { generated: column.generated }),
-          sequenced: false,
+          sequenced: isSerial(column.type),
         })),
         checks: columns.flatMap((column) => column.checks),
         ...(keyed.length === 0 ? {} : { primaryKey: keyed }),
@@ -824,11 +1034,9 @@ const createDomain = (tokens: readonly Token[]): readonly Fact[] => {
   const start = isWord(tokens[named.next], "as") ? named.next + 1 : named.next;
   const rest = tokens.slice(start);
   const depth = rest[0]?.depth ?? 0;
-  const typeEnd = rest.findIndex(
-    (token, at) => at > 0 && token.depth === depth && CLAUSES.has(folded(token)),
-  );
-  const typeTokens = rest.slice(0, typeEnd === -1 ? rest.length : typeEnd);
-  const clauses = clausesOf(typeEnd === -1 ? [] : rest.slice(typeEnd), depth);
+  const end = typeEnd(rest, 0, depth);
+  const typeTokens = rest.slice(0, end);
+  const clauses = clausesOf(rest.slice(end), depth);
 
   return name === undefined || typeTokens.length === 0
     ? []
@@ -940,11 +1148,13 @@ const withFact = (table: TableRead, fact: Fact): TableRead => {
               constraint.columns.includes(each.name) ? { ...each, notNull: true } : each,
             ),
           }
-        : constraint.kind === "foreign-key"
-          ? { ...table, foreignKeys: [...table.foreignKeys, constraint.key] }
-          : constraint.kind === "check"
-            ? { ...table, checks: [...table.checks, constraint.check] }
-            : table;
+        : constraint.kind === "not-null"
+          ? column(constraint.column, (each) => ({ ...each, notNull: true }))
+          : constraint.kind === "foreign-key"
+            ? { ...table, foreignKeys: [...table.foreignKeys, constraint.key] }
+            : constraint.kind === "check"
+              ? { ...table, checks: [...table.checks, constraint.check] }
+              : table;
     }
     case "default":
       return column(fact.column, (each) => ({ ...each, default: fact.value }));
