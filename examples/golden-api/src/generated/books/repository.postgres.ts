@@ -67,10 +67,10 @@ const SORTED: Readonly<Record<BookSort["by"], readonly [ascending: string, desce
 const CREATE = `insert into "books" ("title", "isbn", "pages", "shelf")
 values ($1, $2, $3, $4::jsonb)
 returning ${COLUMNS}`;
-const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"books", "row"."value") as "record"),
-"refused" as (select 0 as "index", '' as "why" where false),
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "books" as "formation:row" where false), "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why", '' as "field" where false),
 "stored" as (insert into "books" ("title", "isbn", "pages", "shelf") select "title", "isbn", "pages", "shelf" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "books"
 set "title" = $2, "isbn" = $3, "pages" = $4, "shelf" = $5::jsonb
 where "id" = $1

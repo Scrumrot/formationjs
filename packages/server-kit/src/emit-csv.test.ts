@@ -252,6 +252,48 @@ describe("whether a list is asked for as CSV", () => {
     expect(asksForCsv("application/json, text/csv;q=0.1234")).toBe(true);
   });
 
+  it("answers the headers the Rust output's own tests hold as it does: one table for the two", () => {
+    // Every header in this file is asked of the Rust output too, by the tests
+    // it is generated with (`reads_accept_as_the_typescript_output_does`, in
+    // `packages/api-axum`). These are the ones written for it first.
+    [
+      "text/csv",
+      "TEXT/CSV",
+      "text/csv; charset=utf-8",
+      "application/json;q=0.9, text/csv",
+      "text/csv;q=0.1",
+      " \ttext/csv \t",
+      "text/csv, application/json",
+      "text/csv;q=0.5, application/json;q=0.5",
+      "text/csv, */*;q=0.8",
+      'text/csv; ext="a,b"',
+      'text/csv; ext="a\\"b;q=0"',
+      "text/csv;q=1.000;q=1",
+      "text/csv;q=0.5000, application/json;q=0.9",
+    ].forEach((accept) => {
+      expect(asksForCsv(accept), accept).toBe(true);
+    });
+    [
+      "",
+      "*/*",
+      "text/*",
+      "application/json",
+      "text/csv;q=0",
+      "text/csv; Q=0.000",
+      "text/csvx",
+      "application/json, text/csv;q=0.1",
+      "text/csv;q=0.5, */*",
+      "text/csv;q=0.5, application/*;q=0.6",
+      "text/csv;q=0.8, */*;q=0.1, application/json",
+      'text/csv; ext="a,b"; q=0',
+      'text/csv; ext="a',
+      "text/csv;q=1;q=0",
+      "text/csv;q=0., text/csv;q=0.000",
+    ].forEach((accept) => {
+      expect(asksForCsv(accept), accept).toBe(false);
+    });
+  });
+
   it("is, where text/csv is named twice and once with a weight: the most it was given", () => {
     expect(asksForCsv("text/csv;q=0, text/csv")).toBe(true);
     expect(asksForCsv("text/csv;q=0.2, application/json;q=0.5, text/csv;q=0.9")).toBe(true);

@@ -183,9 +183,20 @@ export const createMemoryTokenRepository = (
   // How many times a revise or a remove asks before it gives up.
   const ATTEMPTS = 5;
 
+  /**
+   * The record a create stores, made and not stored. Whatever can fail in making
+   * one fails here, before anything is kept: a file of records is all made
+   * before any of it is stored.
+   */
+  const made = (input: TokenInput): Token => {
+    return {
+      ...input,
+      id: crypto.randomUUID(),
+    };
+  };
+
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it, and a file of
-  // records is stored a create at a time.
+  // revise ends in a replace and asks this repository for it.
   const repository: TokenRepository = {
     list: async ({ limit, offset, sort }) => {
       const all = [...records.values()].sort(sort === undefined ? inOrder : sortedBy(sort));
@@ -194,18 +205,20 @@ export const createMemoryTokenRepository = (
     },
     read: async (id) => records.get(id),
     create: async (input) => {
-      const record: Token = {
-        ...input,
-        id: crypto.randomUUID(),
-      };
+      const record = made(input);
 
       records.set(record.id, record);
       return { kind: "created", record };
     },
     createAll: async (inputs) => {
-      // Every create is called before any is awaited: each stores its record as it
-      // is called, so they are all stored before another request is served.
-      await Promise.all(inputs.map((input) => repository.create(input)));
+      // Every record is made before any is stored: one that cannot be made throws
+      // here, with nothing kept. Nothing is awaited, so they are all stored before
+      // another request is served.
+      const file = inputs.map((input) => made(input));
+
+      file.forEach((record) => {
+        records.set(record.id, record);
+      });
 
       return { kind: "created", count: inputs.length };
     },

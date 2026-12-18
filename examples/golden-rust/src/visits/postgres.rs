@@ -88,9 +88,9 @@ select jsonb_build_object(
 from "row""#;
 
 const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),
-"refused" as (select 0 as "index", '' as "why" where false),
+"refused" as (select 0 as "index", '' as "why", '' as "field" where false),
 "stored" as (insert into "visits" select from "sent" where not exists (select from "refused") returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
 
 const UPDATE: &str = r#"with "row" as (
   update "visits"
@@ -189,7 +189,7 @@ impl VisitRepository for PostgresVisitRepository {
         let mut attempt = 1;
 
         loop {
-            let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> =
+            let row: Result<(i64, Json<Vec<(usize, String, Option<String>)>>), sqlx::Error> =
                 sqlx::query_as(CREATE_ALL)
                     .bind(Json(&inputs))
                     .fetch_one(&self.pool)

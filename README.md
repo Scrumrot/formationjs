@@ -1387,7 +1387,8 @@ and a PGlite instance already have. Tests can hand the same routes
 `createMemoryOrderRepository()` instead and need no database at all.
 
 A list is also a file. `GET /orders` with an `Accept` that names `text/csv` (in any case,
-with any parameters, and not with `q=0`) is answered with the same records as CSV:
+with any parameters, not with `q=0`, and not weighed below JSON: `application/json,
+text/csv;q=0.1` is answered JSON) is answered with the same records as CSV:
 narrowed, sorted and refused by the same code, with `offset` as before and a `limit` of up
 to 10,000, which is also what it is when none is given. Anything else is answered JSON, as
 it always was, and `*/*` is anything else. The answer is `text/csv; charset=utf-8`, saved

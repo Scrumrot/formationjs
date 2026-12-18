@@ -88,10 +88,10 @@ const CREATE = `insert into "products" ("sku", "name", "price", "stock", "status
 values ($1, $2, $3, $4, $5, $6, $7)
 on conflict ("sku") do nothing
 returning ${COLUMNS}`;
-const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"products", "row"."value") as "record"),
-"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "products" as "held" where "held"."sku" = "sent"."sku") then 'taken' when row_number() over (partition by "sent"."sku" order by "sent"."formation:at") > 1 then 'repeated' end as "why" from "sent") as "asked" where "why" is not null),
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "products" as "formation:row" where false), "row"."value") as "record"),
+"refused" as (select "index", "found"[1] as "why", "found"[2] as "field" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "products" as "held" where "held"."sku" = "sent"."sku") then array['taken', null] when row_number() over (partition by "sent"."sku" order by "sent"."formation:at") > 1 then array['repeated', null] end as "found" from "sent") as "asked" where "found" is not null),
 "stored" as (insert into "products" ("sku", "name", "price", "stock", "status", "tags", "released_on") select "sku", "name", "price", "stock", "status", "tags", "released_on" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "products"
 set "name" = $2, "price" = $3, "stock" = $4, "status" = $5, "tags" = $6, "released_on" = $7, "updated_at" = now()
 where "sku" = $1
@@ -199,7 +199,11 @@ export const createPostgresProductRepository = (client: SqlClient): ProductRepos
       const attempt = async (left: number): Promise<ProductImportResult> => {
         try {
           const [row] = await rows(CREATE_ALL, [sent]);
-          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [
+            number,
+            string,
+            string | null,
+          ])[];
 
           return refused.length === 0
             ? { kind: "created", count: Number(row?.["created"] ?? 0) }

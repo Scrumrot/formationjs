@@ -76,10 +76,10 @@ const SORTED: Readonly<Record<MemberSort["by"], readonly [ascending: string, des
 const CREATE = `insert into "members" ("name", "team_id", "mentor_id", "badge_code", "desk_number")
 values ($1, $2, $3, $4, $5)
 returning ${COLUMNS}`;
-const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"members", "row"."value") as "record"),
-"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when "sent"."team_id" is not null and not exists (select from "teams" as "held" where "held"."id" = "sent"."team_id") then 'teamId' when "sent"."mentor_id" is not null and not exists (select from "members" as "held" where "held"."id" = "sent"."mentor_id") then 'mentorId' when "sent"."badge_code" is not null and not exists (select from "badges" as "held" where "held"."code" = "sent"."badge_code") then 'badgeCode' when "sent"."desk_number" is not null and not exists (select from "desks" as "held" where "held"."number" = "sent"."desk_number") then 'deskNumber' end as "why" from "sent") as "asked" where "why" is not null),
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "members" as "formation:row" where false), "row"."value") as "record"),
+"refused" as (select "index", "found"[1] as "why", "found"[2] as "field" from (select "sent"."formation:at" - 1 as "index", case when "sent"."team_id" is not null and not exists (select from "teams" as "held" where "held"."id" = "sent"."team_id") then array['dangling', 'teamId'] when "sent"."mentor_id" is not null and not exists (select from "members" as "held" where "held"."id" = "sent"."mentor_id") then array['dangling', 'mentorId'] when "sent"."badge_code" is not null and not exists (select from "badges" as "held" where "held"."code" = "sent"."badge_code") then array['dangling', 'badgeCode'] when "sent"."desk_number" is not null and not exists (select from "desks" as "held" where "held"."number" = "sent"."desk_number") then array['dangling', 'deskNumber'] end as "found" from "sent") as "asked" where "found" is not null),
 "stored" as (insert into "members" ("name", "team_id", "mentor_id", "badge_code", "desk_number") select "name", "team_id", "mentor_id", "badge_code", "desk_number" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "members"
 set "name" = $2, "team_id" = $3, "mentor_id" = $4, "badge_code" = $5, "desk_number" = $6
 where "id" = $1
@@ -250,16 +250,20 @@ export const createPostgresMemberRepository = (client: SqlClient): MemberReposit
       const attempt = async (left: number): Promise<MemberImportResult> => {
         try {
           const [row] = await rows(CREATE_ALL, [sent]);
-          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [
+            number,
+            string,
+            string | null,
+          ])[];
 
           return refused.length === 0
             ? { kind: "created", count: Number(row?.["created"] ?? 0) }
             : {
                 kind: "refused",
-                refusals: refused.map(([index, why]) => ({
+                refusals: refused.map(([index, , field]) => ({
                   index,
                   kind: "dangling" as const,
-                  field: why as MemberReference,
+                  field: field as MemberReference,
                 })),
               };
         } catch (thrown) {

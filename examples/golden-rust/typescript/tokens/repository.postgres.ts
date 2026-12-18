@@ -47,10 +47,10 @@ const SORTED: Readonly<Record<TokenSort["by"], readonly [ascending: string, desc
 
 const CREATE = `insert into "tokens" default values
 returning ${COLUMNS}`;
-const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"tokens", "row"."value") as "record"),
-"refused" as (select 0 as "index", '' as "why" where false),
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "tokens" as "formation:row" where false), "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why", '' as "field" where false),
 "stored" as (insert into "tokens" select from "sent" where not exists (select from "refused") returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const REMOVE = `delete from "tokens" where "id" = $1 returning "id"`;
 const HELD = `select ${COLUMNS}, xmin::text as "xmin" from "tokens" where "id" = $1`;
 const REMOVE_HELD = `delete from "tokens" where "id" = $1 and xmin::text = $2 returning "id"`;

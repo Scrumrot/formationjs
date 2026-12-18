@@ -67,10 +67,10 @@ const CREATE = `insert into "badges" ("code", "colour")
 values ($1, $2)
 on conflict ("code") do nothing
 returning ${COLUMNS}`;
-const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"badges", "row"."value") as "record"),
-"refused" as (select "index", "why" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "badges" as "held" where "held"."code" = "sent"."code") then 'taken' when row_number() over (partition by "sent"."code" order by "sent"."formation:at") > 1 then 'repeated' end as "why" from "sent") as "asked" where "why" is not null),
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "badges" as "formation:row" where false), "row"."value") as "record"),
+"refused" as (select "index", "found"[1] as "why", "found"[2] as "field" from (select "sent"."formation:at" - 1 as "index", case when exists (select from "badges" as "held" where "held"."code" = "sent"."code") then array['taken', null] when row_number() over (partition by "sent"."code" order by "sent"."formation:at") > 1 then array['repeated', null] end as "found" from "sent") as "asked" where "found" is not null),
 "stored" as (insert into "badges" ("code", "colour") select "code", "colour" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "badges"
 set "colour" = $2
 where "code" = $1
@@ -187,7 +187,11 @@ export const createPostgresBadgeRepository = (client: SqlClient): BadgeRepositor
       const attempt = async (left: number): Promise<BadgeImportResult> => {
         try {
           const [row] = await rows(CREATE_ALL, [sent]);
-          const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];
+          const refused = (row?.["refused"] ?? []) as readonly (readonly [
+            number,
+            string,
+            string | null,
+          ])[];
 
           return refused.length === 0
             ? { kind: "created", count: Number(row?.["created"] ?? 0) }
