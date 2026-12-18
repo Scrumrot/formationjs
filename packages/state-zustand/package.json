@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/state-zustand",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "State adapter: a self-contained zustand store for a form.",
   "keywords": [
     "code-generation",
