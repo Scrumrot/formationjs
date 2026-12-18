@@ -1671,15 +1671,26 @@ export const awsOverlay = async ({
     inCluster(["sh", "-c", "cat > /deploy/kubernetes/aws/terraform.env"], {
       input: `${fact}${registry}\n${within}${network}\n${names}${dns[0]}\n${where}${urlTo(host)}\n${kept}${MADE_UP_SECRET}\n`,
     });
+  // What the cluster holds and what its pods last said, for a failure to be
+  // read by, and then what the cluster itself last said.
+  //
+  // Each is asked for half a minute and no longer. A cluster that has stopped
+  // answering, which has happened on a runner, holds every one of these for
+  // as long as it is let: at the ten minutes a command here has, the four of
+  // them outlast the job, which is then stopped with the failure unsaid.
+  // Twice a job has ended that way, at its limit and with nothing to read.
+  // The cluster's own log is Docker's to give and does not go through the
+  // cluster, so it is the one word of why that such a cluster still gives.
   const state = () =>
     [
-      ["get", "pods,jobs", "--output", "wide"],
-      ["logs", `job/${slug}-migrate`, "--tail", "20"],
-      ["logs", `deployment/${slug}`, "--tail", "20"],
-      ...pushedFront.map(() => ["logs", `deployment/${web}`, "--tail", "20"]),
-    ]
-      .map((line) => ours(line).said)
-      .join("\n");
+      ...[
+        ["get", "pods,jobs", "--output", "wide"],
+        ["logs", `job/${slug}-migrate`, "--tail", "20"],
+        ["logs", `deployment/${slug}`, "--tail", "20"],
+        ...pushedFront.map(() => ["logs", `deployment/${web}`, "--tail", "20"]),
+      ].map((line) => ours(line, { timeout: 30 * SECOND }).said),
+      sh("docker", ["logs", "--tail", "40", cluster], { timeout: 30 * SECOND }).said,
+    ].join("\n");
   const firstFailure = (results) => results.find((result) => result.status !== 0);
   /** A file of this machine's taken away, told as a command is: it is done as one of a list of them. */
   const removed = (path) => {
