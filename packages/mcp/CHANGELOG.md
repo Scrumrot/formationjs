@@ -1,5 +1,44 @@
 # @formationjs/mcp
 
+## 0.3.0
+
+### Minor Changes
+
+- eedb6cf: A run can show what it would change. `--diff`, on `generate`, `resource`, `add`, `sync`, `adopt`
+  and `upgrade`, is a dry run that prints under its list of files what each one would lose and
+  gain, as `diff -u` writes it. SQL comes first, and a new file of it (a migration) is shown whole;
+  any other new file is only named. With `--json` each file that would change has the same lines
+  as `diff`. With `--force` it shows what forcing would discard of an edited file before anything
+  is discarded. The MCP server's generating tools take the same as `changes: true`, which costs far
+  fewer tokens than `contents: true`.
+
+  Nothing changes for a run that does not ask: `files` is as it was.
+
+### Patch Changes
+
+- f63dfc9: A run started by the MCP server no longer writes through a link that leads out of the directory
+  the server runs in. The folders a run was given were asked about (a tool's `out`, a config's
+  `out`, `app` and `migrations`), and the files written beneath them were not: with `src` a folder
+  of the project and `src/tasks` in it a symbolic link or a junction, as a checkout can come with,
+  `sync_project` wrote the resource's files wherever the link led. Now every file such a run would
+  write is asked where it leads before any is read or written, formation's own record included, and
+  a run with one that leads out writes nothing and says which (`run/outside`, `usage`), under
+  `write: false` too. `generate_form`, `generate_resource`, `create_project`, `add_resource` and
+  `sync_project` alike. A run made at a terminal is not confined and writes where a project's own
+  links lead, as before.
+- Updated dependencies [f63dfc9]
+- Updated dependencies [10609d3]
+- Updated dependencies [d98be49]
+- Updated dependencies [79ac6ee]
+- Updated dependencies [9435654]
+- Updated dependencies [e1f34b3]
+- Updated dependencies [d090ff2]
+- Updated dependencies [282c6c6]
+- Updated dependencies [171e99a]
+- Updated dependencies [3f44c2d]
+- Updated dependencies [eedb6cf]
+  - @formationjs/cli@0.5.0
+
 ## 0.2.0
 
 ### Minor Changes

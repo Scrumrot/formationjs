@@ -1,5 +1,218 @@
 # @formationjs/core
 
+## 0.4.0
+
+### Minor Changes
+
+- d98be49: A list is also a CSV file. `GET /<plural>` with an `Accept` that names `text/csv` (in any
+  case, with any parameters, and not with `q=0`) is answered with the same records as CSV:
+  narrowed, sorted and refused by the same code, with `offset` as before and a `limit` of up
+  to 10,000, which is also its default. Any other `Accept`, `*/*` among them, is answered
+  JSON as before. The answer is `text/csv; charset=utf-8` with `Content-Disposition:
+attachment; filename="<plural>.csv"` and the list's total in `X-Total-Count`, and every
+  list answer now carries `Vary: Accept`. What serves a full-stack project's app hands
+  `Accept` on to the service (`SENT_ON`, in `src/front.ts`), which it did not before: a
+  project created earlier takes that with `formation upgrade`, or by adding `accept` to
+  `API_FORWARD_HEADERS`, and until it does its Export button is answered JSON and says so.
+
+  The file starts with a UTF-8 byte order mark, then a header row of the record's top-level
+  fields, and every row ends with CR LF. Null or nothing is an empty cell and empty text is
+  `""`. Numbers and true or false are written as the JSON writes them, and a group or a list
+  is its JSON text. So is text in a field that may hold text or something else (one of
+  several types, or of none that is said): it is written as JSON, in quotes, which is how a
+  file taken in reads such a field. Text is quoted where it holds a quote, a comma or a line break, starts or
+  ends with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a
+  carriage return has a `'` put before it and is quoted, so that a spreadsheet does not run
+  it. So has text with quotes of its own before one of those (`'=1` is written `''=1`), so
+  that taking one quote off a guarded cell gives back what was written. Hono, Express, Fastify and axum write the same bytes; the Rust service writes numbers
+  as JavaScript does (`12`, not `12.0`). The OpenAPI description of a list's 200 has
+  `text/csv` beside `application/json`, and its two headers.
+
+  The client has `listCsv(query?)` beside `list`: it takes what `list` takes, sends
+  `Accept: text/csv`, and replies `ok` with `csv`, `rows` and `total`, or the failures `list`
+  has. The generated list page has an Export button beside New that asks for the list as it
+  is narrowed and sorted, from its start and with no `limit`, and hands the browser the file
+  to save. Where the file holds fewer records than the list has, the page says so with the
+  numbers. Created projects test the CSV of every resource that can be listed, beside its
+  JSON list, in memory and on Postgres, in TypeScript and in Rust.
+
+  What changes for code written against the generated output: a handlers module's `list`
+  takes `accept` (the request's `Accept`, or `undefined`) after the URL, and before `arrived`
+  where reads are put on record; the Rust `handlers::list` takes `accept: Option<&str>` after
+  the query. Its answer type has a variant for the file. A list page's hook returns
+  `exportList` where the client can ask for CSV, and the binding's `can` has `export`. A resource
+  can no longer be called `FORMULA` or `UNQUOTED`, which the handlers module now declares.
+
+- e1f34b3: `formation schemas <dump.sql>` writes a JSON Schema for each table of a Postgres database that
+  exists, ready for `formation add`. It reads a plain-SQL dump of the schema
+  (`pg_dump --schema-only`) and nothing else: no database is connected to, and the dump holds no
+  rows.
+
+  Each schema holds what the dump states: each column's type, NOT NULL, a default that is a value,
+  the checks a schema can say (a length, a bound, an `IN` list, a pattern), enum types, the primary
+  key, `COMMENT ON` as a description, and a foreign key to another table of the same run as
+  `x-formation-references`. A key or a stamp the database fills is `readOnly`. Everything it could
+  not carry is said under a `dump/` code: a check, a default or a type it left out, an `ON DELETE`
+  formation does not write, a name formation would store under another. A column whose name
+  suggests an email address, a web address, a phone number, a secret or long text is asked about,
+  with what to write if the answer is yes. A table with no primary key or a composite one, a
+  partition and an inherited table are left out, with the reason. The `formation add` line for
+  each schema is printed with the `--key` and `--plural` it needs, a table that points at others
+  after them.
+
+  `--out <dir>` (default `schemas`), `--table a,b`, `--dry-run`, `--diff` and `--json` are as on
+  the other commands. A schema is written once and is its owner's from then on: one that is there
+  already is never replaced without `--force`.
+
+  `@formationjs/core` has the `dump/` diagnostic codes, and `@formationjs/db-postgres` exports
+  `snake`, the rule a field's name is stored under as a column.
+
+- d090ff2: The generated list page has an Import button. It is drawn beside Export, as Export is,
+  where the resource's client has `createFromCsv` and the page can create, and is left out
+  for whoever `may.create` says may not, as New is. It opens the browser's own file picker
+  (one file, `.csv` or `text/csv`) and sends the file picked to the create as it is: its
+  bytes, so that a file that is not UTF-8 is refused at the row it stops being so, and not
+  stored with stand-in characters. A file past 5 MiB is not sent, and the page says it can
+  be sent in parts. While a file is on its way the button is disabled and says
+  `Importing...`, and a second pick sends nothing. The same file picked twice is sent twice.
+
+  What came of it is said over the list, where the problem banner is, until it is dismissed
+  or another file is picked: how many records were stored (`Stored 12 tasks.`), as a notice
+  and not an error, with the list read again from its start as it is narrowed and sorted;
+  or that nothing was stored, and why, as an alert: each issue by its row (the header is
+  row 1), its column and its message, the first 10 of them and how many there are; the row
+  where the file stops being CSV or UTF-8; or the size. Any other refusal is said as the
+  page says it elsewhere. MUI draws it in an `Alert` with its close button, and shadcn/ui
+  in its `Alert` with a Dismiss button. The created full-stack projects' own tests take a
+  file in through the page and read the record in the list after, against the TypeScript
+  service and the Rust one.
+
+  What changes for code written against the generated output: the client's `createFromCsv`
+  takes `string | Blob`, so a `File` is sent as its bytes. A client adapter's `calls` has
+  `imported` beside `exported`. A list page's binding has `can.import`, and its hook
+  returns `importFile`, `picker`, `picked`, `importing`, `imported` and `dismissImport`
+  where it holds; `ListPageSite` has `import`, which a UI adapter of somebody else's draws
+  or leaves out. A resource can no longer be called `Blob`, which the client now names.
+
+- 171e99a: A record that points at another is shown, and picked, by what that record is called. A
+  resource's entry in `formation.config.json` may name its `label`: the top-level field, text or
+  a number, that a record is known by where another points at it. Left out, it is the first of
+  `name`, `title`, `label` and `displayName` that is required text, and with none of those the
+  key is shown. A `label` that names no such field stops the run (`resource/label-unusable`).
+
+  In a project's web app, `src/web/pages.tsx` hands each list page and page for one record the
+  clients of the resources its records point at, as `related`, with a link to each record's own
+  page where there is one. A page asks each of those for its first 200 records, and for any key
+  in view that was not among them, and shows the label in place of the key, linked. Where those
+  200 were every record there is, the list page hands its form `choices`, and the form draws a
+  select: blank where the field may be empty, and keeping the record it holds even where that is
+  not among them. Otherwise, and on a page that is handed nothing, the key is typed as before.
+  There is no searching picker yet.
+
+  An edit opened on a row that somebody else had changed is no longer put back under the person
+  typing: what they typed is kept, and the save is answered with the form's `changed` sentence
+  without being sent. Where nothing has been typed, the form takes the record as it is now, as
+  before.
+
+  What changes for code written against the generated output: every generated form's hook
+  returns `edited` beside `submitting` (whether anything has been typed since it was opened or
+  reset), and a zustand store holds `opened` beside `values`. The form takes an optional
+  `choices` where a field holds another record's key; a table, a record, a list page and a page
+  for one record take an optional `related` where their records point; the list page's hook
+  returns `related` and `choices` for those. The list page's hook of a resource whose writes
+  name a version holds `behind` and `answered` in what it says is being edited. A page whose
+  records point at nothing takes nothing new.
+
+- 3f44c2d: One record can point at another. A field says which resource its value is the key of, with
+  `"x-formation-references": "Customer"` on the property in JSON Schema or OpenAPI and the same
+  key in a Zod `.meta()`. It is read in a project, where the other resource is known, and held
+  there to that resource's key: `resource/reference-unusable` where the project has no such
+  resource, the field holds another type, the field is the record's own key or is inside a nested
+  value, or the schema was read alone by `formation resource`.
+
+  The column has a foreign key (`on delete restrict`) and an index, and a migration drops foreign
+  keys first and adds them last, so tables may point at each other. A create or a write whose
+  field names no record is answered 422 at that field (`There is no customer with this key`). A
+  delete of a record something still points at is answered 409
+  `{ "error": "referenced", "by": { "resource", "field" } }`, which the client's `remove` replies
+  as `referenced` and the description states. The in-memory repositories of a project keep the
+  same rules, and a Rust service answers as a TypeScript one does. An example whose record has to
+  point is published by the app module apart from the rest, as `linked` (`linked()` in Rust), each
+  with the records it `needs` first, and a created project's tests make them. The form has no
+  picker yet and a list shows the key: that half comes next.
+
+  A key of a schema that starts `x-formation-` and that formation does not have now stops the run
+  (`schema/keyword-unknown`), as does one said of something that is not a field or holding what is
+  not a name (`schema/keyword-unusable`). Any other `x-` key is passed over as before.
+
+  What changes for code written against the generated output: a TypeScript repository's `update`
+  resolves `{ kind: "updated", record } | { kind: "missing" }` where it resolved the record or
+  `undefined`, for every resource; a resource that points adds `dangling` to what `create`,
+  `update` and `revise` come to, and one that is pointed at adds `referenced` to what `remove`
+  does, in both languages. A Rust resource with no reference to or from it is written as it was.
+
+### Patch Changes
+
+- f63dfc9: A run started by the MCP server no longer writes through a link that leads out of the directory
+  the server runs in. The folders a run was given were asked about (a tool's `out`, a config's
+  `out`, `app` and `migrations`), and the files written beneath them were not: with `src` a folder
+  of the project and `src/tasks` in it a symbolic link or a junction, as a checkout can come with,
+  `sync_project` wrote the resource's files wherever the link led. Now every file such a run would
+  write is asked where it leads before any is read or written, formation's own record included, and
+  a run with one that leads out writes nothing and says which (`run/outside`, `usage`), under
+  `write: false` too. `generate_form`, `generate_resource`, `create_project`, `add_resource` and
+  `sync_project` alike. A run made at a terminal is not confined and writes where a project's own
+  links lead, as before.
+- 79ac6ee: A third round of edge cases, each found by a reviewer and reproduced or read against the source
+  before it was fixed.
+
+  What a run writes and keeps:
+
+  - A dead run's lock is cleared in place, by one run at a time, and is never moved: two runs that
+    both found it dead could each take it away and both go on.
+  - A file that differs from what would be written only in its line endings is left alone, so a
+    checkout with `\r\n` no longer stops `formation upgrade` or is rewritten by every run.
+  - `formation upgrade` takes the files it removed off the project's record.
+  - An import from a folder whose name starts with a dot is written as a relative path, and not as
+    the name of a package.
+  - A layer's blocks file saved with a byte order mark is still read as blocks. It was taken for a
+    whole README and replaced the base's.
+  - `formation adopt` refuses `--db` where no routes are asked for, in place of dropping it without
+    a word; refuses `--out` in `.formation`, as a config now is for `out`, `app` and `migrations`
+    there; says where a folder further down than `src` is declared in words that are Rust; and reads
+    a crate written a key to a line (`serde.features = ["derive"]`).
+  - `formation create` holds a Rust project's `--name` to npm's rules only where the project has a
+    `package.json` the name goes in.
+
+  What is read from a schema:
+
+  - A union's branches are not chosen by a property whose name no field can have (`"a.b"`): the
+    validator written for it threw as its module loaded.
+  - A file of one of several types (`z.file().mime([...])`) is read as a file.
+  - A union with a word that is the empty text is not read as words beside a list.
+  - An outside API's path with a `.` or `..` segment is not one a client is written for; a write
+    whose body is not sent as JSON is passed over, and says so; and a list is paged only by
+    parameters that are counted, so a `size` of `S`, `M` or `L` is no longer taken for a page size.
+  - A pattern with a character outside the basic plane is not read with its two halves apart.
+  - An example is not written out past 10,000 characters or 1,000 items, is on its step as the
+    validator finds, and holds no text a table cannot.
+
+  What is generated:
+
+  - A field whose column would be the same as a long key's, once both are cut to 63 bytes, keeps
+    apart from it.
+  - A rename's recipe leaves the text a `CHECK` compares with as it was.
+  - A form reads a record's date with no time as that day in the reader's own zone (it opened as the
+    day before west of Greenwich), and writes a year below 1000 with four digits.
+  - An optional section inside a section of one branch of a union is left out, while blank, in the
+    branch that lets it be.
+  - With formstand and TanStack Form, what a server or a rule of the union's own says at a union's
+    path is shown beside its picker with a branch chosen. It was shown nowhere.
+  - The printer looks a name up among a module's own imports, so a reference called `constructor`
+    no longer stops it.
+  - The warning about an input validator derived with `.omit()` says that a schema wrapped whole
+    (`.readonly()`) has none.
+
 ## 0.3.0
 
 ### Minor Changes

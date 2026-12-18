@@ -1,5 +1,28 @@
 # create-formation
 
+## 0.1.4
+
+### Patch Changes
+
+- e6eeebd: `npm create formation my-app -- --template fullstack` typed into PowerShell reached this
+  package without its flags: PowerShell takes the `--`, and npm then keeps what followed
+  for itself. The run failed with "too many arguments", and one given `-- --dry-run` wrote
+  the project it was asked not to write. A run whose flags npm kept now says which, shows
+  the two spellings that work (`'--'` in quotes, or `npx create-formation`), and writes
+  nothing.
+- Updated dependencies [f63dfc9]
+- Updated dependencies [10609d3]
+- Updated dependencies [d98be49]
+- Updated dependencies [79ac6ee]
+- Updated dependencies [9435654]
+- Updated dependencies [e1f34b3]
+- Updated dependencies [d090ff2]
+- Updated dependencies [282c6c6]
+- Updated dependencies [171e99a]
+- Updated dependencies [3f44c2d]
+- Updated dependencies [eedb6cf]
+  - @formationjs/cli@0.5.0
+
 ## 0.1.3
 
 ### Patch Changes
