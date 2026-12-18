@@ -55,7 +55,8 @@ sends it: the server makes one when a record is created, so a request to create 
 customer leaves `id` out. Required says every record that comes back has
 one.
 
-Stop `npm run dev`, then:
+Stop `npm run dev` first. The service restarts when its code changes, and it will not
+start with a migration waiting. Then:
 
 ```bash
 npx formation add schemas/customer.json
@@ -158,11 +159,23 @@ as somebody without. [Signing in](/formationjs/guides/signing-in/) has the rest.
 - [Deploying](/formationjs/guides/deploying/): the container, Kubernetes and AWS.
 
 :::note[What was tried]
-The formation commands on this page (`create-formation`, `add`, `sync`) are run with
-version 0.5.0 from npm every time this site is built. The whole walk was last done by hand
-on 10 December 2026 with version 0.1.0 from npm, on Windows with Node 22: a `fullstack`
-project with `--auth oidc`, three resources added with the server stopped, the type
-check, the project's own tests, `npm run dev` with somebody signed in and a record made
-through a form, and `docker build`. Changing a schema and `sync --force` were not part of
-that walk.
+The steps on this page were walked on 18 December 2026 with version 0.5.0 from npm, on
+Windows with Node 22.24 and npm 10.9:
+
+- the project created (in PowerShell) and installed, and `npm run dev`;
+- the customer schema added and migrated, and a customer made through the form in a
+  browser;
+- a field added to the schema, `npm run sync`, and the migration read and applied;
+- a generated file edited by hand, and `npm run sync` refusing to write over it and
+  naming it. It was replaced by `npm run sync -- --force`, which that npm hands on in
+  PowerShell; `npx formation sync --force` was run after it and had nothing left to
+  write;
+- the type check and the project's own tests;
+- the second project: `npm run dev` with its sign-in page, the service refusing a caller
+  with no token, and a task made by somebody signed in.
+
+The app was on port 5174 and the services on 3217 and 3317, because another project held
+the usual ones. `docker build` was not part of this walk: it was last run by hand on 10
+December 2026, with version 0.1.0. The formation commands on this page are also run with
+the released version every time this site is built.
 :::
