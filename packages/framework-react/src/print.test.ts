@@ -269,6 +269,42 @@ describe("printModule", () => {
 
     expect(source.indexOf("@mui/material")).toBeLessThan(source.indexOf("./store"));
   });
+
+  it("writes a preamble under the imports and over the components, and imports what it names", () => {
+    const source = printModule(
+      {
+        ...module,
+        preamble: [{ code: "const usePick = () => useState(0);", uses: ["useState"] }],
+      },
+      { ...imports, useState: { from: "react", typeOnly: false } },
+    );
+
+    expect(source).toContain('import { useState } from "react";');
+    expect(source.indexOf('from "react"')).toBeLessThan(source.indexOf("const usePick"));
+    expect(source.indexOf("const usePick")).toBeLessThan(source.indexOf("export const"));
+    // Nothing of the kind where there is none.
+    expect(printModule(module, imports)).not.toContain("useState");
+  });
+
+  it("imports what a dotted tag is a member of", () => {
+    const source = printModule(
+      {
+        name: "controls",
+        components: [
+          {
+            name: "Picked",
+            props: [],
+            setup: [],
+            root: element("Popover.Root", [], [element("Popover.Anchor")]),
+          },
+        ],
+      },
+      { Popover: { from: "radix-ui", typeOnly: false } },
+    );
+
+    expect(source).toContain('import { Popover } from "radix-ui";');
+    expect(source).toContain("<Popover.Root>");
+  });
 });
 
 describe("a property that is not a name", () => {

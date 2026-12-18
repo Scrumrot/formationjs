@@ -93,6 +93,15 @@ export type ReferenceTarget = Readonly<{
   label?: string;
   /** What can be done to its records, which decides what a page can ask it about one. */
   operations: readonly Operation[];
+  /**
+   * The parameter its list is asked by for the records whose label holds some
+   * text (\`name.contains\`, \`CONTAINS\`), where its label is one of
+   * \`containsFields\`. What lets a form that points at one of more records
+   * than a page holds ask for them as somebody types. Absent where it has no
+   * label, where the label is not text somebody types, and for routes
+   * formation did not write, which read no such parameter.
+   */
+  labelContains?: string;
 }>;
 
 /**
@@ -955,7 +964,8 @@ const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
 
 /** What of a resource another one's field has to know to point at it. */
 export const referenceTarget = (
-  resource: Pick<Resource, "name" | "plural" | "slug" | "key" | "operations" | "label">,
+  resource: Pick<Resource, "name" | "plural" | "slug" | "key" | "operations" | "label"> &
+    Pick<ReferenceTarget, "labelContains">,
 ): ReferenceTarget => ({
   name: resource.name,
   plural: resource.plural,
@@ -963,7 +973,25 @@ export const referenceTarget = (
   key: resource.key,
   ...(resource.label === undefined ? {} : { label: resource.label }),
   operations: resource.operations,
+  ...(resource.labelContains === undefined ? {} : { labelContains: resource.labelContains }),
 });
+
+/**
+ * The parameter a resource's list is asked by for the records whose label
+ * holds some text (\`ReferenceTarget.labelContains\`): the label's own among
+ * \`containsFields\`, and nothing for routes formation did not write.
+ */
+const labelContainsOf = (
+  resource: Pick<Resource, "fields" | "managed" | "operations" | "label">,
+  heldElsewhere: boolean,
+): Pick<ReferenceTarget, "labelContains"> => {
+  const parameter =
+    resource.label === undefined || heldElsewhere
+      ? undefined
+      : containsFields(resource).find((field) => field.name === resource.label)?.parameter;
+
+  return parameter === undefined ? {} : { labelContains: parameter };
+};
 
 // ---- What a record is known by ---------------------------------------------------
 //
@@ -1150,6 +1178,15 @@ export const targetFromForm = (
           key: lookup.key,
           ...(label === undefined ? {} : { label }),
           operations: canonical(options.operations),
+          ...labelContainsOf(
+            {
+              fields: form.fields,
+              managed: managedOf(form.fields, lookup.key),
+              operations: canonical(options.operations),
+              ...(label === undefined ? {} : { label }),
+            },
+            options.heldElsewhere === true,
+          ),
         }),
       ];
 };
@@ -1203,6 +1240,15 @@ export const resourceFromForm = (
     key,
     ...(label === undefined ? {} : { label }),
     operations: canonical(options.operations),
+    ...labelContainsOf(
+      {
+        fields: form.fields,
+        managed,
+        operations: canonical(options.operations),
+        ...(label === undefined ? {} : { label }),
+      },
+      options.heldElsewhere === true,
+    ),
   });
   const pointed = form.fields.map((field) => referenceOf(field, self, options.others));
   const unpointable = [
@@ -1246,7 +1292,7 @@ export const resourceFromForm = (
 };
 
 /** The fields a client sends on create and update: everything the server does not own. */
-export const inputFields = (resource: Resource): readonly FieldNode[] =>
+export const inputFields = (resource: Pick<Resource, "fields" | "managed">): readonly FieldNode[] =>
   resource.fields.filter(
     (field) => !resource.managed.some((entry) => entry.name === nameOf(field)),
   );
@@ -1275,7 +1321,7 @@ export const defaultedFields = (resource: Resource): readonly DefaultedField[] =
 export const suppliedFields = (resource: Resource): readonly ManagedField[] =>
   resource.managed.filter(filledByApp);
 
-export const supports = (resource: Resource, operation: Operation): boolean =>
+export const supports = (resource: Pick<Resource, "operations">, operation: Operation): boolean =>
   resource.operations.includes(operation);
 
 /**
@@ -1441,7 +1487,9 @@ const filterKind = (shape: FieldShape): FilterKind | undefined => {
  * list has nothing to narrow, and that is answered here so that no caller has
  * to remember to ask.
  */
-export const filterFields = (resource: Resource): readonly FilterField[] =>
+export const filterFields = (
+  resource: Pick<Resource, "fields" | "managed" | "operations">,
+): readonly FilterField[] =>
   supports(resource, "list")
     ? inputFields(resource).flatMap((field) => {
         const kind = filterKind(field.shape);
@@ -1684,7 +1732,9 @@ const rangeKind = (shape: FieldShape): RangeKind | undefined => {
  * it has no filter: `limit.from` beside a `limit` that means something else
  * is a name nobody could be expected to read right.
  */
-export const rangeFields = (resource: Resource): readonly RangeField[] => {
+export const rangeFields = (
+  resource: Pick<Resource, "fields" | "managed" | "operations">,
+): readonly RangeField[] => {
   const taken = [...LIST_PARAMETERS, ...filterFields(resource).map(({ name }) => name)];
 
   return supports(resource, "list")
@@ -1740,7 +1790,9 @@ const searchable = (shape: FieldShape): boolean =>
  * one of the list's own. The older meaning stands. Nor has a field named for
  * a parameter the list reads for itself.
  */
-export const containsFields = (resource: Resource): readonly ContainsField[] => {
+export const containsFields = (
+  resource: Pick<Resource, "fields" | "managed" | "operations">,
+): readonly ContainsField[] => {
   const taken = [
     ...LIST_PARAMETERS,
     ...filterFields(resource).map(({ name }) => name),

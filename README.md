@@ -1976,11 +1976,23 @@ answered 422 at create.
   hands each list page and record page the other resources' clients (`related`); a
   page asks each for its first 200 records, and then for any key in view that was not
   among them, one at a time, and shows the label, linked to that record's own page.
-  Where those 200 were all there are, the form picks the record from them: the
-  generated form takes `choices`, and draws a select (blank where the field may be
-  empty) that keeps the record the field holds even where it is not among them.
-  Otherwise, and for a page that is not handed them, the key is typed as before.
-  There is no searching picker yet, so past 200 records the field is typed. A record
+  The form picks the record with a combobox (from 0.6.0): a box that shows the label
+  of the record held, and drops a list of records that narrows as somebody types.
+  Where those 200 were all there are, what is typed narrows them in the browser, by
+  the rule `.contains` has on the server (A to Z in either case, nothing else folded).
+  Where there are more and the other resource's label is text its list can be asked
+  about (`<label>.contains`), what is typed is asked of the server once it has stood
+  for 250 ms, 20 records at a time, and an answer to an earlier question is dropped;
+  the list ends with "Showing 20 of 134. Type to narrow it." where it shows only some.
+  It is the ARIA combobox pattern (Down, Up, Enter, Escape, and a polite live region
+  for "Searching...", "No customer found." and that line), MUI's `Autocomplete` under
+  MUI and shadcn's `Input` over a Radix popover under shadcn. The generated form takes
+  `choices` (`{ [field]: { kind: "known", choices } | { kind: "asked", ask, labelOf } }`,
+  the type `PickFrom` in its `controls.tsx`), can be emptied where the field may be,
+  and keeps the record the field holds even where no list holds it, by its label
+  where the page knows it. Past 200 records whose label is a number, a choice, or
+  missing, a page that is not handed the other resource, or a list that is refused,
+  the key is typed as before. A record
   that somebody else changed while it was being edited is not saved over: the form
   keeps what was typed, and the save is answered `changed` without being sent.
 - **A keyword of formation's own is read or refused.** A key of a schema that starts

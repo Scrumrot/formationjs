@@ -112,9 +112,21 @@ export type ComponentIR = Readonly<{
   root: ElementNode;
 }>;
 
+/**
+ * Source written once at the head of a module, under its imports and over its
+ * components: what they share that is not a component and has no markup, such
+ * as a hook several of them call. Text, as `raw` is, and for its reason: a
+ * hook is the framework's own, with no template to be neutral about. It names
+ * what it uses (`uses`), since the printer reads no text for the names it
+ * imports, and a name left off is an import left out.
+ */
+export type ModuleText = Readonly<{ code: string; uses: readonly string[] }>;
+
 /** One generated component file. `name` has no extension; the printer owns that. */
 export type ComponentModule = Readonly<{
   name: string;
+  /** Written before the components, in this order. Absent, there is nothing. */
+  preamble?: readonly ModuleText[];
   components: readonly ComponentIR[];
 }>;
 
@@ -175,6 +187,9 @@ export const object = (entries: Readonly<Record<string, Expr>>): Expr => ({
 });
 
 export const array = (items: readonly Expr[]): Expr => ({ kind: "array", items });
+
+/** Source text as it is: the escape hatch (see `Expr`), for what no other variant spells. */
+export const raw = (code: string): Expr => ({ kind: "raw", code });
 
 /** `undefined` is an identifier, not a literal — which is why `lit` has no arm for it. */
 export const undefinedExpr: Expr = ref("undefined");

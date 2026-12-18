@@ -11,6 +11,7 @@ import type {
   ListRangeControl,
   ListRangeEndSite,
   ListRangeSite,
+  ModuleText,
   PickKind,
   PropBinding,
   SetupBinding,
@@ -32,6 +33,7 @@ import {
   lit,
   member,
   mustBeFilled,
+  raw,
   ref,
   staticProp,
   text,
@@ -39,13 +41,15 @@ import {
   when,
 } from "@formationjs/core";
 import {
-  HELD_APART,
+  PICK_IMPORTS,
   PICK_SAID,
+  PICK_SHARED,
   bind,
   controlNames,
   controlProps,
   controlSite,
   field,
+  pick,
   pickNames,
   pickProps,
   pickSetup,
@@ -117,6 +121,11 @@ const importsFor = (ui: string): ImportMap => ({
     ),
   ),
   useId: { from: "react", typeOnly: false },
+  // What a pick needs that no shadcn component file holds: React's own, and
+  // the Radix popover its list is drawn in (`pickControl`).
+  useRef: { from: "react", typeOnly: false },
+  Popover: { from: "radix-ui", typeOnly: false },
+  ...PICK_IMPORTS,
 });
 
 /**
@@ -419,54 +428,246 @@ const CONTROLS: Readonly<Record<ControlKind, (state: StateBinding) => ComponentI
   date: dateControl,
 };
 
+/** The id of a pick's list, which its box says it controls. */
+const listId = ref("listId");
+
+/** What a pick's list is anchored to (\`usePickAnchor\`). */
+const anchor = ref("anchor");
+
 /**
- * A field that points at another record, picked from the records there are:
- * the select a choice gets, over choices handed in. What it holds is the key
- * as text, through the hook its kind of key is typed with.
+ * What a shadcn pick adds to the picks' shared code: what its list is
+ * anchored to, the box and the button beside it, which a press in is not a
+ * press outside the list.
+ */
+const PICK_ANCHOR: ModuleText = {
+  code: `/**
+ * What a pick's list is anchored to: the box and the button beside it. A
+ * press in either is not a press outside the list, which would close it, since
+ * the box is where the list is typed into.
+ */
+const usePickAnchor = () => {
+  const ref = useRef<HTMLDivElement>(null);
+
+  return {
+    ref,
+    keepOpen: (event: Event): void => {
+      if (ref.current?.contains(event.target as Node | null) === true) event.preventDefault();
+    },
+  };
+};`,
+  uses: ["useRef"],
+};
+
+/**
+ * A field that points at another record, picked with a combobox drawn here:
+ * shadcn's own is built on `cmdk`, a package an app would have to add, so this
+ * one is shadcn's `Input` over a list in a Radix popover, from the `radix-ui`
+ * package its other components already import. What it holds is the key as
+ * text, through the hook its kind of key is typed with; which records the list
+ * holds, what the box shows and what each key does is the shared hook's
+ * (`usePick`), and so the same as under any kit.
  *
- * A key held that is none of the choices is offered too, as itself: Radix
- * shows the placeholder for a value with no item, and a form opened on a
- * record would read as one that points at nothing.
+ * It is the ARIA combobox pattern: the box has the role, says whether its list
+ * is open, which list it controls and which option the keyboard is on (the
+ * focus stays in the box), and the list and its options have theirs. What is
+ * said of the list (searching, nothing found, showing some) is said in a
+ * polite live region beside it, and shown at the foot of the list, hidden
+ * there from a screen reader, which would otherwise hear it twice.
+ *
+ * A popover, and not a list placed under the box by hand, for Escape: in a
+ * Radix dialog, as a page's form is, the dialog hears Escape before the box
+ * does, and closes. A popover is a layer above the dialog, so Escape closes
+ * the list and leaves the dialog open. It is not moved to the end of the page
+ * (no portal), so that it stays inside the dialog for the dialog's focus and
+ * for what the dialog hides from a screen reader while it is open.
  */
 const pickControl =
   (kind: PickKind) =>
   (state: StateBinding): ComponentIR => ({
     name: pickNames[kind],
-    doc: "Opening the menu is not leaving the field: the trigger's blur counts only while closed.",
     props: pickProps(kind, state),
-    setup: [...pickSetup(kind, state), ...labelling],
-    root: fieldOf(
-      select({
-        handle: field,
-        required: exprProp("required", ref("required")),
-        describedBy: controlDescribedBy,
-        onValueChange: clearing(field),
-        items: [
-          when(ref("clearable"), noneItem),
-          when(
-            ref(HELD_APART),
+    setup: [
+      ...pickSetup(kind, state),
+      ...labelling,
+      { name: "listId", init: { kind: "template", parts: [id, "-list"] } },
+      { name: "anchor", init: call(ref("usePickAnchor")) },
+    ],
+    root: element(
+      "Field",
+      [invalid],
+      [
+        controlLabel,
+        element(
+          "Popover.Root",
+          [
+            exprProp("open", member(pick, "open")),
+            eventProp("openChange", raw("(open) => (open ? pick.show() : pick.leave())")),
+          ],
+          [
             element(
-              "SelectItem",
-              [exprProp("value", member(field, "value"))],
-              [exprNode(member(field, "value"))],
+              "Popover.Anchor",
+              [staticProp("asChild")],
+              [
+                element(
+                  "div",
+                  [exprProp("ref", member(anchor, "ref")), staticProp("className", "flex gap-2")],
+                  [
+                    // No `name`: the box holds what a record is called, and
+                    // the key is held elsewhere, so a box named for the field
+                    // would be read as holding its value.
+                    element("Input", [
+                      exprProp("id", id),
+                      staticProp("role", "combobox"),
+                      staticProp("autoComplete", "off"),
+                      staticProp("aria-autocomplete", "list"),
+                      exprProp("aria-expanded", member(pick, "open")),
+                      exprProp("aria-controls", listId),
+                      exprProp(
+                        "aria-activedescendant",
+                        raw("pick.active >= 0 ? `${id}-option-${pick.active}` : undefined"),
+                      ),
+                      exprProp("required", ref("required")),
+                      exprProp("value", member(pick, "text")),
+                      exprProp("aria-invalid", isDefined(error)),
+                      exprProp(
+                        "aria-describedby",
+                        describedWhen(isDefined(binary("??", ref(PICK_SAID), description))),
+                      ),
+                      eventProp("change", raw("(event) => pick.type(event.target.value)")),
+                      eventProp("keyDown", member(pick, "keyDown")),
+                      eventProp("click", member(pick, "show")),
+                      // Leaving the box is leaving the field: what was typed and
+                      // not chosen goes, and the field is touched. A press in the
+                      // list is not leaving it (see the list's `onMouseDown`).
+                      eventProp(
+                        "blur",
+                        raw(`() => {
+                        pick.leave();
+                        field.onBlur();
+                      }`),
+                      ),
+                    ]),
+                    when(
+                      binary(
+                        "&&",
+                        ref("clearable"),
+                        binary("!==", member(field, "value"), lit("")),
+                      ),
+                      element(
+                        "Button",
+                        [
+                          staticProp("type", "button"),
+                          staticProp("variant", "ghost"),
+                          exprProp("aria-label", raw("`Clear ${label}`")),
+                          eventProp("click", raw("() => pick.choose(null)")),
+                        ],
+                        [text("Clear")],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          ),
-          {
-            kind: "each",
-            items: ref("choices"),
-            item: "choice",
-            key: member(ref("choice"), "value"),
-            body: element(
-              "SelectItem",
-              [exprProp("value", call(ref("String"), [member(ref("choice"), "value")]))],
-              [exprNode(member(ref("choice"), "label"))],
+            element(
+              "Popover.Content",
+              [
+                staticProp("asChild"),
+                staticProp("align", "start"),
+                staticProp("sideOffset", 4),
+                // The focus stays in the box, where typing goes: the list is
+                // reached by the keys the box reads.
+                eventProp("openAutoFocus", raw("(event) => event.preventDefault()")),
+                eventProp("closeAutoFocus", raw("(event) => event.preventDefault()")),
+                eventProp("interactOutside", member(anchor, "keepOpen")),
+              ],
+              [
+                element(
+                  "div",
+                  [
+                    // Radix gives its popover the role of a dialog. This one is
+                    // only where the list is.
+                    staticProp("role", "presentation"),
+                    staticProp(
+                      "className",
+                      "z-50 w-[var(--radix-popover-trigger-width)] rounded-md border bg-popover p-1 text-popover-foreground shadow-md",
+                    ),
+                    // A press in the list keeps the focus in the box.
+                    eventProp("mouseDown", raw("(event) => event.preventDefault()")),
+                  ],
+                  [
+                    element(
+                      "ul",
+                      [
+                        exprProp("id", listId),
+                        staticProp("role", "listbox"),
+                        exprProp("aria-label", ref("label")),
+                        staticProp("className", "max-h-60 overflow-auto"),
+                      ],
+                      [
+                        {
+                          kind: "each",
+                          items: member(pick, "offered"),
+                          item: "option",
+                          index: "index",
+                          key: member(ref("option"), "value"),
+                          body: element(
+                            "li",
+                            [
+                              exprProp("id", raw("`${id}-option-${index}`")),
+                              staticProp("role", "option"),
+                              // The option the keyboard is on is the one the
+                              // pattern marks selected; what is held is in the box.
+                              exprProp(
+                                "aria-selected",
+                                binary("===", ref("index"), member(pick, "active")),
+                              ),
+                              exprProp(
+                                "data-active",
+                                binary("===", ref("index"), member(pick, "active")),
+                              ),
+                              staticProp(
+                                "className",
+                                "cursor-default rounded-sm px-2 py-1.5 text-sm data-[active=true]:bg-accent data-[active=true]:text-accent-foreground",
+                              ),
+                              eventProp("click", raw("() => pick.choose(option)")),
+                            ],
+                            [exprNode(member(ref("option"), "label"))],
+                          ),
+                        },
+                      ],
+                    ),
+                    when(
+                      isDefined(member(pick, "status")),
+                      element(
+                        "p",
+                        [
+                          staticProp("aria-hidden", "true"),
+                          staticProp("className", "px-2 py-1.5 text-sm text-muted-foreground"),
+                        ],
+                        [exprNode(member(pick, "status"))],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          },
-        ],
-      }),
-      // The pick's own words for what is wrong (`PICK_SAID`), and not the
-      // field's error as typing would be told it.
-      helperSaying(ref(PICK_SAID)),
+          ],
+        ),
+        // Always there, empty or not, so that what comes into it is read out:
+        // a live region that arrives with its words in it is often not.
+        element(
+          "span",
+          [
+            staticProp("role", "status"),
+            staticProp("aria-live", "polite"),
+            staticProp("className", "sr-only"),
+          ],
+          [exprNode(member(pick, "status"))],
+        ),
+        // The pick's own words for what is wrong (`PICK_SAID`), and not the
+        // field's error as typing would be told it.
+        helperSaying(ref(PICK_SAID)),
+      ],
     ),
   });
 
@@ -1643,6 +1844,7 @@ export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS })
   control: controlSite,
   pickNames,
   picks: (kinds, state) => kinds.map((kind) => PICKS[kind](state)),
+  pickShared: [PICK_SHARED, PICK_ANCHOR],
   pick: pickSite,
   pointed,
   section,

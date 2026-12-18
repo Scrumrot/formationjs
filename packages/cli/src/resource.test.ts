@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { Outcome } from "@formationjs/core";
+import type { FormIR, Outcome } from "@formationjs/core";
 import { ZOD_DATE } from "@formationjs/core";
 import type { ServerStack } from "@formationjs/registry";
 import {
@@ -14,7 +14,7 @@ import {
   databaseIds,
   databases,
 } from "@formationjs/registry";
-import { FILTER_MESSAGES } from "@formationjs/resource";
+import { FILTER_MESSAGES, targetFromForm } from "@formationjs/resource";
 import { DECIMAL_PATTERN, WHOLE_PATTERN } from "@formationjs/server-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1772,6 +1772,48 @@ describe("a resource's page", () => {
     // page that held one would have nothing that could ever change it.
     expect(written.map((content) => content.length > 0)).toEqual([true, true, true]);
     expect(written.map((content) => /sort/i.test(content))).toEqual([false, false, false]);
+  });
+
+  it("has a form that points at another record ask it as somebody types, where its label can be asked about", async () => {
+    const pointing = {
+      title: "Visit",
+      type: "object",
+      required: ["patientId", "wardId"],
+      properties: {
+        patientId: { type: "string", format: "uuid", "x-formation-references": "Patient" },
+        wardId: { type: "string", format: "uuid", "x-formation-references": "Ward" },
+      },
+    };
+    const target = (name: string, label: Readonly<Record<string, unknown>>) =>
+      targetFromForm(
+        {
+          name,
+          fields: [
+            { path: ["label"], label: "Label", optional: false, nullable: false, shape: label },
+          ],
+          diagnostics: [],
+        } as FormIR,
+        { label: "label" },
+      );
+    const visit = await generateFrom(pointing, {
+      server: served,
+      form: formed,
+      listPage: drawn,
+      project: true,
+      others: [
+        // A patient is known by text, which its list can be asked about.
+        ...target("Patient", { kind: "string" }),
+        // A ward by a number, which it cannot: its key past a page is typed.
+        ...target("Ward", { kind: "number", integer: true }),
+      ],
+    });
+    const state = contentOf(visit, "useVisitListPage.ts");
+
+    expect(state).toContain('(typed) => ({ "label.contains": typed }),');
+    expect(state.match(/\.contains/g)?.length).toBe(2);
+    expect(state).toContain(
+      'patientId?: Related<string, Readonly<{ id: string; label?: string | number | null }>, Readonly<{ "label.contains"?: string }>> | undefined;',
+    );
   });
 
   it("opens a row in a component that draws the whole record, the list a table has no column for among it", async () => {

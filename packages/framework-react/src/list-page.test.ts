@@ -1584,6 +1584,62 @@ describe("a page whose records point at others", () => {
     expect(source).toContain('"seen-by": pointed["seen-by"].shown,');
   });
 
+  it("asks as somebody types where there are more records and the label can be asked about", () => {
+    const searched = emitListPageState(
+      input(everything, {
+        form,
+        related: {
+          ...related,
+          fields: related.fields.map((one) =>
+            one.field === "wardId" ? { ...one, to: { ...one.to, contains: "name.contains" } } : one,
+          ),
+        },
+      }),
+    ).file.content;
+
+    expect(syntaxErrors(searched)).toEqual([]);
+    expect(searched).toContain('import { useEffect, useMemo, useState } from "react";');
+    // The other resource's list is typed to take the filter that asks.
+    expect(searched).toContain(
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, Readonly<{ "name.contains"?: string }>> | undefined;',
+    );
+    // Asked by its label, twenty at a time, and the first twenty with no
+    // filter at all where nothing is typed.
+    expect(searched).toContain('(typed) => ({ "name.contains": typed }),');
+    expect(searched).toContain("const PICK_PAGE = 20;");
+    expect(searched).toContain(
+      [
+        '                typed === ""',
+        "                  ? { limit: PICK_PAGE, offset: 0 }",
+        "                  : { limit: PICK_PAGE, offset: 0, filter: search(typed) },",
+      ].join("\n"),
+    );
+    // Every record where they all came at once, a question where there are
+    // more, and the key typed where neither.
+    expect(searched).toContain(
+      [
+        "    known.choices !== undefined",
+        '      ? { kind: "known", choices: known.choices }',
+        '      : known.listed === "listed" && ask !== undefined',
+        '        ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }',
+        "        : undefined;",
+      ].join("\n"),
+    );
+    // A field the form does not pick is never asked about as somebody types.
+    expect(searched).toContain("(item) => String(item.badge),\n      undefined,");
+  });
+
+  it("types the key past the first page where the label cannot be asked about", () => {
+    // No `contains`: a label that is a number or a choice, or no label at all.
+    expect(source).not.toContain(".contains");
+    expect(source).toContain(
+      "(item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),\n      undefined,",
+    );
+    expect(source).toContain(
+      "wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>> | undefined;",
+    );
+  });
+
   it("offers nothing to pick where no field is in the form", () => {
     const shownOnly = emitListPageState(
       input(everything, {
@@ -1621,7 +1677,10 @@ describe("a page whose records point at others", () => {
     expect(syntaxErrors(own)).toEqual([]);
     expect(own).toContain("  written: number;\n");
     expect(own).toContain("  written: 0,\n");
-    expect(own).toContain("(item) => String(item.id),\n      view.written,\n    ),");
+    // After the search, which a label that is the key cannot be asked by.
+    expect(own).toContain(
+      "(item) => String(item.id),\n      undefined,\n      view.written,\n    ),",
+    );
     expect(own).toContain("  }, [client, written]);");
     // A save and a removal, each counted where it is answered.
     expect(own.match(/written: held\.written \+ 1,/g)).toHaveLength(2);

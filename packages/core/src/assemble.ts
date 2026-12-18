@@ -11,7 +11,7 @@ import {
   rowField,
   variantFieldOf,
 } from "./bindings.js";
-import { isIdentifier, pascalCase } from "./casing.js";
+import { isIdentifier, pascalCase, splitWords } from "./casing.js";
 import type { ComponentIR, ComponentModule, ElementNode, Expr, ImportMap } from "./component-ir.js";
 import {
   call,
@@ -214,6 +214,24 @@ const pickKindOf = (field: FieldNode): PickKind | undefined =>
         ? "text"
         : undefined;
 
+/**
+ * One of the records a field points at, as it is said mid-sentence: the
+ * resource's name in words, small ("purchase order"). A field that points at
+ * nothing it names is never picked, and is said of as a record.
+ */
+const nounOf = (field: FieldNode): string => {
+  const words = splitWords(field.references?.resource ?? "");
+
+  return words.length === 0 ? "record" : words.map((word) => word.toLowerCase()).join(" ");
+};
+
+/**
+ * The type a pick's records are handed by, which the picks' shared code
+ * exports from the controls module (`UiAdapter.pickShared`) and the form's
+ * own file imports from there.
+ */
+const PICK_FROM = "PickFrom";
+
 const renderField = (field: FieldNode, parts: PathParts, context: Context): Rendered => {
   const kind = controlKindOf(field.shape);
 
@@ -224,8 +242,8 @@ const renderField = (field: FieldNode, parts: PathParts, context: Context): Rend
 
     return {
       // Picked from what the form was handed for it, and typed as it always
-      // was where it was handed nothing: a form that does not know every
-      // record there is must not offer some of them as all there are.
+      // was where it was handed nothing: the key is the one thing that can be
+      // said of a record nobody can list or search.
       node:
         pick === undefined
           ? control
@@ -235,8 +253,9 @@ const renderField = (field: FieldNode, parts: PathParts, context: Context): Rend
                 kind: pick,
                 field,
                 path: pathExpr(parts),
-                choices: given,
+                from: given,
                 clearable: field.optional || field.nullable,
+                noun: nounOf(field),
               }),
               control,
             ),
@@ -436,12 +455,13 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
               type: `Readonly<{ ${picked
                 .map(
                   ({ field, kind }) =>
-                    `${objectKey(lastSegment(field))}?: readonly Readonly<{ value: ${kind === "number" ? "number" : "string"}; label: string }>[] | undefined`,
+                    `${objectKey(lastSegment(field))}?: ${PICK_FROM}<${kind === "number" ? "number" : "string"}> | undefined`,
                 )
                 .join("; ")} }>`,
+              uses: [PICK_FROM],
               optional: true,
               defaultValue: object({}),
-              doc: "For each field whose value is another record's key: every record it may point at, as `{ value, label }` with the key as `value`. Given, the field is picked from these, with a blank choice where it may be left empty, and the record it holds is offered even when it is not among them. Left out, the key is typed. Hand every record there is or none: a list that leaves some out would be read as all there are.",
+              doc: 'For each field whose value is another record\'s key: where the records it may point at come from. `{ kind: "known", choices }` is every one there is, each `{ value, label }` with the key as `value`, and what is typed narrows them here. `{ kind: "asked", ask, labelOf }` is too many to hand over: what is typed is asked of `ask` once it has stood a moment, and `labelOf` says what a key no answer listed is called. Given, the field is a combobox, which can be emptied where the field may be left empty, and the record it holds stays even when it is not among them. Left out, the key is typed. Hand every record there is as `known` or none of them: a list that leaves some out would be read as all there are.',
             },
           ]),
     ],
@@ -455,12 +475,15 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
     }),
   };
 
-  const controlImports: ImportMap = Object.fromEntries(
-    [
+  const controlImports: ImportMap = Object.fromEntries([
+    ...[
       ...usedKinds.map((kind) => ui.controlNames[kind]),
       ...usedPicks.map((kind) => ui.pickNames[kind]),
     ].map((name) => [name, { from: `./${CONTROLS_MODULE}`, typeOnly: false }]),
-  );
+    ...(usedPicks.length > 0
+      ? [[PICK_FROM, { from: `./${CONTROLS_MODULE}`, typeOnly: true }]]
+      : []),
+  ]);
 
   return {
     componentName,
@@ -469,6 +492,9 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
         ? [
             {
               name: CONTROLS_MODULE,
+              // Only where something is picked: a form with no pick has no
+              // hook for one to call, and no type nobody reads.
+              ...(usedPicks.length > 0 ? { preamble: ui.pickShared } : {}),
               components: [...ui.controls(usedKinds, state), ...ui.picks(usedPicks, state)],
             },
           ]
