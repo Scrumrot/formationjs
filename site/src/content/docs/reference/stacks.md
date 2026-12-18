@@ -1,12 +1,12 @@
 ---
 title: Stacks
-description: What formation 0.6.0 can generate for, and what its registry lists as planned and refuses by name.
+description: What formation 0.6.1 can generate for, and what its registry lists as planned and refuses by name.
 ---
 
 formation keeps a registry of every library it knows, each marked `available` or
 `planned`. A planned one is refused by name (`stack/incompatible`), so a typo and a
 library that is not built yet are both said plainly. `npx formation describe` prints the
-registry with the rest of the CLI, as JSON. This page is what it prints for version 0.6.0.
+registry with the rest of the CLI, as JSON. This page is what it prints for version 0.6.1.
 
 ## Schemas in
 
@@ -62,7 +62,7 @@ registry with the rest of the CLI, as JSON. This page is what it prints for vers
 | ------------------------------ | ------- |
 | `vitest`, `jest`, `playwright` | planned |
 
-No test runner is built in 0.6.0, so `formation generate --tests` is refused whatever it is
+No test runner is built in 0.6.1, so `formation generate --tests` is refused whatever it is
 given. A created project has tests of its own, written by its template.
 
 ## The server side
