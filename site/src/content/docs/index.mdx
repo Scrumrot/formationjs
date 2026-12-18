@@ -4,7 +4,7 @@ description: From a schema to typed forms, a server, and a whole project with it
 template: splash
 hero:
   title: One schema. Everything that follows from it.
-  tagline: formationjs reads a schema and writes the form, the server, the table and the project around them, as code that is yours.
+  tagline: formation reads a schema and writes the form, the server, the database table and the project around them, as code that is yours.
   actions:
     - text: Get started
       link: /formationjs/getting-started/
@@ -17,7 +17,10 @@ hero:
 
 formation is a command-line tool. It reads a schema (Zod, JSON Schema or an OpenAPI
 document) and writes the code that follows from it. What it writes is ordinary source in
-your repository: no runtime of formation's sits between your app and its users.
+your repository. Nothing of formation's runs in your app.
+
+Change the schema and run it again: what follows from it is rewritten, with a migration
+for the difference. A file you have edited since is not written over.
 
 ## What it writes
 
@@ -25,16 +28,16 @@ your repository: no runtime of formation's sits between your app and its users.
   and its controls, for zustand, formstand, react-hook-form or TanStack Form, drawn with
   MUI or shadcn/ui.
 - **A resource's server side.** `formation resource` writes the routes, the validation, a
-  repository with an in-memory and a Postgres implementation, the table, and a typed
+  repository with an in-memory and a Postgres implementation, the database table, and a typed
   client, for Hono, Express, Fastify, or Rust with axum.
-- **A whole project.** `npm create formation` writes a project that runs: the service or
+- **A whole project.** `npx create-formation` writes a project that runs: the service or
   the app, its tests, a Dockerfile, compose, CI, Kubernetes manifests and Terraform for
   AWS.
-- **Who is calling.** A project can be created to check tokens from an OpenID Connect
+- **Sign-in, and who may do what.** A project can be created to check tokens from an OpenID Connect
   provider, or to go by a certificate a load balancer checked, with rules for who may
   read, write and delete.
 
 ## Where it stands
 
-formation is pre-alpha. Version 0.5.0 is on npm, the fifth release. What a page here says
-was tried is what was tried: where something has not been run, the page says so.
+formation is pre-alpha. Version 0.5.0 is on npm, the fifth release. Each page says what
+was actually run, and what was not.

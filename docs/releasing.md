@@ -205,8 +205,9 @@ What was different from the fourth:
 2. When it was first asked, the registry listed 22 of the 26, and the rest within two
    minutes. `create-formation` was listed before the CLI it depends on, so for that long
    `npm create formation` could not install.
-3. The first command on the site's Getting Started page did not work in PowerShell, which
-   takes the `--` that hands a flag on, and the owner found it by typing it. It was fixed
+3. The first command on the site's Getting Started page did not work in PowerShell with
+   npm 11.4, which loses the `--` that hands a flag on (npm 10.9 keeps it), and the owner
+   found it by typing it. It was fixed
    before the release and not after: `create-formation` 0.1.4 refuses a run whose flags
    npm kept, and the pages show `npx create-formation`, which no shell gets in the way of.
 4. The docs site's lock file is moved inside the `node:26` image the site is built with.
