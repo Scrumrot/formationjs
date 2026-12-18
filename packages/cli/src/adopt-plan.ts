@@ -116,7 +116,7 @@ export const API_NEEDS: Readonly<Record<ApiFrameworkId, readonly Need[]>> = {
 export const STATE_NEEDS: Readonly<Record<StateLibraryId, readonly Need[]>> = {
   zustand: [{ name: "zustand", range: "^5.1.0" }],
   formstand: [
-    { name: "formstand", range: "^0.26.4" },
+    { name: "formstand", range: "^0.26.5" },
     { name: "zustand", range: "^5.1.0" },
   ],
   "react-hook-form": [

@@ -13,4 +13,4 @@ allowBuilds:
 # generated formstand forms against its current release — which is usually
 # younger than the minimum release age the rest of the tree is held to.
 minimumReleaseAgeExclude:
-  - formstand@0.26.4
+  - formstand@0.26.5

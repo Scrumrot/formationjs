@@ -237,6 +237,28 @@ What was different from the fifth:
    file inside the `node:26` image, `reference/commands.md` written from the new CLI.
 4. The 26 tags were made at the commit published from, after the registry had all 26.
 
+## The seventh release
+
+Published on 18 December 2026 (UTC), the third that day: all 26 packages, each by a patch.
+`@formationjs/cli` is 0.6.1, and `create-formation` is 0.1.6. It is the warning held back
+from the sixth, and what two passes by a reviewer model found that held: 23 of 26 findings
+in the last of them, each proved by a test that failed first.
+
+What was different from the sixth:
+
+1. `node scripts/check-base-images.mjs` was run before the versions' pull request and
+   found both `node:26-slim` and `rust:1-slim` moved on. The pins moved in that pull
+   request, with the examples recreated, and the line was written by hand under
+   `@formationjs/project` 0.5.1.
+2. `npm whoami` was refused while the pull request was in CI, and answered before the
+   publish: the owner signed in again in between, so nothing was refused.
+3. The registry listed 15 of the 26 a minute after the terminal said they were sent, and
+   all of them three minutes after the first, at 22:42 UTC.
+4. The 26 tags were made at the commit published from, after the registry had all 26.
+5. Recreating the examples with the machine's default Rust wrote them as an older
+   `rustfmt` lays code out, and every Rust example moved. `RUSTUP_TOOLCHAIN` has to name
+   the toolchain CI uses before an example is recreated by hand, as it does for the scripts.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).
