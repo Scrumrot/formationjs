@@ -18,9 +18,10 @@ npm run dev
 
 `create-formation` is `formation create` as a package of its own, and it is what
 `npm create formation` runs. With `npm create`, flags go after a `--`:
-`npm create formation@latest my-app -- --template fullstack`. PowerShell takes that `--`
-for itself, so there it is written in quotes (`'--'`); `npx create-formation` needs none
-in any shell, which is why this page uses it. With the CLI already at hand,
+`npm create formation@latest my-app -- --template fullstack`. In PowerShell some versions
+of npm lose that `--` (11.4 does, 10.9 does not), and npm then keeps the flags for
+itself. Written in quotes (`'--'`) it gets through; `npx create-formation` needs none in
+any shell, which is why this page uses it. With the CLI already at hand,
 `npx @formationjs/cli create my-app --template fullstack` does the same.
 
 ## The templates
