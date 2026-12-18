@@ -282,10 +282,11 @@ Search the generated code for `TODO(formation)` to find what is left for you.
 
 ## What is not here yet
 
-- A picker that searches for the record a field points at. Up to 200 records a form picks
-  from all of them, and a list shows the record's name
-  ([Resources](/formationjs/guides/resources/#one-record-that-points-at-another)); past
-  that the field is the key, as typed.
+- A search for the record a field points at by anything but a label of text. From 0.6.0
+  a form picks it with a combobox that narrows every record up to 200, and past that
+  asks the server as somebody types where the record's label is text
+  ([Resources](/formationjs/guides/resources/#one-record-that-points-at-another)). Past
+  200 records whose label is a number, a choice or none, the field is the key, as typed.
 - A record deleted along with the one it points at, a list of keys held in a table
   between two resources, and a nested object split into a table of its own.
 - Rules about whose record it is. A rule is about an operation on a resource (who may

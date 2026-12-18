@@ -1,5 +1,12 @@
 import type { ControlKind } from "./bindings.js";
-import type { ComponentIR, ElementNode, Expr, ImportMap, SetupBinding } from "./component-ir.js";
+import type {
+  ComponentIR,
+  ElementNode,
+  Expr,
+  ImportMap,
+  ModuleText,
+  SetupBinding,
+} from "./component-ir.js";
 import type { Diagnostic } from "./diagnostics.js";
 import type { FieldNode, FormIR } from "./form-ir.js";
 
@@ -112,17 +119,22 @@ export const pickKinds: readonly PickKind[] = ["text", "number"];
 
 /**
  * One use of a bound pick: a field that points at another record, picked from
- * the records there are. `choices` evaluates to the list of them, each
- * `{ value, label }` with the key as `value`; `clearable` says whether a blank
- * choice is offered, for a field that may be left out or be null.
+ * the records there are with a combobox, a box that is typed in to narrow a
+ * list of them. `from` evaluates to where those records come from (a
+ * `PickFrom`, which the picks' shared code declares: every record there is,
+ * or a question asked of whoever has them as somebody types). `clearable`
+ * says whether the field can be emptied, for one that may be left out or be
+ * null. `noun` is one of the other resource's records as it is said
+ * mid-sentence ("patient"), for "No patient found."
  */
 export type PickSite = Readonly<{
   kind: PickKind;
   field: FieldNode;
   /** Evaluates to the field's path at this site. */
   path: Expr;
-  choices: Expr;
+  from: Expr;
   clearable: boolean;
+  noun: string;
 }>;
 
 /**
@@ -396,8 +408,9 @@ export type ListPageBinding = Readonly<{
    * state asks those about them. The page then takes `related` (of `type`,
    * exported by the state module) and hands it to the state; the page's
    * handle has `related`, for the table and the record in view, and where
-   * `choices` holds, `choices`, for the form. Absent, the page takes and
-   * hands on neither.
+   * `choices` holds, `choices`, for the form: where each field that points
+   * is picked from (a `PickFrom`, or `undefined` for a key that is typed).
+   * Absent, the page takes and hands on neither.
    */
   related?: Readonly<{ type: string; choices: boolean }>;
 }>;
@@ -639,7 +652,7 @@ export type UiAdapter = Readonly<{
   controls: (kinds: readonly ControlKind[], state: StateBinding) => readonly ComponentIR[];
   /** One use of a bound control. */
   control: (site: ControlSite) => ElementNode;
-  /** Name of the bound pick for each kind: the single-choice select a field that points at a record is drawn with, where it is handed what to pick from. */
+  /** Name of the bound pick for each kind: the combobox a field that points at a record is drawn with, where it is handed what to pick from. */
   pickNames: Readonly<Record<PickKind, string>>;
   /**
    * The bound picks, for the kinds this form picks a record with. Bound to
@@ -647,6 +660,14 @@ export type UiAdapter = Readonly<{
    * key as text, as the field's own control does, and nothing else.
    */
   picks: (kinds: readonly PickKind[], state: StateBinding) => readonly ComponentIR[];
+  /**
+   * What the picks share, written once at the head of the module they are in
+   * and only where the form picks anything: the type of where a pick's
+   * records come from (`PickFrom`, which the form's own `choices` prop is
+   * typed by and imports), and the hook that does what a pick does whatever
+   * it looks like.
+   */
+  pickShared: readonly ModuleText[];
   /** One use of a bound pick. */
   pick: (site: PickSite) => ElementNode;
   /** A record another one points at: its label, a link where there is one. */

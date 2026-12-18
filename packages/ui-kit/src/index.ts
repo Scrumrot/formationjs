@@ -14,7 +14,6 @@ import type {
 } from "@formationjs/core";
 import {
   array,
-  arrow,
   binary,
   call,
   comment,
@@ -30,6 +29,10 @@ import {
   ref,
   staticProp,
 } from "@formationjs/core";
+
+import { USE_PICK } from "./pick.js";
+
+export { PICK_IMPORTS, PICK_SAYS, PICK_SHARED, PICK_WAIT, USE_PICK } from "./pick.js";
 
 /**
  * What every UI adapter emits alike: the bound controls' *interface*.
@@ -154,18 +157,31 @@ export const controlProps: Readonly<
   ],
 };
 
+/** The type, exported by the picks' shared code, that says where a pick's records come from. */
+export const PICK_FROM = "PickFrom";
+
 /**
- * The props a pick declares: a control's, with what to pick from in place of
- * what to type. `choices` is each record there is, its key as `value`;
- * `clearable` offers a blank, for a field the schema lets be left out or null.
+ * The props a pick declares: a control's, with where to pick from in place of
+ * what to type. `from` is a `PickFrom` of the key's own type; `clearable`
+ * lets the field be emptied, for one the schema lets be left out or null;
+ * `noun` is what one record is called mid-sentence, for what is said when
+ * none matches.
  */
 export const pickProps = (kind: PickKind, state: StateBinding): readonly PropDecl[] => [
   pathProp(state.hooks[kind].pathType),
   labelProp,
   {
-    name: "choices",
-    type: "readonly Readonly<{ value: string | number; label: string }>[]",
+    name: "from",
+    type: `${PICK_FROM}<${kind === "number" ? "number" : "string"}>`,
+    uses: [PICK_FROM],
     optional: false,
+  },
+  {
+    name: "noun",
+    type: "string",
+    optional: true,
+    defaultValue: lit("record"),
+    doc: 'One of the records, as it is said mid-sentence: "No patient found."',
   },
   descriptionProp,
   requiredProp,
@@ -174,17 +190,17 @@ export const pickProps = (kind: PickKind, state: StateBinding): readonly PropDec
     type: "boolean",
     optional: true,
     defaultValue: lit(false),
-    doc: "Offer an empty choice, for a field the schema lets stay unset.",
+    doc: "Let the field be emptied, for one the schema lets stay unset.",
   },
 ];
 
 /**
- * Whether what a pick holds is none of its choices: a key held that is not
- * among them, which is offered all the same, shown as the key, so that a
- * record a form was opened on is not changed by being opened. Bound once, as
- * a `const` beside the field's handle, and read by the markup.
+ * The name a pick's handle is bound to: what `usePick` answers (see
+ * `PICK_SHARED`), which the markup of either kit is drawn from.
  */
-export const HELD_APART = "heldApart";
+export const PICK = "pick";
+
+export const pick = ref(PICK);
 
 /**
  * What a pick says is wrong with it: the field's own error, except for one
@@ -201,25 +217,13 @@ export const NOTHING_PICKED = "Select an option";
 export const pickSetup = (kind: PickKind, state: StateBinding): ComponentIR["setup"] => [
   ...bind(state.hooks[kind].name),
   {
-    name: HELD_APART,
-    init: binary(
-      "&&",
-      binary("!==", member(field, "value"), lit("")),
-      binary(
-        "===",
-        call(member(ref("choices"), "some"), [
-          arrow(
-            ["choice"],
-            binary(
-              "===",
-              call(ref("String"), [member(ref("choice"), "value")]),
-              member(field, "value"),
-            ),
-          ),
-        ]),
-        lit(false),
-      ),
-    ),
+    name: PICK,
+    init: call(ref(USE_PICK), [
+      ref("from"),
+      member(field, "value"),
+      member(field, "setValue"),
+      ref("noun"),
+    ]),
   },
   {
     name: PICK_SAID,
@@ -301,12 +305,13 @@ export const controlSite = (site: ControlSite): ElementNode =>
     ...siteProps(site.kind, site.field),
   ]);
 
-/** One use of a bound pick: `<TextPickControl path="customerId" label="Customer" choices={choices.customerId} />`. */
+/** One use of a bound pick: `<TextPickControl path="customerId" label="Customer" from={choices.customerId} noun="customer" />`. */
 export const pickSite = (site: PickSite): ElementNode =>
   element(pickNames[site.kind], [
     exprProp("path", site.path),
     staticProp("label", site.field.label),
-    exprProp("choices", site.choices),
+    exprProp("from", site.from),
+    staticProp("noun", site.noun),
     ...(site.field.description === undefined
       ? []
       : [staticProp("description", site.field.description)]),

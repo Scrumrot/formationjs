@@ -56,12 +56,23 @@ export type RelatedShown = Readonly<{ label: string; link: RelatedLink | undefin
  * reply that holds a \`page\` is the records, one that holds a \`record\` is the
  * record, and any other is something that is not.
  *
+ * \`Filter\` is what the list is narrowed by where a form's pick asks it for
+ * the records whose label holds what was typed: \`never\`, and so never
+ * given, where the label cannot be asked about. \`By\` is the field the list
+ * is put in order by for the order of what its records are called, and
+ * \`never\` where it has no such order.
+ *
  * \`linkTo\`, given, makes a record's label a link to its own page.
  */
-export type Related<Key, Item> = Readonly<{
+export type Related<Key, Item, Filter = never, By extends string = never> = Readonly<{
   client: Readonly<{
     list: (
-      query: Readonly<{ limit: number; offset: number }>,
+      query: Readonly<{
+        limit: number;
+        offset: number;
+        filter?: Filter;
+        sort?: Readonly<{ by: By }>;
+      }>,
     ) => Promise<
       Readonly<{ kind: string; page?: Readonly<{ items: readonly Item[]; total: number }> }>
     >;
@@ -78,6 +89,24 @@ const itemType = (related: RelatedField): string => {
   return `Readonly<{ ${keyed(key)}: ${related.key}${
     label === undefined || label === key ? "" : `; ${keyed(label)}?: string | number | null`
   } }>`;
+};
+
+/**
+ * What the other resource's list is asked, as the third and fourth arguments
+ * of \`Related\`: the member of its filter that holds the text its label is to
+ * contain, where a pick asks it as somebody types, and the field it is put in
+ * order by. Each is left to its default where the list cannot be asked that,
+ * and the third is said (\`never\`) only where the fourth has to come after it.
+ */
+const askedTypes = (related: RelatedField): string => {
+  const { contains, sort } = related.to;
+  const filter = contains === undefined ? "never" : `Readonly<{ ${keyed(contains)}?: string }>`;
+
+  return sort !== undefined
+    ? `, ${filter}, ${JSON.stringify(sort)}`
+    : contains !== undefined
+      ? `, ${filter}`
+      : "";
 };
 
 /**
@@ -99,7 +128,7 @@ ${fields
   .map(
     (related) =>
       `  /** The ${related.to.noun} a ${noun}'s ${quoted(related.field)} points at. */
-  ${keyed(related.field)}?: Related<${related.key}, ${itemType(related)}> | undefined;`,
+  ${keyed(related.field)}?: Related<${related.key}, ${itemType(related)}${askedTypes(related)}> | undefined;`,
   )
   .join("\n")}
 }>;

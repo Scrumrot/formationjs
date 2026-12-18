@@ -283,7 +283,13 @@ const propRefs = (prop: PropBinding): readonly string[] => {
 const nodeRefs = (node: ElementNode): readonly string[] => {
   switch (node.kind) {
     case "element":
-      return [node.tag, ...node.props.flatMap(propRefs), ...node.children.flatMap(nodeRefs)];
+      // A dotted tag (`Popover.Root`) is a member of what is in scope, and it
+      // is the name before the first dot that is imported.
+      return [
+        node.tag.split(".")[0] ?? node.tag,
+        ...node.props.flatMap(propRefs),
+        ...node.children.flatMap(nodeRefs),
+      ];
     case "expr":
       return exprRefs(node.expr);
     case "each":
@@ -327,8 +333,13 @@ const printImports = (module: ComponentModule, imports: ImportMap): string => {
   const own = new Set(module.components.map((component) => component.name));
   // Only names the import map knows are imported. Every other reference is a
   // local — a prop, a hook result, an event parameter — which is why adapters
-  // never have to declare their locals.
-  const used = [...new Set(module.components.flatMap(componentRefs))]
+  // never have to declare their locals. A preamble's are the ones it names.
+  const used = [
+    ...new Set([
+      ...(module.preamble ?? []).flatMap((text) => text.uses),
+      ...module.components.flatMap(componentRefs),
+    ]),
+  ]
     .filter((name) => !own.has(name))
     .flatMap((name) => {
       // Its own, and not one every object has: `toString` and `constructor`
@@ -357,4 +368,6 @@ const printImports = (module: ComponentModule, imports: ImportMap): string => {
 
 /** One component file's source. Unformatted; the CLI runs Prettier over it. */
 export const printModule = (module: ComponentModule, imports: ImportMap): string =>
-  `${printImports(module, imports)}\n\n${module.components.map(printComponent).join("\n")}`;
+  `${printImports(module, imports)}\n\n${(module.preamble ?? [])
+    .map((text) => `${text.code}\n`)
+    .join("\n")}${module.components.map(printComponent).join("\n")}`;

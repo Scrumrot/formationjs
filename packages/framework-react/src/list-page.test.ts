@@ -1559,7 +1559,7 @@ describe("a page whose records point at others", () => {
   it("asks each for as many of its records as a list gives at once, and for each key in view that was not among them", () => {
     expect(source).toContain("const ALL_AT_ONCE = 200;");
     expect(source).toContain(
-      "void client.list({ limit: ALL_AT_ONCE, offset: 0 }).then(({ page }) => {",
+      "void client.list({ limit: ALL_AT_ONCE, offset: 0, ...ordered(by) }).then(({ page }) => {",
     );
     expect(source).toContain("void read(key).then(({ record }) => {");
     expect(source).toContain(
@@ -1582,6 +1582,99 @@ describe("a page whose records point at others", () => {
     expect(source).toContain("(item) => String(item.badge),");
     expect(source).toContain("label: known.labels.get(String(key)) ?? String(key),");
     expect(source).toContain('"seen-by": pointed["seen-by"].shown,');
+  });
+
+  it("asks as somebody types where there are more records and the label can be asked about", () => {
+    const searched = emitListPageState(
+      input(everything, {
+        form,
+        related: {
+          ...related,
+          fields: related.fields.map((one) =>
+            one.field === "wardId" ? { ...one, to: { ...one.to, contains: "name.contains" } } : one,
+          ),
+        },
+      }),
+    ).file.content;
+
+    expect(syntaxErrors(searched)).toEqual([]);
+    expect(searched).toContain('import { useEffect, useMemo, useState } from "react";');
+    // The other resource's list is typed to take the filter that asks.
+    expect(searched).toContain(
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, Readonly<{ "name.contains"?: string }>> | undefined;',
+    );
+    // Asked by its label, twenty at a time, and the first twenty with no
+    // filter at all where nothing is typed.
+    expect(searched).toContain('(typed) => ({ "name.contains": typed }),');
+    expect(searched).toContain("const PICK_PAGE = 20;");
+    expect(searched).toContain(
+      [
+        '                typed === ""',
+        "                  ? { limit: PICK_PAGE, offset: 0, ...ordered(by) }",
+        "                  : { limit: PICK_PAGE, offset: 0, filter: search(typed), ...ordered(by) },",
+      ].join("\n"),
+    );
+    // Every record where they all came at once, a question where there are
+    // more, and the key typed where neither.
+    expect(searched).toContain(
+      [
+        "    known.choices !== undefined",
+        '      ? { kind: "known", choices: known.choices }',
+        '      : known.listed === "listed" && ask !== undefined',
+        '        ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }',
+        "        : undefined;",
+      ].join("\n"),
+    );
+    // A field the form does not pick is never asked about as somebody types.
+    expect(searched).toContain("(item) => String(item.badge),\n      undefined,");
+  });
+
+  it("asks for the records in the order of what they are called, where their list has it", () => {
+    const sorted = (to: Readonly<{ contains?: string; sort?: string }>): string =>
+      emitListPageState(
+        input(everything, {
+          form,
+          related: {
+            ...related,
+            fields: related.fields.map((one) =>
+              one.field === "wardId" ? { ...one, to: { ...one.to, ...to } } : one,
+            ),
+          },
+        }),
+      ).file.content;
+    const both = sorted({ contains: "name.contains", sort: "name" });
+    const ordered = sorted({ sort: "name" });
+
+    expect(syntaxErrors(both)).toEqual([]);
+    expect(syntaxErrors(ordered)).toEqual([]);
+    // The first records there are and the ones a pick asks for alike: a list
+    // in the order of its keys is no list to look down for a name.
+    expect(both).toContain('(typed) => ({ "name.contains": typed }),\n      "name",\n    ),');
+    expect(both).toContain(
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, Readonly<{ "name.contains"?: string }>, "name"> | undefined;',
+    );
+    // In order where it cannot be searched: the filter is said to be none,
+    // since the order comes after it.
+    expect(ordered).toContain('      undefined,\n      "name",\n    ),');
+    expect(ordered).toContain(
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, never, "name"> | undefined;',
+    );
+    // And the list's own order where it has no other.
+    expect(source).toContain(
+      "const ordered = <By extends string>(\n  by: By | undefined,\n): Readonly<{ sort?: Readonly<{ by: By }> }> => (by === undefined ? {} : { sort: { by } });",
+    );
+    expect(source).not.toContain('"name",\n    ),');
+  });
+
+  it("types the key past the first page where the label cannot be asked about", () => {
+    // No `contains`: a label that is a number or a choice, or no label at all.
+    expect(source).not.toContain(".contains");
+    expect(source).toContain(
+      "(item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),\n      undefined,",
+    );
+    expect(source).toContain(
+      "wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>> | undefined;",
+    );
   });
 
   it("offers nothing to pick where no field is in the form", () => {
@@ -1621,8 +1714,11 @@ describe("a page whose records point at others", () => {
     expect(syntaxErrors(own)).toEqual([]);
     expect(own).toContain("  written: number;\n");
     expect(own).toContain("  written: 0,\n");
-    expect(own).toContain("(item) => String(item.id),\n      view.written,\n    ),");
-    expect(own).toContain("  }, [client, written]);");
+    // After the search, which a label that is the key cannot be asked by.
+    expect(own).toContain(
+      "(item) => String(item.id),\n      undefined,\n      undefined,\n      view.written,\n    ),",
+    );
+    expect(own).toContain("  }, [client, by, written]);");
     // A save and a removal, each counted where it is answered.
     expect(own.match(/written: held\.written \+ 1,/g)).toHaveLength(2);
     // Only the field that points at the page's own: a ward is not asked

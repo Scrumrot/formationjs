@@ -45,6 +45,8 @@ describe("npm create formation", () => {
     expect(message).toContain("npm kept --template, --dry-run for itself");
     expect(message).toContain("npx create-formation@latest my-app --template fullstack");
     expect(message).toContain("'--'");
+    // Not PowerShell alone: npm 10.9 hands the -- on there, and 11.4 does not.
+    expect(message).toContain("some versions of npm");
   });
 
   it("stands for a command the CLI really has", () => {

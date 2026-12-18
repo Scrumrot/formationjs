@@ -1003,8 +1003,8 @@ was measured. It is not built.
   a route that refuses it and reads the refusal every time.
 
 And some taken (2026-12-15) from a list another model was asked for, each checked against
-what is here before it was. The first five are built, the second without a picker that
-searches, and the rest are not begun. In the order they are worth doing:
+what is here before it was. The first five are built, and the rest are not begun. In
+the order they are worth doing:
 
 - **A save that would undo somebody else's. Built.** The form a page edits a record with
   sends the whole record, and the replace behind it was `where "id" = $1`: of two people
@@ -1041,12 +1041,15 @@ searches, and the rest are not begun. In the order they are worth doing:
   by a label (`label` in the config, or the first required text field called `name`,
   `title`, `label` or `displayName`), and `pages.tsx` hands each page the clients of
   the resources its records point at: lists and record pages show the label, linked to
-  the record's own page, and the form picks from a select where the other resource's
-  first 200 records are all of them. An edit opened on a row that was behind keeps what
-  was typed and is not sent, where before the form was put back under the person. Not
-  built: a picker that searches, which is what a resource of more than 200 records
-  needs (its field is typed, as before), and a page that was not made by `pages.tsx` is
-  handed nothing unless its author hands it the clients.
+  the record's own page, and the form picks with a combobox (from 0.6.0), which
+  narrows every record in the browser where the other resource's first 200 are all of
+  them, and asks the server as somebody types (`<label>.contains`, 20 at a time, after
+  250 ms) where there are more and its label is text, in the order of the labels either
+  way. An edit opened on a row that was
+  behind keeps what was typed and is not sent, where before the form was put back under
+  the person. Not built: a search for a record whose label is not text (a number, a
+  choice, or none, where past 200 records the key is still typed), and a page that was
+  not made by `pages.tsx` is handed nothing unless its author hands it the clients.
 - **What a run would change, shown. Built.** `--dry-run` names files. Before taking a new
   version or a changed schema what somebody wants to read is the lines, and the SQL of the
   migration first. `--diff` is a dry run that shows them, on every command that writes over

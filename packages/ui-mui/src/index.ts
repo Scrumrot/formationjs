@@ -11,6 +11,7 @@ import type {
   ListRangeControl,
   ListRangeEndSite,
   ListRangeSite,
+  ModuleText,
   PickKind,
   PropBinding,
   StateBinding,
@@ -32,6 +33,7 @@ import {
   member,
   mustBeFilled,
   object,
+  raw,
   ref,
   slotProp,
   staticProp,
@@ -40,13 +42,16 @@ import {
   when,
 } from "@formationjs/core";
 import {
-  HELD_APART,
+  PICK_IMPORTS,
   PICK_SAID,
+  PICK_SAYS,
+  PICK_SHARED,
   bind,
   controlNames,
   controlProps,
   controlSite,
   field,
+  pick,
   pickNames,
   pickProps,
   pickSetup,
@@ -78,6 +83,7 @@ const MUI = "@mui/material";
 
 const TAGS: readonly string[] = [
   "Alert",
+  "Autocomplete",
   "Box",
   "Button",
   "Dialog",
@@ -90,6 +96,7 @@ const TAGS: readonly string[] = [
   "FormHelperText",
   "Link",
   "MenuItem",
+  "Paper",
   "Stack",
   "Switch",
   "Table",
@@ -103,9 +110,13 @@ const TAGS: readonly string[] = [
   "Typography",
 ];
 
-const imports: ImportMap = Object.fromEntries(
-  TAGS.map((tag) => [tag, { from: MUI, typeOnly: false }]),
-);
+const imports: ImportMap = {
+  ...Object.fromEntries(TAGS.map((tag) => [tag, { from: MUI, typeOnly: false }])),
+  PaperProps: { from: MUI, typeOnly: true },
+  createContext: { from: "react", typeOnly: false },
+  useContext: { from: "react", typeOnly: false },
+  ...PICK_IMPORTS,
+};
 
 /** Error first, then the description: one helper slot, and the problem outranks the hint. */
 const helper = binary("??", member(field, "error"), ref("description"));
@@ -245,58 +256,151 @@ const CONTROLS: Readonly<Record<ControlKind, (state: StateBinding) => ComponentI
 };
 
 /**
- * A field that points at another record, picked from the records there are:
- * the select a choice gets, over choices handed in and not written out. What
- * it holds is the key as text, through the hook its kind of key is typed
- * with, so a whole number goes back as a number.
+ * What a MUI pick adds to the picks' shared code: the paper its list is drawn
+ * in, which ends with the line that says the list shows only some records,
+ * and the style that keeps the pick's live region off the screen.
  *
- * A key held that is none of the choices is offered too, as itself: MUI shows
- * nothing for a value with no item, and a form opened on a record would read
- * as one that points at nothing.
+ * The line reaches the paper through a context and not through MUI: the
+ * paper slot is handed MUI's own props, and a prop of ours on it is one
+ * neither major's types take. `TextField` is named among what this uses
+ * because the pick draws one from text (`renderInput`), which the printer
+ * does not read for names.
+ */
+const PICK_PAPER: ModuleText = {
+  code: `/**
+ * The line a pick's list ends with while it shows only some of the records
+ * that match, handed down to its paper (\`PickPaper\`).
+ */
+const PickMore = createContext<string | undefined>(undefined);
+
+/**
+ * A pick's list, in MUI's paper, and under it the line \`PickMore\` holds. A
+ * line and not an option, since it is nothing to pick; hidden from a screen
+ * reader, which hears it from the pick's live region as it changes.
+ */
+const PickPaper = ({ children, ...paper }: PaperProps) => {
+  const more = useContext(PickMore);
+
+  return (
+    <Paper {...paper}>
+      {children}
+      {more === undefined ? null : (
+        <Typography aria-hidden="true" variant="body2" sx={{ px: 2, py: 1, color: "text.secondary" }}>
+          {more}
+        </Typography>
+      )}
+    </Paper>
+  );
+};
+
+/** On the page for a screen reader, and nowhere on the screen: a pick's live region. */
+const PICK_UNSEEN = {
+  position: "absolute",
+  width: "1px",
+  height: "1px",
+  margin: "-1px",
+  padding: 0,
+  border: 0,
+  overflow: "hidden",
+  clip: "rect(0 0 0 0)",
+  whiteSpace: "nowrap",
+} as const;`,
+  uses: ["createContext", "useContext", "Paper", "PaperProps", "Typography", "TextField"],
+};
+
+/**
+ * A field that points at another record, picked with MUI's `Autocomplete`:
+ * a box that is typed in, over a list that narrows as it is. What it holds is
+ * the key as text, through the hook its kind of key is typed with, so a whole
+ * number goes back as a number; which records the list holds, and what the
+ * box shows, is the shared hook's (`usePick`), and so it is the same as under
+ * any kit.
+ *
+ * `Autocomplete` is the combobox pattern already: its box has the role, the
+ * list and its options theirs, and its keyboard is the pattern's. It is told
+ * not to narrow the options itself (`filterOptions` hands back the hook's):
+ * where the server narrowed them that would narrow them twice, and where the
+ * browser does, by its own rule, which folds accents the server does not.
+ * `options` is told of what is held as well, so that MUI knows the value it
+ * is handed even when no option listed shows it.
+ *
+ * The live region beside it says what the hook says of the list. MUI 9 has
+ * one of its own in the list, which says "Searching..." and "No ... found."
+ * as they show, so under 9 this one says only the line MUI has no place for;
+ * MUI 7 has none, so under 7 this one says all three.
  */
 const pickControl =
-  (kind: PickKind) =>
+  (kind: PickKind, major: MuiMajor) =>
   (state: StateBinding): ComponentIR => ({
     name: pickNames[kind],
     props: pickProps(kind, state),
     setup: pickSetup(kind, state),
     root: element(
-      "TextField",
-      // What it says is wrong is the pick's own words (`PICK_SAID`), and
-      // not the field's error as typing would be told it.
-      [staticProp("select"), ...textFieldProps(binary("??", ref(PICK_SAID), ref("description")))],
+      "PickMore.Provider",
+      [exprProp("value", member(pick, "more"))],
       [
-        when(
-          ref("clearable"),
-          element("MenuItem", [staticProp("value", "")], [element("em", [], [text("None")])]),
-        ),
-        when(
-          ref(HELD_APART),
-          element(
-            "MenuItem",
-            [exprProp("value", member(field, "value"))],
-            [exprNode(member(field, "value"))],
+        element("Autocomplete", [
+          exprProp("options", member(pick, "known")),
+          exprProp("value", member(pick, "chosen")),
+          exprProp("inputValue", member(pick, "text")),
+          exprProp("open", member(pick, "open")),
+          eventProp("open", member(pick, "show")),
+          eventProp("close", member(pick, "leave")),
+          // Only typing is typing: MUI also says the box changed when it puts
+          // the label of what is held back in it, which the hook does itself.
+          eventProp(
+            "inputChange",
+            raw('(_event, text, reason) => (reason === "input" ? pick.type(text) : undefined)'),
           ),
-        ),
-        {
-          kind: "each",
-          items: ref("choices"),
-          item: "choice",
-          key: member(ref("choice"), "value"),
-          body: element(
-            "MenuItem",
-            [exprProp("value", call(ref("String"), [member(ref("choice"), "value")]))],
-            [exprNode(member(ref("choice"), "label"))],
+          eventProp("change", raw("(_event, option) => pick.choose(option)")),
+          exprProp("filterOptions", raw("() => [...pick.offered]")),
+          exprProp("getOptionLabel", raw("(option) => option.label")),
+          exprProp("getOptionKey", raw("(option) => option.value")),
+          exprProp("isOptionEqualToValue", raw("(option, value) => option.value === value.value")),
+          exprProp("loading", member(pick, "asking")),
+          staticProp("loadingText", PICK_SAYS.asking),
+          exprProp("noOptionsText", member(pick, "none")),
+          exprProp("disableClearable", binary("===", ref("clearable"), lit(false))),
+          eventProp("blur", member(field, "onBlur")),
+          exprProp("slots", object({ paper: ref("PickPaper") })),
+          // What it says is wrong is the pick's own words (`PICK_SAID`), and
+          // not the field's error as typing would be told it. No `name`: the
+          // box holds what a record is called, and the key is held elsewhere,
+          // so a box named for the field would be read as holding its value.
+          exprProp(
+            "renderInput",
+            raw(
+              `(params) => (
+              <TextField
+                {...params}
+                label={label}
+                required={required}
+                error={field.error !== undefined}
+                helperText={${PICK_SAID} ?? description}
+              />
+            )`,
+            ),
           ),
-        },
+        ]),
+        element(
+          "Box",
+          [
+            staticProp("component", "span"),
+            staticProp("role", "status"),
+            staticProp("aria-live", "polite"),
+            exprProp("sx", ref("PICK_UNSEEN")),
+          ],
+          [exprNode(member(pick, major === 9 ? "more" : "status"))],
+        ),
       ],
     ),
   });
 
-const PICKS: Readonly<Record<PickKind, (state: StateBinding) => ComponentIR>> = {
-  text: pickControl("text"),
-  number: pickControl("number"),
-};
+const PICKS: Readonly<Record<PickKind, (major: MuiMajor) => (state: StateBinding) => ComponentIR>> =
+  {
+    text: (major) => pickControl("text", major),
+    number: (major) => pickControl("number", major),
+  };
 
 /**
  * A record another one points at. A link where it has a page of its own, as
@@ -1362,18 +1466,21 @@ const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, 
   ]);
 
 /**
- * `major` is accepted, and the output is verified per major, but today the two
- * supported majors take identical source: everything emitted here (`slotProps`
- * on TextField, `Stack`, `sx`) has the same surface in 7 and 9. The parameter
- * is the seam for the first API that does diverge.
+ * `major` is the seam for an API that differs between the majors, and the
+ * output is verified per major. Almost everything emitted here (`slotProps`
+ * on TextField, `Stack`, `sx`, `Autocomplete`) has the same surface in 7 and
+ * 9. The one line that differs is what a pick's live region says, because 9's
+ * `Autocomplete` has a live region of its own and 7's has none (see
+ * `pickControl`).
  */
-export const muiAdapter = (_major: MuiMajor): UiAdapter => ({
+export const muiAdapter = (major: MuiMajor): UiAdapter => ({
   imports,
   controlNames,
   controls: (kinds, state) => kinds.map((kind) => CONTROLS[kind](state)),
   control: controlSite,
   pickNames,
-  picks: (kinds, state) => kinds.map((kind) => PICKS[kind](state)),
+  picks: (kinds, state) => kinds.map((kind) => PICKS[kind](major)(state)),
+  pickShared: [PICK_SHARED, PICK_PAPER],
   pick: pickSite,
   pointed,
   section,

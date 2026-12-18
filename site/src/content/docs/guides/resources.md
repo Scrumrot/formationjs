@@ -152,9 +152,16 @@ and not by its key:
   `label` and `displayName` that is required text. With none of those the key is shown.
 - **A list and a record's page** show the label, linked to that record's own page.
   `src/web/pages.tsx` hands each page the clients of the resources its records point at.
-- **The form picks the record** from a select, where the other resource has no more than
-  200 records. Past that the key is typed as before: there is no picker that searches
-  yet.
+- **The form picks the record** with a combobox, from 0.6.0: a box that shows the record
+  held by its label, and drops a list that narrows as somebody types. Up to 200 records
+  it narrows all of them in the browser, by the rule `.contains` has on the server. Past
+  200, where the label is text, it asks the server (`<label>.contains`) once typing has
+  stood for 250 ms, 20 records at a time, and says "Showing 20 of 134. Type to narrow
+  it." where it shows only some. Either way the records come in the order of their
+  labels. It is the ARIA combobox pattern: Down and Up move,
+  Enter picks, Escape goes back to what was held, and what is said of the list is said
+  in a polite live region. Past 200 records whose label is a number, a choice or none,
+  the key is typed as before.
 - **A page that is refused the other resource's list**, or handed no client for it, shows
   keys and takes a typed key. Nothing is said about it to the person looking.
 
@@ -400,6 +407,7 @@ Rust routes into a folder of its own.
 
 ## Not here yet
 
-A picker that searches for the record a field points at (the one from 0.5.0 offers the
-first 200), a file that updates the records it names, rules about which records a caller may touch, a filter by any of several values, and a
+A search for a record whose label is not text: past 200 records whose label is a number,
+a choice or none, the key is typed (the picker from 0.6.0 searches a label of text). A
+file that updates the records it names, rules about which records a caller may touch, a filter by any of several values, and a
 search across several fields at once or one with an index behind it.

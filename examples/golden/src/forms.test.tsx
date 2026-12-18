@@ -20,7 +20,7 @@ import {
 import { kit } from "@kit";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The generated forms, rendered and driven the way a person would drive them.
@@ -1052,26 +1052,40 @@ describe("VisitForm (fields that hold another record's key)", () => {
   const ada = "0b3c5d8e-1f2a-4b6c-8d9e-0a1b2c3d4e5f";
   const grace = "6f1e2d3c-4b5a-4c6d-9e8f-7a6b5c4d3e2f";
   const choices = {
-    patientId: [
-      { value: ada, label: "Ada Lovelace" },
-      { value: grace, label: "Grace Hopper" },
-    ],
-    room: [
-      { value: 4, label: "Room 4" },
-      { value: 12, label: "Room 12" },
-    ],
-  };
+    patientId: {
+      kind: "known",
+      choices: [
+        { value: ada, label: "Ada Lovelace" },
+        { value: grace, label: "Grace Hopper" },
+      ],
+    },
+    room: {
+      kind: "known",
+      choices: [
+        { value: 4, label: "Room 4" },
+        { value: 12, label: "Room 12" },
+      ],
+    },
+  } as const;
 
-  /** The names of what a picker offers, read with its menu open, which is then shut. */
+  const box = (label: RegExp): HTMLInputElement =>
+    screen.getByRole("combobox", { name: label }) as HTMLInputElement;
+
+  /**
+   * The names of the options the list offers: none where there is no list.
+   * MUI draws no listbox with no option in it, and says why in its place.
+   */
+  const listed = (): readonly string[] =>
+    screen.queryAllByRole("option").map((option) => option.textContent ?? "");
+
+  /** The names of what a pick offers, read with its list open, which is then shut. */
   const offered = async (
     user: ReturnType<typeof userEvent.setup>,
     label: RegExp,
   ): Promise<readonly string[]> => {
-    await user.click(screen.getByRole("combobox", { name: label }));
+    await user.click(box(label));
 
-    const names = within(screen.getByRole("listbox"))
-      .getAllByRole("option")
-      .map((option) => option.textContent ?? "");
+    const names = listed();
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
@@ -1079,16 +1093,28 @@ describe("VisitForm (fields that hold another record's key)", () => {
     return names;
   };
 
-  it("picks each from what it is handed, by what it is called, and sends the key", async () => {
+  /**
+   * Whether a polite live region says this. One of the pick's own, or (under
+   * MUI 9) the one `Autocomplete` has in its list: either is read out.
+   */
+  const told = (words: string): boolean =>
+    screen.getAllByRole("status").some((region) => region.textContent === words);
+
+  it("picks each from every record, by what it is called, and sends the key", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
 
     render(<VisitForm onSubmit={onSubmit} choices={choices} />);
-    // A picker and not a box to type in.
+    // A combobox, found by its role and its label, and not a box for a key.
     expect(screen.queryByRole("textbox", { name: /^Patient/ })).toBeNull();
+    expect(box(/^Patient/).getAttribute("aria-expanded")).toBe("false");
 
     await pick(user, /^Patient/, "Grace Hopper");
     await pick(user, /^Room/, "Room 12");
+
+    // The box shows what is held by what it is called.
+    expect(box(/^Patient/).value).toBe("Grace Hopper");
+
     await user.type(screen.getByLabelText(/Reason/), "Check-up");
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
@@ -1096,18 +1122,66 @@ describe("VisitForm (fields that hold another record's key)", () => {
     expect(onSubmit.mock.calls[0]?.[0]).toEqual({ patientId: grace, room: 12, reason: "Check-up" });
   });
 
-  it("offers a blank only where the field may be left empty", async () => {
+  it("narrows every record by what is typed, by the server's rule", async () => {
+    const user = userEvent.setup();
+    const milk = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d";
+    const elan = "3b4c5d6e-7f8a-4b9c-8d0e-2f3a4b5c6d7e";
+
+    render(
+      <VisitForm
+        onSubmit={vi.fn()}
+        choices={{
+          patientId: {
+            kind: "known",
+            choices: [
+              { value: ada, label: "Ada Lovelace" },
+              { value: milk, label: "milk" },
+              // A small e with an acute accent.
+              { value: elan, label: "élan" },
+            ],
+          },
+        }}
+      />,
+    );
+
+    // A to Z in either case.
+    await user.type(box(/^Patient/), "MILK");
+    expect(listed()).toEqual(["milk"]);
+
+    // And nothing else folded: its capital does not find it.
+    await user.clear(box(/^Patient/));
+    await user.type(box(/^Patient/), "ÉLAN");
+    await waitFor(() => expect(told("No patient found.")).toBe(true));
+    expect(listed()).toEqual([]);
+
+    // Anywhere in what it is called.
+    await user.clear(box(/^Patient/));
+    await user.type(box(/^Patient/), "love");
+    expect(listed()).toEqual(["Ada Lovelace"]);
+  });
+
+  it("can be emptied only where the field may be left empty", async () => {
     const user = userEvent.setup();
 
     render(<VisitForm onSubmit={vi.fn()} choices={choices} />);
 
+    // Nothing to empty while nothing is held, and no blank among the records.
     expect(await offered(user, /^Patient/)).toEqual(["Ada Lovelace", "Grace Hopper"]);
-    expect(await offered(user, /^Room/)).toEqual(["None", "Room 4", "Room 12"]);
+    expect(await offered(user, /^Room/)).toEqual(["Room 4", "Room 12"]);
 
-    // And the blank is a way back to nothing.
+    await pick(user, /^Patient/, "Ada Lovelace");
     await pick(user, /^Room/, "Room 4");
-    await pick(user, /^Room/, "None");
+
+    // One way to empty a pick: the room's. A visit is always to a patient.
+    const clears = screen.getAllByRole("button", { name: /^Clear/ });
+
+    expect(clears).toHaveLength(1);
+
+    await user.click(clears[0] as HTMLElement);
+
     expect(visit.values().room ?? null).toBeNull();
+    expect(box(/^Room/).value).toBe("");
+    expect(box(/^Patient/).value).toBe("Ada Lovelace");
   });
 
   it("requires a pick where the field is required", async () => {
@@ -1119,14 +1193,14 @@ describe("VisitForm (fields that hold another record's key)", () => {
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
     // In the picker's own words. The schema's are for a key that is typed
-    // ("Enter a valid UUID"), and under a menu nothing was chosen from they
-    // would tell somebody to do what the menu does not let them.
+    // ("Enter a valid UUID"), and under a list to pick from they would tell
+    // somebody to do what the list does not ask of them.
     expect(await screen.findByText("Select an option")).toBeTruthy();
     expect(screen.queryByText("Enter a valid UUID")).toBeNull();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("keeps the record it holds when that is not among what it is handed", async () => {
+  it("keeps the record it holds when that is not among every record it is handed", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
     // A patient the page's list did not hold: added since, say. Shown by its
@@ -1136,9 +1210,9 @@ describe("VisitForm (fields that hold another record's key)", () => {
     visit.reset(visitValuesFrom({ patientId: elsewhere, room: 7, reason: "Check-up" }));
     render(<VisitForm onSubmit={onSubmit} choices={choices} />);
 
-    expect(screen.getByRole("combobox", { name: /^Patient/ }).textContent).toContain(elsewhere);
+    expect(box(/^Patient/).value).toBe(elsewhere);
     expect(await offered(user, /^Patient/)).toEqual([elsewhere, "Ada Lovelace", "Grace Hopper"]);
-    expect(await offered(user, /^Room/)).toEqual(["None", "7", "Room 4", "Room 12"]);
+    expect(await offered(user, /^Room/)).toEqual(["7", "Room 4", "Room 12"]);
 
     await user.click(screen.getByRole("button", { name: "Submit" }));
 
@@ -1148,6 +1222,64 @@ describe("VisitForm (fields that hold another record's key)", () => {
       room: 7,
       reason: "Check-up",
     });
+  });
+
+  it("is driven by the keyboard: Down and Up move, Enter picks, Escape goes back", async () => {
+    const user = userEvent.setup();
+
+    render(<VisitForm onSubmit={vi.fn()} choices={choices} />);
+    await user.click(box(/^Patient/));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+
+    // Down opens the list, and moves through it; the focus stays in the box,
+    // which says which option it is on.
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(screen.getByRole("listbox")).toBeTruthy());
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
+
+    const on = document.getElementById(box(/^Patient/).getAttribute("aria-activedescendant") ?? "");
+
+    expect(on?.textContent).toBe("Ada Lovelace");
+    expect(document.activeElement).toBe(box(/^Patient/));
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(box(/^Patient/).value).toBe("Ada Lovelace");
+    expect(visit.values().patientId).toBe(ada);
+
+    // Escape closes the list and leaves what was held, whatever was typed.
+    await user.clear(box(/^Patient/));
+    // Typed straight on, with no click between: a click in an empty box
+    // with its list open is how MUI closes the list.
+    await user.type(box(/^Patient/), "Gr", { skipClick: true });
+    expect(listed()).toEqual(["Grace Hopper"]);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(box(/^Patient/).value).toBe("Ada Lovelace");
+    expect(visit.values().patientId).toBe(ada);
+  });
+
+  it("goes back to what was held when the focus moves on with nothing chosen, and lets it move on", async () => {
+    const user = userEvent.setup();
+
+    render(<VisitForm onSubmit={vi.fn()} choices={choices} />);
+    await pick(user, /^Patient/, "Grace Hopper");
+
+    // Typed over with the list open on what matches, and then Tab, which is
+    // not a choice: the list closes and the box says what it holds again.
+    await user.clear(box(/^Patient/));
+    await user.type(box(/^Patient/), "Ad", { skipClick: true });
+    expect(listed()).toEqual(["Ada Lovelace"]);
+    await user.tab();
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await waitFor(() => expect(box(/^Patient/).value).toBe("Grace Hopper"));
+    expect(visit.values().patientId).toBe(grace);
+    // And the focus is on the next control. In a browser, under a dialog that
+    // holds the focus in, a list closed as its box lost the focus sent it to
+    // the dialog instead (see `PICK_ANCHOR` in ui-shadcn); jsdom has no such
+    // moment, so this holds where the focus lands and not that fault.
+    expect(document.activeElement).toBe(box(/^Room/));
   });
 
   it("types the key where it is handed nothing to pick from", async () => {
@@ -1166,5 +1298,249 @@ describe("VisitForm (fields that hold another record's key)", () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0]?.[0]).toEqual({ patientId: ada, room: 4, reason: "Check-up" });
+  });
+
+  describe("with more records than are handed over, asked for as somebody types", () => {
+    // 134 patients, as a server holds them: "Patient 1" to "Patient 134",
+    // each with a key the schema takes.
+    const patients = Array.from({ length: 134 }, (_, at) => ({
+      value: `00000000-0000-4000-8000-${String(at + 1).padStart(12, "0")}`,
+      label: `Patient ${at + 1}`,
+    }));
+    const keyOf = (label: string): string =>
+      patients.find((patient) => patient.label === label)?.value ?? "";
+
+    /** What a page's question answers: the first 20 whose name holds it, A to Z folded, and how many do. */
+    const answer = (typed: string) => {
+      const matching = patients.filter((patient) =>
+        patient.label.toLowerCase().includes(typed.toLowerCase()),
+      );
+
+      return { choices: matching.slice(0, 20), total: matching.length };
+    };
+
+    type Answer = ReturnType<typeof answer> | undefined;
+
+    /** An `ask` that answers when the test says, and remembers what it was asked. */
+    const held = () => {
+      const pending = new Map<string, (answer: Answer) => void>();
+      const ask = vi.fn(
+        (typed: string) =>
+          new Promise<Answer>((resolve) => {
+            pending.set(typed, resolve);
+          }),
+      );
+      const settle = async (typed: string, with_: Answer): Promise<void> => {
+        await act(async () => {
+          pending.get(typed)?.(with_);
+        });
+      };
+
+      return {
+        ask,
+        /** Answers a question with the records, as a page's would. */
+        reply: (typed: string) => settle(typed, answer(typed)),
+        /** Answers it with no records: refused, or no answer. */
+        refuse: (typed: string) => settle(typed, undefined),
+      };
+    };
+
+    /** Time passing, as far as the pick's wait is concerned. */
+    const pass = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    const typing = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // Testing Library lets React settle after each step by waiting on a
+      // timer, which it advances itself only where it finds Jest's fake
+      // timers. These are Vitest's, so it is told how to advance them, or
+      // that wait is a timer nothing ever fires.
+      vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+
+    it("asks for the first records on opening, and says it shows only some", async () => {
+      const user = typing();
+      const { ask, reply } = held();
+
+      render(
+        <VisitForm
+          onSubmit={vi.fn()}
+          choices={{ patientId: { kind: "asked", ask, labelOf: () => undefined } }}
+        />,
+      );
+      await user.click(box(/^Patient/));
+      await pass(0);
+
+      expect(ask).toHaveBeenCalledWith("");
+      expect(told("Searching...")).toBe(true);
+
+      await reply("");
+
+      expect(listed()).toHaveLength(20);
+      expect(listed()[0]).toBe("Patient 1");
+      expect(told("Showing 20 of 134. Type to narrow it.")).toBe(true);
+    });
+
+    it("asks what was typed once it has stood for the wait, and not before", async () => {
+      const user = typing();
+      const onSubmit = vi.fn();
+      const { ask, reply } = held();
+
+      render(
+        <VisitForm
+          onSubmit={onSubmit}
+          choices={{ patientId: { kind: "asked", ask, labelOf: () => undefined } }}
+        />,
+      );
+      await user.type(box(/^Patient/), "t 13");
+      await pass(249);
+
+      // Not on each key, and not yet.
+      expect(ask).not.toHaveBeenCalledWith("t 13");
+      expect(ask).not.toHaveBeenCalledWith("t 1");
+
+      await pass(1);
+
+      expect(ask).toHaveBeenCalledWith("t 13");
+
+      await reply("t 13");
+
+      expect(listed()).toEqual([
+        "Patient 13",
+        "Patient 130",
+        "Patient 131",
+        "Patient 132",
+        "Patient 133",
+        "Patient 134",
+      ]);
+
+      await user.click(screen.getByRole("option", { name: "Patient 131" }));
+      expect(box(/^Patient/).value).toBe("Patient 131");
+
+      await user.type(screen.getByLabelText(/Reason/), "Check-up");
+      await user.click(screen.getByRole("button", { name: "Submit" }));
+      await pass(0);
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      // The room was left alone, which each state library holds in its own way.
+      expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+        patientId: keyOf("Patient 131"),
+        reason: "Check-up",
+      });
+    });
+
+    it("drops an answer to a question that is no longer the one asked", async () => {
+      const user = typing();
+      const { ask, reply } = held();
+
+      render(
+        <VisitForm
+          onSubmit={vi.fn()}
+          choices={{ patientId: { kind: "asked", ask, labelOf: () => undefined } }}
+        />,
+      );
+      await user.type(box(/^Patient/), "12");
+      await pass(250);
+      await user.type(box(/^Patient/), "3");
+      await pass(250);
+
+      expect(ask).toHaveBeenCalledWith("12");
+      expect(ask).toHaveBeenCalledWith("123");
+
+      // The first question's answer comes last of all, and is not shown.
+      await reply("123");
+      await reply("12");
+
+      expect(listed()).toEqual(["Patient 123"]);
+    });
+
+    it("says when nothing matches", async () => {
+      const user = typing();
+      const { ask, reply } = held();
+
+      render(
+        <VisitForm
+          onSubmit={vi.fn()}
+          choices={{ patientId: { kind: "asked", ask, labelOf: () => undefined } }}
+        />,
+      );
+      await user.type(box(/^Patient/), "Zola");
+      await pass(250);
+      await reply("Zola");
+
+      expect(listed()).toEqual([]);
+      expect(told("No patient found.")).toBe(true);
+    });
+
+    it("shows a record held that no answer lists by what it is called, and by its key until that is known", async () => {
+      const elsewhere = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+      const ask = vi.fn(async (typed: string) => answer(typed));
+
+      visit.reset(visitValuesFrom({ patientId: elsewhere, reason: "Check-up" }));
+
+      const { rerender } = render(
+        <VisitForm
+          onSubmit={vi.fn()}
+          choices={{ patientId: { kind: "asked", ask, labelOf: () => undefined } }}
+        />,
+      );
+
+      expect(box(/^Patient/).value).toBe(elsewhere);
+
+      // The page has read it since.
+      rerender(
+        <VisitForm
+          onSubmit={vi.fn()}
+          choices={{
+            patientId: {
+              kind: "asked",
+              ask,
+              labelOf: (key) => (key === elsewhere ? "Ada Lovelace" : undefined),
+            },
+          }}
+        />,
+      );
+
+      expect(box(/^Patient/).value).toBe("Ada Lovelace");
+      expect(visit.values().patientId).toBe(elsewhere);
+    });
+
+    it("takes a key typed where the records were refused", async () => {
+      const user = typing();
+      const onSubmit = vi.fn();
+      const { ask, refuse } = held();
+
+      render(
+        <VisitForm
+          onSubmit={onSubmit}
+          choices={{ patientId: { kind: "asked", ask, labelOf: () => undefined } }}
+        />,
+      );
+      await user.click(box(/^Patient/));
+      await pass(0);
+      await refuse("");
+
+      // Nothing alarming is said, and the list is gone.
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      await user.type(box(/^Patient/), ada);
+      await user.type(screen.getByLabelText(/Reason/), "Check-up");
+      await user.click(screen.getByRole("button", { name: "Submit" }));
+      await pass(0);
+
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ patientId: ada, reason: "Check-up" });
+    });
   });
 });

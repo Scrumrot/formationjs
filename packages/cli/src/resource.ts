@@ -836,6 +836,15 @@ const relatedOf = (resource: Resource): readonly ListPageRelated[] => {
               noun: spoken(reference.to.name).toLowerCase(),
               key: reference.to.key.name,
               ...(reference.to.label === undefined ? {} : { label: reference.to.label }),
+              // Where its label can be asked about, a form's pick of one of
+              // more records than a page holds asks as somebody types; where
+              // not, the key past those is typed.
+              ...(reference.to.labelContains === undefined
+                ? {}
+                : { contains: reference.to.labelContains }),
+              // And where its list has the label's order, the records are
+              // asked for in it: a list to look down for a name.
+              ...(reference.to.labelSort === undefined ? {} : { sort: reference.to.labelSort }),
             },
             // Picked in the form where the form has the field: one the
             // server fills is not in it.

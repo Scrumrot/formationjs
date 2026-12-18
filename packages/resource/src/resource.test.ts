@@ -1513,13 +1513,76 @@ describe("what a record is known by where another points at it", () => {
       label: "name",
       operations: ["list", "read"],
     });
-    // And as a project reads each schema before any is a resource.
+    // And as a project reads each schema before any is a resource, with
+    // what its list is asked by for the records whose label holds some text,
+    // and what it is put in the label's order by.
     expect(
       targetFromForm(form([field("name", text)], "Customer"), { operations: ["read", "list"] }),
-    ).toEqual([referenceTarget(customer)]);
+    ).toEqual([
+      { ...referenceTarget(customer), labelContains: "name.contains", labelSort: "name" },
+    ]);
     // Refused as a resource, and said there: here only left out.
     expect(
       targetFromForm(form([field("name", text)], "Customer"), { label: "nope" })[0]?.label,
+    ).toBeUndefined();
+  });
+
+  it("says what its list is asked by for a label that holds some text, where it can be", () => {
+    const labelContains = (
+      fields: readonly FieldNode[],
+      options: Parameters<typeof targetFromForm>[1] = {},
+    ): string | undefined => targetFromForm(form(fields, "Customer"), options)[0]?.labelContains;
+    const asSelf = (fields: readonly FieldNode[], options: ResourceOptions = {}) =>
+      resource(
+        [...fields, field("next", uuid, { optional: true, references: { resource: "Customer" } })],
+        options,
+        "Customer",
+      ).references[0]?.to.labelContains;
+
+    // Text somebody types: asked by its `.contains`, as the project reads it
+    // and as the resource reads itself.
+    expect(labelContains([field("name", text)])).toBe("name.contains");
+    expect(asSelf([field("name", text)])).toBe("name.contains");
+    // A label that is a number is shown, and not searched.
+    expect(labelContains([field("code", whole)], { label: "code" })).toBeUndefined();
+    expect(asSelf([field("code", whole)], { label: "code" })).toBeUndefined();
+    // No label: the key is shown, and typed past the records a page holds.
+    expect(labelContains([field("total", whole)])).toBeUndefined();
+    // A list that cannot be asked for has nothing to ask.
+    expect(labelContains([field("name", text)], { operations: ["read"] })).toBeUndefined();
+    // Nor do routes formation did not write, which read no such parameter.
+    const theirs = [field("id", uuid), field("name", text)];
+
+    expect(labelContains(theirs)).toBe("name.contains");
+    expect(labelContains(theirs, { heldElsewhere: true })).toBeUndefined();
+  });
+
+  it("says what its list is put in the label's order by, where the label has an order", () => {
+    const labelSort = (
+      fields: readonly FieldNode[],
+      options: Parameters<typeof targetFromForm>[1] = {},
+    ): string | undefined => targetFromForm(form(fields, "Customer"), options)[0]?.labelSort;
+    const asSelf = (fields: readonly FieldNode[], options: ResourceOptions = {}) =>
+      resource(
+        [...fields, field("next", uuid, { optional: true, references: { resource: "Customer" } })],
+        options,
+        "Customer",
+      ).references[0]?.to.labelSort;
+
+    // By the label itself, as the project reads it and as the resource reads
+    // itself: a list to pick from is looked down for a name.
+    expect(labelSort([field("name", text)])).toBe("name");
+    expect(asSelf([field("name", text)])).toBe("name");
+    // A number has an order too, though nobody searches it.
+    expect(labelSort([field("code", whole)], { label: "code" })).toBe("code");
+    expect(asSelf([field("code", whole)], { label: "code" })).toBe("code");
+    // No label: the list's own order.
+    expect(labelSort([field("total", whole)])).toBeUndefined();
+    // A list that cannot be asked for is put in no order.
+    expect(labelSort([field("name", text)], { operations: ["read"] })).toBeUndefined();
+    // Nor do routes formation did not write read a `sort` of formation's.
+    expect(
+      labelSort([field("id", uuid), field("name", text)], { heldElsewhere: true }),
     ).toBeUndefined();
   });
 });

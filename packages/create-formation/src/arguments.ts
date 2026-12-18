@@ -18,7 +18,8 @@ export const createArguments = (argv: readonly string[]): readonly string[] => [
  * on, out of `flags` (each as it is typed: `--dry-run`).
  *
  * `npm create formation my-app -- --template fullstack` hands on what follows
- * the `--`. PowerShell takes that `--` before npm sees it, so npm reads
+ * the `--`. In PowerShell some versions of npm lose that `--` on the way in
+ * (11.4 does; 10.9, which is newer in this, does not), so npm reads
  * `--template` as a setting of its own and this package is run with
  * `my-app fullstack`: a command with one argument too many, and nothing to say
  * why. Worse is `-- --dry-run`, which npm keeps whole and then runs this
@@ -53,8 +54,8 @@ export const keptMessage = (kept: readonly string[]): string =>
   [
     `npm kept ${kept.join(", ")} for itself, so nothing was created.`,
     "",
-    "PowerShell takes the -- that hands the rest of the line to this command.",
-    "Put it in quotes:",
+    "In PowerShell, some versions of npm lose the -- that hands the rest of the",
+    "line to this command. Put it in quotes:",
     "",
     "  npm create formation@latest my-app '--' --template fullstack",
     "",

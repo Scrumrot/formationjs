@@ -106,6 +106,20 @@ export type RelatedTarget = Readonly<{
   key: string;
   /** The property it is known by, where it has one. Absent, a record is shown by its key. */
   label?: string;
+  /**
+   * The member of its client's list filter that asks for the records whose
+   * label holds some text (\`name.contains\`), where its label can be asked
+   * about that way. Given, a form's pick of one of more records than a list
+   * gives at once asks it as somebody types. Absent, a key past those is typed.
+   */
+  contains?: string;
+  /**
+   * The field its client's list is put in order by for the order of what its
+   * records are called (`name`), where its label has an order. Given, the
+   * records a form picks from are asked for in it. Absent, they come in the
+   * list's own order.
+   */
+  sort?: string;
 }>;
 
 export type ListPageStateInput = Readonly<{
@@ -379,6 +393,39 @@ const useRelatedText = (limit: number): string => `
 const ALL_AT_ONCE = ${limit};
 
 /**
+ * How many records a form's pick asks for at a time, where it asks as somebody
+ * types: a list to look down, and not a page of the table.
+ */
+const PICK_PAGE = 20;
+
+/** One record a form's pick offers: its key, and what it is called. */
+type RelatedChoice<Key> = Readonly<{ value: Key; label: string }>;
+
+/**
+ * Where a form's pick finds the records a field points at: what the form's
+ * \`choices\` takes for the field (its \`PickFrom\`), said again here so that
+ * the page imports nothing of the form's controls. Every record there is
+ * (\`known\`), or a question asked as somebody types (\`asked\`).
+ */
+type RelatedPick<Key> =
+  | Readonly<{ kind: "known"; choices: readonly RelatedChoice<Key>[] }>
+  | Readonly<{
+      kind: "asked";
+      ask: (
+        typed: string,
+      ) => Promise<Readonly<{ choices: readonly RelatedChoice<Key>[]; total: number }> | undefined>;
+      labelOf: (key: string) => string | undefined;
+    }>;
+
+/**
+ * The order a list is asked for, as part of what it is asked: by the field
+ * named, and nothing where none is, which is the list's own order.
+ */
+const ordered = <By extends string>(
+  by: By | undefined,
+): Readonly<{ sort?: Readonly<{ by: By }> }> => (by === undefined ? {} : { sort: { by } });
+
+/**
  * What the page knows of the records one field points at. Kept beside the
  * client it is about (\`of\`): a client handed in later knows nothing yet.
  */
@@ -406,19 +453,30 @@ const knowing = <Key>(of: unknown): Known<Key> => ({
  * Asks another resource about the records one field points at: the first page
  * of them, as many as a list gives at once, and then each key in view that was
  * not on it, once. What comes of it is a label for any key (the key itself
- * until it is known, and where it cannot be) and, where that page held every
- * record there is, all of them to pick from. With more than that, nothing is
- * offered to pick: a form that offered some would hide the rest.
+ * until it is known, and where it cannot be), and where a form picks one,
+ * where it is picked from: every record there is, where that page held them
+ * all, and otherwise a question asked as somebody types, where the label can
+ * be asked about (\`search\`). Where it cannot, the key is typed: a form that
+ * offered the first page would hide the rest. The records are asked for in
+ * the order of what they are called, where the list has that order (\`by\`):
+ * a list to pick from is looked down for a name.
  *
  * Nothing here is said to the person looking. An answer that is not the
  * records (they may not list them, the server did not answer) leaves every key
  * as it is and the field typed, which is the page as it is without this.
  */
-const useRelated = <Key extends string | number, Item>(
-  related: Related<Key, Item> | undefined,
+const useRelated = <Key extends string | number, Item, Filter = never, By extends string = never>(
+  related: Related<Key, Item, Filter, By> | undefined,
   inView: readonly Key[],
   keyOf: (item: Item) => Key,
   labelOf: (item: Item) => string,
+  // How a pick's typing narrows the list: the filter that asks for the
+  // records whose label holds it. \`undefined\` where the field is not picked
+  // or its label cannot be asked about.
+  search: ((typed: string) => Filter) | undefined,
+  // The field the records are put in order by: what they are called.
+  // \`undefined\` where the list has no such order, and they come in its own.
+  by: By | undefined,
   // How many times the page has written to the records asked about, where
   // they are its own: each write is a reason to ask again.
   written = 0,
@@ -434,7 +492,7 @@ const useRelated = <Key extends string | number, Item>(
     // the list's own question is.
     const question = new AbortController();
 
-    void client.list({ limit: ALL_AT_ONCE, offset: 0 }).then(({ page }) => {
+    void client.list({ limit: ALL_AT_ONCE, offset: 0, ...ordered(by) }).then(({ page }) => {
       if (question.signal.aborted) return;
 
       const items = page?.items ?? [];
@@ -454,7 +512,7 @@ const useRelated = <Key extends string | number, Item>(
     return () => question.abort();
     // Not \`keyOf\` and \`labelOf\`: they read a record the same way every time,
     // and are made again on every render.
-  }, [client, written]);
+  }, [client, by, written]);
 
   // Each key in view that the first page did not hold and nobody has asked
   // for yet, once each. Not while the first page is on its way, which may
@@ -491,12 +549,51 @@ const useRelated = <Key extends string | number, Item>(
     // the next while the keys are.
   }, [client, read, wanted]);
 
+  // What a pick asks as somebody types: the first records whose label holds
+  // it, and how many hold it in all. With nothing typed, the first records,
+  // asked for with no filter: one that asks for an empty text would leave out
+  // the records with no label at all. Made once for each client, since a pick
+  // takes a new \`ask\` for a new question.
+  const searches = search !== undefined;
+  const ask = useMemo(
+    () =>
+      client === undefined || search === undefined
+        ? undefined
+        : (typed: string) =>
+            client
+              .list(
+                typed === ""
+                  ? { limit: PICK_PAGE, offset: 0, ...ordered(by) }
+                  : { limit: PICK_PAGE, offset: 0, filter: search(typed), ...ordered(by) },
+              )
+              .then(({ page }) =>
+                page === undefined
+                  ? undefined
+                  : {
+                      choices: page.items.map((item) => ({
+                        value: keyOf(item),
+                        label: labelOf(item),
+                      })),
+                      total: page.total,
+                    },
+              ),
+    // Not \`search\`, \`keyOf\` and \`labelOf\`: they ask and read the same way
+    // every time, and are made again on every render.
+    [client, searches, by],
+  );
+  const choices: RelatedPick<Key> | undefined =
+    known.choices !== undefined
+      ? { kind: "known", choices: known.choices }
+      : known.listed === "listed" && ask !== undefined
+        ? { kind: "asked", ask, labelOf: (text: string) => known.labels.get(text) }
+        : undefined;
+
   return {
     shown: (key: Key): RelatedShown => ({
       label: known.labels.get(String(key)) ?? String(key),
       link: related?.linkTo?.(key),
     }),
-    choices: known.choices,
+    choices,
   };
 };
 `;
@@ -943,7 +1040,18 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
         ${at("row", related.field)} === undefined || ${at("row", related.field)} === null ? [] : [${at("row", related.field)}],
       ),
       (item) => ${keyOf(related)},
-      (item) => ${labelOf(related)},${when(related.own, "\n      view.written,")}
+      (item) => ${labelOf(related)},
+      ${
+        // Asked as somebody types only where the form picks it and its label
+        // can be asked about.
+        related.to.contains !== undefined && picks.includes(related)
+          ? `(typed) => ({ ${keyed(related.to.contains)}: typed })`
+          : "undefined"
+      },
+      ${
+        // In the order of what they are called, where their list has it.
+        related.to.sort === undefined ? "undefined" : JSON.stringify(related.to.sort)
+      },${when(related.own, "\n      view.written,")}
     ),`,
     )
     .join("\n");
@@ -1043,7 +1151,7 @@ const importedFrom = (reply: ImportReply): Imported => {
   // React's own types, where the page has a handler typed by one.
   const reactTypes = [...(can.import ? ["ChangeEvent"] : []), ...(relates ? ["MouseEvent"] : [])];
 
-  const content = `import { useEffect, ${when(can.import, "useRef, ")}useState } from "react";
+  const content = `import { useEffect, ${when(relates, "useMemo, ")}${when(can.import, "useRef, ")}useState } from "react";
 ${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "react";\n`)}${typeImports}
 ${when(
   form !== undefined && edits,
@@ -1685,9 +1793,10 @@ ${pointing.map((related) => `      ${keyed(related.field)}: ${at("pointed", rela
       picks.length > 0,
       `
     /**
-     * What the form picks each such field from: every record there is, where
-     * they all came at once, and otherwise nothing, so that the key is typed
-     * and every record stays within reach.
+     * Where the form picks each such field from: every record there is, where
+     * they all came at once; a question asked as somebody types, where there
+     * are more and their label can be asked about; and otherwise nothing, so
+     * that the key is typed and every record stays within reach.
      */
     choices: {
 ${picks.map((related) => `      ${keyed(related.field)}: ${at("pointed", related.field)}.choices,`).join("\n")}
