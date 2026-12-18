@@ -133,10 +133,7 @@ The same rules, keyword by keyword:
 | `default`                                      | the value the form starts at     |                                             | filled in when a field is left out (see below) |
 
 A list is narrowed and sorted only by top-level fields. Labels for the options of a choice
-come from `oneOf` of `{ "const", "title" }`, or from `enum` with `x-enumNames`. An
-option that is the empty text (`""`) is warned about from 0.6.0 (`emit/blank-option`): a
-control holds nothing chosen as the empty text, so that option, picked, looks like no
-choice. A
+come from `oneOf` of `{ "const", "title" }`, or from `enum` with `x-enumNames`. A
 discriminated union (`z.discriminatedUnion`, or `oneOf` with a `discriminator`) is drawn as
 a picker for the branch and then that branch's fields.
 
