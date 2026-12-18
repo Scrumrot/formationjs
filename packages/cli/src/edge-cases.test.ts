@@ -188,6 +188,20 @@ describe("an option that is the empty string", () => {
     expect(bare).toContain('option.value === "" ? "__empty__" : Stringoption.value');
     expect(bare).toContain('value === "__none__" || value === "__empty__" ? "" : value');
   });
+
+  it("is said to look like nothing chosen, under either kit, and only where there is one", async () => {
+    const blank = object("Build", { release: { enum: ["", "v1"] }, channel: { enum: ["a", "b"] } });
+    const warned = (said: readonly string[]): readonly string[] =>
+      said.filter((message) => message.includes("also how the control holds nothing chosen"));
+
+    // Once, for the field that has it: the form is written all the same.
+    expect(warned((await form(blank)).said)).toHaveLength(1);
+    expect(warned((await form(blank, "zustand", "shadcn")).said)).toHaveLength(1);
+    // And nothing of a choice whose options all say something.
+    expect(warned((await form(object("Build", { channel: { enum: ["a", "b"] } }))).said)).toEqual(
+      [],
+    );
+  });
 });
 
 describe("a property called __proto__", () => {

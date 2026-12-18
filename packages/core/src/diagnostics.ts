@@ -42,6 +42,10 @@ export type DiagnosticCode =
   | "emit/capability-unsupported"
   | "emit/branch-conflict"
   | "emit/placeholder-required"
+  // A choice one of whose options is the empty text, which is also how a
+  // control holds nothing chosen: the form is written, and cannot show that
+  // option as chosen. See `blankOption` in assemble.ts.
+  | "emit/blank-option"
   // A note, beside Rust that was written: see `lintNote` in api-axum.
   | "emit/identifier-lints"
   // The run: what stops a delivery, or qualifies it, that is neither the schema's
