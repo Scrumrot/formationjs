@@ -1577,7 +1577,7 @@ describe("a page whose records point at others", () => {
 
   it("shows each record by what it is called, and its key until then", () => {
     expect(source).toContain(
-      "(item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),",
+      '(item) => String(item.name ?? "").trim() === "" ? String(item.id) : String(item.name),',
     );
     expect(source).toContain("(item) => String(item.badge),");
     expect(source).toContain("label: known.labels.get(String(key)) ?? String(key),");
@@ -1601,7 +1601,7 @@ describe("a page whose records point at others", () => {
     expect(searched).toContain('import { useEffect, useMemo, useState } from "react";');
     // The other resource's list is typed to take the filter that asks.
     expect(searched).toContain(
-      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, Readonly<{ "name.contains"?: string }>> | undefined;',
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null | undefined }>, Readonly<{ "name.contains"?: string }>> | undefined;',
     );
     // Asked by its label, twenty at a time, and the first twenty with no
     // filter at all where nothing is typed.
@@ -1651,13 +1651,13 @@ describe("a page whose records point at others", () => {
     // in the order of its keys is no list to look down for a name.
     expect(both).toContain('(typed) => ({ "name.contains": typed }),\n      "name",\n    ),');
     expect(both).toContain(
-      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, Readonly<{ "name.contains"?: string }>, "name"> | undefined;',
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null | undefined }>, Readonly<{ "name.contains"?: string }>, "name"> | undefined;',
     );
     // In order where it cannot be searched: the filter is said to be none,
     // since the order comes after it.
     expect(ordered).toContain('      undefined,\n      "name",\n    ),');
     expect(ordered).toContain(
-      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>, never, "name"> | undefined;',
+      'wardId?: Related<string, Readonly<{ id: string; name?: string | number | null | undefined }>, never, "name"> | undefined;',
     );
     // And the list's own order where it has no other.
     expect(source).toContain(
@@ -1670,10 +1670,10 @@ describe("a page whose records point at others", () => {
     // No `contains`: a label that is a number or a choice, or no label at all.
     expect(source).not.toContain(".contains");
     expect(source).toContain(
-      "(item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),\n      undefined,",
+      '(item) => String(item.name ?? "").trim() === "" ? String(item.id) : String(item.name),\n      undefined,',
     );
     expect(source).toContain(
-      "wardId?: Related<string, Readonly<{ id: string; name?: string | number | null }>> | undefined;",
+      "wardId?: Related<string, Readonly<{ id: string; name?: string | number | null | undefined }>> | undefined;",
     );
   });
 

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { parseDocument } from "./parse-document.js";
 import { generateForm } from "./pipeline.js";
+import { generateProject } from "./project.js";
 import { generateResource } from "./resource.js";
 import { reexport, schemaExportFor } from "./schema-export.js";
 
@@ -171,6 +172,114 @@ describe("names that fold to one", () => {
 
     expect(components.length).toBe(12);
     expect(new Set(components).size).toBe(12);
+  });
+});
+
+describe("two resources whose names meet in the API's description", () => {
+  // A description has one schema to a name, and every resource files several
+  // under names made of its own: the record, what is sent, a page, an issue,
+  // an issue of a row in a file, and the record without the key the server
+  // adds. A project checks the names its resources say they file. They said
+  // five, and filed up to seven.
+  const project = async (
+    folder: string,
+    names: readonly string[],
+    api: "hono" | "axum" = "hono",
+    // What the first of them does, where it is not everything.
+    operations?: readonly string[],
+  ): Promise<Awaited<ReturnType<typeof generateProject>>> => {
+    const root = join(state.directory, folder);
+
+    await mkdir(join(root, "schemas"), { recursive: true });
+    await Promise.all(
+      names.map((name) =>
+        writeFile(
+          join(root, "schemas", `${name}.json`),
+          JSON.stringify(object(name, { label: text }, ["label"])),
+        ),
+      ),
+    );
+
+    return generateProject(
+      {
+        server: {
+          api,
+          out: "src/resources",
+          // The module that mounts them all, which is where their schemas meet.
+          app: api === "axum" ? "src/app.rs" : "src/app.ts",
+          openapi: "/openapi.json",
+        },
+        resources: names.map((name, at) => ({
+          schema: `schemas/${name}.json`,
+          ...(at === 0 && operations !== undefined ? { operations } : {}),
+        })),
+      },
+      root,
+    );
+  };
+  const errors = (outcome: Awaited<ReturnType<typeof generateProject>>): readonly string[] =>
+    outcome.diagnostics
+      .filter((diagnostic) => diagnostic.severity === "error")
+      .map((diagnostic) => diagnostic.message);
+
+  it("are refused where one is the other's issue of a row, and both are named", async () => {
+    // `Order` takes a file of records, and an issue of one of its rows is an
+    // `OrderRowIssue`: the name of the other resource's record. The app
+    // spread both into one object, and the second replaced the first.
+    const refused = await project("row-issue", ["Order", "OrderRowIssue"]);
+
+    expect(refused.kind).toBe("failed");
+    expect(errors(refused)).toHaveLength(1);
+    expect(errors(refused)[0]).toContain('"Order" and "OrderRowIssue"');
+    expect(errors(refused)[0]).toContain('both call a schema "OrderRowIssue"');
+    expect(errors(refused)[0]).toContain('Give one a different "name".');
+  });
+
+  it("are refused where one is the other's record without its key", async () => {
+    const refused = await project("without-key", ["Order", "OrderWithoutKey"]);
+
+    expect(refused.kind).toBe("failed");
+    expect(errors(refused)[0]).toContain('both call a schema "OrderWithoutKey"');
+  });
+
+  it("are refused the same way where the routes are Rust", async () => {
+    const refused = await project("row-issue-rust", ["Order", "OrderRowIssue"], "axum");
+
+    expect(refused.kind).toBe("failed");
+    expect(errors(refused)[0]).toContain('both call a schema "OrderRowIssue"');
+  });
+
+  it("are refused where one's issue of a row is the other's issue, in either language", async () => {
+    // An `Order`'s issue of a row and an `OrderRow`'s issue: two shapes, one
+    // name. The Rust output listed what it files and has always refused the
+    // pair; the TypeScript output filed the same and listed less.
+    const refused = await Promise.all([
+      project("row", ["Order", "OrderRow"]),
+      project("row-rust", ["Order", "OrderRow"], "axum"),
+    ]);
+
+    expect(refused.map((outcome) => outcome.kind)).toEqual(["failed", "failed"]);
+    expect(refused.map((outcome) => errors(outcome)[0])).toEqual(
+      refused.map(
+        () =>
+          '"Order" and "OrderRow" both call a schema "OrderRowIssue" in the API\'s description, where there is one schema to a name: the second would replace the first, and the document would describe one of them wrongly without being invalid. Give one a different "name".',
+      ),
+    );
+  });
+
+  it("are let through where the first takes no file, and so files no issue of a row", async () => {
+    const through = await Promise.all(
+      (["hono", "axum"] as const).map((api) =>
+        project(`row-read-only-${api}`, ["Order", "OrderRow"], api, ["list", "read"]),
+      ),
+    );
+
+    expect(through.map(errors)).toEqual([[], []]);
+  });
+
+  it("are let through where no name of one is a name of the other", async () => {
+    expect(errors(await project("apart", ["Order", "OrderLine"]))).toEqual([]);
+    expect(errors(await project("apart-rust", ["Order", "OrderLine"], "axum"))).toEqual([]);
   });
 });
 

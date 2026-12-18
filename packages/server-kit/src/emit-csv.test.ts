@@ -224,4 +224,66 @@ describe("whether a list is asked for as CSV", () => {
   it("is not, where the header holds anything but printable ASCII", () => {
     expect(asksForCsv("text/csv, café")).toBe(false);
   });
+
+  it("is not, where JSON is weighed more than CSV: a client that would sooner have it gets it", () => {
+    // Every entry that named text/csv with a weight above nothing was a
+    // request for CSV, whatever else the header preferred to it.
+    expect(asksForCsv("application/json, text/csv;q=0.1")).toBe(false);
+    expect(asksForCsv("text/csv;q=0.8, application/json;q=0.9")).toBe(false);
+    expect(asksForCsv("text/csv;q=0.001, application/json;q=0.002")).toBe(false);
+    // JSON is what "anything" is answered with, so a wildcard weighs for it,
+    // the nearer one first: `application/*` before `*/*`.
+    expect(asksForCsv("text/csv;q=0.5, */*")).toBe(false);
+    expect(asksForCsv("text/csv;q=0.5, application/*;q=0.6, */*;q=0.1")).toBe(false);
+  });
+
+  it("is, where CSV is weighed as much as JSON or more: it was named, and JSON was not preferred", () => {
+    expect(asksForCsv("application/json, text/csv")).toBe(true);
+    expect(asksForCsv("text/csv, */*")).toBe(true);
+    expect(asksForCsv("text/csv, */*;q=0.8")).toBe(true);
+    expect(asksForCsv("text/csv;q=0.5, application/json;q=0.5")).toBe(true);
+    expect(asksForCsv("text/csv;q=0.5, application/*;q=0.1, */*")).toBe(true);
+    expect(asksForCsv("text/csv;q=0.5, application/json;q=0.4, */*")).toBe(true);
+    expect(asksForCsv("text/csv;q=1.000, application/json;q=1")).toBe(true);
+    // Nothing else these routes answer with is weighed: only JSON is.
+    expect(asksForCsv("text/html, text/csv;q=0.1")).toBe(true);
+    // A weight HTTP does not write is no weight: the entry is taken whole.
+    expect(asksForCsv("application/json;q=0.5, text/csv;q=2")).toBe(true);
+    expect(asksForCsv("application/json, text/csv;q=0.1234")).toBe(true);
+  });
+
+  it("is, where text/csv is named twice and once with a weight: the most it was given", () => {
+    expect(asksForCsv("text/csv;q=0, text/csv")).toBe(true);
+    expect(asksForCsv("text/csv;q=0.2, application/json;q=0.5, text/csv;q=0.9")).toBe(true);
+    expect(asksForCsv("text/csv, application/json;q=0.5, application/json")).toBe(true);
+    expect(asksForCsv("text/csv;q=0.7, application/json;q=0.5, application/json")).toBe(false);
+  });
+
+  it("takes the less of two weights one entry states: a weight of nothing among them is still nothing", () => {
+    // As it was before weights were compared, and as the Rust routes answer.
+    expect(asksForCsv("text/csv;q=1;q=0")).toBe(false);
+    expect(asksForCsv("text/csv;q=0;q=1")).toBe(false);
+    expect(asksForCsv("text/csv;q=0.9;q=0.2, application/json;q=0.5")).toBe(false);
+    expect(asksForCsv("text/csv;q=0.9;q=0.6, application/json;q=0.5")).toBe(true);
+    expect(asksForCsv("text/csv, application/json;q=1;q=0")).toBe(true);
+  });
+
+  it("reads a comma or a semicolon inside quotes as part of a parameter, and not as the end of one", () => {
+    // Cut at every comma, `ext="a,b"; q=0` was two entries, and the weight of
+    // nothing was the second one's: the first asked for CSV.
+    expect(asksForCsv('text/csv; ext="a,b"; q=0')).toBe(false);
+    expect(asksForCsv('text/csv; ext="a;b"; q=0')).toBe(false);
+    expect(asksForCsv('text/csv; ext="a\\",b"; q=0')).toBe(false);
+    expect(asksForCsv('application/json; ext=", text/csv"')).toBe(false);
+    expect(asksForCsv('application/json; ext="; q=0", text/csv;q=0.5')).toBe(false);
+    // And one that is only text in quotes is no weight.
+    expect(asksForCsv('text/csv; ext="q=0"')).toBe(true);
+    expect(asksForCsv('text/csv; ext="a,b"')).toBe(true);
+    expect(asksForCsv('text/csv; ext="a,b", application/json;q=0.5')).toBe(true);
+  });
+
+  it("is not, where a quote is opened and never closed: there is no telling where an entry ends", () => {
+    expect(asksForCsv('text/csv; ext="a')).toBe(false);
+    expect(asksForCsv('application/json; ext=", text/csv')).toBe(false);
+  });
 });

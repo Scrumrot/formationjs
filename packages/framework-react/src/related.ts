@@ -82,12 +82,27 @@ export type Related<Key, Item, Filter = never, By extends string = never> = Read
 }>;
 `;
 
-/** One of the other resource's records, as a type: its key, and what it is known by. */
+/**
+ * One of the other resource's records, as a type: its key, and what it is
+ * known by.
+ *
+ * The label is written as loosely as a label can be held, since the page is
+ * not told how the other resource declares it: there or left out, and text, a
+ * number, null or `undefined`. The last is said, and not left to the `?`.
+ * Every template sets `exactOptionalPropertyTypes`, under which `?` alone
+ * means left out and never `undefined`, and Zod types a field that may be
+ * left out as `?: string | undefined`. Without it, a client whose records
+ * have an optional label was not one this type takes (TS2375).
+ *
+ * The key needs none of that: every record has one.
+ */
 const itemType = (related: RelatedField): string => {
   const { key, label } = related.to;
 
   return `Readonly<{ ${keyed(key)}: ${related.key}${
-    label === undefined || label === key ? "" : `; ${keyed(label)}?: string | number | null`
+    label === undefined || label === key
+      ? ""
+      : `; ${keyed(label)}?: string | number | null | undefined`
   } }>`;
 };
 
@@ -141,11 +156,18 @@ export const keyOf = (related: RelatedField): string => at("item", related.to.ke
  * How one of the other resource's records is read as what it is called, as the
  * body of `(item) => ...`: its label where it has one, and its key where it
  * has none or holds nothing in it.
+ *
+ * Nothing is `undefined`, null, the empty text and text that is only space:
+ * each is drawn as nothing, and where the label is a link, as a link nobody
+ * can see or click. So all four are asked in one question, of the label as
+ * text. What is shown is the label as it is held, untrimmed: only whether
+ * there is anything to show is asked of it. A form's pick reads a record by
+ * this too, and so offers a record with a blank label by its key.
  */
 export const labelOf = (related: RelatedField): string => {
   const { key, label } = related.to;
 
   return label === undefined || label === key
     ? `String(${at("item", key)})`
-    : `${at("item", label)} === undefined || ${at("item", label)} === null ? String(${at("item", key)}) : String(${at("item", label)})`;
+    : `String(${at("item", label)} ?? "").trim() === "" ? String(${at("item", key)}) : String(${at("item", label)})`;
 };

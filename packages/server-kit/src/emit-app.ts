@@ -4,6 +4,7 @@ import { isGuarded, operations, rolesNamed } from "@formationjs/resource";
 
 import type { AppComposer, Mounted } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
+import { auditEntryType } from "./emit-audit-entry.js";
 import { callerType } from "./emit-handlers.js";
 import { sentOnce } from "./emit-headers.js";
 import { SECURITY_SCHEME } from "./emit-openapi.js";
@@ -404,6 +405,13 @@ const takesAudit = (entry: Mounted, audited: Audited | undefined): boolean =>
  * things a read can be beside the four, and how many records a list handed
  * over, and says so.
  *
+ * It has `created` always, as it has all four writes always: a create can be
+ * a file of records, whose entry says how many it stored. The handlers have
+ * written that into their entries since they took a file, and this type did
+ * not have it, so an `audit` typed by it could not read what it was handed.
+ * The parts are now written from the one list both modules share
+ * (`auditEntryType`), which will not compile with one of them unsaid here.
+ *
  * How the request arrived is in every entry (`emit-arrival.ts`), and its type
  * is declared here for the reason the entry's is: whatever the project hands
  * the app as its `audit` is written against this module, and reads the id and
@@ -444,28 +452,35 @@ const recording = (
   " * addresses, which are personal data where the people are: who may read the",
   " * entries is to be decided with that in mind.",
   " */",
-  `export type ${AUDIT_ENTRY_TYPE} = Readonly<{`,
-  "  /** Which resource: one of `resources`. */",
-  "  resource: string;",
-  audited === "reads-and-writes"
-    ? `  operation: "list" | "read" | "create" | "update" | "revise" | "remove";`
-    : `  operation: "create" | "update" | "revise" | "remove";`,
-  audited === "reads-and-writes"
-    ? "  /** Which record: as the address named it, or as a create made it. A list names none. */"
-    : "  /** Which record: as the address named it, or as a create made it. */",
-  "  key?: string;",
-  `  caller?: ${CALLER_TYPE};`,
-  audited === "reads-and-writes"
-    ? "  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write only. */"
-    : "  /** What it was answered with. Something was changed for 200, 201 and 204 only. */",
-  "  status: number;",
-  ...(audited === "reads-and-writes"
-    ? [
-        "  /** How many records a list handed over, for one that was answered with a page. */",
-        "  returned?: number;",
-      ]
-    : []),
-  `}> & ${ARRIVED_TYPE};`,
+  ...auditEntryType({
+    resource: ["  /** Which resource: one of `resources`. */"],
+    operation: {
+      doc: [],
+      attempts:
+        audited === "reads-and-writes"
+          ? ["list", "read", "create", "update", "revise", "remove"]
+          : ["create", "update", "revise", "remove"],
+    },
+    key: [
+      audited === "reads-and-writes"
+        ? "  /** Which record: as the address named it, or as a create made it. A list names none. */"
+        : "  /** Which record: as the address named it, or as a create made it. */",
+    ],
+    // Some resources ask who is calling and some do not: there where one did.
+    caller: { doc: [], optional: true },
+    status: [
+      audited === "reads-and-writes"
+        ? "  /** What it was answered with. Something was changed for the 200, 201 and 204 of a write only. */"
+        : "  /** What it was answered with. Something was changed for 200, 201 and 204 only. */",
+    ],
+    returned:
+      audited === "reads-and-writes"
+        ? ["  /** How many records a list handed over, for one that was answered with a page. */"]
+        : undefined,
+    created: [
+      "  /** How many records a file of them stored, for a create from a file that stored them. */",
+    ],
+  }),
   "",
   "/**",
   " * Where entries go. It is waited for before the request is answered, so an",

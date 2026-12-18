@@ -1,8 +1,9 @@
-import type { FieldNode, FieldShape } from "@formationjs/core";
-import type { ResourceOptions } from "@formationjs/resource";
+import type { FieldNode, FieldShape, RemoteRoutes } from "@formationjs/core";
+import type { Operation, ReferenceTarget, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 import type { ClientAdapterOutput, Guard } from "@formationjs/server-kit";
 import { emitServerKit, emitWebKit } from "@formationjs/server-kit";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import { fetchAdapter } from "./emit-client.js";
@@ -342,6 +343,172 @@ describe("what a client declares, a method uses", () => {
       'const collection = base === "" ? "/" : base;',
     );
   });
+
+  // The two faults a client can have in what it declares, as the compiler
+  // numbers them: a name that is used and declared nowhere, and (where the
+  // code lands, under `noUnusedLocals`) one that is declared and used nowhere.
+  // The second list is every way TypeScript says "unused".
+  const UNDECLARED: readonly number[] = [2304, 2552];
+  const UNUSED: readonly number[] = [6133, 6192, 6196, 6198];
+
+  /**
+   * What the compiler says of each module's names, with the modules they
+   * import from left unresolved (an import that is not found is another
+   * number, and its names are then `any`, which is all this asks of them).
+   * One program for all of them: the library's own declarations are read once.
+   */
+  const nameFaults = (sources: Readonly<Record<string, string>>): readonly string[] => {
+    const options: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ["lib.es2022.d.ts", "lib.dom.d.ts"],
+      types: [],
+      strict: true,
+      noUnusedLocals: true,
+      noEmit: true,
+      noResolve: true,
+      skipLibCheck: true,
+    };
+    const host = ts.createCompilerHost(options);
+    const held = (path: string): string | undefined => sources[path.replace(/^.*\//, "")];
+    const program = ts.createProgram({
+      rootNames: Object.keys(sources).map((name) => `/clients/${name}`),
+      options,
+      host: {
+        ...host,
+        fileExists: (path) => held(path) !== undefined || host.fileExists(path),
+        readFile: (path) => held(path) ?? host.readFile(path),
+        getSourceFile: (path, version, ...rest) => {
+          const source = path.startsWith("/clients/") ? held(path) : undefined;
+
+          return source === undefined
+            ? host.getSourceFile(path, version, ...rest)
+            : ts.createSourceFile(path, source, version);
+        },
+      },
+    });
+
+    return ts
+      .getPreEmitDiagnostics(program)
+      .filter((entry) => [...UNDECLARED, ...UNUSED].includes(entry.code))
+      .map(
+        (entry) =>
+          `${entry.file?.fileName.replace("/clients/", "") ?? ""}: TS${entry.code} ${ts.flattenDiagnosticMessageText(entry.messageText, " ")}`,
+      );
+  };
+
+  const OPERATIONS: readonly Operation[] = ["list", "read", "create", "update", "delete"];
+  // Every set of operations a resource can have: thirty-one of them.
+  const OPERATION_SETS: readonly (readonly Operation[])[] = Array.from({ length: 31 }, (_, at) =>
+    OPERATIONS.filter((_operation, bit) => (((at + 1) >> bit) & 1) === 1),
+  );
+  const line: ReferenceTarget = {
+    name: "Line",
+    plural: "Lines",
+    slug: "lines",
+    key: { name: "id", type: "uuid", origin: "added", mintedBy: "server" },
+    operations: OPERATIONS,
+  };
+
+  it("declares every name it uses and uses every name it declares, whatever the operations", () => {
+    // A resource that only deletes and is pointed at by another had a reader
+    // for what points at it, written with a decoder that was not: the decoder
+    // was declared by one question (does any method read a record?) and used
+    // by another (can a remove be told what points?). So it is asked of every
+    // set of operations, pointed at and not, narrowed and not, and of both the
+    // key a URL can mistake and the one it cannot.
+    const sources = Object.fromEntries(
+      OPERATION_SETS.flatMap((operations) =>
+        [
+          { shape: "text", fields: [field("id", text), field("total", text)] },
+          { shape: "lines", fields: [field("total", lines)] },
+        ].flatMap(({ shape, fields }) =>
+          [[], [{ from: line, field: "orderId" }]].map((referrers) => [
+            `${shape}-${operations.join("-")}-${referrers.length === 0 ? "alone" : "pointed-at"}.ts`,
+            client(fields, { operations, referrers }),
+          ]),
+        ),
+      ),
+    );
+
+    expect(Object.keys(sources)).toHaveLength(124);
+    expect(nameFaults(sources)).toEqual([]);
+  }, 120_000);
+
+  it("does the same over somebody else's routes, whose readers are other ones", () => {
+    const routes: RemoteRoutes = {
+      collection: "/orders",
+      list: { statuses: [200], items: "data", paging: { kind: "whole" }, parameters: [] },
+      read: { statuses: [200], record: undefined },
+      create: { statuses: [200, 201], record: "data" },
+      update: { statuses: [200], record: undefined, method: "PATCH" },
+      delete: { statuses: [200, 204] },
+    };
+    const sources = Object.fromEntries(
+      OPERATION_SETS.map((operations) => {
+        const outcome = resourceFromForm(
+          { name: "Order", fields: [field("id", text), field("total", text)], diagnostics: [] },
+          { operations },
+        );
+
+        if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+        const kit = emitWebKit({
+          resource: outcome.value,
+          schemaModule: "schema",
+          schemaExport: "orderSchema",
+          schemaOrigin: "generated",
+        });
+
+        return [
+          `remote-${operations.join("-")}.ts`,
+          fetchAdapter({
+            resource: outcome.value,
+            server: kit.binding,
+            // Only the routes the resource has operations for, as a document
+            // that describes fewer gives fewer.
+            routes: {
+              collection: routes.collection,
+              ...Object.fromEntries(
+                operations.map((operation) => [operation, routes[operation]] as const),
+              ),
+            },
+          }).files[0]?.content ?? "",
+        ];
+      }),
+    );
+
+    expect(Object.keys(sources)).toHaveLength(31);
+    expect(nameFaults(sources)).toEqual([]);
+  }, 120_000);
+
+  it("does not take a field's name, in the type of what points at a record, for a use of a helper", () => {
+    // What points is written out as text in a type: `field: "versionIn"`. Were
+    // that read as a call, a helper nothing calls would be declared for it.
+    const source = client([field("total", lines)], {
+      operations: ["delete"],
+      referrers: [{ from: line, field: "versionIn" }],
+    });
+
+    expect(source).toContain('field: "versionIn"');
+    expect(source).toContain("const referrerIn = ");
+    expect(source).toContain("const decode = ");
+    expect(source).not.toContain("const versionIn = ");
+    expect(nameFaults({ "named-as-a-helper.ts": source })).toEqual([]);
+  }, 120_000);
+
+  it("is told of a name that is missing, and of one nothing uses: the check above can fail", () => {
+    expect(
+      nameFaults({
+        "missing.ts": "export const answer = (): unknown => UNDECODED;",
+        "unused.ts": 'const UNDECODED = Symbol("undecoded");\nexport const answer = 1;',
+      }),
+    ).toEqual([
+      "missing.ts: TS2304 Cannot find name 'UNDECODED'.",
+      "unused.ts: TS6133 'UNDECODED' is declared but its value is never read.",
+    ]);
+  }, 120_000);
 });
 
 describe("a key no address can end in", () => {
@@ -811,5 +978,105 @@ describe("a client for routes that ask who is calling", () => {
     const source = guarded({ list: signedIn, read: signedIn });
 
     expect(replyType(source, "OrderRemoveReply")).toContain('kind: "forbidden"');
+  });
+});
+
+describe("a list asked for as CSV, run", () => {
+  type CsvReply = Readonly<{ kind: string; csv?: string; rows?: number; total?: number }>;
+  type Answer = Readonly<{ body: string; headers: Readonly<Record<string, string>> }>;
+
+  /** What the emitted `listCsv` makes of one answer: the client is run, over a `fetch` that gives it. */
+  const answered = async ({ body, headers }: Answer): Promise<CsvReply> => {
+    const { outputText } = ts.transpileModule(client([field("total", text)]), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    });
+    const module = (await import(
+      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(outputText)}`
+    )) as Readonly<{
+      createOrderClient: (options: unknown) => Readonly<{ listCsv: () => Promise<CsvReply> }>;
+    }>;
+
+    return module
+      .createOrderClient({
+        url: "https://api.example.com/orders",
+        fetch: () => Promise.resolve(new Response(body, { status: 200, headers })),
+      })
+      .listCsv();
+  };
+  const csv = (body: string, total = "7"): Promise<CsvReply> =>
+    answered({
+      body,
+      headers: { "content-type": "text/csv; charset=utf-8", "x-total-count": total },
+    });
+  const rowsOf = async (body: string): Promise<number | undefined> => (await csv(body)).rows;
+
+  it("counts the records of a file as the routes write one: rows that end with CR LF, but the first", async () => {
+    expect(await rowsOf("\uFEFFid,total\r\n")).toBe(0);
+    expect(await rowsOf("\uFEFFid,total\r\n1,a\r\n2,b\r\n")).toBe(2);
+    // A line break inside a cell is inside quotes, and ends no row; nor does
+    // one beside a quote that is written twice.
+    expect(await rowsOf('\uFEFFid,total\r\n1,"a\r\nb"\r\n2,"say ""hi""\r\n"\r\n')).toBe(2);
+    expect(await rowsOf('\uFEFFid,total\r\n1,"a\nb\rc"\r\n')).toBe(1);
+  });
+
+  it("never counts fewer than none: a file with nothing in it holds no records", async () => {
+    // One was taken off for the row of names whether or not there was such a
+    // row, so an empty file held -1 records, and a page said so.
+    expect(await csv("")).toEqual({ kind: "ok", csv: "", rows: 0, total: 7 });
+    expect(await rowsOf("\uFEFF")).toBe(0);
+  });
+
+  it("counts the rows of a file whose lines something on the way ended with LF, or with CR", async () => {
+    // A file of two records was one of -1: no CR LF in it, and one taken off.
+    expect(await rowsOf("id,total\n1,a\n")).toBe(1);
+    expect(await rowsOf("id,total\n1,a\n2,b\n")).toBe(2);
+    expect(await rowsOf("id,total\r1,a\r2,b\r")).toBe(2);
+    expect(await rowsOf('id,total\n1,"a\nb"\n')).toBe(1);
+    // And a last row with no line end after it, which is still a row.
+    expect(await rowsOf("id,total\n1,a\n2,b")).toBe(2);
+    expect(await rowsOf("id,total\r\n1,a")).toBe(1);
+    expect(await rowsOf('id,total\r\n1,"a"')).toBe(1);
+    expect(await rowsOf("id,total")).toBe(0);
+  });
+
+  it("takes how many there are in all only from a whole number, written in digits", async () => {
+    expect((await csv("id,total\r\n", "12")).total).toBe(12);
+    expect((await csv("id,total\r\n", "0")).total).toBe(0);
+    // An empty header was `Number("")`, which is 0: a list of none.
+    expect(await csv("id,total\r\n", "")).toEqual({ kind: "unexpected", status: 200 });
+    expect(
+      await Promise.all(
+        ["1e3", "0x10", "1.5", "-1", "+1", "1 2", "twelve", "9007199254740993"].map(
+          async (total) => (await csv("id,total\r\n", total)).kind,
+        ),
+      ),
+    ).toEqual(Array.from({ length: 8 }, () => "unexpected"));
+    expect(
+      await answered({ body: "id,total\r\n", headers: { "content-type": "text/csv" } }),
+    ).toEqual({ kind: "unexpected", status: 200 });
+  });
+
+  it("takes a file only for text/csv itself, whatever its case and its parameters", async () => {
+    const typed = async (type: string): Promise<string> =>
+      (
+        await answered({
+          body: "id,total\r\n",
+          headers: { "content-type": type, "x-total-count": "0" },
+        })
+      ).kind;
+
+    expect(
+      await Promise.all(
+        ["text/csv", "Text/CSV", "text/csv; charset=utf-8", "text/csv ;charset=utf-8"].map(typed),
+      ),
+    ).toEqual(["ok", "ok", "ok", "ok"]);
+    // Whatever started with `text/csv` was taken for it.
+    expect(
+      await Promise.all(
+        ["text/csvx", "text/csv-schema", "text/csv+json", "application/json", "text/plain"].map(
+          typed,
+        ),
+      ),
+    ).toEqual(Array.from({ length: 5 }, () => "unexpected"));
   });
 });
