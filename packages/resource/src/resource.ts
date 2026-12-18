@@ -1324,6 +1324,41 @@ export const RANGE_FROM = ".from";
 export const RANGE_TO = ".to";
 
 /**
+ * What comes after a field's name in the parameter that narrows a list to the
+ * records whose text in it contains the text asked: `?name.contains=acme`. A
+ * suffix, as a range's two ends are, and for the same reasons: the bare name
+ * is the filter that asks for exactly one value.
+ *
+ * "Contains" is one rule, the same in a JavaScript array, a Rust one and a
+ * Postgres `where`, byte for byte:
+ *
+ * - The letters A to Z match in either case, and nothing else is folded: an e
+ *   with an acute accent (U+00E9) does not match its capital (U+00C9), and no
+ *   text is normalised. Lowercasing as JavaScript, Rust and Postgres each do
+ *   it disagrees for some letters (the Kelvin sign, a dotted capital I, a long
+ *   s) and, in Postgres, depends on how the database was created. A to Z is
+ *   the part all three agree on with no setting.
+ * - After that folding, the field's text holds the asked text as a run of
+ *   code points, in that order, anywhere in it.
+ * - A record that holds nothing in the field (left out, or null) is never
+ *   matched. Asked text that is empty matches every record that holds a value
+ *   there.
+ * - It narrows with every filter and range beside it, all of which must hold,
+ *   and a field may be asked for by its value and by what it contains at once.
+ *
+ * No pattern is read out of the asked text: `%`, `_` and `\` are themselves.
+ */
+export const CONTAINS = ".contains";
+
+/**
+ * The most characters (code points) the text asked for by `CONTAINS` may
+ * have. More is refused rather than looked for: every record the other
+ * filters leave is read for it, and a search a page long is not one anybody
+ * types.
+ */
+export const CONTAINS_MAX = 200;
+
+/**
  * Every parameter a list reads for itself. A field with one of these names is
  * not a filter, for the reason `PAGING_PARAMETERS` gives. They are not all
  * read alike: a paging parameter that makes no sense falls back to its
@@ -1337,8 +1372,9 @@ export const LIST_PARAMETERS: readonly string[] = [...PAGING_PARAMETERS, SORT_PA
  * every generator answers in these words, in whatever language it writes: a
  * client that shows one of them to a person should not meet two spellings.
  *
- * The last three are what an end of a range is told. A whole number at an end
- * of one is read as a filter reads it, and is told `integer`.
+ * `number`, `day` and `instant` are what an end of a range is told. A whole
+ * number at an end of one is read as a filter reads it, and is told `integer`.
+ * `long` is what text asked for by `CONTAINS` is told past `CONTAINS_MAX`.
  */
 export const FILTER_MESSAGES = {
   unknown: "Not something this list can be narrowed by",
@@ -1349,6 +1385,7 @@ export const FILTER_MESSAGES = {
   number: "Must be a number",
   day: "Must be a day, as YYYY-MM-DD",
   instant: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
+  long: `Must be at most ${CONTAINS_MAX} characters`,
 } as const;
 
 /** What a list answers a `sort` it cannot go by, in every language alike. */
@@ -1667,14 +1704,78 @@ export const rangeFields = (resource: Resource): readonly RangeField[] => {
     : [];
 };
 
+export type ContainsField = Readonly<{
+  /** The field whose text is looked in. */
+  name: string;
+  /** The parameter that holds the text looked for: `name.contains`. */
+  parameter: string;
+}>;
+
+/**
+ * Whether a field holds text somebody types, which is what "contains" is a
+ * question about.
+ */
+const searchable = (shape: FieldShape): boolean =>
+  // A uuid is a number spelled in hexadecimal, and a `uuid` column has no text
+  // to look in. A secret is left out for the reason `filterKind` gives, and
+  // more so: a list that says which records' secret holds `12` is a way to
+  // guess one two characters at a time. A choice among options is asked for
+  // by name (`filterFields`), and a date is asked for by a range, so neither
+  // is a `string` here.
+  shape.kind === "string" && shape.format !== "uuid" && shape.format !== "password";
+
+/**
+ * The fields a list can be narrowed to the records whose text in it contains
+ * some text, each with the parameter that asks: the client's own top-level
+ * fields that are text somebody types. Not a choice among options, a date,
+ * a uuid or a secret. In schema order, as `filterFields` is.
+ *
+ * How a record is held to it is `CONTAINS`'s rule, and every repository,
+ * every handler and every description reads this one list, so a parameter
+ * the description offers is one each of them answers, alike.
+ *
+ * A parameter's name has to mean one thing, as `rangeFields` says of its
+ * own: a field has no `.contains` where that name is already one the list
+ * reads, a filter's (a field called `title.contains`), an end of a range or
+ * one of the list's own. The older meaning stands. Nor has a field named for
+ * a parameter the list reads for itself.
+ */
+export const containsFields = (resource: Resource): readonly ContainsField[] => {
+  const taken = [
+    ...LIST_PARAMETERS,
+    ...filterFields(resource).map(({ name }) => name),
+    ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+  ];
+
+  return supports(resource, "list")
+    ? inputFields(resource).flatMap((field): readonly ContainsField[] => {
+        const name = nameOf(field);
+        const parameter = `${name}${CONTAINS}`;
+
+        return !searchable(field.shape) ||
+          LIST_PARAMETERS.includes(name) ||
+          taken.includes(parameter)
+          ? []
+          : [{ name, parameter }];
+      })
+    : [];
+};
+
 /**
  * Whether anything narrows a resource's list: a value a field holds
- * (`filterFields`) or a range of one (`rangeFields`). What every emitter
- * asks before it declares what a list is narrowed to, reads that out of a
- * query or writes a `where`: a list that only a range narrows is narrowed.
+ * (`filterFields`), a range of one (`rangeFields`) or text one contains
+ * (`containsFields`). What every emitter asks before it declares what a list
+ * is narrowed to, reads that out of a query or writes a `where`: a list that
+ * only a range narrows is narrowed.
+ *
+ * A field with a `.contains` is always one with a filter too, today: both
+ * are of the client's own text. It is asked all the same, so that a list
+ * narrowed by nothing else would still be one that is narrowed.
  */
 export const narrowsList = (resource: Resource): boolean =>
-  filterFields(resource).length > 0 || rangeFields(resource).length > 0;
+  filterFields(resource).length > 0 ||
+  rangeFields(resource).length > 0 ||
+  containsFields(resource).length > 0;
 
 /** A field's own name: the last segment of its path. */
 export const fieldName = nameOf;

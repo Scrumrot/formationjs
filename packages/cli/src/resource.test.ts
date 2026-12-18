@@ -1553,8 +1553,15 @@ describe("a resource's page", () => {
     // stamps the server sets are among them, which no field's control is of.
     expect(narrowedIn(state)).toEqual(["sku", "name", "stock", "status", ...ends]);
     // Every one of them a parameter the routes read, by the routes' own name
-    // for it, and every range the routes read has its two.
-    expect(readByRoutes(contentOf(product, "handlers.ts"))).toEqual(narrowedIn(state));
+    // for it, and every range the routes read has its two. And what each box
+    // of text asks for: the records whose text contains what was typed.
+    expect(readByRoutes(contentOf(product, "handlers.ts"))).toEqual([
+      ...narrowedIn(state),
+      "sku.contains",
+      "name.contains",
+    ]);
+    expect(state).toContain('sku: (held) => ({ "sku.contains": held }),');
+    expect(state).toContain('name: (held) => ({ "name.contains": held }),');
     // Typed by the client's filter, whose members those names are.
     expect(state).toContain('"price.from": (held) => ({ "price.from": Number(held) }),');
     expect(state).toContain(

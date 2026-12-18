@@ -30,11 +30,11 @@ macro_rules! listed {
   'deskNumber', "desk_number"
 )
 from "members"
-where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint)
+where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $6 offset $7"#
+limit $8 offset $9"#
         )
     };
 }
@@ -42,7 +42,7 @@ limit $6 offset $7"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""id""#);
 
-const COUNT: &str = r#"select count(*) from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint)"#;
+const COUNT: &str = r#"select count(*) from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -228,15 +228,21 @@ impl PostgresMemberRepository {
 
 impl MemberRepository for PostgresMemberRepository {
     async fn list(&self, query: MemberListQuery) -> Result<MemberPage, MemberStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Member>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.name.as_deref())
             .bind(query.filter.badge_code.as_deref())
             .bind(query.filter.desk_number)
             .bind(query.ranges.desk_number.from)
             .bind(query.ranges.desk_number.to)
+            .bind(query.contains.name.as_deref())
+            .bind(query.contains.badge_code.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -247,6 +253,8 @@ impl MemberRepository for PostgresMemberRepository {
             .bind(query.filter.desk_number)
             .bind(query.ranges.desk_number.from)
             .bind(query.ranges.desk_number.to)
+            .bind(query.contains.name.as_deref())
+            .bind(query.contains.badge_code.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

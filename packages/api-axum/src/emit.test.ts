@@ -1023,9 +1023,10 @@ describe("what narrows a list", () => {
     // A word Rust keeps is still the field's name, as a raw identifier.
     expect(repository).toContain("pub r#type: Option<String>,");
     expect(repository).not.toContain("pub price: Option<");
-    // Beside the ranges, which are a member of the query of their own.
+    // Beside the ranges and what a field contains, each a member of the
+    // query of its own.
     expect(repository).toContain(
-      "pub filter: OrderFilter,\npub ranges: OrderRanges,\npub sort: Option<OrderSort>,\n}",
+      "pub filter: OrderFilter,\npub ranges: OrderRanges,\npub contains: OrderContains,\npub sort: Option<OrderSort>,\n}",
     );
   });
 
@@ -1038,7 +1039,9 @@ describe("what narrows a list", () => {
     expect(repository).toContain(
       'filter.r#type.as_ref().is_none_or(|value| held.get("type") == Some(&Value::from(value.as_str())))',
     );
-    expect(repository).toContain(".filter(|record| holds(&query.filter, &query.ranges, record))");
+    expect(repository).toContain(
+      ".filter(|record| holds(&query.filter, &query.ranges, &query.contains, record))",
+    );
     // The count is of what was found, not of what is held.
     expect(repository).toContain("let total = all.len();");
     expect(repository).not.toContain("total: held.records.len(),");
@@ -1047,9 +1050,9 @@ describe("what narrows a list", () => {
   it("reads each kind of parameter from text, and refuses in the words TypeScript uses", () => {
     const handlers = fileOf(narrowed, "handlers.rs");
 
-    // The filters, and then the two ends of each range.
+    // The filters, then the two ends of each range, then what text contains.
     expect(handlers).toContain(
-      'const FILTERS: [&str; 8] = ["status", "gift", "lineCount", "type", "lineCount.from", "lineCount.to", "price.from", "price.to"];',
+      'const FILTERS: [&str; 9] = ["status", "gift", "lineCount", "type", "lineCount.from", "lineCount.to", "price.from", "price.to", "type.contains"];',
     );
     expect(handlers).toContain('"status" => filter.status = Some(value.to_string()),');
     expect(handlers).toContain('"true" => filter.gift = Some(true),');
@@ -1173,6 +1176,7 @@ describe("what narrows a list to a range", () => {
         "pub offset: usize,",
         "pub filter: OrderFilter,",
         "pub ranges: OrderRanges,",
+        "pub contains: OrderContains,",
         "pub sort: Option<OrderSort>,",
         "}",
       ].join("\n"),
@@ -1235,7 +1239,7 @@ describe("what narrows a list to a range", () => {
       ].join("\n"),
     );
     expect(repository).toContain(
-      "fn holds(filter: &OrderFilter, ranges: &OrderRanges, record: &Order) -> bool {\nif *filter == OrderFilter::default() && *ranges == OrderRanges::default() {\nreturn true;\n}",
+      "fn holds(filter: &OrderFilter, ranges: &OrderRanges, contains: &OrderContains, record: &Order) -> bool {\nif *filter == OrderFilter::default() && *ranges == OrderRanges::default() && *contains == OrderContains::default() {\nreturn true;\n}",
     );
   });
 
@@ -1258,7 +1262,7 @@ describe("what narrows a list to a range", () => {
     expect(repository).toContain("fn moment(held: &Value) -> (bool, &str) {");
     // Counted after the ranges and before the page is cut.
     expect(repository).toContain(
-      ".filter(|record| holds(&query.filter, &query.ranges, record))\n.collect();\nlet total = all.len();",
+      ".filter(|record| holds(&query.filter, &query.ranges, &query.contains, record))\n.collect();\nlet total = all.len();",
     );
   });
 
@@ -1303,7 +1307,7 @@ describe("what narrows a list to a range", () => {
     const handlers = fileOf(ranged, "handlers.rs");
 
     expect(handlers).toContain(
-      'const FILTERS: [&str; 12] = ["status", "lineCount", "lineCount.from", "lineCount.to", "price.from", "price.to", "dueOn.from", "dueOn.to", "placedAt.from", "placedAt.to", "createdAt.from", "createdAt.to"];',
+      'const FILTERS: [&str; 13] = ["status", "lineCount", "lineCount.from", "lineCount.to", "price.from", "price.to", "dueOn.from", "dueOn.to", "placedAt.from", "placedAt.to", "createdAt.from", "createdAt.to", "status.contains"];',
     );
     // A whole number by the function a filter reads one with.
     expect(handlers).toContain(
@@ -1341,12 +1345,12 @@ describe("what narrows a list to a range", () => {
     // list does not have, one given twice and U+0000 are refused before a
     // value is read, a range's as a filter's.
     expect(handlers).toContain(
-      "fn narrow(filter: &mut OrderFilter, ranges: &mut OrderRanges, name: &str, value: &str) -> Option<&'static str> {",
+      "fn narrow(filter: &mut OrderFilter, ranges: &mut OrderRanges, contains: &mut OrderContains, name: &str, value: &str) -> Option<&'static str> {",
     );
     expect(handlers).toContain("let refused = if !FILTERS.contains(&name) {\nSome(UNKNOWN)");
-    expect(handlers).toContain("narrow(&mut filter, &mut ranges, name, value)");
-    expect(handlers).toContain("let (filter, ranges, mut issues) = narrowed(query);");
-    expect(handlers).toContain("filter,\nranges,\nsort,\n})");
+    expect(handlers).toContain("narrow(&mut filter, &mut ranges, &mut contains, name, value)");
+    expect(handlers).toContain("let (filter, ranges, contains, mut issues) = narrowed(query);");
+    expect(handlers).toContain("filter,\nranges,\ncontains,\nsort,\n})");
   });
 
   it("reads a number, a day and a point in time by the patterns the TypeScript handlers use", () => {
@@ -1422,9 +1426,72 @@ describe("what narrows a list to a range", () => {
     const taken = emit([field("total", whole), field("total.from", text)]);
 
     expect(fileOf(taken, "handlers.rs")).toContain(
-      'const FILTERS: [&str; 2] = ["total", "total.from"];',
+      'const FILTERS: [&str; 3] = ["total", "total.from", "total.from.contains"];',
     );
     expect(fileOf(taken, "repository.rs")).not.toContain("OrderRange");
+  });
+});
+
+describe("what narrows a list to the text a field contains", () => {
+  // Whether it *finds the records the TypeScript output and a database find*
+  // is asked of the running services (examples/golden-rust/spec/agreement.test.ts).
+  // These are the lines a different rule would have to change.
+  const searched = emit([
+    field("title", text, { optional: true }),
+    field("titleContains", text),
+    field("owner", { kind: "string", format: "uuid" }),
+  ]);
+
+  it("declares what is asked of each field of text apart from the filter, under its own name", () => {
+    const repository = fileOf(searched, "repository.rs");
+
+    // `title_contains` is the schema's own field, so `.contains` is a
+    // struct of its own and not a suffix on a name. A uuid has none.
+    expect(repository).toContain(
+      [
+        "#[derive(Debug, Clone, Default, PartialEq, Eq)]",
+        "pub struct OrderContains {",
+        "pub title: Option<String>,",
+        "pub title_contains: Option<String>,",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("folds A to Z and nothing else, and finds a blank in nothing", () => {
+    const repository = fileOf(searched, "repository.rs");
+
+    expect(repository).toContain(
+      [
+        "fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {",
+        "asked.is_none_or(|asked| {",
+        "held.is_some_and(|held| held.to_ascii_lowercase().contains(&asked.to_ascii_lowercase()))",
+        "})",
+        "}",
+      ].join("\n"),
+    );
+    expect(repository).toContain(
+      '&& found_in(held.get("title").and_then(Value::as_str), contains.title.as_deref())',
+    );
+    expect(repository).not.toContain("to_lowercase()");
+  });
+
+  it("reads the asked text as it came, up to 200 characters counted as code points", () => {
+    const handlers = fileOf(searched, "handlers.rs");
+
+    expect(handlers).toContain(
+      [
+        '"title.contains" => {',
+        "if value.chars().count() > 200 {",
+        'return Some("Must be at most 200 characters");',
+        "}",
+        "",
+        "contains.title = Some(value.to_string());",
+        "}",
+      ].join("\n"),
+    );
+    expect(handlers).not.toContain('"owner.contains"');
+    expect(handlers).toMatch(/^use super::repository::\{[^}]*\bOrderContains\b[^}]*\};$/m);
   });
 });
 
@@ -1610,7 +1677,9 @@ describe("what puts a list in order", () => {
   it("sorts by a field called `sort`, which no list is narrowed by", () => {
     const named = emit([field("sort", text), field("status", text)]);
 
-    expect(fileOf(named, "handlers.rs")).toContain('const FILTERS: [&str; 1] = ["status"];');
+    expect(fileOf(named, "handlers.rs")).toContain(
+      'const FILTERS: [&str; 2] = ["status", "status.contains"];',
+    );
     expect(fileOf(named, "repository.rs")).toContain('Self::Sort => "sort",');
     expect(fileOf(named, "repository.rs")).not.toContain("pub sort: Option<String>,");
   });

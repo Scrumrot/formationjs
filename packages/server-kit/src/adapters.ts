@@ -220,9 +220,10 @@ export type ClientAdapterOutput = Readonly<{
      * module that exports it, relative to the resource's folder, without
      * extension. The object holds a value under the name of each field the
      * list is narrowed by, and one under the name of each parameter that is an
-     * end of a range (`total.from`). Which those can be is `filterFields`'s
-     * and `rangeFields`'s to say and not the adapter's. Absent where there
-     * are none of either.
+     * end of a range (`total.from`) or asks what a field's text contains
+     * (`name.contains`). Which those can be is `filterFields`'s,
+     * `rangeFields`'s and `containsFields`'s to say and not the adapter's.
+     * Absent where there are none of any.
      */
     filter?: Readonly<{ type: string; module: string }>;
     /**

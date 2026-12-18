@@ -20,6 +20,7 @@ export {
 export type { Audited } from "./audit.js";
 export { AUDITED, DEFAULT_AUDITED, isAudited, isRead, readsRecords } from "./audit.js";
 export type {
+  ContainsField,
   DefaultedField,
   FilterField,
   FilterKind,
@@ -39,6 +40,8 @@ export type {
   SortKind,
 } from "./resource.js";
 export {
+  CONTAINS,
+  CONTAINS_MAX,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
   PAGING_PARAMETERS,
@@ -47,6 +50,7 @@ export {
   SORT_DESCENDING,
   SORT_MESSAGES,
   SORT_PARAMETER,
+  containsFields,
   defaultedFields,
   fieldName,
   filterFields,

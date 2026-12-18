@@ -35,11 +35,11 @@ macro_rules! listed {
   'metadata', "metadata"
 )
 from "orders"
-where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision)
+where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $11 offset $12"#
+limit $13 offset $14"#
         )
     };
 }
@@ -47,7 +47,7 @@ limit $11 offset $12"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""id""#);
 
-const COUNT: &str = r#"select count(*) from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision)"#;
+const COUNT: &str = r#"select count(*) from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -212,9 +212,13 @@ impl PostgresOrderRepository {
 
 impl OrderRepository for PostgresOrderRepository {
     async fn list(&self, query: OrderListQuery) -> Result<OrderPage, OrderStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Order>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.currency.as_deref())
             .bind(query.filter.express)
@@ -226,6 +230,8 @@ impl OrderRepository for PostgresOrderRepository {
             .bind(query.ranges.deliver_by.to.as_deref())
             .bind(query.ranges.discount.from)
             .bind(query.ranges.discount.to)
+            .bind(query.contains.notes.as_deref())
+            .bind(query.contains.reference.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -241,6 +247,8 @@ impl OrderRepository for PostgresOrderRepository {
             .bind(query.ranges.deliver_by.to.as_deref())
             .bind(query.ranges.discount.from)
             .bind(query.ranges.discount.to)
+            .bind(query.contains.notes.as_deref())
+            .bind(query.contains.reference.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

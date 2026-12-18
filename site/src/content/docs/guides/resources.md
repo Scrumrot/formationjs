@@ -169,6 +169,7 @@ tests a created project comes with do that.
 GET /orders?currency=GBP&express=true          exactly these values
 GET /orders?total.from=10&total.to=20          a range, both ends included
 GET /orders?createdAt.from=2030-01-21T00:00:00Z everything since then
+GET /orders?notes.contains=gift                notes with "gift" anywhere in them
 GET /orders?sort=-placedAt                     largest first; sort=placedAt for smallest
 GET /orders?limit=25&offset=50                 a page
 ```
@@ -179,6 +180,8 @@ GET /orders?limit=25&offset=50                 a page
 - **A range** is `<field>.from` and `<field>.to`, either without the other, for a top-level
   whole number, fraction, day or point in time, the key and the server's stamps among them.
   A day is written `2030-01-21`, and a point in time as ISO text in UTC ending in `Z`.
+- **What text contains** is `<field>.contains`, for a top-level field of text a client
+  sends: not a choice, a date or a uuid. See below.
 - **`sort`** takes one field, any top-level field that holds one value. A `-` in front
   sorts from the largest. With no `sort`, a list is oldest first where records are stamped,
   then by key.
@@ -186,6 +189,24 @@ GET /orders?limit=25&offset=50                 a page
 A parameter that is none of these is answered 422 with its name, so a misspelled filter is
 never answered with every record. `/openapi.json` lists each resource's filters, ranges
 and sorts.
+
+From 0.6.0, a list is also narrowed to the records whose text contains some.
+`?notes.contains=gift` finds every order with `gift` anywhere in its notes:
+
+- **Which letters match.** A to Z in either case, and nothing else is folded: `é` does not
+  match `É`, the Kelvin sign is not `k`, and no text is normalised. That is the part of
+  lowercasing that JavaScript, Rust and Postgres agree on with no setting, so the same
+  records are found in memory and on Postgres, from TypeScript and from Rust.
+- **Nothing is a pattern.** `%`, `_`, `\` and a quote are looked for as themselves.
+- **Blanks and empty text.** A record that holds nothing in the field is never found.
+  Empty text finds every record that holds some.
+- **With the rest.** It narrows with every filter and range beside it, and a field may be
+  asked by its exact value at once. Text past 200 characters is answered 422, and so is
+  one given twice.
+- **On the page.** The list page's box for such a field asks this, and not for the exact
+  value: `milk` typed into Title finds the titles with milk in them.
+- **What it costs.** On Postgres it reads every row the other filters leave. No index is
+  made for it.
 
 ## A list as a file
 
@@ -380,5 +401,5 @@ Rust routes into a folder of its own.
 ## Not here yet
 
 A picker that searches for the record a field points at (the one from 0.5.0 offers the
-first 200), a file that updates the records it names, rules about which records a caller may touch, and a filter by more than equality and a range (any of several values, or a search inside
-text).
+first 200), a file that updates the records it names, rules about which records a caller may touch, a filter by any of several values, and a
+search across several fields at once or one with an index behind it.

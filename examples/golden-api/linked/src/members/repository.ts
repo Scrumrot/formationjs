@@ -10,6 +10,11 @@ import type { Member, MemberInput, MemberKey } from "./model";
  * day is its ISO text (`2030-01-21`), and a point in time is its ISO text in
  * UTC (`2030-01-21T09:30:00.000Z`), compared to the millisecond. A record
  * that holds nothing in the field is in no range.
+ *
+ * A member that ends `.contains` is text the field named before it contains:
+ * the letters A to Z in either case and nothing else folded, anywhere in it.
+ * A record that holds nothing in the field contains nothing, and empty text
+ * is in every record that holds some.
  */
 export type MemberFilter = Readonly<{
   name?: string;
@@ -17,6 +22,8 @@ export type MemberFilter = Readonly<{
   deskNumber?: number;
   "deskNumber.from"?: number;
   "deskNumber.to"?: number;
+  "name.contains"?: string;
+  "badgeCode.contains"?: string;
 }>;
 
 /**
@@ -271,10 +278,35 @@ const within = (
     (to === undefined || held <= to));
 
 /**
+ * Text with the letters A to Z in lower case and nothing else changed, each
+ * capital put in the place of its small letter as a database's `translate` is
+ * told to. Not a string's own lower-casing, which folds far more than that, and
+ * not as Rust folds it: A to Z is the part all of them agree on.
+ */
+const folded = (text: string): string =>
+  text.replace(
+    /[A-Z]/g,
+    (letter) =>
+      "abcdefghijklmnopqrstuvwxyz"["ABCDEFGHIJKLMNOPQRSTUVWXYZ".indexOf(letter)] ?? letter,
+  );
+
+/**
+ * Whether what a record holds contains the text asked, A to Z in either case
+ * and nothing else folded: a run of the same code points, anywhere in it. A
+ * record that holds nothing there contains nothing, and empty text is in
+ * every text. Nothing in the asked text is a pattern.
+ */
+const contains = (held: string | null | undefined, asked: string | undefined): boolean =>
+  asked === undefined ||
+  (held !== null && held !== undefined && folded(held).includes(folded(asked)));
+
+/**
  * Whether a record holds every value a list was narrowed to. Exactly that
  * value: a record that leaves the field out holds none, as in a database, where
  * nothing is equal to a blank.
  * And whether it is in every range the list was narrowed to, likewise.
+ * And whether its text contains what each `.contains` asks, likewise: a
+ * record that holds nothing there contains nothing.
  */
 const holds =
   (filter: MemberFilter) =>
@@ -282,7 +314,9 @@ const holds =
     (filter.name === undefined || record.name === filter.name) &&
     (filter.badgeCode === undefined || record.badgeCode === filter.badgeCode) &&
     (filter.deskNumber === undefined || record.deskNumber === filter.deskNumber) &&
-    within(record.deskNumber, filter["deskNumber.from"], filter["deskNumber.to"]);
+    within(record.deskNumber, filter["deskNumber.from"], filter["deskNumber.to"]) &&
+    contains(record.name, filter["name.contains"]) &&
+    contains(record.badgeCode, filter["badgeCode.contains"]);
 
 /**
  * Everything the routes ask of storage. A database adapter implements this

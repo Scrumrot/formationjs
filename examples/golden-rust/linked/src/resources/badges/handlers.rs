@@ -10,8 +10,8 @@ pub use crate::app::{
 
 use super::model::{Badge, BadgeInput, BadgeIssue, BadgeKey, parse_badge_input};
 use super::repository::{
-    BadgeCreated, BadgeFilter, BadgeImportRefusal, BadgeImported, BadgeListQuery, BadgePage,
-    BadgeReferrer, BadgeRemoved, BadgeRepository, BadgeRevised, BadgeSort, BadgeSortBy,
+    BadgeContains, BadgeCreated, BadgeFilter, BadgeImportRefusal, BadgeImported, BadgeListQuery,
+    BadgePage, BadgeReferrer, BadgeRemoved, BadgeRepository, BadgeRevised, BadgeSort, BadgeSortBy,
     BadgeStorageError,
 };
 
@@ -906,14 +906,36 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<BadgeSort>, BadgeIssue> 
 }
 
 /// The parameters this list is narrowed by.
-const FILTERS: [&str; 2] = ["code", "colour"];
+///
+/// One that ends `.contains` is text the field named before it contains, A to
+/// Z in either case and nothing else folded, up to 200 characters of it.
+const FILTERS: [&str; 4] = ["code", "colour", "code.contains", "colour.contains"];
 
-/// Reads one parameter into the filter, or says why its value is not one its
-/// field could hold.
-fn narrow(filter: &mut BadgeFilter, name: &str, value: &str) -> Option<&'static str> {
+/// Reads one parameter into the filter or `contains`, or says why its value is
+/// not one its field could hold.
+fn narrow(
+    filter: &mut BadgeFilter,
+    contains: &mut BadgeContains,
+    name: &str,
+    value: &str,
+) -> Option<&'static str> {
     match name {
         "code" => filter.code = Some(value.to_string()),
         "colour" => filter.colour = Some(value.to_string()),
+        "code.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.code = Some(value.to_string());
+        }
+        "colour.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.colour = Some(value.to_string());
+        }
         _ => return Some(UNKNOWN),
     }
 
@@ -925,7 +947,7 @@ fn narrow(filter: &mut BadgeFilter, name: &str, value: &str) -> Option<&'static 
 /// field could not hold. Every parameter but the ones that page and sort is
 /// accounted for, because a filter that was misspelled and passed over is
 /// answered with every record, as if it had been asked for.
-fn narrowed(query: &[(String, String)]) -> (BadgeFilter, Vec<BadgeIssue>) {
+fn narrowed(query: &[(String, String)]) -> (BadgeFilter, BadgeContains, Vec<BadgeIssue>) {
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
@@ -936,6 +958,7 @@ fn narrowed(query: &[(String, String)]) -> (BadgeFilter, Vec<BadgeIssue>) {
     }
 
     let mut filter = BadgeFilter::default();
+    let mut contains = BadgeContains::default();
     let mut issues = Vec::new();
 
     for name in asked {
@@ -953,7 +976,7 @@ fn narrowed(query: &[(String, String)]) -> (BadgeFilter, Vec<BadgeIssue>) {
             // asked for it answers with an error where it should find nothing.
             Some("Holds a character that cannot be stored")
         } else {
-            narrow(&mut filter, name, value)
+            narrow(&mut filter, &mut contains, name, value)
         };
 
         if let Some(message) = refused {
@@ -964,7 +987,7 @@ fn narrowed(query: &[(String, String)]) -> (BadgeFilter, Vec<BadgeIssue>) {
         }
     }
 
-    (filter, issues)
+    (filter, contains, issues)
 }
 
 /// A key as the text in a URL, or `None` for text that is no key at all.
@@ -1273,8 +1296,10 @@ fn revised_by(current: &Badge, body: &Value) -> Value {
 /// `query` is the request's query as it was sent: each parameter decoded, in
 /// order, a repeated one as often as it was given.
 ///
-/// Each parameter in `FILTERS` narrows the list to the records that hold exactly
-/// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.
+/// A parameter in `FILTERS` named for a field narrows the list to the records
+/// that hold exactly the value given. One that ends `.contains` narrows it to
+/// the records whose text in the field named before it contains the text given.
+/// Any other, `limit`, `offset` and `sort` apart, is a 422.
 /// `sort` names one of the fields in `BadgeSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
 ///
@@ -1287,7 +1312,7 @@ pub async fn list<R: BadgeRepository>(
     query: &[(String, String)],
     accept: Option<&str>,
 ) -> Result<BadgeAnswer, BadgeStorageError> {
-    let (filter, mut issues) = narrowed(query);
+    let (filter, contains, mut issues) = narrowed(query);
     // What is wrong with what narrows the list, then what is wrong with its order.
     let sort = sort_of(query).unwrap_or_else(|unsorted| {
         issues.push(unsorted);
@@ -1311,6 +1336,7 @@ pub async fn list<R: BadgeRepository>(
             limit: whole_number(first(query, "limit"), fallback).clamp(1, most),
             offset: whole_number(first(query, "offset"), 0),
             filter,
+            contains,
             sort,
         })
         .await?;

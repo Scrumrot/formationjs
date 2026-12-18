@@ -33,11 +33,11 @@ macro_rules! listed {
   'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "products"
-where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz))
+where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $15 offset $16"#
+limit $17 offset $18"#
         )
     };
 }
@@ -45,7 +45,7 @@ limit $15 offset $16"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#"date_trunc('milliseconds', "created_at"), "sku" collate "C""#);
 
-const COUNT: &str = r#"select count(*) from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz))"#;
+const COUNT: &str = r#"select count(*) from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -195,9 +195,13 @@ impl PostgresProductRepository {
 
 impl ProductRepository for PostgresProductRepository {
     async fn list(&self, query: ProductListQuery) -> Result<ProductPage, ProductStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Product>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.sku.as_deref())
             .bind(query.filter.name.as_deref())
@@ -213,6 +217,8 @@ impl ProductRepository for PostgresProductRepository {
             .bind(query.ranges.created_at.to.as_deref())
             .bind(query.ranges.updated_at.from.as_deref())
             .bind(query.ranges.updated_at.to.as_deref())
+            .bind(query.contains.sku.as_deref())
+            .bind(query.contains.name.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -232,6 +238,8 @@ impl ProductRepository for PostgresProductRepository {
             .bind(query.ranges.created_at.to.as_deref())
             .bind(query.ranges.updated_at.from.as_deref())
             .bind(query.ranges.updated_at.to.as_deref())
+            .bind(query.contains.sku.as_deref())
+            .bind(query.contains.name.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

@@ -16,6 +16,16 @@ pub struct TeamFilter {
     pub name: Option<String>,
 }
 
+/// The text a list is narrowed to the records that contain it, one for each
+/// field that can be asked. The letters A to Z match in either case and nothing
+/// else is folded; a record that holds nothing in the field contains nothing,
+/// and empty text is in every record that holds some. A field that is `None`
+/// narrows nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TeamContains {
+    pub name: Option<String>,
+}
+
 /// A field a list can be put in order of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeamSortBy {
@@ -48,13 +58,14 @@ pub struct TeamSort {
 }
 
 /// Which slice a list returns, of which records and in what order: all of them
-/// when the filter is its default, and in the list's own order when `sort` is
+/// when the filter and `contains` are their defaults, and in the list's own order when `sort` is
 /// `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamListQuery {
     pub limit: usize,
     pub offset: usize,
     pub filter: TeamFilter,
+    pub contains: TeamContains,
     pub sort: Option<TeamSort>,
 }
 
@@ -193,12 +204,32 @@ struct Held {
     records: BTreeMap<TeamKey, Team>,
 }
 
+/// Whether what a record holds contains the text asked, the letters A to Z in
+/// either case and nothing else folded: a run of the same code points, anywhere
+/// in it. A record that holds nothing there contains nothing, and empty text is
+/// in every text. Nothing in the asked text is a pattern.
+///
+/// `to_ascii_lowercase` and not `to_lowercase`, which folds far more than A to
+/// Z, and not as the TypeScript repository or a database would fold either:
+/// A to Z is the part all of them agree on.
+fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {
+    asked.is_none_or(|asked| {
+        held.is_some_and(|held| {
+            held.to_ascii_lowercase()
+                .contains(&asked.to_ascii_lowercase())
+        })
+    })
+}
+
 /// Whether a record holds every value a list was narrowed to. Exactly that
 /// value: a record that leaves the field out holds none, as in a database, where
 /// nothing is equal to a blank. Compared as the JSON a record is sent as, so
 /// that it is one comparison whatever type holds the field.
-fn holds(filter: &TeamFilter, record: &Team) -> bool {
-    if *filter == TeamFilter::default() {
+///
+/// And whether its text contains what each `.contains` asks, read off the
+/// same JSON.
+fn holds(filter: &TeamFilter, contains: &TeamContains, record: &Team) -> bool {
+    if *filter == TeamFilter::default() && *contains == TeamContains::default() {
         return true;
     }
 
@@ -210,6 +241,10 @@ fn holds(filter: &TeamFilter, record: &Team) -> bool {
         .name
         .as_ref()
         .is_none_or(|value| held.get("name") == Some(&Value::from(value.as_str())))
+        && found_in(
+            held.get("name").and_then(Value::as_str),
+            contains.name.as_deref(),
+        )
 }
 
 /// What a database's foreign keys ask of a remove: that no record holds the key
@@ -332,7 +367,7 @@ impl TeamRepository for MemoryTeamRepository {
         let mut all: Vec<&Team> = held
             .records
             .values()
-            .filter(|record| holds(&query.filter, record))
+            .filter(|record| holds(&query.filter, &query.contains, record))
             .collect();
         let total = all.len();
 

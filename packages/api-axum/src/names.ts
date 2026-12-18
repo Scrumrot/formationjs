@@ -26,6 +26,7 @@ export type RustNames = Readonly<{
   range: string;
   /** One of those for each field a list has a range of: `OrderRanges`. */
   ranges: string;
+  contains: string;
   /** What a list is in order of: `OrderSort`. */
   sort: string;
   /** The fields that can be, as an enum: `OrderSortBy`. */
@@ -133,6 +134,7 @@ export const namesFor = (resource: Resource): RustNames => {
     filter: `${name}Filter`,
     range: `${name}Range`,
     ranges: `${name}Ranges`,
+    contains: `${name}Contains`,
     sort: `${name}Sort`,
     sortBy: `${name}SortBy`,
     listQuery: `${name}ListQuery`,
@@ -182,6 +184,7 @@ export const fixedTypeNames = (names: RustNames): readonly string[] => [
   names.filter,
   names.range,
   names.ranges,
+  names.contains,
   names.sort,
   names.sortBy,
   names.listQuery,

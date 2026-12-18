@@ -25,11 +25,11 @@ macro_rules! listed {
   'colour', "colour"
 )
 from "badges"
-where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2)
+where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $3 offset $4"#
+limit $5 offset $6"#
         )
     };
 }
@@ -37,7 +37,7 @@ limit $3 offset $4"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""code" collate "C""#);
 
-const COUNT: &str = r#"select count(*) from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2)"#;
+const COUNT: &str = r#"select count(*) from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -174,11 +174,18 @@ impl PostgresBadgeRepository {
 
 impl BadgeRepository for PostgresBadgeRepository {
     async fn list(&self, query: BadgeListQuery) -> Result<BadgePage, BadgeStorageError> {
-        // One value for each filter, and none where the list is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Badge>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.code.as_deref())
             .bind(query.filter.colour.as_deref())
+            .bind(query.contains.code.as_deref())
+            .bind(query.contains.colour.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -186,6 +193,8 @@ impl BadgeRepository for PostgresBadgeRepository {
         let total: i64 = sqlx::query_scalar(COUNT)
             .bind(query.filter.code.as_deref())
             .bind(query.filter.colour.as_deref())
+            .bind(query.contains.code.as_deref())
+            .bind(query.contains.colour.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

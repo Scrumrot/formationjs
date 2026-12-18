@@ -50,6 +50,7 @@ import {
   DEFAULT_AUDITED,
   FILTER_MESSAGES,
   operations as allOperations,
+  containsFields,
   fieldName,
   filterFields,
   inputFields,
@@ -966,10 +967,26 @@ const listPageOf = (
               fields: filterFields(resource).flatMap(({ name, kind }) => {
                 const field = resource.fields.find((candidate) => fieldName(candidate) === name);
                 const control = field === undefined ? undefined : listFilterControl(field);
+                // A box somebody types text into asks for the records whose
+                // text contains it, where the routes can be asked that
+                // (`containsFields`): nobody types a whole title to find one.
+                // One the routes cannot (a uuid) asks for exactly what was
+                // typed, as every box did before.
+                const contains = containsFields(resource).find(
+                  (searched) => searched.name === name,
+                )?.parameter;
 
                 return field === undefined || control === undefined
                   ? []
-                  : [{ name, kind, label: field.label, control }];
+                  : [
+                      {
+                        name,
+                        kind,
+                        label: field.label,
+                        control,
+                        ...(contains === undefined ? {} : { contains }),
+                      },
+                    ];
               }),
               rules: FILTER_RULES,
               ...(ranged.length === 0 ? {} : { ranges: ranged }),

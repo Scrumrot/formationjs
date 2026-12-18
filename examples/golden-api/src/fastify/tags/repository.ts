@@ -4,12 +4,21 @@ import type { Tag, TagInput, TagKey } from "./model";
 /**
  * What a list is narrowed to: the records that hold exactly these values. A
  * field left out here narrows nothing.
+ *
+ * A member that ends `.contains` is text the field named before it contains:
+ * the letters A to Z in either case and nothing else folded, anywhere in it.
+ * A record that holds nothing in the field contains nothing, and empty text
+ * is in every record that holds some.
  */
 export type TagFilter = Readonly<{
   slug?: string;
   名前?: string;
   displayName?: string;
   display_name?: string;
+  "slug.contains"?: string;
+  "名前.contains"?: string;
+  "displayName.contains"?: string;
+  "display_name.contains"?: string;
 }>;
 
 /**
@@ -175,9 +184,34 @@ const sortedBy =
   };
 
 /**
+ * Text with the letters A to Z in lower case and nothing else changed, each
+ * capital put in the place of its small letter as a database's `translate` is
+ * told to. Not a string's own lower-casing, which folds far more than that, and
+ * not as Rust folds it: A to Z is the part all of them agree on.
+ */
+const folded = (text: string): string =>
+  text.replace(
+    /[A-Z]/g,
+    (letter) =>
+      "abcdefghijklmnopqrstuvwxyz"["ABCDEFGHIJKLMNOPQRSTUVWXYZ".indexOf(letter)] ?? letter,
+  );
+
+/**
+ * Whether what a record holds contains the text asked, A to Z in either case
+ * and nothing else folded: a run of the same code points, anywhere in it. A
+ * record that holds nothing there contains nothing, and empty text is in
+ * every text. Nothing in the asked text is a pattern.
+ */
+const contains = (held: string | null | undefined, asked: string | undefined): boolean =>
+  asked === undefined ||
+  (held !== null && held !== undefined && folded(held).includes(folded(asked)));
+
+/**
  * Whether a record holds every value a list was narrowed to. Exactly that
  * value: a record that leaves the field out holds none, as in a database, where
  * nothing is equal to a blank.
+ * And whether its text contains what each `.contains` asks, likewise: a
+ * record that holds nothing there contains nothing.
  */
 const holds =
   (filter: TagFilter) =>
@@ -185,7 +219,11 @@ const holds =
     (filter.slug === undefined || record.slug === filter.slug) &&
     (filter["名前"] === undefined || record["名前"] === filter["名前"]) &&
     (filter.displayName === undefined || record.displayName === filter.displayName) &&
-    (filter.display_name === undefined || record.display_name === filter.display_name);
+    (filter.display_name === undefined || record.display_name === filter.display_name) &&
+    contains(record.slug, filter["slug.contains"]) &&
+    contains(record["名前"], filter["名前.contains"]) &&
+    contains(record.displayName, filter["displayName.contains"]) &&
+    contains(record.display_name, filter["display_name.contains"]);
 
 /**
  * Everything the routes ask of storage. A database adapter implements this

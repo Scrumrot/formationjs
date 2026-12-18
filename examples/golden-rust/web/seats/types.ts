@@ -10,12 +10,18 @@ import type { Seat } from "./model";
  * day is its ISO text (`2030-01-21`), and a point in time is its ISO text in
  * UTC (`2030-01-21T09:30:00.000Z`), compared to the millisecond. A record
  * that holds nothing in the field is in no range.
+ *
+ * A member that ends `.contains` is text the field named before it contains:
+ * the letters A to Z in either case and nothing else folded, anywhere in it.
+ * A record that holds nothing in the field contains nothing, and empty text
+ * is in every record that holds some.
  */
 export type SeatFilter = Readonly<{
   number?: number;
   label?: string;
   "number.from"?: number;
   "number.to"?: number;
+  "label.contains"?: string;
 }>;
 
 /**

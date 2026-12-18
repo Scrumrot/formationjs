@@ -36,17 +36,21 @@ const plain = (value: unknown): unknown => (value === undefined ? null : value);
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "name", "team_id", "mentor_id", "badge_code", "desk_number"`;
 
-const LIST = `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) order by "id" limit $6 offset $7`;
-const COUNT = `select count(*) as "total" from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint)`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $8 offset $9`;
+const COUNT = `select count(*) as "total" from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) order by`,
+    `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $6 offset $7`,
+    `limit $8 offset $9`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -191,7 +195,7 @@ export const createPostgresMemberRepository = (client: SqlClient): MemberReposit
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.name ?? null,
@@ -199,6 +203,8 @@ export const createPostgresMemberRepository = (client: SqlClient): MemberReposit
         filter.deskNumber ?? null,
         filter["deskNumber.from"] ?? null,
         filter["deskNumber.to"] ?? null,
+        filter["name.contains"] ?? null,
+        filter["badgeCode.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

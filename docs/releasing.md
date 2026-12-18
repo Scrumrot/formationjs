@@ -191,6 +191,29 @@ What was different from the third:
    command a page shows had no such app. It has one now (`site/shown-app`), for the pages
    that say they start in one.
 
+## The fifth release
+
+Published on 18 December 2026 (UTC): all 26 packages again. A file of records taken in was a
+minor of the core (0.4.0), so every package that depends on it was sent. `@formationjs/cli`
+is 0.5.0, and `create-formation` is 0.1.4.
+
+What was different from the fourth:
+
+1. The first publish sent nothing: `404 Not Found - PUT` on the first package. The npm
+   session had run out, and the registry answers a scope it will not let a caller write to as
+   if it were not there. `npm whoami` said 401. After `npm login` the same command sent all 26. No package was half sent, so there was nothing to put right.
+2. When it was first asked, the registry listed 22 of the 26, and the rest within two
+   minutes. `create-formation` was listed before the CLI it depends on, so for that long
+   `npm create formation` could not install.
+3. The first command on the site's Getting Started page did not work in PowerShell, which
+   takes the `--` that hands a flag on, and the owner found it by typing it. It was fixed
+   before the release and not after: `create-formation` 0.1.4 refuses a run whose flags
+   npm kept, and the pages show `npx create-formation`, which no shell gets in the way of.
+4. The docs site's lock file is moved inside the `node:26` image the site is built with.
+   The npm on the machine wrote it without the `libc` field of every Linux binary, which
+   is how an install on Linux picks one.
+5. The 26 tags were made at the commit published from, after the registry had all 26.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).

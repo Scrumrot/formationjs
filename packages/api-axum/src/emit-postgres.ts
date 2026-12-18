@@ -16,7 +16,14 @@ import {
   tableName,
 } from "@formationjs/db-postgres";
 import type { Operation, Resource } from "@formationjs/resource";
-import { fieldName, filterFields, inputFields, rangeFields, supports } from "@formationjs/resource";
+import {
+  containsFields,
+  fieldName,
+  filterFields,
+  inputFields,
+  rangeFields,
+  supports,
+} from "@formationjs/resource";
 
 import type { ModelPlan } from "./emit-model.js";
 import { readsBody } from "./emit-model.js";
@@ -583,8 +590,9 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
   const updated = updateDangles(resource) ? names.updated : `Option<${names.record}>`;
 
   // Text is bound as the `&str` it is read through; the rest are `Copy`. The
-  // filters first and then the two ends of each range, its least before its
-  // most: the order `listWhere` numbers their parameters in.
+  // filters first, then the two ends of each range, its least before its
+  // most, then the text each `.contains` asks for: the order `listWhere`
+  // numbers their parameters in.
   const narrowing = [
     ...filterFields(resource).map(({ name, kind }) => {
       const field = plan.input.find((entry) => entry.name === name)?.ident ?? name;
@@ -601,6 +609,11 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
 
       return ["from", "to"].map((end) => `.bind(query.ranges.${field}.${end}${read})`);
     }),
+    ...containsFields(resource).map(({ name }) => {
+      const field = plan.input.find((entry) => entry.name === name)?.ident ?? name;
+
+      return `.bind(query.contains.${field}.as_deref())`;
+    }),
   ];
 
   const methods: Readonly<Record<Operation, readonly string[]>> = {
@@ -609,13 +622,26 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
       ...(narrowing.length === 0
         ? []
         : [
-            ...(rangeFields(resource).length === 0
+            ...(rangeFields(resource).length === 0 && containsFields(resource).length === 0
               ? ["// One value for each filter, and none where the list is not narrowed by it:"]
-              : [
-                  "// One value for each filter and each end of a range, and none where the list",
-                  "// is not narrowed by it:",
-                ]),
+              : containsFields(resource).length === 0
+                ? [
+                    "// One value for each filter and each end of a range, and none where the list",
+                    "// is not narrowed by it:",
+                  ]
+                : [
+                    "// One value for each filter, each end of a range and each `.contains`, and",
+                    "// none where the list is not narrowed by it:",
+                  ]),
             "// the statement is the same text whatever was asked.",
+            ...(containsFields(resource).length === 0
+              ? []
+              : [
+                  "// What a field contains is asked with `strpos` over text with A to Z folded",
+                  "// (`translate`), which no index serves: it reads every row the other tests",
+                  "// leave, and no index is written for it. One that would, a trigram index on",
+                  "// the folded column, needs an extension this database may not have.",
+                ]),
           ]),
       `let items: Vec<${record}> = sqlx::query_scalar(listing(query.sort))`,
       ...narrowing,

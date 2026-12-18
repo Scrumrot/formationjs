@@ -10,6 +10,11 @@ import type { Product } from "./model";
  * day is its ISO text (`2030-01-21`), and a point in time is its ISO text in
  * UTC (`2030-01-21T09:30:00.000Z`), compared to the millisecond. A record
  * that holds nothing in the field is in no range.
+ *
+ * A member that ends `.contains` is text the field named before it contains:
+ * the letters A to Z in either case and nothing else folded, anywhere in it.
+ * A record that holds nothing in the field contains nothing, and empty text
+ * is in every record that holds some.
  */
 export type ProductFilter = Readonly<{
   sku?: string;
@@ -26,6 +31,8 @@ export type ProductFilter = Readonly<{
   "createdAt.to"?: string;
   "updatedAt.from"?: string;
   "updatedAt.to"?: string;
+  "sku.contains"?: string;
+  "name.contains"?: string;
 }>;
 
 /**

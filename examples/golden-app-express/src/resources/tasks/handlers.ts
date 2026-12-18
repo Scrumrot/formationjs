@@ -209,7 +209,9 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * A parameter in `FILTERS` named for a field narrows it to the records that
  * hold exactly the value given. One that ends `.from` or `.to` narrows it to
  * the records that hold at least, or at most, the value given in the field
- * named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.
+ * named before it, and one that ends `.contains` to the records whose text
+ * there contains the text given. Any other, `limit`, `offset` and `sort`
+ * apart, is a 422.
  * `sort` names one of `SORTS`, with a `-` before it for the largest first, and
  * is a 422 where it names anything else.
  *
@@ -373,6 +375,9 @@ type Narrowing = Readonly<{ filter: TaskFilter }> | Readonly<{ message: string }
  * read as the field's own kind of value and filed under its own name. A field
  * that has no range has no such parameter here, and one sent is refused like
  * any other name this list does not have.
+ *
+ * One that ends `.contains` is text the field named before it contains, A to
+ * Z in either case and nothing else folded, up to 200 characters of it.
  */
 const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<
   string,
@@ -429,6 +434,20 @@ const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<
       dated(ISO_INSTANT, raw)
         ? { filter: { "updatedAt.to": toTheMillisecond(raw) } }
         : { message: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z" },
+  ],
+  [
+    "title.contains",
+    (raw) =>
+      [...raw].length <= 200
+        ? { filter: { "title.contains": raw } }
+        : { message: "Must be at most 200 characters" },
+  ],
+  [
+    "notes.contains",
+    (raw) =>
+      [...raw].length <= 200
+        ? { filter: { "notes.contains": raw } }
+        : { message: "Must be at most 200 characters" },
   ],
 ]);
 

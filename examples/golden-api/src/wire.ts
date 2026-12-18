@@ -38,8 +38,9 @@ type Carried<Reply, Kind> =
 // fraction, the list, the date or the stamps. And to a range, under the name
 // of each end's own parameter: the whole number and the fraction as numbers,
 // the day and the stamps as the text a query carries; not the text, the choice
-// or the list. A filter the routes would refuse as "not something this list
-// can be narrowed by" is one a caller cannot write.
+// or the list. And what the text contains, for the text a person types: not
+// the choice among words. A filter the routes would refuse as "not something
+// this list can be narrowed by" is one a caller cannot write.
 export const filterIsTheFieldsThatHaveAPlainEqualAndTheEndsOfEachRange: Same<
   ProductFilter,
   {
@@ -57,6 +58,8 @@ export const filterIsTheFieldsThatHaveAPlainEqualAndTheEndsOfEachRange: Same<
     readonly "createdAt.to"?: string;
     readonly "updatedAt.from"?: string;
     readonly "updatedAt.to"?: string;
+    readonly "sku.contains"?: string;
+    readonly "name.contains"?: string;
   }
 > = true;
 

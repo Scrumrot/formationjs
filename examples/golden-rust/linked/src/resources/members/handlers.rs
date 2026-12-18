@@ -10,9 +10,9 @@ pub use crate::app::{
 
 use super::model::{Member, MemberInput, MemberIssue, MemberKey, parse_member_input};
 use super::repository::{
-    MemberCreated, MemberFilter, MemberImportRefusal, MemberImported, MemberListQuery, MemberPage,
-    MemberRanges, MemberReference, MemberReferrer, MemberRemoved, MemberRepository, MemberRevised,
-    MemberSort, MemberSortBy, MemberStorageError, MemberUpdated,
+    MemberContains, MemberCreated, MemberFilter, MemberImportRefusal, MemberImported,
+    MemberListQuery, MemberPage, MemberRanges, MemberReference, MemberReferrer, MemberRemoved,
+    MemberRepository, MemberRevised, MemberSort, MemberSortBy, MemberStorageError, MemberUpdated,
 };
 
 /// What an answer that is not a success carries.
@@ -924,12 +924,17 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<MemberSort>, MemberIssue
 /// hold in the field named before it, or the most, that value included. A field
 /// that has no range has no such parameter here, and one sent is refused like
 /// any other name this list does not have.
-const FILTERS: [&str; 5] = [
+///
+/// One that ends `.contains` is text the field named before it contains, A to
+/// Z in either case and nothing else folded, up to 200 characters of it.
+const FILTERS: [&str; 7] = [
     "name",
     "badgeCode",
     "deskNumber",
     "deskNumber.from",
     "deskNumber.to",
+    "name.contains",
+    "badgeCode.contains",
 ];
 
 /// A whole number as a query spells one: digits, with a minus sign or without,
@@ -946,11 +951,12 @@ fn whole(raw: &str) -> Option<i64> {
         .filter(|value| value.unsigned_abs() <= 9_007_199_254_740_991)
 }
 
-/// Reads one parameter into the filter or the ranges, or says why its value is
-/// not one its field could hold.
+/// Reads one parameter into the filter, the ranges or `contains`, or says why
+/// its value is not one its field could hold.
 fn narrow(
     filter: &mut MemberFilter,
     ranges: &mut MemberRanges,
+    contains: &mut MemberContains,
     name: &str,
     value: &str,
 ) -> Option<&'static str> {
@@ -969,6 +975,20 @@ fn narrow(
             Some(value) => ranges.desk_number.to = Some(value),
             None => return Some("Must be a whole number"),
         },
+        "name.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.name = Some(value.to_string());
+        }
+        "badgeCode.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.badge_code = Some(value.to_string());
+        }
         _ => return Some(UNKNOWN),
     }
 
@@ -980,7 +1000,9 @@ fn narrow(
 /// field could not hold. Every parameter but the ones that page and sort is
 /// accounted for, because a filter that was misspelled and passed over is
 /// answered with every record, as if it had been asked for.
-fn narrowed(query: &[(String, String)]) -> (MemberFilter, MemberRanges, Vec<MemberIssue>) {
+fn narrowed(
+    query: &[(String, String)],
+) -> (MemberFilter, MemberRanges, MemberContains, Vec<MemberIssue>) {
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
@@ -992,6 +1014,7 @@ fn narrowed(query: &[(String, String)]) -> (MemberFilter, MemberRanges, Vec<Memb
 
     let mut filter = MemberFilter::default();
     let mut ranges = MemberRanges::default();
+    let mut contains = MemberContains::default();
     let mut issues = Vec::new();
 
     for name in asked {
@@ -1009,7 +1032,7 @@ fn narrowed(query: &[(String, String)]) -> (MemberFilter, MemberRanges, Vec<Memb
             // asked for it answers with an error where it should find nothing.
             Some("Holds a character that cannot be stored")
         } else {
-            narrow(&mut filter, &mut ranges, name, value)
+            narrow(&mut filter, &mut ranges, &mut contains, name, value)
         };
 
         if let Some(message) = refused {
@@ -1020,7 +1043,7 @@ fn narrowed(query: &[(String, String)]) -> (MemberFilter, MemberRanges, Vec<Memb
         }
     }
 
-    (filter, ranges, issues)
+    (filter, ranges, contains, issues)
 }
 
 /// A key as the text in a URL, or `None` for text that is no key at all.
@@ -1335,7 +1358,9 @@ fn revised_by(current: &Member, body: &Value) -> Value {
 /// A parameter in `FILTERS` named for a field narrows the list to the records
 /// that hold exactly the value given. One that ends `.from` or `.to` narrows it to
 /// the records that hold at least, or at most, the value given in the field
-/// named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.
+/// named before it, and one that ends `.contains` to the records whose text
+/// there contains the text given. Any other, `limit`, `offset` and `sort`
+/// apart, is a 422.
 /// `sort` names one of the fields in `MemberSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
 ///
@@ -1348,7 +1373,7 @@ pub async fn list<R: MemberRepository>(
     query: &[(String, String)],
     accept: Option<&str>,
 ) -> Result<MemberAnswer, MemberStorageError> {
-    let (filter, ranges, mut issues) = narrowed(query);
+    let (filter, ranges, contains, mut issues) = narrowed(query);
     // What is wrong with what narrows the list, then what is wrong with its order.
     let sort = sort_of(query).unwrap_or_else(|unsorted| {
         issues.push(unsorted);
@@ -1373,6 +1398,7 @@ pub async fn list<R: MemberRepository>(
             offset: whole_number(first(query, "offset"), 0),
             filter,
             ranges,
+            contains,
             sort,
         })
         .await?;

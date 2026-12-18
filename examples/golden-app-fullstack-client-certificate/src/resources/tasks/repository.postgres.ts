@@ -31,17 +31,21 @@ const plain = (value: unknown): unknown => (value === undefined ? null : value);
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "title", "notes", "done", "priority", to_char("due_on", 'YYYY-MM-DD') as "due_on", to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "created_at", to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updated_at"`;
 
-const LIST = `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) order by date_trunc('milliseconds', "created_at"), "id" limit $11 offset $12`;
-const COUNT = `select count(*) as "total" from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz))`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by date_trunc('milliseconds', "created_at"), "id" limit $13 offset $14`;
+const COUNT = `select count(*) as "total" from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) order by`,
+    `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $11 offset $12`,
+    `limit $13 offset $14`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -122,7 +126,7 @@ export const createPostgresTaskRepository = (client: SqlClient): TaskRepository 
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.title ?? null,
@@ -135,6 +139,8 @@ export const createPostgresTaskRepository = (client: SqlClient): TaskRepository 
         filter["createdAt.to"] ?? null,
         filter["updatedAt.from"] ?? null,
         filter["updatedAt.to"] ?? null,
+        filter["title.contains"] ?? null,
+        filter["notes.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

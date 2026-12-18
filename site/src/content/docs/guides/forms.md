@@ -143,7 +143,7 @@ routes' own validator, so the two cannot disagree.
 
 ## `--tests`
 
-`--tests` takes a list of test runners, and in version 0.4.0 every runner it lists
+`--tests` takes a list of test runners, and in version 0.5.0 every runner it lists
 (`vitest`, `jest`, `playwright`) is planned and not built. Asking for one is refused:
 
 ```text

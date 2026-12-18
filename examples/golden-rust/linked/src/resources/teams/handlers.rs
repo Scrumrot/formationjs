@@ -10,8 +10,8 @@ pub use crate::app::{
 
 use super::model::{Team, TeamInput, TeamIssue, TeamKey, parse_team_input};
 use super::repository::{
-    TeamCreated, TeamFilter, TeamListQuery, TeamPage, TeamReferrer, TeamRemoved, TeamRepository,
-    TeamRevised, TeamSort, TeamSortBy, TeamStorageError,
+    TeamContains, TeamCreated, TeamFilter, TeamListQuery, TeamPage, TeamReferrer, TeamRemoved,
+    TeamRepository, TeamRevised, TeamSort, TeamSortBy, TeamStorageError,
 };
 
 /// What an answer that is not a success carries.
@@ -900,13 +900,28 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<TeamSort>, TeamIssue> {
 }
 
 /// The parameters this list is narrowed by.
-const FILTERS: [&str; 1] = ["name"];
+///
+/// One that ends `.contains` is text the field named before it contains, A to
+/// Z in either case and nothing else folded, up to 200 characters of it.
+const FILTERS: [&str; 2] = ["name", "name.contains"];
 
-/// Reads one parameter into the filter, or says why its value is not one its
-/// field could hold.
-fn narrow(filter: &mut TeamFilter, name: &str, value: &str) -> Option<&'static str> {
+/// Reads one parameter into the filter or `contains`, or says why its value is
+/// not one its field could hold.
+fn narrow(
+    filter: &mut TeamFilter,
+    contains: &mut TeamContains,
+    name: &str,
+    value: &str,
+) -> Option<&'static str> {
     match name {
         "name" => filter.name = Some(value.to_string()),
+        "name.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.name = Some(value.to_string());
+        }
         _ => return Some(UNKNOWN),
     }
 
@@ -918,7 +933,7 @@ fn narrow(filter: &mut TeamFilter, name: &str, value: &str) -> Option<&'static s
 /// field could not hold. Every parameter but the ones that page and sort is
 /// accounted for, because a filter that was misspelled and passed over is
 /// answered with every record, as if it had been asked for.
-fn narrowed(query: &[(String, String)]) -> (TeamFilter, Vec<TeamIssue>) {
+fn narrowed(query: &[(String, String)]) -> (TeamFilter, TeamContains, Vec<TeamIssue>) {
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
@@ -929,6 +944,7 @@ fn narrowed(query: &[(String, String)]) -> (TeamFilter, Vec<TeamIssue>) {
     }
 
     let mut filter = TeamFilter::default();
+    let mut contains = TeamContains::default();
     let mut issues = Vec::new();
 
     for name in asked {
@@ -946,7 +962,7 @@ fn narrowed(query: &[(String, String)]) -> (TeamFilter, Vec<TeamIssue>) {
             // asked for it answers with an error where it should find nothing.
             Some("Holds a character that cannot be stored")
         } else {
-            narrow(&mut filter, name, value)
+            narrow(&mut filter, &mut contains, name, value)
         };
 
         if let Some(message) = refused {
@@ -957,7 +973,7 @@ fn narrowed(query: &[(String, String)]) -> (TeamFilter, Vec<TeamIssue>) {
         }
     }
 
-    (filter, issues)
+    (filter, contains, issues)
 }
 
 /// A key as the text in a URL, or `None` for text that is no key at all.
@@ -1248,8 +1264,10 @@ fn revised_by(current: &Team, body: &Value) -> Value {
 /// `query` is the request's query as it was sent: each parameter decoded, in
 /// order, a repeated one as often as it was given.
 ///
-/// Each parameter in `FILTERS` narrows the list to the records that hold exactly
-/// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.
+/// A parameter in `FILTERS` named for a field narrows the list to the records
+/// that hold exactly the value given. One that ends `.contains` narrows it to
+/// the records whose text in the field named before it contains the text given.
+/// Any other, `limit`, `offset` and `sort` apart, is a 422.
 /// `sort` names one of the fields in `TeamSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
 ///
@@ -1262,7 +1280,7 @@ pub async fn list<R: TeamRepository>(
     query: &[(String, String)],
     accept: Option<&str>,
 ) -> Result<TeamAnswer, TeamStorageError> {
-    let (filter, mut issues) = narrowed(query);
+    let (filter, contains, mut issues) = narrowed(query);
     // What is wrong with what narrows the list, then what is wrong with its order.
     let sort = sort_of(query).unwrap_or_else(|unsorted| {
         issues.push(unsorted);
@@ -1286,6 +1304,7 @@ pub async fn list<R: TeamRepository>(
             limit: whole_number(first(query, "limit"), fallback).clamp(1, most),
             offset: whole_number(first(query, "offset"), 0),
             filter,
+            contains,
             sort,
         })
         .await?;

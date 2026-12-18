@@ -1783,6 +1783,189 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         }, Promise.resolve());
       });
     });
+    describe("a list narrowed to the records whose text contains some", () => {
+      const UNKNOWN = "Not something this list can be narrowed by";
+      const LONG = "Must be at most 200 characters";
+      // Made in the order of their keys, a moment apart, so that the list's
+      // own order is the order they are written in.
+      const shelf = [
+        { ...validProduct, sku: "M-1", name: "milk chocolate", stock: 2 },
+        { ...validProduct, sku: "M-2", name: "Oat MILK drink", stock: 7 },
+        { ...validProduct, sku: "M-3", name: "Buttermilk", stock: 9, status: "draft" },
+        { ...validProduct, sku: "M-4", name: "Silk", stock: 9 },
+        // An e with an acute accent, and its capital: the one is not the other.
+        { ...validProduct, sku: "M-5", name: "Caf\u00e9 au lait", stock: 1 },
+        { ...validProduct, sku: "M-6", name: "CAF\u00c9 NOIR", stock: 1 },
+        // What a pattern, an escape or a quote would make something of.
+        { ...validProduct, sku: "M-7", name: "100% pure_tea \\ 'leaf'", stock: 1 },
+      ];
+      const shelved = async (): Promise<Ask> => {
+        const app = await framework.products(backend.products());
+
+        await shelf.reduce<Promise<void>>(async (previous, product) => {
+          await previous;
+          expect((await send(app, "POST", "/products", product)).status).toBe(201);
+          await aMoment();
+        }, Promise.resolve());
+
+        return app;
+      };
+      const skus = async (app: Ask, query: string): Promise<readonly string[]> => {
+        const listed = await send(app, "GET", `/products?${query}`);
+        const page = listed.body as ProductPage;
+
+        expect(listed.status, query).toBe(200);
+        expect(page.total, query).toBe(page.items.length);
+        return page.items.map((product: Product) => product.sku);
+      };
+      const asked = (text: string): string => `name.contains=${encodeURIComponent(text)}`;
+      const invalid = (...issues: readonly (readonly [path: string, message: string])[]) => ({
+        error: "invalid",
+        issues: issues.map(([path, message]) => ({ path, message })),
+      });
+      const refused = async (app: Ask, query: string): Promise<unknown> => {
+        const listed = await send(app, "GET", `/products?${query}`);
+
+        expect(listed.status, query).toBe(422);
+        return listed.body;
+      };
+
+      it("finds the text at the start, in the middle and at the end", async () => {
+        const app = await shelved();
+
+        expect(await skus(app, asked("milk"))).toEqual(["M-1", "M-2", "M-3"]);
+        expect(await skus(app, asked("chocolate"))).toEqual(["M-1"]);
+        expect(await skus(app, asked("k d"))).toEqual(["M-2"]);
+        expect(await skus(app, asked("ilk"))).toEqual(["M-1", "M-2", "M-3", "M-4"]);
+        // The whole of it, and more than all of it.
+        expect(await skus(app, asked("Buttermilk"))).toEqual(["M-3"]);
+        expect(await skus(app, asked("Buttermilks"))).toEqual([]);
+        // A key the client mints is text like any other.
+        expect(await skus(app, "sku.contains=m-")).toHaveLength(7);
+      });
+
+      it("matches A to Z in either case, on either side, and folds nothing else", async () => {
+        const app = await shelved();
+
+        expect(await skus(app, asked("MiLK"))).toEqual(["M-1", "M-2", "M-3"]);
+        expect(await skus(app, asked("caf"))).toEqual(["M-5", "M-6"]);
+        // An accented letter is itself and nothing else, whichever is asked.
+        expect(await skus(app, asked("caf\u00e9"))).toEqual(["M-5"]);
+        expect(await skus(app, asked("CAF\u00c9"))).toEqual(["M-6"]);
+        expect(await skus(app, asked("caf\u00c9"))).toEqual(["M-6"]);
+        // Nor is a letter that some ways of folding make an ASCII one.
+        expect(await skus(app, asked("\u212aaf"))).toEqual([]);
+        expect(await skus(app, asked("\u017filk"))).toEqual([]);
+        // Nor is the text normalised: an e and a combining accent is two
+        // characters, which no record holds.
+        expect(await skus(app, asked("cafe\u0301"))).toEqual([]);
+      });
+
+      it("reads nothing in the asked text as a pattern", async () => {
+        const app = await shelved();
+
+        expect(await skus(app, asked("%"))).toEqual(["M-7"]);
+        expect(await skus(app, asked("_"))).toEqual(["M-7"]);
+        expect(await skus(app, asked("\\"))).toEqual(["M-7"]);
+        expect(await skus(app, asked("'leaf'"))).toEqual(["M-7"]);
+        expect(await skus(app, asked("0%_"))).toEqual([]);
+        expect(await skus(app, asked("m%k"))).toEqual([]);
+      });
+
+      it("finds every record that holds the field with empty text, and none that does not", async () => {
+        const app = await shelved();
+
+        expect(await skus(app, asked(""))).toHaveLength(7);
+
+        const meetings = await framework.meetings(backend.meetings());
+        const titles = async (query: string): Promise<readonly string[]> => {
+          const listed = await send(meetings, "GET", `/meetings?${query}`);
+
+          expect(listed.status, query).toBe(200);
+          return (listed.body as { items: readonly MeetingWire[] }).items.map(
+            (meeting) => meeting.title,
+          );
+        };
+
+        await send(meetings, "POST", "/meetings", { ...validMeeting, title: "Review" });
+        await aMoment();
+        await send(meetings, "POST", "/meetings", {
+          ...validMeeting,
+          title: "Retro",
+          room: "Attic",
+        });
+
+        // `room` is null in the one, and null contains nothing, not even "".
+        expect(await titles("room.contains=")).toEqual(["Retro"]);
+        expect(await titles("room.contains=TT")).toEqual(["Retro"]);
+        expect(await titles("room.contains=null")).toEqual([]);
+        expect(await titles("title.contains=re")).toEqual(["Review", "Retro"]);
+      });
+
+      it("narrows with every filter and range beside it, and the field's own value", async () => {
+        const app = await shelved();
+
+        expect(await skus(app, `${asked("milk")}&stock.from=5`)).toEqual(["M-2", "M-3"]);
+        expect(await skus(app, `${asked("milk")}&stock.from=5&status=live`)).toEqual(["M-2"]);
+        expect(await skus(app, `${asked("milk")}&name=Buttermilk`)).toEqual(["M-3"]);
+        expect(await skus(app, `${asked("oat")}&name=Buttermilk`)).toEqual([]);
+        // A page of what was found, counted as the whole of it: `skus` holds the
+        // count to the page, which a limit does not.
+        const sorted = (await send(app, "GET", `/products?${asked("milk")}&sort=-stock&limit=2`))
+          .body as ProductPage;
+
+        expect(sorted.items.map((product: Product) => product.sku)).toEqual(["M-3", "M-2"]);
+        expect(sorted.total).toBe(3);
+      });
+
+      it("narrows a list asked for as CSV alike", async () => {
+        const app = await shelved();
+        const response = await app(`/products?${asked("MILK")}&stock.to=7`, {
+          headers: { accept: "text/csv" },
+        });
+        const rows = (await response.text()).split("\r\n").filter((row) => row !== "");
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("x-total-count")).toBe("2");
+        expect(rows.slice(1).map((row) => row.split(",")[0])).toEqual(["M-1", "M-2"]);
+      });
+
+      it("refuses what it cannot look for, in the words every list uses", async () => {
+        const app = await shelved();
+
+        expect(await refused(app, `${asked("a")}&${asked("b")}`)).toEqual(
+          invalid(["name.contains", "Given more than once"]),
+        );
+        // A choice, a day, a point in time and a number have no `.contains`,
+        // and nor has a field the list does not have.
+        expect(
+          await refused(
+            app,
+            "status.contains=l&releasedOn.contains=2&createdAt.contains=2&stock.contains=1&nope.contains=x",
+          ),
+        ).toEqual(
+          invalid(
+            ["status.contains", UNKNOWN],
+            ["releasedOn.contains", UNKNOWN],
+            ["createdAt.contains", UNKNOWN],
+            ["stock.contains", UNKNOWN],
+            ["nope.contains", UNKNOWN],
+          ),
+        );
+        expect(await refused(app, asked("a\u0000b"))).toEqual(
+          invalid(["name.contains", "Holds a character that cannot be stored"]),
+        );
+        // Two hundred characters, counted as code points, and no more.
+        expect(await skus(app, asked("m".repeat(200)))).toEqual([]);
+        expect(await skus(app, asked("\u{1F600}".repeat(200)))).toEqual([]);
+        expect(await refused(app, asked("m".repeat(201)))).toEqual(
+          invalid(["name.contains", LONG]),
+        );
+        expect(await refused(app, asked("\u{1F600}".repeat(201)))).toEqual(
+          invalid(["name.contains", LONG]),
+        );
+      });
+    });
     describe("a list in the order that was asked for", () => {
       const UNSORTABLE = "Not something this list can be sorted by";
       // Made in this order, a few milliseconds apart, which is the order of

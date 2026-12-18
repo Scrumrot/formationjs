@@ -4,12 +4,21 @@ import type { Tag } from "./model";
 /**
  * What a list is narrowed to: the records that hold exactly these values. A
  * field left out here narrows nothing.
+ *
+ * A member that ends `.contains` is text the field named before it contains:
+ * the letters A to Z in either case and nothing else folded, anywhere in it.
+ * A record that holds nothing in the field contains nothing, and empty text
+ * is in every record that holds some.
  */
 export type TagFilter = Readonly<{
   slug?: string;
   名前?: string;
   displayName?: string;
   display_name?: string;
+  "slug.contains"?: string;
+  "名前.contains"?: string;
+  "displayName.contains"?: string;
+  "display_name.contains"?: string;
 }>;
 
 /**

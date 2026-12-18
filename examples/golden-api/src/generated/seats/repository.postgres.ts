@@ -32,17 +32,21 @@ const plain = (value: unknown): unknown => (value === undefined ? null : value);
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"number", "label"`;
 
-const LIST = `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) order by "number" limit $5 offset $6`;
-const COUNT = `select count(*) as "total" from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint)`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "number" limit $6 offset $7`;
+const COUNT = `select count(*) as "total" from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) order by`,
+    `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $5 offset $6`,
+    `limit $6 offset $7`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -98,13 +102,14 @@ export const createPostgresSeatRepository = (client: SqlClient): SeatRepository 
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.number ?? null,
         filter.label ?? null,
         filter["number.from"] ?? null,
         filter["number.to"] ?? null,
+        filter["label.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

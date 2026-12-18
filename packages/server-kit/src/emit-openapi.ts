@@ -1,8 +1,10 @@
 import { jsonText, splitWords, tsString } from "@formationjs/core";
 import type { FilterKind, KeyType, Operation, RangeKind, Resource } from "@formationjs/resource";
 import {
+  CONTAINS_MAX,
   SORT_DESCENDING,
   SORT_PARAMETER,
+  containsFields,
   filterFields,
   rangeFields,
   sortFields,
@@ -430,6 +432,14 @@ const operation = (
             schema: RANGE_SCHEMAS[kind],
           })),
         ),
+        // And from the list they read what a field's text contains from, with
+        // the rule in a sentence: a client cannot guess which letters fold.
+        ...containsFields(resource).map(({ name, parameter }) => ({
+          name: parameter,
+          in: "query",
+          description: `Only the ${pluralNoun(resource)} whose \`${name}\` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.`,
+          schema: { type: "string", maxLength: CONTAINS_MAX },
+        })),
       ],
       ...secured(guard, "list"),
       responses: {

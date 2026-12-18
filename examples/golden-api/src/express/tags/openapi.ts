@@ -201,6 +201,34 @@ export const tagOpenApi = (mount = "/tags") => {
               description: "Only the tags that hold exactly this value.",
               schema: { type: "string" },
             },
+            {
+              name: "slug.contains",
+              in: "query",
+              description:
+                "Only the tags whose `slug` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
+            {
+              name: "名前.contains",
+              in: "query",
+              description:
+                "Only the tags whose `名前` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
+            {
+              name: "displayName.contains",
+              in: "query",
+              description:
+                "Only the tags whose `displayName` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
+            {
+              name: "display_name.contains",
+              in: "query",
+              description:
+                "Only the tags whose `display_name` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
           ],
           responses: {
             "200": {

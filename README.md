@@ -33,7 +33,7 @@ generates a form for one form library, and formation is the same idea with the s
 parameter: what holds the form's state and what draws it are independent choices, each
 served by its own adapter.
 
-> **Status: pre-alpha, on npm as 0.4.0.** Zod, JSON Schema and OpenAPI in. Forms out for
+> **Status: pre-alpha, on npm as 0.5.0.** Zod, JSON Schema and OpenAPI in. Forms out for
 > React + TypeScript: a raw **zustand** store or a **formstand**, **react-hook-form** or
 > **TanStack Form** form, with **MUI 7 or 9** or **shadcn/ui** controls. Other stacks are
 > listed in the registry as planned and refused by name.
@@ -1570,9 +1570,11 @@ const orders = createOrderClient({ url: "/orders" });
   narrow a list by that someone would type or pick a value for: a box for a short piece of
   text or a whole number, and a menu for a choice and for true or false. Nothing is asked
   while they change. Apply (or Enter in any of them) asks for the list as they stand, from
-  its start, and Clear empties them. The routes narrow to records that hold exactly the
-  value given, so a control holds a whole value and not part of one. A field of prose has
-  no control, and neither has a date or a fraction: what is asked of those is a range.
+  its start, and Clear empties them. A box of text asks for the records whose text
+  contains what was typed (`title.contains`): `milk` finds the titles with milk anywhere
+  in them, A to Z in either case. A box the routes have no `.contains` for (a uuid) and a
+  number ask for exactly the value given. A field of prose has no control, and neither
+  has a date or a fraction: what is asked of those is a range.
 - **It narrows the list to a range.** After those controls come two for each field the
   routes narrow a list to a range of, a least and a most, drawn as one group under the
   field's name and each named on its own ("Total from", "Total to"). That is every whole
@@ -1992,8 +1994,9 @@ answered 422 at create.
   in-memory repository for Postgres does not touch them, and one spec is run against both
   to pin what must not differ: the order of a list (oldest first where records are
   stamped, then by key), the order it is put in when a `sort` is asked for, the records
-  that are in a range of a number or a date, the spelling of
-  a date-time, the case of a uuid, and that a number is never handed out twice. A stamp is
+  that are in a range of a number or a date, the records whose text contains some (A to
+  Z in either case and nothing else folded, which no database setting changes), the
+  spelling of a date-time, the case of a uuid, and that a number is never handed out twice. A stamp is
   compared to the millisecond, which is as fine as a record shows one, so two records
   created within one millisecond list by key in every repository.
 - **Every framework serves the same API.** What an operation answers, down to the status
@@ -2034,8 +2037,8 @@ answered 422 at create.
   is checked two ways: against the OpenAPI specification's own schema, and by validating
   the server's real answers against what the document says of each.
 
-What this does not do yet (authorization, relations between resources, a filter by more
-than equality and a range) is listed in
+What this does not do yet (authorization, relations between resources, a filter by any
+of several values, a search across fields or with an index behind it) is listed in
 [`docs/product.md`](./docs/product.md), with the plan for the whole project generator this
 is the first server-side piece of.
 

@@ -32,17 +32,21 @@ const plain = (value: unknown): unknown => (value === undefined ? null : value);
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "subject", "body", "priority", "email", "status", to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "created_at"`;
 
-const LIST = `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) order by date_trunc('milliseconds', "created_at"), "id" limit $7 offset $8`;
-const COUNT = `select count(*) as "total" from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz))`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by date_trunc('milliseconds', "created_at"), "id" limit $10 offset $11`;
+const COUNT = `select count(*) as "total" from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) order by`,
+    `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $7 offset $8`,
+    `limit $10 offset $11`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -114,7 +118,7 @@ export const createPostgresTicketRepository = (
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.subject ?? null,
@@ -123,6 +127,9 @@ export const createPostgresTicketRepository = (
         filter.email ?? null,
         filter["createdAt.from"] ?? null,
         filter["createdAt.to"] ?? null,
+        filter["subject.contains"] ?? null,
+        filter["body.contains"] ?? null,
+        filter["email.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

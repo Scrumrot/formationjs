@@ -52,11 +52,11 @@ macro_rules! listed {
   'letters', "letters"
 )
 from "oddities"
-where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz))
+where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz)) and ($28::text is null or strpos(translate("path", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($28::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($29::text is null or strpos(translate("pair", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($29::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($30::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($30::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($31::text is null or strpos(translate("letters", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($31::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $28 offset $29"#
+limit $32 offset $33"#
         )
     };
 }
@@ -64,7 +64,7 @@ limit $28 offset $29"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""created_on"::date, "id""#);
 
-const COUNT: &str = r#"select count(*) from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz))"#;
+const COUNT: &str = r#"select count(*) from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz)) and ($28::text is null or strpos(translate("path", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($28::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($29::text is null or strpos(translate("pair", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($29::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($30::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($30::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($31::text is null or strpos(translate("letters", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($31::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -348,9 +348,13 @@ impl PostgresOddityRepository {
 
 impl OddityRepository for PostgresOddityRepository {
     async fn list(&self, query: OddityListQuery) -> Result<OddityPage, OddityStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Oddity>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.r#type.as_deref())
             .bind(query.filter.path.as_deref())
@@ -379,6 +383,10 @@ impl OddityRepository for PostgresOddityRepository {
             .bind(query.ranges.created_on.to.as_deref())
             .bind(query.ranges.modified_at.from.as_deref())
             .bind(query.ranges.modified_at.to.as_deref())
+            .bind(query.contains.path.as_deref())
+            .bind(query.contains.pair.as_deref())
+            .bind(query.contains.label.as_deref())
+            .bind(query.contains.letters.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -411,6 +419,10 @@ impl OddityRepository for PostgresOddityRepository {
             .bind(query.ranges.created_on.to.as_deref())
             .bind(query.ranges.modified_at.from.as_deref())
             .bind(query.ranges.modified_at.to.as_deref())
+            .bind(query.contains.path.as_deref())
+            .bind(query.contains.pair.as_deref())
+            .bind(query.contains.label.as_deref())
+            .bind(query.contains.letters.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

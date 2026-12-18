@@ -4,10 +4,13 @@ import { describe, expect, it } from "vitest";
 import { RESERVED_NAMES } from "./reserved.js";
 import type { Resource, ResourceOptions } from "./resource.js";
 import {
+  CONTAINS,
+  CONTAINS_MAX,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
   RANGE_FROM,
   RANGE_TO,
+  containsFields,
   defaultedFields,
   filterFields,
   holdsNull,
@@ -1229,6 +1232,65 @@ describe("what a list can be narrowed to a range of", () => {
     expect(FILTER_MESSAGES.number).toBe("Must be a number");
     expect(FILTER_MESSAGES.day).toBe("Must be a day, as YYYY-MM-DD");
     expect(FILTER_MESSAGES.instant).toBe("Must be a date and time in UTC, as 2030-01-21T09:30:00Z");
+  });
+});
+
+describe("what a list can be narrowed to the text a field contains", () => {
+  const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+  const choice = (...values: readonly string[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: value })),
+  });
+
+  it("is the client's own text somebody types, in schema order, each with its parameter", () => {
+    const order = resource([
+      field("code", text),
+      field("customer", uuid),
+      field("status", choice("open", "shipped")),
+      field("notes", { kind: "string", format: "multiline" }),
+      field("email", { kind: "string", format: "email" }),
+      field("pin", { kind: "string", format: "password" }),
+      field("dueOn", day),
+      field("placedAt", instant),
+      field("total", whole),
+      field("tags", { kind: "array", of: text }),
+      field("note", text, { readOnly: true, optional: true }),
+    ]);
+
+    expect(containsFields(order)).toEqual([
+      { name: "code", parameter: "code.contains" },
+      { name: "notes", parameter: "notes.contains" },
+      { name: "email", parameter: "email.contains" },
+    ]);
+    expect(CONTAINS).toBe(".contains");
+  });
+
+  it("gives way to a name the list already reads", () => {
+    const names = (fields: readonly FieldNode[]): readonly string[] =>
+      containsFields(resource(fields)).map(({ name }) => name);
+
+    // `?title.contains=x` is already the records whose `title.contains` is x.
+    expect(names([field("title", text), field("title.contains", text)])).toEqual([
+      "title.contains",
+    ]);
+    // A field named for one of the list's own parameters has none.
+    expect(names([field("sort", text), field("limit", text), field("code", text)])).toEqual([
+      "code",
+    ]);
+    // A field that is no filter does not take the name.
+    expect(
+      names([field("title", text), field("title.contains", { kind: "array", of: text })]),
+    ).toEqual(["title"]);
+  });
+
+  it("is nothing for a resource that has no list, and narrows one that has", () => {
+    expect(containsFields(resource([field("code", text)], { operations: ["read"] }))).toEqual([]);
+    expect(narrowsList(resource([field("code", text)]))).toBe(true);
+  });
+
+  it("has words of its own for text too long to look for", () => {
+    expect(CONTAINS_MAX).toBe(200);
+    expect(FILTER_MESSAGES.long).toBe("Must be at most 200 characters");
   });
 });
 

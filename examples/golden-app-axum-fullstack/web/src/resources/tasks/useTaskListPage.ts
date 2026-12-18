@@ -192,7 +192,7 @@ const instantOf = (day: string, end: "from" | "to"): string | undefined => {
  * all the same, it narrows nothing.
  */
 const READ: Readonly<Record<Narrowed, (held: string) => TaskFilter>> = {
-  title: (held) => ({ title: held }),
+  title: (held) => ({ "title.contains": held }),
   done: (held) => ({ done: held === "true" }),
   priority: (held) => ({ priority: held }),
   "dueOn.from": (held) => (isDay(held) ? { "dueOn.from": held } : {}),

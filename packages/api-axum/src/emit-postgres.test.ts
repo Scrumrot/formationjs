@@ -225,17 +225,26 @@ describe("a list that is narrowed", () => {
       field("status", { kind: "string" }),
       field("gift", { kind: "boolean" }),
     ]);
-    const where =
-      'where ($1::text is null or "status" = $1) and ($2::boolean is null or "gift" = $2)';
+    const where = [
+      'where ($1::text is null or "status" = $1) and ($2::boolean is null or "gift" = $2)',
+      // What the text contains after every filter: `listWhere`'s, whose own
+      // tests say why it is `strpos` over A to Z folded.
+      `($3::text is null or strpos(translate("status", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`,
+    ].join(" and ");
 
     // The filters first, so that the count takes the same parameters under
     // the same numbers; the page after them, on the far side of the order.
     expect(source).toContain(`from "orders"\n${where}\norder by "#,`);
-    expect(source).toContain('$order,\n            r#"\nlimit $3 offset $4"#');
+    expect(source).toContain('$order,\n            r#"\nlimit $4 offset $5"#');
     expect(source).toContain('const LIST: &str = listed!(r#""id""#);');
     expect(source).toContain(`select count(*) from "orders" ${where}`);
     expect(source.match(/\.bind\(query\.filter\.status\.as_deref\(\)\)/g)).toHaveLength(2);
     expect(source.match(/\.bind\(query\.filter\.gift\)/g)).toHaveLength(2);
+    // The asked text as the `&str` it is read through, last of all.
+    expect(source).toContain(
+      ".bind(query.filter.gift)\n.bind(query.contains.status.as_deref())\n.bind(i64::try_from(query.limit)",
+    );
+    expect(source).toContain("which no index serves: it reads every row the other tests");
   });
 
   it("binds nothing more where no field narrows the list", () => {
@@ -271,11 +280,12 @@ describe("a list that is narrowed to a range", () => {
     '($8::date is null or "due_on" <= $8::date)',
     `($9::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $9::timestamptz))`,
     `($10::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $10::timestamptz))`,
+    `($11::text is null or strpos(translate("status", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`,
   ].join(" and ");
 
   it("takes two parameters for each range after the filters', and the page after them all", () => {
     expect(source).toContain(`from "orders"\n${where}\norder by "#,`);
-    expect(source).toContain('r#"\nlimit $11 offset $12"#');
+    expect(source).toContain('r#"\nlimit $12 offset $13"#');
     expect(source).toContain(`select count(*) from "orders" ${where}`);
   });
 
@@ -294,6 +304,7 @@ describe("a list that is narrowed to a range", () => {
       // The server's own stamp, by the name the record has it by.
       ".bind(query.ranges.created_at.from.as_deref())",
       ".bind(query.ranges.created_at.to.as_deref())",
+      ".bind(query.contains.status.as_deref())",
     ].join("\n");
 
     expect(source).toContain(

@@ -157,9 +157,76 @@ changes either way. If something is wrong or missing, an
 [issue](https://github.com/Scrumrot/formationjs/issues) is the fastest way to get it fixed
 while the project is this young.
 
+## Schemas from a database that is already there
+
+Where the tables exist and the schemas do not, `schemas` (from 0.5.0) writes a JSON Schema
+for each table from a dump of the database's schema. formation is never given a way into the
+database, and the dump holds no rows:
+
+```bash
+pg_dump --schema-only mydb > schema.sql
+```
+
+Say the dump holds this:
+
+```sql title="schema.sql"
+CREATE TABLE public.suppliers (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    name character varying(120) NOT NULL,
+    email text NOT NULL,
+    credit_limit numeric(10,2) DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT suppliers_credit_limit_check CHECK ((credit_limit >= (0)::numeric))
+);
+
+ALTER TABLE ONLY public.suppliers
+    ADD CONSTRAINT suppliers_pkey PRIMARY KEY (id);
+```
+
+```bash
+npx formation schemas schema.sql --dry-run
+```
+
+```text
+Would write schemas from schema.sql
+  write  schemas/supplier.json
+
+  formation add schemas/supplier.json
+```
+
+Before that it says what it could not carry over, a line for each:
+
+```text
+info The database fills it (gen_random_uuid()). It is written read-only: a client never sends it, and formation mints it, as a random uuid. at suppliers.id [dump/server-filled]
+info "email" is text, and its name reads as an email address. If it holds one, write "format": "email" on it, and a value that is not an address is refused. at suppliers.email [dump/question-email]
+info The column is numeric, written as a number. Its precision and scale are not carried: formation's own table holds a number as double precision. at suppliers.credit_limit [dump/type-changed]
+info The database stamps it (now()). It is written read-only, and formation stamps it as the database did. at suppliers.created_at [dump/server-filled]
+```
+
+- **What a schema holds is what the dump states.** Each column's type, NOT NULL, a default
+  that is a value, the checks a schema can say (a length, a bound, an `IN` list, a
+  pattern), enum types, the primary key, and a foreign key to another table of the same
+  run. A key or a stamp the database fills is `readOnly`.
+- **What it could not carry is said, and not guessed.** Each line above has a code under
+  `dump/`. A column whose name reads as an email address, a web address, a phone number,
+  a secret or long text is asked about, with what to write if the answer is yes.
+- **What is left out, with the reason.** A table with no primary key or a composite one, a
+  partition, an inherited table, and a column of a type JSON Schema has no word for here
+  (`jsonb`, an array, `bytea`, `inet`).
+- **Written once.** Without `--dry-run` the files are written into `schemas/` (`--out`
+  says where, `--table` which tables). A schema is yours from then on: one that is there
+  already is never replaced without `--force`.
+- **The line to run next is printed.** `formation add` for each schema, with the `--key`
+  and `--plural` it needs, a table that points at others after them.
+- **The migrations formation then writes create the tables**, for a new database. They do
+  not reconcile with the one the dump came from: point the project at a fresh database, or
+  move the data across yourself.
+
+Plain SQL only (`pg_dump`'s default format, not `-Fc`), up to 32 MiB and 1,000 tables.
+Views, functions, triggers and indexes are passed over.
+
 ## Not here yet
 
-Reading an existing database into schemas, frameworks other than React, and JavaScript
-output. `adopt` does not write the front end of a Rust project, and does not write for the
+Frameworks other than React, and JavaScript output. `adopt` does not write the front end of a Rust project, and does not write for the
 `postgres` npm client, which has no `query`. [Stacks](/formationjs/reference/stacks/) lists what is available and what is
 planned.

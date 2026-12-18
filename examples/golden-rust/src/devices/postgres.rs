@@ -30,11 +30,11 @@ macro_rules! listed {
   'seenAt', to_char("seen_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "devices"
-where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz))
+where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $7 offset $8"#
+limit $8 offset $9"#
         )
     };
 }
@@ -42,7 +42,7 @@ limit $7 offset $8"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""id""#);
 
-const COUNT: &str = r#"select count(*) from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz))"#;
+const COUNT: &str = r#"select count(*) from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -171,9 +171,13 @@ impl PostgresDeviceRepository {
 
 impl DeviceRepository for PostgresDeviceRepository {
     async fn list(&self, query: DeviceListQuery) -> Result<DevicePage, DeviceStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Device>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.name.as_deref())
             .bind(query.filter.interval)
@@ -181,6 +185,7 @@ impl DeviceRepository for PostgresDeviceRepository {
             .bind(query.ranges.interval.to)
             .bind(query.ranges.seen_at.from.as_deref())
             .bind(query.ranges.seen_at.to.as_deref())
+            .bind(query.contains.name.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -192,6 +197,7 @@ impl DeviceRepository for PostgresDeviceRepository {
             .bind(query.ranges.interval.to)
             .bind(query.ranges.seen_at.from.as_deref())
             .bind(query.ranges.seen_at.to.as_deref())
+            .bind(query.contains.name.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

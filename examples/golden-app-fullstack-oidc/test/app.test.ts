@@ -294,6 +294,43 @@ const lifeOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
       body: { error: "invalid", issues: [{ path: "no-such-field.from", message: NOT_A_FILTER }] },
     });
 
+    // Narrowed to the records whose text contains what the record holds, with
+    // A to Z the other way round, the list still has the record: the letters
+    // A to Z match in either case. With one more letter after it, it is empty.
+    // Which fields can be asked is the generator's to say, so every text is
+    // tried: each either finds the record or is refused by name.
+    await Object.entries(created.body as Readonly<Record<string, unknown>>)
+      .filter(
+        (entry): entry is [string, string] =>
+          typeof entry[1] === "string" && [...entry[1]].length < 200,
+      )
+      .reduce<Promise<void>>(async (previous, [name, value]) => {
+        await previous;
+
+        const parameter = `${name}.contains`;
+        const asked = (text: string): Promise<Answer> =>
+          send(ask, "GET", `${at}?${encodeURIComponent(parameter)}=${encodeURIComponent(text)}`);
+        const swapped = value.replace(/[A-Za-z]/g, (letter) =>
+          letter === letter.toUpperCase() ? letter.toLowerCase() : letter.toUpperCase(),
+        );
+        const contained = await asked(swapped);
+
+        expect(contained, `${at}?${parameter}=${swapped}`).toEqual(
+          contained.status === 422
+            ? {
+                status: 422,
+                body: { error: "invalid", issues: [{ path: parameter, message: NOT_A_FILTER }] },
+              }
+            : { status: 200, body: { items: [created.body], total: 1 } },
+        );
+        if (contained.status === 200) {
+          expect(await asked(`${value}x`), `${at}?${parameter}=${value}x`).toEqual({
+            status: 200,
+            body: { items: [], total: 0 },
+          });
+        }
+      }, Promise.resolve());
+
     // In the order of a field, from either end, the list still has the
     // record. Which fields a list can be sorted by is the generator's to say
     // as well, so every name is tried both ways: each either answers with the

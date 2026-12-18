@@ -382,6 +382,60 @@ describe("the ranges the document offers are the ranges the server reads", () =>
   });
 });
 
+describe("the text a list can be asked to contain is what the server reads", () => {
+  type Parameter = Readonly<{
+    name: string;
+    description?: string;
+    schema: Readonly<{ type?: string; maxLength?: number }>;
+  }>;
+
+  const searches = (template: string): readonly Parameter[] =>
+    (
+      operationAt(template, "get") as Readonly<{ parameters?: readonly Parameter[] }> | undefined
+    )?.parameters?.filter(({ name }) => name.endsWith(".contains")) ?? [];
+
+  it("offers one for each field of text, says the rule, and each is read", async () => {
+    const ask = await app();
+
+    expect(searches("/products").map(({ name }) => name)).toEqual([
+      "sku.contains",
+      "name.contains",
+    ]);
+    // A uuid has none: `devices` is keyed by one and has a name.
+    expect(searches("/devices").map(({ name }) => name)).toEqual(["name.contains"]);
+
+    await ["/orders", "/products", "/meetings", "/tickets", "/tags"].reduce<Promise<void>>(
+      async (previous, template) => {
+        await previous;
+
+        const offered = searches(template);
+
+        expect(offered.length, template).toBeGreaterThan(0);
+        await offered.reduce<Promise<void>>(async (earlier, parameter) => {
+          await earlier;
+
+          const path = (value: string): string =>
+            `${template}?${encodeURIComponent(parameter.name)}=${encodeURIComponent(value)}`;
+
+          expect(parameter.schema).toEqual({ type: "string", maxLength: 200 });
+          expect(parameter.description, parameter.name).toContain("A to Z match in either case");
+          expect((await asked(ask, "GET", path("a"), template)).status, path("a")).toBe(200);
+          expect((await asked(ask, "GET", path("a".repeat(201)), template)).status).toBe(422);
+        }, Promise.resolve());
+      },
+      Promise.resolve(),
+    );
+  });
+
+  it("and one it does not offer is refused", async () => {
+    const ask = await app();
+
+    expect(searches("/products").map(({ name }) => name)).not.toContain("status.contains");
+    expect((await asked(ask, "GET", "/products?status.contains=l", "/products")).status).toBe(422);
+    expect((await asked(ask, "GET", "/devices?id.contains=a", "/devices")).status).toBe(422);
+  });
+});
+
 describe("what the document says is what the server answers", () => {
   it("for every answer an order's routes can give", async () => {
     const ask = await app();

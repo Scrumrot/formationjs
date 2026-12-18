@@ -583,10 +583,10 @@ describe("the repository module", () => {
         field("order-ref", text),
       ]);
 
-      // The filters first, and then the two ends of the one field here that has
-      // a range.
+      // The filters first, then the two ends of the one field here that has
+      // a range, then what each field of text contains.
       expect(source).toContain(
-        'export type OrderFilter = Readonly<{ status?: string; gift?: boolean; quantity?: number; "order-ref"?: string; "quantity.from"?: number; "quantity.to"?: number; }>;',
+        'export type OrderFilter = Readonly<{ status?: string; gift?: boolean; quantity?: number; "order-ref"?: string; "quantity.from"?: number; "quantity.to"?: number; "status.contains"?: string; "order-ref.contains"?: string; }>;',
       );
       expect(source).toContain(
         "export type OrderListQuery = Readonly<{ limit: number; offset: number; filter?: OrderFilter; sort?: OrderSort }>;",
@@ -597,7 +597,7 @@ describe("the repository module", () => {
       const source = narrowed([field("status", text), field("order-ref", text)]);
 
       expect(source).toContain(
-        '(filter.status === undefined || record.status === filter.status) && (filter["order-ref"] === undefined || record["order-ref"] === filter["order-ref"]);',
+        '(filter.status === undefined || record.status === filter.status) && (filter["order-ref"] === undefined || record["order-ref"] === filter["order-ref"]) && ',
       );
       // Left out, the filter narrows nothing: a caller that pages need not name it.
       expect(source).toContain("list: async ({ limit, offset, filter = {}, sort }) => {");
@@ -624,6 +624,39 @@ describe("the repository module", () => {
     });
   });
 
+  describe("narrows a list to the text a field contains, as a database does", () => {
+    const narrowed = (fields: readonly FieldNode[]): string =>
+      fileOf(emit(fields), "repository.ts");
+
+    it("folds A to Z and nothing else, and finds a blank in nothing", () => {
+      const source = narrowed([field("title", text, { optional: true })]);
+
+      expect(source).toContain(
+        [
+          "const folded = (text: string): string =>",
+          '  text.replace(/[A-Z]/g, (letter) => "abcdefghijklmnopqrstuvwxyz"["ABCDEFGHIJKLMNOPQRSTUVWXYZ".indexOf(letter)] ?? letter);',
+        ].join("\n"),
+      );
+      expect(source).toContain(
+        [
+          "const contains = (held: string | null | undefined, asked: string | undefined): boolean =>",
+          "  asked === undefined ||",
+          "  (held !== null && held !== undefined && folded(held).includes(folded(asked)));",
+        ].join("\n"),
+      );
+      expect(source).toContain('contains(record.title, filter["title.contains"]);');
+      // Not a string's own lower-casing, which folds far more than A to Z.
+      expect(source).not.toContain("letter.toLowerCase");
+    });
+
+    it("writes none of it where no field is text somebody types", () => {
+      const source = narrowed([field("id", { kind: "string", format: "uuid" }), field("n", whole)]);
+
+      expect(source).not.toContain(".contains");
+      expect(source).not.toContain("const folded");
+    });
+  });
+
   describe("narrows a list to a range as a database does", () => {
     const narrowed = (fields: readonly FieldNode[], options: ResourceOptions = {}): string =>
       fileOf(emit(fields, options), "repository.ts");
@@ -640,7 +673,7 @@ describe("the repository module", () => {
       // After the filters, the least before the most. A day and a point in
       // time are the text a query carries.
       expect(source).toContain(
-        'export type OrderFilter = Readonly<{ status?: string; quantity?: number; "quantity.from"?: number; "quantity.to"?: number; "price.from"?: number; "price.to"?: number; "dueOn.from"?: string; "dueOn.to"?: string; "placedAt.from"?: string; "placedAt.to"?: string; }>;',
+        'export type OrderFilter = Readonly<{ status?: string; quantity?: number; "quantity.from"?: number; "quantity.to"?: number; "price.from"?: number; "price.to"?: number; "dueOn.from"?: string; "dueOn.to"?: string; "placedAt.from"?: string; "placedAt.to"?: string; "status.contains"?: string; }>;',
       );
       expect(source).toContain(
         "export type OrderListQuery = Readonly<{ limit: number; offset: number; filter?: OrderFilter; sort?: OrderSort }>;",
@@ -665,7 +698,8 @@ describe("the repository module", () => {
           // A day by its ISO text, which is in the calendar's order.
           'within(record.dueOn, filter["dueOn.from"], filter["dueOn.to"])',
           // A point in time by the millisecond it is at, both sides.
-          'within(momentOf(record.placedAt), momentOf(filter["placedAt.from"]), momentOf(filter["placedAt.to"]));',
+          'within(momentOf(record.placedAt), momentOf(filter["placedAt.from"]), momentOf(filter["placedAt.to"]))',
+          'contains(record.status, filter["status.contains"]);',
         ].join(" && "),
       );
     });

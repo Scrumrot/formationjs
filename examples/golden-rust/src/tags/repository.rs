@@ -19,6 +19,19 @@ pub struct TagFilter {
     pub display_name_2: Option<String>,
 }
 
+/// The text a list is narrowed to the records that contain it, one for each
+/// field that can be asked. The letters A to Z match in either case and nothing
+/// else is folded; a record that holds nothing in the field contains nothing,
+/// and empty text is in every record that holds some. A field that is `None`
+/// narrows nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TagContains {
+    pub slug: Option<String>,
+    pub 名前: Option<String>,
+    pub display_name: Option<String>,
+    pub display_name_2: Option<String>,
+}
+
 /// A field a list can be put in order of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TagSortBy {
@@ -60,13 +73,14 @@ pub struct TagSort {
 }
 
 /// Which slice a list returns, of which records and in what order: all of them
-/// when the filter is its default, and in the list's own order when `sort` is
+/// when the filter and `contains` are their defaults, and in the list's own order when `sort` is
 /// `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagListQuery {
     pub limit: usize,
     pub offset: usize,
     pub filter: TagFilter,
+    pub contains: TagContains,
     pub sort: Option<TagSort>,
 }
 
@@ -179,12 +193,32 @@ struct Held {
     records: BTreeMap<TagKey, Tag>,
 }
 
+/// Whether what a record holds contains the text asked, the letters A to Z in
+/// either case and nothing else folded: a run of the same code points, anywhere
+/// in it. A record that holds nothing there contains nothing, and empty text is
+/// in every text. Nothing in the asked text is a pattern.
+///
+/// `to_ascii_lowercase` and not `to_lowercase`, which folds far more than A to
+/// Z, and not as the TypeScript repository or a database would fold either:
+/// A to Z is the part all of them agree on.
+fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {
+    asked.is_none_or(|asked| {
+        held.is_some_and(|held| {
+            held.to_ascii_lowercase()
+                .contains(&asked.to_ascii_lowercase())
+        })
+    })
+}
+
 /// Whether a record holds every value a list was narrowed to. Exactly that
 /// value: a record that leaves the field out holds none, as in a database, where
 /// nothing is equal to a blank. Compared as the JSON a record is sent as, so
 /// that it is one comparison whatever type holds the field.
-fn holds(filter: &TagFilter, record: &Tag) -> bool {
-    if *filter == TagFilter::default() {
+///
+/// And whether its text contains what each `.contains` asks, read off the
+/// same JSON.
+fn holds(filter: &TagFilter, contains: &TagContains, record: &Tag) -> bool {
+    if *filter == TagFilter::default() && *contains == TagContains::default() {
         return true;
     }
 
@@ -208,6 +242,22 @@ fn holds(filter: &TagFilter, record: &Tag) -> bool {
             .display_name_2
             .as_ref()
             .is_none_or(|value| held.get("display_name") == Some(&Value::from(value.as_str())))
+        && found_in(
+            held.get("slug").and_then(Value::as_str),
+            contains.slug.as_deref(),
+        )
+        && found_in(
+            held.get("名前").and_then(Value::as_str),
+            contains.名前.as_deref(),
+        )
+        && found_in(
+            held.get("displayName").and_then(Value::as_str),
+            contains.display_name.as_deref(),
+        )
+        && found_in(
+            held.get("display_name").and_then(Value::as_str),
+            contains.display_name_2.as_deref(),
+        )
 }
 
 /// What a record holds in a field, as the JSON it is sent as, and `None` where
@@ -289,7 +339,7 @@ impl TagRepository for MemoryTagRepository {
         let mut all: Vec<&Tag> = held
             .records
             .values()
-            .filter(|record| holds(&query.filter, record))
+            .filter(|record| holds(&query.filter, &query.contains, record))
             .collect();
         let total = all.len();
 
