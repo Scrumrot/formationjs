@@ -1,5 +1,51 @@
 # @formationjs/project
 
+## 0.5.1
+
+### Patch Changes
+
+- 05eb927: `formation schemas` reads a dump by where its words stand.
+
+  - A check on more than one column, a check with `OR` in it, and a default built from an
+    expression are said (`dump/check-dropped`, `dump/default-dropped`) and write nothing. A
+    cast was cut off at the first `::` and the rest dropped, so each became a rule or a
+    default on one field that the database does not hold.
+  - A comment ending `~*/` no longer swallows the rest of the file. A column named
+    `exclude`, a `NOT NULL` after `ON DELETE SET DEFAULT`, and a column whose type is in
+    another schema are read. A hand-written `serial` is not null and numbered by the
+    database. An `ENUM` with no values leaves its column out and says so, and a table made
+    with `LIKE` is left out and said.
+  - Narrower than before: a column cast to a type that changes its value
+    (`(n)::bigint >= 0`) is no longer read as a rule on the column.
+
+  `--diff`, and `changes` over MCP: two files that differ only in their line ends (CRLF, or
+  LF) are said in one sentence, where every line was shown as gone and come, and a very long
+  file no longer takes seconds. `create_project` with `changes` sets the project beside its
+  own folder and not the server's.
+
+  A README that begins with a byte order mark keeps its blocks.
+
+- 05eb927: The web front of a full-stack project checks the settings it writes into a page before it
+  starts. `WEB_CONNECT` must be origins and nothing else (`https://sso.example.com`, or
+  `https://*.example.com`), and `OIDC_ISSUER` must name an origin and hold no name or
+  password: anything else stops the process with a line saying which setting and why, where
+  it used to go into the page's content security policy as written. A setting with spaces
+  around it is read without them.
+
+  It also ends an answer that the service left half said. Where the service closed its
+  connection in the middle of an answer, the browser waited for the rest for ever. And a
+  browser that says `gzip;q=0` is no longer sent gzip.
+
+  In the client-certificate sign-in of both languages, `CLIENT_CERT_VERIFIED_VALUE` set to
+  the empty text is read as not set, and so as `SUCCESS`: empty, it matched a request with no
+  such header at all.
+
+- The Dockerfiles of every template pin `node:26-slim` and `rust:1-slim` to the images
+  those tags name on 18 December 2026 (`sha256:733cc443…` and `sha256:996ea1f6…`). The pins
+  0.5.0 shipped had been superseded.
+- Updated dependencies [558199a]
+  - @formationjs/core@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes

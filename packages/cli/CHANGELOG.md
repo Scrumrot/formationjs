@@ -1,5 +1,109 @@
 # @formationjs/cli
 
+## 0.6.1
+
+### Patch Changes
+
+- 558199a: A choice one of whose options is the empty text (`"enum": ["", "v1"]`) is warned about
+  when its form is written (`emit/blank-option`). Every kit holds nothing chosen as the
+  empty text, so that option, picked, is stored and sent as itself and the control shows
+  nothing picked. The form is written as before; the warning says to give the option a value
+  of its own if somebody is to choose it.
+- 05eb927: Faults in generated clients, pages and servers.
+
+  - A resource that only deletes, pointed at by another, got a client that did not compile.
+  - A label that is an optional field did not compile under `exactOptionalPropertyTypes`,
+    which every template sets. A label that is empty, or only spaces, shows the key.
+  - A pointing field with `format: "password"` is not asked about by the pages.
+  - `AuditEntry` in `app.ts` has `created`, as the handlers write it.
+  - Two resources whose names meet in the API's description (`Order` beside `OrderRow`, both
+    filing `OrderRowIssue`) are refused at sync in TypeScript projects too, naming both. One
+    overwrote the other. This is a new refusal: rename one of the two.
+  - The client's CSV helpers: a file with LF line ends was counted as -1 rows, an empty
+    `X-Total-Count` was read as 0, and `text/csvx` was taken for CSV.
+  - A list is answered as CSV where `Accept` names `text/csv` and does not weigh JSON more.
+    `application/json, text/csv;q=0.1` was answered CSV and is now answered JSON, in both
+    languages. A comma inside a quoted parameter no longer ends its entry.
+  - The memory repository stores a file of records whole or not at all, where the app's own
+    code throws for one row.
+  - `If-Match` with many tags works the record's version out once.
+
+- 05eb927: Faults in the Postgres repository and its migrations, found by running them against
+  Postgres.
+
+  - A file of records (`POST` with `text/csv`) into a table named `sent`, `refused` or
+    `stored`, or one named as a Postgres type is (`text`, `date`, `name`), failed on every
+    request: the statement's own names met the table's. They are chosen clear of it.
+  - A resource with fields named `taken` and `repeated` answered a refused file with the
+    wrong reason.
+  - A `uuid` field with `minLength` or `maxLength` got a check Postgres refuses
+    (`char_length(uuid)`). The check is left out and said.
+  - A key whose type changes while another table points at it, and two tables that point at
+    each other dropped in one sync, wrote migrations Postgres refused. The foreign key is
+    dropped first and put back last.
+  - Rust: a request body that stops arriving is answered 400, as the TypeScript routes
+    answer it, and not 413. Only a body past the limit is 413.
+
+- 05eb927: `formation schemas` reads a dump by where its words stand.
+
+  - A check on more than one column, a check with `OR` in it, and a default built from an
+    expression are said (`dump/check-dropped`, `dump/default-dropped`) and write nothing. A
+    cast was cut off at the first `::` and the rest dropped, so each became a rule or a
+    default on one field that the database does not hold.
+  - A comment ending `~*/` no longer swallows the rest of the file. A column named
+    `exclude`, a `NOT NULL` after `ON DELETE SET DEFAULT`, and a column whose type is in
+    another schema are read. A hand-written `serial` is not null and numbered by the
+    database. An `ENUM` with no values leaves its column out and says so, and a table made
+    with `LIKE` is left out and said.
+  - Narrower than before: a column cast to a type that changes its value
+    (`(n)::bigint >= 0`) is no longer read as a rule on the column.
+
+  `--diff`, and `changes` over MCP: two files that differ only in their line ends (CRLF, or
+  LF) are said in one sentence, where every line was shown as gone and come, and a very long
+  file no longer takes seconds. `create_project` with `changes` sets the project beside its
+  own folder and not the server's.
+
+  A README that begins with a byte order mark keeps its blocks.
+
+- 05eb927: Three faults in reading a schema and sending a form.
+
+  - `x-formation-references` (and each of formation's other keywords) said in two parts of
+    an `allOf`, or on two alternatives of a union, with different values is an error,
+    `schema/keyword-unusable`, that names both places. One of the two was taken in silence.
+  - A union inside a union: a field of the inner one was left out of what the form sends
+    whenever the outer choice matched, whatever the inner choice was. Each field is now held
+    to every choice it stands under.
+  - A YAML schema that uses a merge key (`<<: *shared`) is read as YAML reads it. The key
+    was kept as a property named `<<`.
+
+- Updated dependencies [558199a]
+- Updated dependencies [05eb927]
+- Updated dependencies [05eb927]
+- Updated dependencies [05eb927]
+- Updated dependencies [05eb927]
+- Updated dependencies [05eb927]
+  - @formationjs/core@0.5.1
+  - @formationjs/client-fetch@0.4.1
+  - @formationjs/server-kit@0.4.1
+  - @formationjs/framework-react@0.4.1
+  - @formationjs/api-axum@0.4.1
+  - @formationjs/db-postgres@0.3.1
+  - @formationjs/project@0.5.1
+  - @formationjs/ingest-json-schema@0.4.2
+  - @formationjs/api-express@0.3.1
+  - @formationjs/api-fastify@0.4.1
+  - @formationjs/api-hono@0.3.1
+  - @formationjs/ingest-zod@0.1.5
+  - @formationjs/registry@0.2.3
+  - @formationjs/resource@0.4.1
+  - @formationjs/schema-zod@0.2.4
+  - @formationjs/state-formstand@0.3.2
+  - @formationjs/state-react-hook-form@0.3.2
+  - @formationjs/state-tanstack-form@0.3.2
+  - @formationjs/state-zustand@0.3.2
+  - @formationjs/ui-mui@0.3.1
+  - @formationjs/ui-shadcn@0.3.1
+
 ## 0.6.0
 
 ### Minor Changes

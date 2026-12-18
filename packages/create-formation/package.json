@@ -1,6 +1,6 @@
 {
   "name": "create-formation",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Start a new project with formation: npm create formation my-api",
   "keywords": [
     "code-generation",

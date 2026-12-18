@@ -42,7 +42,7 @@
 # Whatever is named has to be what the stages below take it for: Node and npm,
 # a shell, and a user `node` whose number is 1000. A hardened image is often
 # not, and then `USER` near the end of this file changes with it.
-ARG NODE_IMAGE=node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+ARG NODE_IMAGE=node:26-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b
 
 # ---- Every dependency, to build with ------------------------------------------
 FROM ${NODE_IMAGE} AS build

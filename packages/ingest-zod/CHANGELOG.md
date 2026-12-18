@@ -1,5 +1,14 @@
 # @formationjs/ingest-zod
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [558199a]
+- Updated dependencies [05eb927]
+  - @formationjs/core@0.5.1
+  - @formationjs/ingest-json-schema@0.4.2
+
 ## 0.1.4
 
 ### Patch Changes

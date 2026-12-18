@@ -1,5 +1,13 @@
 # @formationjs/api-hono
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [05eb927]
+  - @formationjs/server-kit@0.4.1
+  - @formationjs/resource@0.4.1
+
 ## 0.3.0
 
 ### Minor Changes

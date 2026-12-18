@@ -1,5 +1,12 @@
 # @formationjs/resource
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [558199a]
+  - @formationjs/core@0.5.1
+
 ## 0.4.0
 
 ### Minor Changes
