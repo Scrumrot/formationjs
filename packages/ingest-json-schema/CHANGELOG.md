@@ -1,5 +1,98 @@
 # @formationjs/ingest-json-schema
 
+## 0.4.0
+
+### Minor Changes
+
+- 3f44c2d: One record can point at another. A field says which resource its value is the key of, with
+  `"x-formation-references": "Customer"` on the property in JSON Schema or OpenAPI and the same
+  key in a Zod `.meta()`. It is read in a project, where the other resource is known, and held
+  there to that resource's key: `resource/reference-unusable` where the project has no such
+  resource, the field holds another type, the field is the record's own key or is inside a nested
+  value, or the schema was read alone by `formation resource`.
+
+  The column has a foreign key (`on delete restrict`) and an index, and a migration drops foreign
+  keys first and adds them last, so tables may point at each other. A create or a write whose
+  field names no record is answered 422 at that field (`There is no customer with this key`). A
+  delete of a record something still points at is answered 409
+  `{ "error": "referenced", "by": { "resource", "field" } }`, which the client's `remove` replies
+  as `referenced` and the description states. The in-memory repositories of a project keep the
+  same rules, and a Rust service answers as a TypeScript one does. An example whose record has to
+  point is published by the app module apart from the rest, as `linked` (`linked()` in Rust), each
+  with the records it `needs` first, and a created project's tests make them. The form has no
+  picker yet and a list shows the key: that half comes next.
+
+  A key of a schema that starts `x-formation-` and that formation does not have now stops the run
+  (`schema/keyword-unknown`), as does one said of something that is not a field or holding what is
+  not a name (`schema/keyword-unusable`). Any other `x-` key is passed over as before.
+
+  What changes for code written against the generated output: a TypeScript repository's `update`
+  resolves `{ kind: "updated", record } | { kind: "missing" }` where it resolved the record or
+  `undefined`, for every resource; a resource that points adds `dangling` to what `create`,
+  `update` and `revise` come to, and one that is pointed at adds `referenced` to what `remove`
+  does, in both languages. A Rust resource with no reference to or from it is written as it was.
+
+### Patch Changes
+
+- 79ac6ee: A third round of edge cases, each found by a reviewer and reproduced or read against the source
+  before it was fixed.
+
+  What a run writes and keeps:
+
+  - A dead run's lock is cleared in place, by one run at a time, and is never moved: two runs that
+    both found it dead could each take it away and both go on.
+  - A file that differs from what would be written only in its line endings is left alone, so a
+    checkout with `\r\n` no longer stops `formation upgrade` or is rewritten by every run.
+  - `formation upgrade` takes the files it removed off the project's record.
+  - An import from a folder whose name starts with a dot is written as a relative path, and not as
+    the name of a package.
+  - A layer's blocks file saved with a byte order mark is still read as blocks. It was taken for a
+    whole README and replaced the base's.
+  - `formation adopt` refuses `--db` where no routes are asked for, in place of dropping it without
+    a word; refuses `--out` in `.formation`, as a config now is for `out`, `app` and `migrations`
+    there; says where a folder further down than `src` is declared in words that are Rust; and reads
+    a crate written a key to a line (`serde.features = ["derive"]`).
+  - `formation create` holds a Rust project's `--name` to npm's rules only where the project has a
+    `package.json` the name goes in.
+
+  What is read from a schema:
+
+  - A union's branches are not chosen by a property whose name no field can have (`"a.b"`): the
+    validator written for it threw as its module loaded.
+  - A file of one of several types (`z.file().mime([...])`) is read as a file.
+  - A union with a word that is the empty text is not read as words beside a list.
+  - An outside API's path with a `.` or `..` segment is not one a client is written for; a write
+    whose body is not sent as JSON is passed over, and says so; and a list is paged only by
+    parameters that are counted, so a `size` of `S`, `M` or `L` is no longer taken for a page size.
+  - A pattern with a character outside the basic plane is not read with its two halves apart.
+  - An example is not written out past 10,000 characters or 1,000 items, is on its step as the
+    validator finds, and holds no text a table cannot.
+
+  What is generated:
+
+  - A field whose column would be the same as a long key's, once both are cut to 63 bytes, keeps
+    apart from it.
+  - A rename's recipe leaves the text a `CHECK` compares with as it was.
+  - A form reads a record's date with no time as that day in the reader's own zone (it opened as the
+    day before west of Greenwich), and writes a year below 1000 with four digits.
+  - An optional section inside a section of one branch of a union is left out, while blank, in the
+    branch that lets it be.
+  - With formstand and TanStack Form, what a server or a rule of the union's own says at a union's
+    path is shown beside its picker with a branch chosen. It was shown nowhere.
+  - The printer looks a name up among a module's own imports, so a reference called `constructor`
+    no longer stops it.
+  - The warning about an input validator derived with `.omit()` says that a schema wrapped whole
+    (`.readonly()`) has none.
+
+- Updated dependencies [f63dfc9]
+- Updated dependencies [d98be49]
+- Updated dependencies [79ac6ee]
+- Updated dependencies [e1f34b3]
+- Updated dependencies [d090ff2]
+- Updated dependencies [171e99a]
+- Updated dependencies [3f44c2d]
+  - @formationjs/core@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

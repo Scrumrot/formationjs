@@ -1,5 +1,180 @@
 # @formationjs/api-axum
 
+## 0.3.0
+
+### Minor Changes
+
+- 10609d3: A file of records is taken in. `POST /<plural>` with a `Content-Type` of `text/csv` (in
+  any case, with any parameters) is a file of records to create, where the resource has a
+  create, and is asked who is calling before a byte of it is read, as a create is. Any other
+  `Content-Type` is a create read as JSON, as before, byte for byte.
+
+  The file is UTF-8, with or without a byte order mark, and is read as RFC 4180: a row naming
+  the columns, then a row for each record, ended by CR LF or LF, the last with or without
+  one. A wholly empty line is skipped and still counted. Each column is a field a record is
+  created with, named once: a file a list was answered with also has the columns the server
+  writes itself, and is refused with their names until they are taken out, so that it is
+  not stored a second time. A first row is kept to as many cells as there are such fields
+  and a hundred more, and the rest are counted as issues without being read. An empty unquoted cell is the field left out where it may be, and
+  null where it may not; `""` is empty text. A text cell is its text, with one `'` taken off
+  where the way out put it before a formula, so what a list wrote of a field is read back as
+  it was. A number is read as JSON reads one, a whole number has to be whole, true and
+  false are in any case, and a group or a list is its JSON, held to the bounds a body is. A
+  field that may hold text or something else is read as JSON too, so text in one is written
+  as JSON, in quotes, which is how the way out writes it. A row whose cells are more bytes together
+  than a create's body may be (`MAX_BODY_BYTES`) is an issue of that row: a file is many
+  records, and not a way to store one fifty times the size.
+  Every record is then held to the create's validator and checks, and its references are
+  looked up. All of them are stored or none: in Postgres in one statement, in memory with
+  nothing kept until every one has passed. A key that is taken, or that a row before it in
+  the file has, and a record that points at nothing, are issues of their rows. So is one
+  that points at another record of the same file, which is not stored when it is looked
+  for; a record may point at itself.
+
+  The answer is a 201 with `{ "created": n }` and no `Location`. A file that is not UTF-8, or
+  has a quote that never closes or text after a closing one, is a 400 with the `row` it
+  stopped on. Past 5 MiB (`MAX_CSV_BYTES`) it is a 413, and past 10,000 records a 422 that
+  stores nothing. Anything else is a 422 whose issues each carry the `row` they are on (the
+  first row is 1), the first 100 of them, with how many there are in `total`. The Rust
+  service answers every file with the same bytes. A file taken in is put on record as one
+  create, with no key and the number it stored (`created`). The OpenAPI description of a
+  create has a `text/csv` body beside the JSON one, and its 201, 400 and 422 the file's
+  answers.
+
+  The client has `createFromCsv(csv)`: it sends `text/csv; charset=utf-8` and replies `ok`
+  with `created`, `invalid` with `issues` and `total`, `malformed` with `row`, `too_large`,
+  or what `create` is refused with by who may call it. The list page has no Import button
+  yet. Created projects test that the file every list is answered as goes back in, the server's
+  columns taken out, as it was,
+  and that a file with one bad row stores nothing and names that row, in memory and on
+  Postgres, in TypeScript and in Rust.
+
+  What changes for code written against the generated output: a repository has `createAll`
+  (Rust: `create_all`) where it has `create`, and the handlers have `createFromCsv` (Rust:
+  `create_from_csv`) and an answer for a file taken in. A Location is now read off an answer
+  that has one (`"location" in answer`) and not off a 201. The Rust `AuditEntry` has
+  `created: Option<usize>`, so a project that writes an entry itself adds `created: None`. A
+  resource can no longer be called `CsvCell`, `CsvRow` or `CsvReading`, which the handlers
+  module now declares.
+
+- d98be49: A list is also a CSV file. `GET /<plural>` with an `Accept` that names `text/csv` (in any
+  case, with any parameters, and not with `q=0`) is answered with the same records as CSV:
+  narrowed, sorted and refused by the same code, with `offset` as before and a `limit` of up
+  to 10,000, which is also its default. Any other `Accept`, `*/*` among them, is answered
+  JSON as before. The answer is `text/csv; charset=utf-8` with `Content-Disposition:
+attachment; filename="<plural>.csv"` and the list's total in `X-Total-Count`, and every
+  list answer now carries `Vary: Accept`. What serves a full-stack project's app hands
+  `Accept` on to the service (`SENT_ON`, in `src/front.ts`), which it did not before: a
+  project created earlier takes that with `formation upgrade`, or by adding `accept` to
+  `API_FORWARD_HEADERS`, and until it does its Export button is answered JSON and says so.
+
+  The file starts with a UTF-8 byte order mark, then a header row of the record's top-level
+  fields, and every row ends with CR LF. Null or nothing is an empty cell and empty text is
+  `""`. Numbers and true or false are written as the JSON writes them, and a group or a list
+  is its JSON text. So is text in a field that may hold text or something else (one of
+  several types, or of none that is said): it is written as JSON, in quotes, which is how a
+  file taken in reads such a field. Text is quoted where it holds a quote, a comma or a line break, starts or
+  ends with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a
+  carriage return has a `'` put before it and is quoted, so that a spreadsheet does not run
+  it. So has text with quotes of its own before one of those (`'=1` is written `''=1`), so
+  that taking one quote off a guarded cell gives back what was written. Hono, Express, Fastify and axum write the same bytes; the Rust service writes numbers
+  as JavaScript does (`12`, not `12.0`). The OpenAPI description of a list's 200 has
+  `text/csv` beside `application/json`, and its two headers.
+
+  The client has `listCsv(query?)` beside `list`: it takes what `list` takes, sends
+  `Accept: text/csv`, and replies `ok` with `csv`, `rows` and `total`, or the failures `list`
+  has. The generated list page has an Export button beside New that asks for the list as it
+  is narrowed and sorted, from its start and with no `limit`, and hands the browser the file
+  to save. Where the file holds fewer records than the list has, the page says so with the
+  numbers. Created projects test the CSV of every resource that can be listed, beside its
+  JSON list, in memory and on Postgres, in TypeScript and in Rust.
+
+  What changes for code written against the generated output: a handlers module's `list`
+  takes `accept` (the request's `Accept`, or `undefined`) after the URL, and before `arrived`
+  where reads are put on record; the Rust `handlers::list` takes `accept: Option<&str>` after
+  the query. Its answer type has a variant for the file. A list page's hook returns
+  `exportList` where the client can ask for CSV, and the binding's `can` has `export`. A resource
+  can no longer be called `FORMULA` or `UNQUOTED`, which the handlers module now declares.
+
+- 282c6c6: A save no longer undoes somebody else's. Every answer that is one record carries its version as
+  an `ETag`, and a `PUT`, `PATCH` or `DELETE` sent with it as `If-Match` writes only over that
+  version: 412 `{ "error": "changed" }` where the record was written to since. The version is a
+  tag made of the record as answered and is stored nowhere, so no table gains a column. The
+  generated client hands it over beside the record (`reply.version`) and takes it back as the last
+  argument of `update`, `revise` and `remove`, which can now reply `changed`. A generated list page
+  reads the record as its form opens and sends that version with the save. In TypeScript and in
+  Rust, which answer alike. A write that names no version goes over whatever is there, as before.
+
+  What changes for code written against the generated output: a repository's `remove` returns
+  `{ kind: "removed" | "missing" | ... }` where it returned a boolean, and takes an optional
+  function that is asked first (Rust gains `remove_if` beside `remove`); the handlers' `update`,
+  `revise` and `remove` take the `If-Match` they were sent before `arrived`; `update` and `remove`
+  on the client can reply `conflict` and `changed`, which an exhaustive `switch` has to handle;
+  and `BigInt`, `TextEncoder`, `ATTEMPTS` and `CHANGED` are no longer names a resource can have.
+  What serves a full-stack app hands `If-Match` on to the service by default.
+
+- 3f44c2d: One record can point at another. A field says which resource its value is the key of, with
+  `"x-formation-references": "Customer"` on the property in JSON Schema or OpenAPI and the same
+  key in a Zod `.meta()`. It is read in a project, where the other resource is known, and held
+  there to that resource's key: `resource/reference-unusable` where the project has no such
+  resource, the field holds another type, the field is the record's own key or is inside a nested
+  value, or the schema was read alone by `formation resource`.
+
+  The column has a foreign key (`on delete restrict`) and an index, and a migration drops foreign
+  keys first and adds them last, so tables may point at each other. A create or a write whose
+  field names no record is answered 422 at that field (`There is no customer with this key`). A
+  delete of a record something still points at is answered 409
+  `{ "error": "referenced", "by": { "resource", "field" } }`, which the client's `remove` replies
+  as `referenced` and the description states. The in-memory repositories of a project keep the
+  same rules, and a Rust service answers as a TypeScript one does. An example whose record has to
+  point is published by the app module apart from the rest, as `linked` (`linked()` in Rust), each
+  with the records it `needs` first, and a created project's tests make them. The form has no
+  picker yet and a list shows the key: that half comes next.
+
+  A key of a schema that starts `x-formation-` and that formation does not have now stops the run
+  (`schema/keyword-unknown`), as does one said of something that is not a field or holding what is
+  not a name (`schema/keyword-unusable`). Any other `x-` key is passed over as before.
+
+  What changes for code written against the generated output: a TypeScript repository's `update`
+  resolves `{ kind: "updated", record } | { kind: "missing" }` where it resolved the record or
+  `undefined`, for every resource; a resource that points adds `dangling` to what `create`,
+  `update` and `revise` come to, and one that is pointed at adds `referenced` to what `remove`
+  does, in both languages. A Rust resource with no reference to or from it is written as it was.
+
+### Patch Changes
+
+- 3f44c2d: Three more edge cases, in the generated routes of both languages.
+
+  `If-Match` is read as HTTP writes a list of tags, each in its quotes, or as `*` alone. It was cut
+  at every comma, so the one tag `"a,*,b"` was read as holding a `*` and wrote over a record it did
+  not name; `W/*` and a `*` beside a tag matched any record too. Each now names no version
+  and is answered 412.
+
+  A date-time in the last second of 9999 whose fraction is a whole second once it is kept to a
+  millionth (`9999-12-31T23:59:59.9999995Z`) is refused with a 422. It was taken, stored as the
+  year 10000, and spelled three ways by the two services and the database; the validator then
+  refused the stored record on every later write.
+
+  A Rust service reads a pattern that has JavaScript's `u` flag (one that uses `\p{…}`, say) a
+  character at a time, as the TypeScript validator does. It was read by UTF-16 halves, so
+  `^\p{L}.$` found no letter in a letter from outside the first sixty-five thousand characters.
+
+- Updated dependencies [f63dfc9]
+- Updated dependencies [10609d3]
+- Updated dependencies [d98be49]
+- Updated dependencies [3f44c2d]
+- Updated dependencies [79ac6ee]
+- Updated dependencies [e1f34b3]
+- Updated dependencies [d090ff2]
+- Updated dependencies [282c6c6]
+- Updated dependencies [171e99a]
+- Updated dependencies [3f44c2d]
+  - @formationjs/core@0.4.0
+  - @formationjs/resource@0.3.0
+  - @formationjs/server-kit@0.3.0
+  - @formationjs/db-postgres@0.2.0
+  - @formationjs/schema-zod@0.2.2
+
 ## 0.2.0
 
 ### Minor Changes
