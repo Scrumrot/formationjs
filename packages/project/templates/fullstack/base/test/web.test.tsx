@@ -129,7 +129,7 @@ const fileOf = async (example: ResourceExample): Promise<string> => {
   await stored(holding, example);
 
   const listed = await fetch(`${holding}${at}`, { headers: { accept: "text/csv" } });
-  const [header = [], ...rows] = csvRows((await listed.text()).replace(/^﻿/, ""));
+  const [header = [], ...rows] = csvRows((await listed.text()).replace(/^\uFEFF/, ""));
   const probe = await fetch(`${holding}${at}`, {
     method: "POST",
     headers: { "content-type": "text/csv; charset=utf-8" },
