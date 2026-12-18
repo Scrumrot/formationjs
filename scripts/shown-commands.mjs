@@ -8,7 +8,8 @@
 // One folder is made for each page, and the page's commands are run in it from
 // the top down, as a reader would. What is run is the formation the site
 // installed, which is the release the pages describe. Nothing is downloaded:
-// `npm create formation` is run as the `formation create` it stands for, and a
+// `npx create-formation` is run as the `formation create` it stands for (and
+// so is `npm create formation`, the same package by npm's name for it), and a
 // command that is not formation's (npm, docker, terraform) is passed over,
 // by name, so that a new one has to be thought about.
 //
@@ -100,7 +101,11 @@ export const stepOf = (command) => {
   if (NOT_OURS.some((pattern) => pattern.test(command))) return { kind: "passed-over" };
 
   const words = command.split(/\s+/);
-  const created = /^npm create formation@latest (\S+) -- (.+)$/.exec(command);
+  // Two spellings of one package. The pages show the first, which every shell
+  // hands on whole; the second needs a `--` that PowerShell takes for itself.
+  const created =
+    /^npx create-formation@latest (\S+) (.+)$/.exec(command) ??
+    /^npm create formation@latest (\S+) -- (.+)$/.exec(command);
 
   if (created !== null) {
     return {

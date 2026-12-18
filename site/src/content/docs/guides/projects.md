@@ -1,6 +1,6 @@
 ---
 title: Projects
-description: Create a whole project with npm create formation, pick a template, and keep it in step with its schemas with add and sync.
+description: Create a whole project with create-formation, pick a template, and keep it in step with its schemas with add and sync.
 sidebar:
   order: 4
 ---
@@ -10,14 +10,18 @@ created. After this page you can pick a template, know what is in the project it
 and grow it one schema at a time.
 
 ```bash
-npm create formation@latest my-app -- --template fullstack
+npx create-formation@latest my-app --template fullstack
 cd my-app
 npm install
 npm run dev
 ```
 
-`npm create formation` is `formation create` under the name npm looks for. With the CLI
-already at hand, `npx @formationjs/cli create my-app --template fullstack` does the same.
+`create-formation` is `formation create` as a package of its own, and it is what
+`npm create formation` runs. With `npm create`, flags go after a `--`:
+`npm create formation@latest my-app -- --template fullstack`. PowerShell takes that `--`
+for itself, so there it is written in quotes (`'--'`); `npx create-formation` needs none
+in any shell, which is why this page uses it. With the CLI already at hand,
+`npx @formationjs/cli create my-app --template fullstack` does the same.
 
 ## The templates
 

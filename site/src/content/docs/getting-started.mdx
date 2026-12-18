@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Create a project with npm create formation, run it, and add a resource from a schema.
+description: Create a project with create-formation, run it, and add a resource from a schema.
 ---
 
 import { FileTree } from "@astrojs/starlight/components";
@@ -12,7 +12,7 @@ this page creates needs no database installed. A project in Rust (the `rust-serv
 ## Create a project
 
 ```bash
-npm create formation@latest my-app -- --template fullstack
+npx create-formation@latest my-app --template fullstack
 cd my-app
 npm install
 npm run dev
@@ -142,7 +142,7 @@ How a project knows who is calling is chosen when it is created, so this is a se
 project and not a change to the first:
 
 ```bash
-npm create formation@latest my-signed-in-app -- --template fullstack --auth oidc
+npx create-formation@latest my-signed-in-app --template fullstack --auth oidc
 ```
 
 It checks tokens from an OpenID Connect provider, and each resource says who may read,
