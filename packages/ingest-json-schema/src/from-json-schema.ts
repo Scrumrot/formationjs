@@ -30,8 +30,8 @@ import {
 } from "@formationjs/core";
 
 import type { JsonRecord } from "./select.js";
-import { REFERENCES, keywordNames } from "./keyword-names.js";
-import { isRecord, own, resolvePointer, selectSchema } from "./select.js";
+import { OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
+import { isNullSchema, isRecord, own, resolvePointer, selectSchema } from "./select.js";
 
 /**
  * JSON Schema (2020-12, with the draft-04/07 and OpenAPI 3.0 spellings people
@@ -94,13 +94,33 @@ const diagnose = (
   ...(context.source === undefined ? {} : { source: context.source }),
 });
 
+/**
+ * The codes a schema is refused whole for, where the rest only leave a field
+ * out and say so.
+ *
+ * A keyword of formation's own that cannot mean what it says stops the run
+ * wherever it is found (`keyword-names.ts`, `referenceOf`), and has to here
+ * too, where it is found by joining what several schemas say (`conjoin`). As
+ * a warning beside a field left out, a foreign key two schemas disagree
+ * about would be a table generated without the column, and a run that
+ * exits 0.
+ */
+const STOPPING: readonly DiagnosticCode[] = ["schema/keyword-unusable"];
+
 const unsupported = (
   context: Context,
   reason: string,
   code: DiagnosticCode = "schema/unsupported-node",
 ): Shaped => ({
   shape: { kind: "unsupported", reason },
-  diagnostics: [diagnose(context, code, `Not generated: ${reason}.`)],
+  diagnostics: [
+    diagnose(
+      context,
+      code,
+      `Not generated: ${reason}.`,
+      STOPPING.includes(code) ? "error" : "warning",
+    ),
+  ],
 });
 
 const without = (record: JsonRecord, keys: readonly string[]): JsonRecord =>
@@ -303,13 +323,6 @@ const examplesOf = (record: JsonRecord): readonly unknown[] | undefined => {
 };
 
 // ---- Normalization ----------------------------------------------------------
-
-const isNullSchema = (schema: unknown): boolean =>
-  isRecord(schema) &&
-  (own(schema, "type") === "null" ||
-    own(schema, "const") === null ||
-    (Array.isArray(own(schema, "enum")) &&
-      (own(schema, "enum") as readonly unknown[]).every((value) => value === null)));
 
 const looksLikeObject = (record: JsonRecord): boolean =>
   own(record, "type") === "object" || isRecord(own(record, "properties"));
@@ -690,8 +703,26 @@ const sharedFormat: Joiner = (stated) => {
  * carry at all. For those the statement made last is kept, and last is the
  * place the schema was used: what is written beside a `$ref` describes this
  * use of it.
+ *
+ * Formation's own keywords are each `apart`, every one of them
+ * (`OWN_KEYWORDS`, so one added later is joined this way without being
+ * remembered here). Each says one thing of a field: the one resource its
+ * value is the key of, the one way a date is held. Stated in one place and
+ * not in the others it is kept; stated the same way in several it is that;
+ * and two statements that differ cannot both be so. Having no entry, the
+ * later of them used to be kept, and `$ref: CustomerId` with
+ * `x-formation-references: "Supplier"` beside it was a foreign key to the
+ * suppliers with nothing said. They are refused as an error and not as a
+ * field left out: see `STOPPING`.
+ *
+ * An entry here also makes the keyword one a schema gives where it is one of
+ * several a value is held to (`isRuleKeyword`). That is the other half of
+ * the same fault: `allOf: [{ $ref: CustomerId }, { $ref: NonEmpty }]` took
+ * the rules of each and nothing that describes them, the reference was
+ * counted with the descriptions, and the foreign key was gone in silence.
  */
 const JOINERS: Readonly<Record<string, Joiner>> = {
+  ...Object.fromEntries(OWN_KEYWORDS.map((keyword) => [keyword, apart])),
   properties: byName,
   required: everyEntry,
   allOf: everyEntry,
@@ -820,7 +851,7 @@ const rulesStillStated = (records: readonly JsonRecord[]): JsonRecord =>
 
 type Conjoined =
   | Readonly<{ kind: "joined"; record: JsonRecord; unread: readonly Unread[] }>
-  | Readonly<{ kind: "apart"; reason: string }>;
+  | Readonly<{ kind: "apart"; reason: string; code: DiagnosticCode }>;
 
 const conjoin = (records: readonly JsonRecord[]): Conjoined => {
   const spelled = records.map(inOneSpelling);
@@ -843,10 +874,19 @@ const conjoin = (records: readonly JsonRecord[]): Conjoined => {
     // lists would be a page.
     const differing = distinct(clash.stated);
     const plain = differing.every((value) => typeof value !== "object" || value === null);
+    // A keyword of formation's own is no rule a value is held to, and what
+    // is wrong is said in its own words, under the code such a keyword is
+    // refused by everywhere else: see `JOINERS`.
+    const ours = OWN_KEYWORDS.includes(clash.keyword);
 
     return {
       kind: "apart",
-      reason: `the schema states "${clash.keyword}" for it more than once, differently${plain ? ` (${cited(differing.map(shown).join(" and "))})` : ""}, and no one rule holds a value to ${differing.length === 2 ? "both" : "all of them"}`,
+      reason: `the schema states "${clash.keyword}" for it more than once, differently${plain ? ` (${cited(differing.map(shown).join(" and "))})` : ""}, and ${
+        ours
+          ? "a keyword of formation's own says one thing of a field. State it once, or the same way in each place"
+          : `no one rule holds a value to ${differing.length === 2 ? "both" : "all of them"}`
+      }`,
+      code: ours ? "schema/keyword-unusable" : "schema/unsupported-node",
     };
   }
 
@@ -899,16 +939,11 @@ type Resolved = Extract<Normalized, { kind: "schema" }>;
 // `readOnly: true` is the one thing said of a base that is not left with it
 // (see `givenBy`): it is not a description, it is who may write the value.
 
-// `then` and `else` are an `if`'s; the labels are an `enum`'s, by position;
-// the two markers are how the Zod ingest says what a date is held as, which
-// decides the field's type as much as its `format` does.
-const RULE_COMPANIONS: readonly string[] = [
-  "then",
-  "else",
-  ...POSITIONAL_LABELS,
-  "x-formation-date",
-  "x-formation-coerce",
-];
+// `then` and `else` are an `if`'s; the labels are an `enum`'s, by position.
+// Formation's own keywords used to be listed here, the two a date is held by
+// and not the one that names a record, which was the fault: each has a
+// joiner now, and is a rule keyword by that (`JOINERS`).
+const RULE_COMPANIONS: readonly string[] = ["then", "else", ...POSITIONAL_LABELS];
 
 /**
  * The keywords that hold a value to something, which are what a derived type
@@ -1337,7 +1372,7 @@ const made = (
   const joined = conjoin(parts);
 
   if (joined.kind === "apart") {
-    return { kind: "unsupported", reason: joined.reason, code: "schema/unsupported-node" };
+    return { kind: "unsupported", reason: joined.reason, code: joined.code };
   }
 
   const deepest = of.reduce<readonly unknown[]>(

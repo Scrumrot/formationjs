@@ -302,6 +302,71 @@ describe("a section further down in one branch than a branch's own fields", () =
   });
 });
 
+describe("a section in a union that is itself in a branch of another", () => {
+  // `customs` is in the `std` branch of the carrier whichever way the
+  // shipment goes. Whether it may be left out is the outer branch's to say:
+  // a local shipment may go without, and one abroad may not.
+  const tagged = (path: readonly string[], tag: string): FieldNode =>
+    at(path, { kind: "enum", options: [{ value: tag, label: tag }] });
+  const carrier = (customs: Partial<Pick<FieldNode, "optional" | "nullable">>): FieldNode =>
+    at(["shipment", "carrier"], {
+      kind: "union",
+      discriminator: "tier",
+      variants: [
+        {
+          kind: "object",
+          fields: [
+            tagged(["shipment", "carrier", "tier"], "std"),
+            address(["shipment", "carrier", "customs"], customs),
+          ],
+        },
+        { kind: "object", fields: [tagged(["shipment", "carrier", "tier"], "exp")] },
+      ],
+    });
+  const shipment = (abroad: Partial<Pick<FieldNode, "optional" | "nullable">>): FieldNode =>
+    at(["shipment"], {
+      kind: "union",
+      discriminator: "kind",
+      variants: [
+        { kind: "object", fields: [tagged(["shipment", "kind"], "local"), carrier(optional)] },
+        { kind: "object", fields: [tagged(["shipment", "kind"], "intl"), carrier(abroad)] },
+      ],
+    });
+  const blank = { street: "", floor: undefined };
+  const going = (kind: string, tier: string): unknown => ({
+    shipment: { kind, carrier: { tier, customs: blank } },
+  });
+
+  it("is left out by every branch it stands under, and not by the nearest alone", () => {
+    const sent = sentBy([shipment({})]);
+
+    expect(sent(going("local", "std"))).toEqual({
+      shipment: { kind: "local", carrier: { tier: "std", customs: undefined } },
+    });
+    // Asked of the carrier's branch alone, this was left out too: what a
+    // shipment abroad requires was taken out of it, and the schema refused
+    // a form with nothing wrong in it that anybody could see.
+    expect(sent(going("intl", "std"))).toEqual(going("intl", "std"));
+  });
+
+  it("is left out as each of them has it, where both let it be", () => {
+    const sent = sentBy([shipment({ nullable: true })]);
+
+    expect(sent(going("local", "std"))).toEqual({
+      shipment: { kind: "local", carrier: { tier: "std", customs: undefined } },
+    });
+    expect(sent(going("intl", "std"))).toEqual({
+      shipment: { kind: "intl", carrier: { tier: "std", customs: null } },
+    });
+  });
+
+  it("names every union it is in, outermost first, in what is written", () => {
+    expect(checkedSchema(input([shipment({})]), "prefer-null").source).toContain(
+      '[{ at: "shipment.carrier.customs", within: [{ under: "shipment", tag: "kind", is: "local" }, { under: "shipment.carrier", tag: "tier", is: "std" }], as: undefined }]',
+    );
+  });
+});
+
 describe("what the written source does with a form's values", () => {
   const fields = [
     at(["name"], text),

@@ -9,7 +9,7 @@ import {
   withoutUnseen,
 } from "@formationjs/core";
 import type { JsonRecord } from "./select.js";
-import { isRecord, own, resolvePointer } from "./select.js";
+import { isNullSchema, isRecord, own, resolvePointer } from "./select.js";
 
 /**
  * The names a schema document is written in, asked about before the document
@@ -41,6 +41,8 @@ import { isRecord, own, resolvePointer } from "./select.js";
  *   that says what to do about it, and that is the one message. A schema
  *   that came from Zod has a `required` list nobody wrote.
  * - **A discriminator's `propertyName`**, which is a property's name.
+ * - **What a keyword of formation's own says**, where that is text: the
+ *   name of a resource, the word for how a date is held (`ownValues`).
  *
  * The keys of a discriminator's `mapping` are the values the union is told
  * apart by. A value is data, and is kept; what is asked of them is what is
@@ -153,8 +155,20 @@ const WRITTEN: readonly string[] = [REFERENCES];
  * Every keyword of this generator's own that something reads: a closed set.
  * The two after the written ones are how the Zod ingest says what a date is
  * held as, and nobody writes them.
+ *
+ * Listed once, here, for the two things that go through all of them: what
+ * is asked of their values (`ownValues`), and how the reading joins one
+ * that several schemas state (`JOINERS` in `from-json-schema.ts`). A keyword
+ * added to this list and to neither of those was how a reference came to be
+ * dropped where the two a date is held by were kept.
  */
-const OWN: ReadonlySet<string> = new Set([...WRITTEN, "x-formation-date", "x-formation-coerce"]);
+export const OWN_KEYWORDS: readonly string[] = [
+  ...WRITTEN,
+  "x-formation-date",
+  "x-formation-coerce",
+];
+
+const OWN: ReadonlySet<string> = new Set(OWN_KEYWORDS);
 
 /** The keywords that are said of a field, and mean nothing anywhere else. */
 const OF_A_FIELD: readonly string[] = WRITTEN;
@@ -202,9 +216,36 @@ const SCHEMAS_BY_NAME: readonly string[] = ["properties", "patternProperties", "
  */
 const DEEPEST = 256;
 
+/**
+ * Where a schema stands, as far as a keyword that is said of a field cares.
+ *
+ * - `field`: a property's own schema. A value of `properties`, or what one
+ *   of those is by reference, is joined from (`allOf`), or is the one kind
+ *   of value of, beside null.
+ * - `alternative`: one of several kinds of value a field may be (`oneOf`,
+ *   `anyOf`), and whatever that one is by reference or is joined from. The
+ *   reading makes a choice of these, and a choice has no keyword of its
+ *   alternatives' on it: what one of them said of the field was read by
+ *   nothing, and nothing said so.
+ * - `elsewhere`: a list's items, the document's outermost schema, and the
+ *   rest.
+ */
+type Standing = "field" | "alternative" | "elsewhere";
+
 type Walk = Readonly<{
-  /** Every schema object already asked about. A document may point at one from a thousand places, or from itself. */
-  seen: Set<unknown>;
+  /**
+   * Every schema object already asked about, by where it stood when it was.
+   * A document may point at one from a thousand places, or from itself.
+   *
+   * By where it stood, because what is asked depends on it. Kept as one set
+   * of schemas, a definition first met as a field was sound and was never
+   * asked about again as a list's items: `x-formation-references` there
+   * passed in silence, for no other reason than the order of two
+   * properties. A schema is still asked about a bounded number of times,
+   * once for each standing, which is what ends the walk of a document that
+   * points at itself.
+   */
+  seen: Readonly<Record<Standing, Set<unknown>>>;
   found: Diagnostic[];
   /** The texts a warning among them is about, for the line that counts what is not listed: see `fewest`. */
   about: Map<Diagnostic, readonly string[]>;
@@ -215,12 +256,7 @@ type Where = Readonly<{
   path: readonly string[];
   depth: number;
   source: string | undefined;
-  /**
-   * Whether this schema is a property's own: a value of `properties`, or
-   * what one of those is by reference or is joined from. The schema of a
-   * list's items is not, nor the document's outermost.
-   */
-  field: boolean;
+  standing: Standing;
 }>;
 
 const ofField = (path: readonly string[]): string =>
@@ -253,18 +289,17 @@ const stops = (code: Diagnostic["code"], message: string, where: Where): Diagnos
 });
 
 /**
- * What is wrong with the keywords of formation's own on one schema object.
+ * The keywords on one schema object that begin as formation's own do and
+ * that nothing reads.
  *
- * One nothing reads is refused, where every other key nobody reads is passed
- * over: a document's own extensions are its own business, and these are
- * written for formation to act on. `x-formation-refrences` passed over is a
- * foreign key its author believes is there. And one that is read only of a
- * field is refused anywhere else for the same reason: on a list's items it
- * would be a list of references, which nothing generated holds.
+ * Refused, where every other key nobody reads is passed over: a document's
+ * own extensions are its own business, and these are written for formation
+ * to act on. `x-formation-refrences` passed over is a foreign key its author
+ * believes is there.
  */
-const ownKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] => [
-  ...Object.keys(schema)
-    // One with a character nobody can see in it is refused for that, above.
+const unknownKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
+  Object.keys(schema)
+    // One with a character nobody can see in it is refused for that, below.
     .filter((keyword) => keyword.startsWith(OURS) && !OWN.has(keyword) && !holdsUnseen(keyword))
     .map((keyword) =>
       stops(
@@ -272,19 +307,78 @@ const ownKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
         `"${legible(keyword)}" of ${ofField(where.path)} is not a keyword formation has. It has ${WRITTEN.map((known) => `"${known}"`).join(", ")}. One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.`,
         where,
       ),
-    ),
-  ...(where.field
-    ? []
-    : OF_A_FIELD.filter((keyword) => own(schema, keyword) !== undefined).map((keyword) =>
-        stops(
-          "schema/keyword-unusable",
-          `"${keyword}" is said of a field, a property of the schema, and here it is said of ${where.path.length === 0 ? "the schema itself" : `something inside ${ofField(where.path)} (a list's items, say)`}. Nothing is generated from it there: a field that holds a list of keys is stored as a list, with no foreign key behind it. Take the keyword off, or make the field one key.`,
-          where,
-        ),
-      )),
-];
+    );
 
-/** What one schema object's own names hold, before anything inside it. */
+/**
+ * Where a keyword that is said of a field was said instead, and why nothing
+ * comes of it there, for each standing that is not a field's. The document's
+ * outermost schema is told apart by its path, which is empty.
+ */
+const NOT_A_FIELD: Readonly<
+  Record<Exclude<Standing, "field">, (of: string) => Readonly<{ place: string; why: string }>>
+> = {
+  elsewhere: (of) => ({
+    place: `something inside ${of} (a list's items, say)`,
+    why: "a field that holds a list of keys is stored as a list, with no foreign key behind it",
+  }),
+  alternative: (of) => ({
+    place: `one of several alternatives of ${of}`,
+    why: "a field that may be one kind of value or another is read as that choice, and what one alternative says of the field is carried by nothing",
+  }),
+};
+
+/**
+ * The keywords on one schema object that are read only of a field, where
+ * the schema does not stand as one: on a list's items it would be a list of
+ * references, which nothing generated holds.
+ *
+ * Asked of a schema once for each standing it is met in, where the rest of
+ * what is asked about its names is asked once: see `Walk`.
+ */
+const misplacedKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] => {
+  if (where.standing === "field") return [];
+
+  const { place, why } = NOT_A_FIELD[where.standing](ofField(where.path));
+
+  return OF_A_FIELD.filter((keyword) => own(schema, keyword) !== undefined).map((keyword) =>
+    stops(
+      "schema/keyword-unusable",
+      `"${keyword}" is said of a field, a property of the schema, and here it is said of ${where.path.length === 0 ? "the schema itself" : place}. Nothing is generated from it there: ${why}. Take the keyword off, or make the field one key.`,
+      where,
+    ),
+  );
+};
+
+/**
+ * What the keywords of formation's own on one schema object say, where it is
+ * text with a character in it nobody can see.
+ *
+ * Their values are names as much as a property's is: the resource
+ * `x-formation-references` names is looked up among a project's, and what a
+ * date is held as is compared with one word. Neither reaches the IR as text
+ * the IR is asked about, so they are asked about here. Left unasked,
+ * `"Customer"` with a zero-width space after it found the customers' table
+ * all the same (a table's name keeps the letters), from a schema that does
+ * not say what it shows; and `"object"` spelled that way was no statement at
+ * all, and a date held as a `Date` was read as text.
+ */
+const ownValues = (schema: JsonRecord, where: Where): readonly Diagnostic[] =>
+  OWN_KEYWORDS.flatMap((keyword) => {
+    const value = own(schema, keyword);
+
+    return typeof value === "string"
+      ? refused(
+          value,
+          () => `The value "${legible(value)}" of "${keyword}" of ${ofField(where.path)}`,
+          where,
+        )
+      : [];
+  });
+
+/**
+ * What one schema object's own names hold, before anything inside it, and
+ * wherever it stands.
+ */
 const namesOf = (schema: JsonRecord, where: Where): readonly Diagnostic[] => {
   const discriminator = own(schema, "discriminator");
   const declared = isRecord(discriminator) ? discriminator : {};
@@ -293,7 +387,7 @@ const namesOf = (schema: JsonRecord, where: Where): readonly Diagnostic[] => {
   const declaredNames = isRecord(properties) ? properties : {};
 
   return [
-    ...ownKeywords(schema, where),
+    ...ownValues(schema, where),
     ...Object.keys(schema)
       .filter((keyword) => isHiddenKeyword(keyword, KEYWORDS))
       .flatMap((keyword) =>
@@ -351,23 +445,50 @@ const alikeKeys = (schema: JsonRecord, where: Where): readonly Told[] => {
   });
 };
 
+/**
+ * Where the schemas a list keyword holds stand, given where the schema
+ * holding them does.
+ *
+ * What a field is joined from (`allOf`) is the field. So is what it is one
+ * of, where that is one kind of value at most beside null: `anyOf: [key,
+ * null]` is how "a key, or null" is written, and the reading takes the one
+ * alternative for the field (`itself` in `from-json-schema.ts`). Two kinds
+ * or more are alternatives, and stay alternatives through whatever they are
+ * joined from in turn. The items of a list are neither, and nothing inside
+ * a schema that is no field becomes one by being joined.
+ */
+const standingIn = (keyword: string, listed: readonly unknown[], where: Where): Standing =>
+  !JOINED.includes(keyword)
+    ? "elsewhere"
+    : where.standing !== "field" ||
+        keyword === "allOf" ||
+        listed.filter((entry) => !isNullSchema(entry)).length <= 1
+      ? where.standing
+      : "alternative";
+
 /** The schemas one schema object holds or points at, each with where it is. */
 const insideOf = (
   schema: JsonRecord,
   where: Where,
-): readonly Readonly<{ schema: unknown; path: readonly string[]; field: boolean }>[] => {
+): readonly Readonly<{ schema: unknown; path: readonly string[]; standing: Standing }>[] => {
   const reference = own(schema, "$ref");
 
   return [
     // A reference is followed inside the document only, as the reading is.
     // What a field is by reference is still the field.
     ...(typeof reference === "string" && reference.startsWith("#")
-      ? [{ schema: resolvePointer(where.root, reference), path: where.path, field: where.field }]
+      ? [
+          {
+            schema: resolvePointer(where.root, reference),
+            path: where.path,
+            standing: where.standing,
+          },
+        ]
       : []),
     ...ONE_SCHEMA.map((keyword) => ({
       schema: own(schema, keyword),
       path: where.path,
-      field: false,
+      standing: "elsewhere" as const,
     })),
     ...LIST_OF_SCHEMAS.flatMap((keyword) => {
       const listed = own(schema, keyword);
@@ -376,9 +497,7 @@ const insideOf = (
         ? (listed as readonly unknown[]).map((entry) => ({
             schema: entry,
             path: where.path,
-            // What a field is joined from, or is one of (a key, or null), is
-            // the field. The items of a list are not.
-            field: where.field && JOINED.includes(keyword),
+            standing: standingIn(keyword, listed as readonly unknown[], where),
           }))
         : [];
     }),
@@ -388,23 +507,38 @@ const insideOf = (
       return Object.entries(isRecord(byName) ? byName : {}).map(([name, entry]) => ({
         schema: entry,
         path: keyword === "properties" ? [...where.path, name] : where.path,
-        field: keyword === "properties",
+        standing: keyword === "properties" ? ("field" as const) : ("elsewhere" as const),
       }));
     }),
   ];
 };
 
+const STANDINGS: readonly Standing[] = ["field", "alternative", "elsewhere"];
+
 // One accumulator for the whole walk, made new by `keywordNames` and handed
-// down through `reduce`: the set of what has been seen is what makes a
-// document that points at itself end, and a copy of it at every schema would
-// make a large document quadratic.
+// down through `reduce`: the sets of what has been seen are what make a
+// document that points at itself end, and a copy of them at every schema
+// would make a large document quadratic.
 const walked = (walk: Walk, schema: unknown, where: Where): Walk => {
-  if (!isRecord(schema) || walk.seen.has(schema) || where.depth > DEEPEST) return walk;
+  if (!isRecord(schema) || walk.seen[where.standing].has(schema) || where.depth > DEEPEST) {
+    return walk;
+  }
 
-  const alike = alikeKeys(schema, where);
+  // What a schema's names hold is the same wherever it stands, and is said
+  // where it is first met. Met again standing otherwise, it is asked only
+  // what depends on the standing, and gone into again: what it holds by
+  // reference or is joined from stands as it does, and has the same to be
+  // asked. Everything else inside it is found already seen, and ends there.
+  const met = STANDINGS.some((standing) => walk.seen[standing].has(schema));
+  const alike = met ? [] : alikeKeys(schema, where);
 
-  walk.seen.add(schema);
-  walk.found.push(...namesOf(schema, where), ...alike.map((entry) => entry.diagnostic));
+  walk.seen[where.standing].add(schema);
+  walk.found.push(
+    ...(met ? [] : unknownKeywords(schema, where)),
+    ...misplacedKeywords(schema, where),
+    ...(met ? [] : namesOf(schema, where)),
+    ...alike.map((entry) => entry.diagnostic),
+  );
   alike.forEach((entry) => walk.about.set(entry.diagnostic, entry.texts));
 
   return insideOf(schema, where).reduce(
@@ -412,7 +546,7 @@ const walked = (walk: Walk, schema: unknown, where: Where): Walk => {
       walked(state, inner.schema, {
         ...where,
         path: inner.path,
-        field: inner.field,
+        standing: inner.standing,
         depth: where.depth + 1,
       }),
     walk,
@@ -423,21 +557,25 @@ const walked = (walk: Walk, schema: unknown, where: Where): Walk => {
  * Everything there is to say about the names a schema is written in, as deep
  * as the schema goes. The refusals: a keyword that is not one for a
  * character nobody can see, an entry of `required` that names no property
- * for the same reason, a discriminator's property. And one warning, which
- * stops nothing: two keys of a discriminator's mapping that are drawn alike.
+ * for the same reason, a discriminator's property, a keyword of formation's
+ * own that nothing reads, that stands where it means nothing, or that names
+ * something in text nobody can see all of. And one warning, which stops
+ * nothing: two keys of a discriminator's mapping that are drawn alike.
  */
 export const keywordNames = (
   schema: unknown,
   root: unknown,
   source: string | undefined,
 ): readonly Diagnostic[] => {
-  const walk = walked({ seen: new Set(), found: [], about: new Map() }, schema, {
-    root,
-    path: [],
-    depth: 0,
-    source,
-    field: false,
-  });
+  const walk = walked(
+    {
+      seen: { field: new Set(), alternative: new Set(), elsewhere: new Set() },
+      found: [],
+      about: new Map(),
+    },
+    schema,
+    { root, path: [], depth: 0, source, standing: "elsewhere" },
+  );
 
   return fewest(walk.found, walk.about);
 };

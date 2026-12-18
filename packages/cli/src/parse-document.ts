@@ -40,20 +40,59 @@ const loopIn = (
   return found;
 };
 
-export const parseDocument = (path: string, text: string): ParsedDocument => {
-  const yaml = /\.ya?ml$/i.test(path);
-
+/** A text as some parser reads it, or what the parser said in refusing it. */
+const readBy = (parse: () => unknown): ParsedDocument => {
   try {
-    const document = yaml ? (parseYaml(text) as unknown) : (JSON.parse(text) as unknown);
-    const loop = yaml ? loopIn(document, [], [], new Set()) : undefined;
-
-    return loop === undefined
-      ? { kind: "parsed", document }
-      : {
-          kind: "invalid",
-          message: `the value at "${loop.join(".")}" is one it is itself inside of, by a YAML alias (*name) within what its anchor (&name) marks. A schema that refers to itself does it with "$ref".`,
-        };
+    return { kind: "parsed", document: parse() };
   } catch (cause) {
     return { kind: "invalid", message: cause instanceof Error ? cause.message : String(cause) };
   }
 };
+
+/** A YAML document as it was read, or the refusal of one that holds itself. */
+const withoutLoop = (document: unknown): ParsedDocument => {
+  const loop = loopIn(document, [], [], new Set());
+
+  return loop === undefined
+    ? { kind: "parsed", document }
+    : {
+        kind: "invalid",
+        message: `the value at "${loop.join(".")}" is one it is itself inside of, by a YAML alias (*name) within what its anchor (&name) marks. A schema that refers to itself does it with "$ref".`,
+      };
+};
+
+/**
+ * A YAML text, with its merge keys read as merges.
+ *
+ * `<<: *base` in a map is YAML's way to say "everything that one has, and
+ * these", and schemas written by hand in YAML use it for the properties two
+ * types share. It belongs to YAML 1.1, and the parser reads 1.2 unless told,
+ * where `<<` is a key like any other: the map lost everything the base
+ * holds and gained a property called `<<`, which went on to be a field of
+ * the form, with nothing said. So the one option is turned on, and the rest
+ * of the reading stays 1.2 (`yes` is still text). A key written `"<<"`, in
+ * quotes, is still a property of that name, which is also every key of a
+ * JSON document saved as YAML.
+ *
+ * What a merge names is counted against the parser's limit on aliases as any
+ * alias is, so a document built to grow without end is still refused. And a
+ * map merged into itself, or into something inside itself, has no end to
+ * its merging: the parser gives up on it at that same limit, in words about
+ * an attack. Such a text is read once more with merges off, where the same
+ * alias is a value that holds itself, so that it is refused as any other
+ * document that holds itself is, with where. A text refused for anything
+ * else has no such loop, and the parser's own words stand.
+ */
+const yamlDocument = (text: string): ParsedDocument => {
+  const merged = readBy(() => parseYaml(text, { merge: true }) as unknown);
+
+  if (merged.kind === "parsed") return withoutLoop(merged.document);
+
+  const plain = readBy(() => parseYaml(text) as unknown);
+  const looped = plain.kind === "parsed" ? withoutLoop(plain.document) : plain;
+
+  return plain.kind === "parsed" && looped.kind === "invalid" ? looped : merged;
+};
+
+export const parseDocument = (path: string, text: string): ParsedDocument =>
+  /\.ya?ml$/i.test(path) ? yamlDocument(text) : readBy(() => JSON.parse(text) as unknown);

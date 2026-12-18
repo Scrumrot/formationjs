@@ -379,4 +379,211 @@ describe("the keywords of formation's own", () => {
       address?.shape.kind === "object" ? address.shape.fields[0]?.references : undefined,
     ).toEqual({ resource: "Country" });
   });
+
+  const named = { ...key, "x-formation-references": "Customer" };
+  const defs = {
+    CustomerRef: named,
+    SupplierRef: { ...key, "x-formation-references": "Supplier" },
+    NonEmpty: { type: "string", minLength: 1 },
+  };
+
+  it("keeps it of a field held to several schemas, where one names the record and the rest say nothing", () => {
+    // What it was read as before: several schemas give their rules and not
+    // what describes them, the keyword was taken for a description, and the
+    // foreign key was gone with no word said.
+    expect(
+      fieldsOf(
+        object(
+          {
+            several: { allOf: [{ $ref: "#/$defs/CustomerRef" }, { $ref: "#/$defs/NonEmpty" }] },
+            // The other order, and the 3.0 spelling of a rule beside a `$ref`.
+            after: { allOf: [{ $ref: "#/$defs/NonEmpty" }, { $ref: "#/$defs/CustomerRef" }] },
+            beside: { $ref: "#/$defs/CustomerRef", allOf: [{ $ref: "#/$defs/NonEmpty" }] },
+            // Two that name the same record name that record.
+            twice: {
+              allOf: [{ $ref: "#/$defs/CustomerRef" }, named, { $ref: "#/$defs/NonEmpty" }],
+            },
+          },
+          { $defs: defs },
+        ),
+      ),
+    ).toEqual([
+      ["several", false, { resource: "Customer" }],
+      ["after", false, { resource: "Customer" }],
+      ["beside", false, { resource: "Customer" }],
+      ["twice", false, { resource: "Customer" }],
+    ]);
+  });
+
+  it("keeps it of a property a base states with it and a derived type states again without", () => {
+    expect(
+      fieldsOf({
+        title: "Invoice",
+        allOf: [{ $ref: "#/$defs/Billed" }],
+        properties: { customerId: { type: "string", description: "Who pays." } },
+        $defs: {
+          ...defs,
+          Billed: { type: "object", properties: { customerId: { $ref: "#/$defs/CustomerRef" } } },
+        },
+      }),
+    ).toEqual([["customerId", false, { resource: "Customer" }]]);
+  });
+
+  it("refuses a field that two schemas name different records for, in whatever spelling", () => {
+    const told =
+      'schema/keyword-unusable: Not generated: the schema states "x-formation-references" for it more than once, differently ("Customer" and "Supplier"), and a keyword of formation\'s own says one thing of a field. State it once, or the same way in each place.';
+
+    refusedAs(
+      object(
+        {
+          both: { allOf: [{ $ref: "#/$defs/CustomerRef" }, { $ref: "#/$defs/SupplierRef" }] },
+          // Beside a `$ref`, the later statement used to be kept and the
+          // earlier dropped: a key of one table read as the key of another.
+          beside: { $ref: "#/$defs/CustomerRef", "x-formation-references": "Supplier" },
+        },
+        { $defs: defs },
+      ),
+      [told, told],
+    );
+  });
+
+  it("refuses the two a date is held by, stated two ways, where the later used to be kept", () => {
+    const day = { type: "string", format: "date" };
+
+    refusedAs(
+      object(
+        {
+          on: { allOf: [{ $ref: "#/$defs/Held" }, { $ref: "#/$defs/Text" }] },
+          at: { allOf: [{ $ref: "#/$defs/Coerced" }, { $ref: "#/$defs/Held" }] },
+        },
+        {
+          $defs: {
+            Held: { ...day, "x-formation-date": "object", "x-formation-coerce": false },
+            Text: { ...day, "x-formation-date": "text" },
+            Coerced: { ...day, "x-formation-date": "object", "x-formation-coerce": true },
+          },
+        },
+      ),
+      [
+        'schema/keyword-unusable: Not generated: the schema states "x-formation-date" for it more than once, differently ("object" and "text")',
+        'schema/keyword-unusable: Not generated: the schema states "x-formation-coerce" for it more than once, differently (true and false)',
+      ],
+    );
+  });
+
+  it("keeps what a date is held as through several schemas, as it keeps the record", () => {
+    const read = fromJsonSchema(
+      object(
+        { on: { allOf: [{ $ref: "#/$defs/Held" }, { $ref: "#/$defs/Described" }] } },
+        {
+          $defs: {
+            Held: {
+              type: "string",
+              format: "date",
+              "x-formation-date": "object",
+              "x-formation-coerce": true,
+            },
+            Described: { type: "string", description: "A day." },
+          },
+        },
+      ),
+    );
+
+    expect(read.kind === "ok" ? read.value.fields[0]?.shape : read.diagnostics).toEqual({
+      kind: "date",
+      time: false,
+      encoding: "date-object",
+      coerce: true,
+    });
+  });
+
+  it("refuses a character nobody can see in what one of them says, as it does in a name", () => {
+    // What it was read as before: the name went on as written, was made a
+    // table's name by dropping what is not a letter, and found the table.
+    refusedAs(
+      object({
+        customerId: { ...key, "x-formation-references": `Customer${HIDDEN}` },
+        // And this one was read as no statement at all: a date held as text.
+        on: { type: "string", format: "date", "x-formation-date": `object${HIDDEN}` },
+      }),
+      [
+        'schema/hidden-character: The value "Customer<U+200B>" of "x-formation-references" of "customerId" holds a character that cannot be seen, or cannot be told from a plain space: U+200B (zero-width space) at character 9.',
+        'schema/hidden-character: The value "object<U+200B>" of "x-formation-date" of "on" holds a character',
+      ],
+    );
+  });
+
+  it("refuses one on a list's items where the same definition was a field first", () => {
+    // A definition was asked about once, wherever it was first met. Met
+    // first as a field it was sound, and was not asked about again as the
+    // items of a list, where the keyword means nothing.
+    const unusable =
+      'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of something inside "customerIds" (a list\'s items, say).';
+
+    refusedAs(
+      object(
+        {
+          customerId: { $ref: "#/$defs/CustomerRef" },
+          customerIds: { type: "array", items: { $ref: "#/$defs/CustomerRef" } },
+        },
+        { $defs: defs },
+      ),
+      [unusable],
+    );
+    // In the other order too, and then the field is not spoken of.
+    refusedAs(
+      object(
+        {
+          customerIds: { type: "array", items: { $ref: "#/$defs/CustomerRef" } },
+          customerId: { $ref: "#/$defs/CustomerRef" },
+        },
+        { $defs: defs },
+      ),
+      [unusable],
+    );
+  });
+
+  it("asks a definition once for each place it stands, and its names once", () => {
+    // A definition that is a field, and holds itself both as a field and as
+    // the items of a list: each of the two is asked about once and the walk
+    // ends. What is wrong with its names is wrong once, wherever it stands.
+    refusedAs(
+      object(
+        { root: { $ref: "#/$defs/Node" } },
+        {
+          $defs: {
+            Node: {
+              type: "object",
+              required: [`gone${HIDDEN}`],
+              "x-formation-references": "Node",
+              properties: {
+                next: { $ref: "#/$defs/Node" },
+                all: { type: "array", items: { $ref: "#/$defs/Node" } },
+              },
+            },
+          },
+        },
+      ),
+      [
+        'schema/hidden-character: The name "gone<U+200B>" in "required" of "root"',
+        'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of something inside "root.all" (a list\'s items, say).',
+      ],
+    );
+  });
+
+  it("refuses one on each of several alternatives, which is no one record", () => {
+    // Read before as a union with no foreign key and no word said. One
+    // alternative, or one and null, is still the field (see above).
+    refusedAs(
+      object({
+        ownerId: {
+          oneOf: [named, { type: "integer", "x-formation-references": "Supplier" }],
+        },
+      }),
+      [
+        'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of one of several alternatives of "ownerId".',
+        'schema/keyword-unusable: "x-formation-references" is said of a field, a property of the schema, and here it is said of one of several alternatives of "ownerId".',
+      ],
+    );
+  });
 });
