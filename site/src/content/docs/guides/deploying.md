@@ -168,10 +168,34 @@ Charged by use, and in none of those figures:
   $0.005 for each gigabyte a query reads.
 - Images in the registry: $0.10 a gigabyte a month.
 - What the load balancer carries: $0.008 for each capacity unit, each hour.
-- Data sent out to the internet, a Route 53 zone, and tax.
+- Data sent out to the internet, traffic between zones, a Route 53 zone, and
+  tax.
 
 The prices are from AWS's price list, which `aws pricing get-products` reads, and they
 change. Other regions are priced differently.
+
+One short run has been billed, and the bill agrees with the table. The run of 10 December
+stood for about twenty-five minutes with a way in, and ran three minutes past midnight
+UTC. AWS's Cost Explorer, read on 18 December, has $0.23 for it before tax, a figure AWS
+still marks as an estimate until the month is closed:
+
+| What                                 |       Used | Billed |
+| ------------------------------------ | ---------: | -----: |
+| The NAT gateway, by the hour begun   |    2 hours | $0.090 |
+| The cluster                          | 0.34 hours | $0.034 |
+| The machine, with Auto Mode          | 0.36 hours | $0.031 |
+| What went through the NAT gateway    |    0.66 GB | $0.030 |
+| The load balancer, by the hour begun |     1 hour | $0.023 |
+| The database and its disk            | 0.45 hours | $0.009 |
+| Traffic between zones                |     1.0 GB | $0.006 |
+| Public addresses, in all             |     1 hour | $0.005 |
+| The machine's disk                   |            | $0.003 |
+| The password AWS keeps, and the rest |            | $0.001 |
+
+Each hourly price billed is the one given above. What a short run shows that a month
+does not: the NAT gateway and the load balancer are charged for every hour they begin,
+so half an hour across an hour's end is two hours of gateway. The gateway and what went
+through it were over half of the bill.
 
 Nothing is destroyed by accident: `terraform destroy` stops at the database until the
 deployment has been declared disposable. To take everything down, the data included:
