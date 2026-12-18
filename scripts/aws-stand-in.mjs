@@ -1043,7 +1043,27 @@ const behindBalancer = async ({ ask, made, forged, api, create }) => {
     answer.body?.kind === "identified" &&
     answer.body.subject === made.subject &&
     answer.body.issuer === made.issuer;
-  const written = await ask(made.person)("POST", create.path, [], create.body);
+  // The first request there is, asked until something other than a 502
+  // answers it, for a minute and a half. Every pod is new here, and so are
+  // the policies between them: on a cluster that enforces those, the network
+  // takes a moment to learn that a new pod is one the server's policy lets
+  // in, and until it has, what stands before the server answers 502 for a
+  // server it could not reach. `frontAnswers` (in `rollout.mjs`) waits out
+  // the same moment for a cluster of one's own; nothing did here, and a
+  // runner that asked four seconds after the pods were made was answered so.
+  // Only that answer is waited out, and only here: a server that is reached
+  // and refuses is a failure at once, and one that is still not reached after
+  // the wait is the failure it was.
+  const reached = async (until) => {
+    const answer = await ask(made.person)("POST", create.path, [], create.body);
+
+    if (answer.code !== 502 || Date.now() >= until) return answer;
+
+    await pause(SECOND);
+
+    return reached(until);
+  };
+  const written = await reached(Date.now() + 90 * SECOND);
   const id = written.body?.id;
   const read = id === undefined ? undefined : await ask(made.person)("GET", `${create.path}/${id}`);
 
