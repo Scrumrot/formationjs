@@ -139,7 +139,7 @@ That is the whole cost of having tried it: the files formation generated.
 
 ## How far it has been proved
 
-formation is new: version 0.5, and its record so far is its own tests. It is fair to weigh
+formation is new: version 0.6, and its record so far is its own tests. It is fair to weigh
 that.
 
 - **What is checked on every change.** The forms and resources generated into the

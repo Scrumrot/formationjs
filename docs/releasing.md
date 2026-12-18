@@ -215,6 +215,28 @@ What was different from the fourth:
    is how an install on Linux picks one.
 5. The 26 tags were made at the commit published from, after the registry had all 26.
 
+## The sixth release
+
+Published on 18 December 2026 (UTC), the same day as the fifth: all 26 packages again. A
+picker that searches was a minor of the core (0.5.0), so every package that depends on it
+was sent. `@formationjs/cli` is 0.6.0, and `create-formation` is 0.1.5.
+
+What was different from the fifth:
+
+1. Nothing was refused. `npm whoami` was asked the evening before and answered, and the
+   one command sent all 26. When the registry was first asked it listed every one.
+2. A change was nearly said to be in a version it is not in. A warning (a choice with an
+   option that is the empty text) was ready after the versions were written. Its words were
+   set by hand under the versions on `main`, in its own pull request, so that it could go
+   out with them; the release was published from `main` while that pull request was in CI.
+   Nothing wrong reached the registry or `main`: the hand-set words were taken out before
+   the merge, and the changeset is back for the version after. The rule it leaves: once the
+   versions are written on `main`, what is on `main` is the release. Later work keeps its
+   changeset and waits for the next one.
+3. The docs site moved with the first pull request after the publish, as before: its lock
+   file inside the `node:26` image, `reference/commands.md` written from the new CLI.
+4. The 26 tags were made at the commit published from, after the registry had all 26.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).

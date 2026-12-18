@@ -232,6 +232,29 @@ const nounOf = (field: FieldNode): string => {
  */
 const PICK_FROM = "PickFrom";
 
+/**
+ * What is said of a choice one of whose options is the empty text
+ * (`"enum": ["", "v1"]`). A control holds nothing chosen as the empty text,
+ * in every kit, so that option and no choice at all look the same: picked, it
+ * is stored and sent as itself, and the control shows nothing picked. Said
+ * and not refused, because the form is whole and the schema may not be the
+ * author's to change; and said here and not where a schema is read, because
+ * it is the form's fault and nothing else's (the table and the routes take
+ * the option as any other).
+ */
+const blankOption = (field: FieldNode): readonly Diagnostic[] =>
+  field.shape.kind === "enum" && field.shape.options.some((option) => option.value === "")
+    ? [
+        {
+          severity: "warning",
+          code: "emit/blank-option",
+          message:
+            'One of its options is the empty text (""), which is also how the control holds nothing chosen. Picked, it is stored and sent, and the control shows nothing picked. Give the option a value of its own ("none", say) if somebody is to choose it.',
+          path: field.path,
+        },
+      ]
+    : [];
+
 const renderField = (field: FieldNode, parts: PathParts, context: Context): Rendered => {
   const kind = controlKindOf(field.shape);
 
@@ -260,7 +283,7 @@ const renderField = (field: FieldNode, parts: PathParts, context: Context): Rend
               control,
             ),
       components: [],
-      diagnostics: [],
+      diagnostics: blankOption(field),
     };
   }
 
