@@ -1,5 +1,12 @@
 # @formationjs/schema-zod
 
+## 0.2.3
+
+### Patch Changes
+
+- Updated dependencies [3eeb3ef]
+  - @formationjs/core@0.5.0
+
 ## 0.2.2
 
 ### Patch Changes

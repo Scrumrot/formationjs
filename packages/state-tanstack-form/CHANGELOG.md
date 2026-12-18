@@ -1,5 +1,13 @@
 # @formationjs/state-tanstack-form
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [3eeb3ef]
+  - @formationjs/core@0.5.0
+  - @formationjs/state-kit@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes

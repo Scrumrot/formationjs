@@ -1,5 +1,13 @@
 # @formationjs/mcp
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [3eeb3ef]
+- Updated dependencies [6e372b3]
+  - @formationjs/cli@0.6.0
+
 ## 0.3.0
 
 ### Minor Changes
