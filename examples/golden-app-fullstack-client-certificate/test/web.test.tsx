@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { File as NodeFile } from "node:buffer";
+
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import type { Identify } from "../src/app";
+import type { Identify, ResourceExample } from "../src/app";
 import { authentication, createApp, examples, memoryRepositories, roles } from "../src/app";
 import { listen } from "../src/listen";
 import { LOCAL } from "../src/settings";
@@ -96,6 +98,67 @@ const stored = async (url: string, example: NonNullable<typeof recorded>["exampl
   return created.headers.get("location") ?? "";
 };
 
+/**
+ * The cells of a CSV a row at a time, each as the text it was written as: the
+ * service ends every row with CR LF, the last one too, so each cell is
+ * followed by a comma or by that.
+ */
+const csvRows = (text: string): readonly (readonly string[])[] =>
+  [...text.matchAll(/("(?:[^"]|"")*"|[^,\r\n"]*)(,|\r\n)/g)]
+    .reduce<readonly (readonly string[])[]>(
+      (rows, [, cell = "", after]) => {
+        const row = [...(rows.at(-1) ?? []), cell];
+
+        return after === "\r\n" ? [...rows.slice(0, -1), row, []] : [...rows.slice(0, -1), row];
+      },
+      [[]],
+    )
+    .filter((row) => row.length > 0);
+
+/**
+ * A file of one record, made the way a person would make one: the list of a
+ * service that holds the example's record, as the service writes it, with
+ * the columns it writes itself (a key it mints, the moments it stamps) taken
+ * out. Which those are, the service says: a file that names them is refused
+ * with them, at row 1, and a file that is that row alone stores nothing.
+ */
+const fileOf = async (example: ResourceExample): Promise<string> => {
+  const at = `/${example.resource}`;
+  const holding = await served();
+
+  await stored(holding, example);
+
+  const listed = await fetch(`${holding}${at}`, { headers: { accept: "text/csv" } });
+  const [header = [], ...rows] = csvRows((await listed.text()).replace(/^\uFEFF/, ""));
+  const probe = await fetch(`${holding}${at}`, {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8" },
+    body: `${header.join(",")}\r\n`,
+  });
+  const refused =
+    probe.status === 422
+      ? (
+          (await probe.json()) as Readonly<{
+            issues: readonly Readonly<{ row: number; path: string }>[];
+          }>
+        ).issues
+          .filter((issue) => issue.row === 1)
+          .map((issue) => issue.path)
+      : [];
+  const kept = header.flatMap((name, index) => (refused.includes(name) ? [] : [index]));
+
+  return [header, ...rows]
+    .map((row) => `${kept.map((index) => row[index] ?? "").join(",")}\r\n`)
+    .join("");
+};
+
+/** Where the rows in view are in the list: the page's own line, beside any notice. */
+const rangeShown = (): string =>
+  screen
+    .getAllByRole("status")
+    .map((status) => status.textContent ?? "")
+    .find((said) => / to /.test(said) && !said.startsWith("Stored")) ?? "";
+
 describe("the app", () => {
   it("has every page in its navigation, under the name the page goes by", async () => {
     render(<Frame session={session()} url={await served()} />);
@@ -132,6 +195,28 @@ describe("the app", () => {
 
       // The page's own line about where the rows in view are in the list.
       await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 to 1 of 1"));
+    },
+  );
+
+  it.skipIf(writable === undefined)(
+    "takes in a file of records through the page's own Import, and shows them in the list",
+    async () => {
+      const url = await served();
+      const { page, example } = writable ?? { page: undefined, example: undefined };
+      const file = example === undefined ? "" : await fileOf(example);
+
+      at(page?.path ?? "/");
+      render(<Frame session={session()} url={url} />);
+      await screen.findByRole("button", { name: "Import" });
+      // What the browser's picker hands the page once a file is picked in it.
+      fireEvent.change(screen.getByLabelText("Import a file", { selector: "input" }), {
+        target: { files: [new NodeFile([file], `${example?.resource ?? ""}.csv`)] },
+      });
+
+      // Said as a notice and not as a problem, and the list asked for again.
+      expect(await screen.findByText(/^Stored 1 /)).toBeDefined();
+      await waitFor(() => expect(rangeShown()).toBe("1 to 1 of 1"));
+      expect(screen.queryByRole("alert")).toBeNull();
     },
   );
 

@@ -802,7 +802,13 @@ describe("a page for a resource that cannot do everything", () => {
   it("draws no New button and a dialog that only ever edits where there is no create", () => {
     const { markup, page } = written(source({ list: calls.list, update: calls.update }));
 
-    expect(page.can).toEqual({ create: false, edit: true, remove: false, export: false });
+    expect(page.can).toEqual({
+      create: false,
+      edit: true,
+      remove: false,
+      export: false,
+      import: false,
+    });
     expect(markup).not.toContain("New visit");
     expect(markup).toContain("Edit visit");
     expect(markup).toContain('submitLabel="Save"');
@@ -822,7 +828,13 @@ describe("a page for a resource that cannot do everything", () => {
   it("draws no form at all, and imports none, where it was given none", () => {
     const { markup, page } = written(source(calls, false));
 
-    expect(page.can).toEqual({ create: false, edit: false, remove: true, export: false });
+    expect(page.can).toEqual({
+      create: false,
+      edit: false,
+      remove: true,
+      export: false,
+      import: false,
+    });
     expect(markup).not.toContain("VisitForm");
     expect(markup).not.toContain("page.editing");
     expect(markup).toContain("onRemove={page.remove}");
@@ -974,6 +986,79 @@ describe("a page whose client can ask for the list as a file", () => {
 
       expect(markup).not.toContain("exportList");
       expect(state).not.toContain("listCsv");
+    });
+  });
+});
+
+describe("a page whose client can send a file of records", () => {
+  const exported = {
+    call: { name: "listCsv", done: "ok", others: FAILURES },
+    filename: "visits.csv",
+    plural: "visits",
+  };
+  const imported = {
+    call: {
+      name: "createFromCsv",
+      done: "ok",
+      others: ["invalid", "malformed", "too_large", ...FAILURES],
+    },
+    plural: "visits",
+    limit: 5 * 1024 * 1024,
+  };
+
+  it("draws an Import button after Export and before New, in either kit, with the picker it opens", () => {
+    const withBoth = { ...source(), exported, imported };
+
+    [mui, shadcn].forEach((target) => {
+      const { markup, page, state } = written(withBoth, target);
+
+      expect(page.can.import).toBe(true);
+      expect(markup).toContain("onClick={page.importFile}");
+      expect(markup).toContain("disabled={page.importing}");
+      expect(markup).toContain('{page.importing ? "Importing..." : "Import"}');
+      // The browser's own picker, never drawn, for one CSV file.
+      expect(markup).toContain("ref={page.picker}");
+      expect(markup).toContain('type="file"');
+      expect(markup).toContain('accept=".csv,text/csv"');
+      expect(markup).toContain("onChange={page.picked}");
+      expect(markup).not.toContain("multiple");
+      // Drawn as Export is, between it and New.
+      expect(markup.indexOf("page.exportList")).toBeLessThan(markup.indexOf("page.importFile"));
+      expect(markup.indexOf("page.importFile")).toBeLessThan(markup.indexOf("New visit"));
+      // Withheld, button and picker alike, from whoever may not create.
+      expect(markup.match(/page\.importFile !== undefined/g)).toHaveLength(2);
+      // What came of it, over the list, with its issues and a way to put it away.
+      expect(markup).toContain("page.imported !== undefined");
+      expect(markup).toContain("page.imported.said");
+      expect(markup).toContain("page.imported.issues.map((issue, at) =>");
+      expect(markup).toContain('role={page.imported.stored ? "status" : "alert"}');
+      expect(markup).toContain("page.dismissImport");
+      expect(state).toContain("client.createFromCsv(file)");
+    });
+  });
+
+  it("draws the outcome as each kit draws a notice and an error", () => {
+    expect(written({ ...source(), imported }, mui).markup).toContain(
+      'severity={page.imported.stored ? "success" : "error"}',
+    );
+    expect(written({ ...source(), imported }, shadcn).markup).toContain(
+      'variant={page.imported.stored ? "default" : "destructive"}',
+    );
+  });
+
+  it("draws none where the page does not create, or the client cannot send one", () => {
+    [mui, shadcn].forEach((target) => {
+      const noCreate = written(
+        { ...source({ list: calls.list, update: calls.update }), exported, imported },
+        target,
+      );
+      const noCall = written({ ...source(), exported }, target);
+
+      [noCreate, noCall].forEach(({ markup, state, page }) => {
+        expect(page.can.import).toBe(false);
+        expect(markup).not.toMatch(/importFile|picker|imported/);
+        expect(state).not.toContain("createFromCsv");
+      });
     });
   });
 });

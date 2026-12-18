@@ -234,6 +234,18 @@ export type ListPageStateInput = Readonly<{
    * for what is said where the file holds fewer than the list has.
    */
   exported?: Readonly<{ call: ListPageCall; filename: string; plural: string }>;
+  /**
+   * The client's method that sends a file of records to the create, where it
+   * has one. It takes the file, and its `done` reply carries `created`; among
+   * its others, `invalid` carries `issues` (each with `row`, `path` and
+   * `message`) and `total`, and `malformed` carries `row`. Given where the
+   * page can create, the page has an Import button beside Export, which opens
+   * the browser's file picker and sends the file picked as it is. `plural` is
+   * what the records are called together, mid-sentence (`tasks`), for what is
+   * said of how many were stored; `limit` is the most bytes the routes read
+   * of a file, which one that is larger is refused by before it is sent.
+   */
+  imported?: Readonly<{ call: ListPageCall; plural: string; limit: number }>;
 }>;
 
 export type ListPageState = Readonly<{
@@ -256,6 +268,16 @@ const CHANGED = "changed";
  * things to say (`sayingForWrite`).
  */
 const CONFLICT = "conflict";
+
+/**
+ * What a file of records sent to the create can be told that has a sentence
+ * of its own, and not the one any other call is told: its issues by row,
+ * where it stopped being CSV, and that it is too large to be read.
+ */
+const OF_A_FILE: readonly string[] = [INVALID, "malformed", "too_large"];
+
+/** How many of a file's issues the page shows. The rest are counted, and not listed. */
+const ISSUES_SHOWN = 10;
 
 /** `record.id`, or `record["order-id"]` where the key is not a name. */
 const at = (object: string, key: string): string =>
@@ -484,6 +506,9 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const update = form === undefined ? undefined : calls.update;
   const remove = calls.delete;
   const exported = input.exported;
+  // A file of records is records created: only where the page creates, and
+  // withheld from whoever may not.
+  const imported = create === undefined ? undefined : input.imported;
   const can = {
     create: create !== undefined,
     edit: update !== undefined,
@@ -491,7 +516,12 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     // Whoever may see the list may have it as a file: the routes answer the
     // two alike, and refuse them alike.
     export: exported !== undefined,
+    import: imported !== undefined,
   };
+  // What a file can be told that it has a sentence of its own for, each by
+  // its kind; the rest are said as any other call's refusal is.
+  const ofAFile = (kind: string): boolean =>
+    imported?.call.others.includes(kind) === true && OF_A_FILE.includes(kind);
   const edits = can.create || can.edit;
   const guarded = edits || can.remove;
   const saves = [create, update].flatMap((call) => (call === undefined ? [] : [call]));
@@ -501,6 +531,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const refused = inOrder([
     ...calls.list.others,
     ...(exported?.call.others ?? []),
+    ...(imported?.call.others.filter((kind) => !ofAFile(kind)) ?? []),
     ...saves.flatMap((call) => call.others.filter((kind) => kind !== INVALID)),
     ...(remove?.others ?? []),
   ]);
@@ -909,8 +940,103 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
     )
     .join("\n");
 
-  const content = `import { useEffect, useState } from "react";
-${when(relates, 'import type { MouseEvent } from "react";\n')}${typeImports}
+  // What a page that takes in a file of records says of one, and how it reads
+  // the client's answer. Each kind of answer a file has a sentence of its own
+  // for has an arm, where the client can give it; the rest are a subset left
+  // to `default`, which says them as the page says them anywhere else.
+  const limit = imported?.limit ?? 0;
+  const largest = `${Number((limit / 1024 / 1024).toFixed(2))} MiB`;
+  const plural = imported?.plural ?? "";
+  const counted = (kind: string, arm: string): string => when(ofAFile(kind), arm);
+  const importHelpers = `/**
+ * What came of a file of records, as the page says it: whether any were
+ * stored (a notice, and not an error), a sentence, and a line for each issue
+ * shown, in the order the routes gave them.
+ */
+type Imported = Readonly<{ stored: boolean; said: string; issues: readonly string[] }>;
+
+/** What the client answers a file with. */
+type ImportReply = Awaited<ReturnType<${clientType}[${quoted(imported?.call.name ?? "")}]>>;
+
+/**
+ * The most bytes a file may hold. The routes read no more of one, and refuse
+ * it unread: one that is larger is said to be here, and is not sent at all.
+ */
+const MOST_BYTES = ${limit};
+
+/** What is said of a file larger than that, by the page or by the routes. */
+const TOO_LARGE: Imported = {
+  stored: false,
+  said: ${quoted(`Nothing was stored: the file is larger than ${largest}, which is the most one import takes. Split it into smaller files and import each.`)},
+  issues: [],
+};
+${counted(
+  INVALID,
+  `
+/** How many of a file's issues are listed. The rest are counted, and not listed. */
+const ISSUES_SHOWN = ${ISSUES_SHOWN};
+
+/**
+ * One issue of a file, as a line: its row, counted as the routes count them
+ * (the row that names the columns is row 1), its column where it is about
+ * one, and what is wrong.
+ */
+const issueLine = (issue: Readonly<{ row: number; path: string; message: string }>): string =>
+  \`Row \${issue.row}\${issue.path === "" ? "" : \`, \${issue.path}\`}: \${issue.message}\`;
+`,
+)}
+/** What came of a file, from the client's answer to it. */
+const importedFrom = (reply: ImportReply): Imported => {
+  switch (reply.kind) {
+    case ${quoted(imported?.call.done ?? "")}:
+      return {
+        stored: true,
+        said: \`Stored \${reply.created} \${reply.created === 1 ? ${quoted(noun)} : ${quoted(plural)}}.\`,
+        issues: [],
+      };${counted(
+        INVALID,
+        `
+    case ${quoted(INVALID)}: {
+      const shown = reply.issues.slice(0, ISSUES_SHOWN);
+      const problems = reply.total === 1 ? "1 problem" : \`\${reply.total} problems\`;
+
+      return {
+        stored: false,
+        said:
+          reply.total > shown.length
+            ? \`Nothing was stored: the file has \${problems}, and these are the first \${shown.length}. Row 1 is the one that names the columns.\`
+            : \`Nothing was stored: the file has \${problems}. Row 1 is the one that names the columns.\`,
+        issues: shown.map(issueLine),
+      };
+    }`,
+      )}${counted(
+        "malformed",
+        `
+    case "malformed":
+      return {
+        stored: false,
+        said: \`Nothing was stored: at row \${reply.row} the file stops being CSV, or stops being UTF-8. Row 1 is the one that names the columns.\`,
+        issues: [],
+      };`,
+      )}${counted(
+        "too_large",
+        `
+    case "too_large":
+      return TOO_LARGE;`,
+      )}
+    // Every other way a file can be refused, which any call here can be:
+    // said as the page says it wherever else it meets it.
+    default:
+      return { stored: false, said: SAID[reply.kind], issues: [] };
+  }
+};
+
+`;
+  // React's own types, where the page has a handler typed by one.
+  const reactTypes = [...(can.import ? ["ChangeEvent"] : []), ...(relates ? ["MouseEvent"] : [])];
+
+  const content = `import { useEffect, ${when(can.import, "useRef, ")}useState } from "react";
+${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "react";\n`)}${typeImports}
 ${when(
   form !== undefined && edits,
   `import { type ${form?.dataType ?? ""}, ${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
@@ -1100,6 +1226,13 @@ ${when(
     `  /** The record whose removal is being asked about. */
   removing: ${record} | undefined;
 `,
+  )}${when(
+    can.import,
+    `  /** Whether a file of records is on its way. A second is not sent while it is. */
+  importing: boolean;
+  /** What came of the last file, until it is dismissed or another is picked. */
+  imported: Imported | undefined;
+`,
   )}}>;
 
 ${when(
@@ -1124,7 +1257,7 @@ const saveFile = (text: string, name: string): void => {
 };
 
 `,
-)}const START: View = {
+)}${when(can.import, importHelpers)}const START: View = {
   asked: { offset: 0${when(narrows, ", narrowed: UNNARROWED")}${when(sorts, ", sorted: undefined")} },
   loading: true,
   rows: [],
@@ -1132,7 +1265,7 @@ const saveFile = (text: string, name: string): void => {
   total: 0,
 ${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}};
+${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -1468,6 +1601,61 @@ ${
   };
 `,
   )}${when(
+    can.import,
+    `
+  /**
+   * The browser's own file picker, which is never drawn: the Import button
+   * opens it, and a file picked in it is sent (\`picked\`).
+   */
+  const picker = useRef<HTMLInputElement>(null);
+
+  const importFile = (): void => picker.current?.click();
+
+  /**
+   * Sends the file that was picked, as it is: its bytes, which the routes
+   * read as UTF-8 and refuse at the row they stop being so. Read as text
+   * here, a byte the browser could not read would become a stand-in
+   * character, and be stored. A file larger than the routes read is not
+   * sent, and the page says so as they would. Nothing is sent while a file
+   * is on its way, and whatever came of the last one goes as this one is
+   * sent. Stored, the list is asked for again from its start, as it is
+   * narrowed and in the order it is in, so that the new records are in it.
+   */
+  const picked = (event: ChangeEvent<HTMLInputElement>): void => {
+    const file = event.currentTarget.files?.[0];
+
+    // Emptied, so that the same file picked again is a change, and is sent
+    // again: a browser says nothing of a pick that changed nothing.
+    event.currentTarget.value = "";
+
+    if (file === undefined || view.importing) return;
+
+    if (file.size > MOST_BYTES) {
+      change({ imported: TOO_LARGE });
+
+      return;
+    }
+
+    change({ importing: true, imported: undefined });
+    void client.${imported?.call.name ?? ""}(file).then((reply) =>
+      setView((held) => ({
+        ...held,
+        importing: false,
+        imported: importedFrom(reply),
+        ...(reply.kind === ${quoted(imported?.call.done ?? "")}
+          ? {
+              asked: { ...shown(held), offset: 0 },
+              loading: true,
+              problem: undefined,${when(counts, "\n              written: held.written + 1,")}
+            }
+          : {}),
+      })),
+    );
+  };
+
+  const dismissImport = (): void => change({ imported: undefined });
+`,
+  )}${when(
     views && can.edit,
     `
   const { record: viewed } = view.viewing;
@@ -1581,6 +1769,24 @@ ${when(
   // Whoever may see the list may have it as a file: `may` does not withhold it.
   "    /** Asks for the list in view as a file, and hands it to the browser to save. */\n    exportList,\n",
 )}${when(
+    can.import,
+    `    /**
+     * Opens the browser's file picker, for a file of records to take in.
+     * \`undefined\` for someone who may not create: a file of records is
+     * records created.
+     */
+    importFile: may.create === false ? undefined : importFile,
+    /** For the file input the picker is, which is never drawn. */
+    picker,
+    /** What that input calls with its change event: sends the file picked. */
+    picked,
+    /** Whether a file is on its way. The button is disabled while it is. */
+    importing: view.importing,
+    /** What came of the last file, until it is dismissed or another is picked. */
+    imported: view.imported,
+    dismissImport,
+`,
+  )}${when(
     guarded,
     `    // \`undefined\` for someone who may not, which is how a button is left out.
 `,

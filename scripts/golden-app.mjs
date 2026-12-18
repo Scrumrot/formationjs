@@ -983,6 +983,27 @@ const auditFaults = [
   },
 ];
 
+// ---- The page a full-stack app draws for a resource ------------------------------
+//
+// And one in what the app does, and not what the service does: the page's own
+// hook. A full-stack project's `test/web.test.tsx` takes a file of records in
+// through the page's Import, and reads the list it then shows. These are made
+// in the full-stack app as it was created, where that page is.
+const FULL_STACK = "examples/golden-app-fullstack";
+const PAGE = "src/resources/tasks/useTaskListPage.ts";
+
+const pageFaults = [
+  {
+    // Stored, and said to be, while the list in view stays the list from
+    // before: what was just taken in is nowhere on the page until it is
+    // loaded again by hand.
+    name: "a file of records stored, and the list not read again",
+    file: PAGE,
+    from: "              asked: { ...shown(held), offset: 0 },\n",
+    to: "              asked: held.asked,\n",
+  },
+];
+
 /**
  * Runs something in a copy of a golden app, and removes the copy.
  *
@@ -1385,6 +1406,20 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       auditFaults.length +
       readerFaults.length +
       bodyFaults.length +
+      position,
+  ),
+);
+// And in the full-stack app, as it was created: see the note over `pageFaults`.
+(chosen(FULL_STACK) ? pageFaults : []).forEach((fault, position) =>
+  checkFault(
+    FULL_STACK,
+    fault,
+    faults.length +
+      accessFaults.length +
+      auditFaults.length +
+      readerFaults.length +
+      bodyFaults.length +
+      routerFaults.length +
       position,
   ),
 );

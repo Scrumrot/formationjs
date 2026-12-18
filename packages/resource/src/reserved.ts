@@ -38,6 +38,7 @@ export const RESERVED_NAMES: readonly string[] = [
   // and not today is worse than five they never could.
   "Array",
   "BigInt",
+  "Blob",
   "Date",
   "JSON",
   "Map",

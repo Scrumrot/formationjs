@@ -1396,8 +1396,10 @@ as `orders.csv` (`Content-Disposition`), with the number of records the list has
 `Vary: Accept`. The file starts with a UTF-8 byte order mark, then a row of the record's
 top-level fields in the order its JSON has them, and every row ends with CR LF, the last
 one too. A cell is empty for null or nothing, and `""` for empty text. A number and true
-or false are written as the JSON writes them, and a group or a list is its JSON text.
-Text is quoted where it holds a quote (doubled), a comma or a line break, starts or ends
+or false are written as the JSON writes them, and a group or a list is its JSON text. So
+is text in a field that may hold text or something else (one of several types, or of none
+that is said): it is written as JSON, in quotes, since that is how a file taken in reads
+such a field. Text is quoted where it holds a quote (doubled), a comma or a line break, starts or ends
 with a space, or is empty. Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage
 return is one a spreadsheet would run as a formula (OWASP's CSV injection): it is written
 with a `'` before it, and quoted. So is text with quotes of its own before one of those
@@ -1420,9 +1422,9 @@ A cell that is empty and unquoted is the field left out where it may be, and nul
 it may not; `""` is empty text. In a text field the cell is the text, with one `'` taken
 off where the way out put it before a formula, so what the list wrote of a field is read
 back as it was. A number is read as JSON reads one, a whole number has to be whole, true and
-false are in any case, and a group or a list is its JSON. A field that may hold anything is
-read as JSON too, so text in one has to be written as JSON, in quotes, which the way out
-does not do. A row whose cells are more bytes together than a create's body may be
+false are in any case, and a group or a list is its JSON. A field that may hold text or
+something else is read as JSON too, so text in one is written as JSON, in quotes, which is
+how the way out writes it. A row whose cells are more bytes together than a create's body may be
 (102,400) is refused, as a record of that size would be. Then each record is checked as a
 create's body is, by the same validator, with the same checks of what storage can hold and
 of the records it points at. All of them are stored or none: in Postgres in one statement,
@@ -1438,10 +1440,14 @@ file, which is not stored yet when it is looked for (a record may point at itsel
 first row longer than the fields there are and a hundred more has the rest of its columns
 counted as issues without being read. A file taken in is put on
 record once, as a create with no key and the number it stored. The client has
-`createFromCsv(csv)`, which sends `text/csv; charset=utf-8` and replies `ok` with
-`created`, `invalid` with `issues` (each with its `row`) and `total`, `malformed` with
-`row`, `too_large`, or what `create` is refused with by who may call it. The list page has
-no Import button yet.
+`createFromCsv(csv)`, which takes the file's text or the `File` itself, sends
+`text/csv; charset=utf-8` and replies `ok` with `created`, `invalid` with `issues` (each
+with its `row`) and `total`, `malformed` with `row`, `too_large`, or what `create` is
+refused with by who may call it. The list page has an Import button beside Export, where
+the page can create and for whoever may: it opens the browser's file picker, sends the file
+picked as its bytes (a file past 5 MiB is not sent), and says how many records were stored,
+or that none was and why: each issue by its row and column, the first 10 of them and how
+many there are. Stored, the list is read again from its start.
 
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |

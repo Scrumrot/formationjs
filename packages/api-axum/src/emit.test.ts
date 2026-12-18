@@ -2941,6 +2941,26 @@ describe("a list asked for as CSV", () => {
     expect(routes).toContain("let accept = accept_of(&headers);");
   });
 
+  it("writes text as its JSON in a column that may hold text or something else", () => {
+    const loose = fileOf(
+      emit([field("status", text), field("payload", { kind: "unsupported", reason: "no type" })], {
+        operations: ["list"],
+      }),
+      "handlers.rs",
+    );
+
+    expect(loose).toContain('const AS_JSON: &[&str] = &["payload"];');
+    expect(loose).toContain("fn json_cell(value: Option<&Value>) -> String {");
+    expect(loose).toContain("if AS_JSON.contains(column) {");
+    // Held to the TypeScript output's cells by a test of its own, in the
+    // module the others are in.
+    expect(loose).toContain("fn writes_text_as_its_json_where_json_is_read() {");
+    expect(loose.trimEnd().endsWith("}")).toBe(true);
+    // And nowhere where every column holds one type.
+    expect(fileOf(listOnly, "handlers.rs")).not.toContain("AS_JSON");
+    expect(fileOf(listOnly, "handlers.rs")).not.toContain("json_cell");
+  });
+
   it("is nowhere in a resource that is not listed", () => {
     expect(fileOf(readOnly, "handlers.rs")).not.toContain("csv");
     expect(fileOf(readOnly, "routes.rs")).not.toContain("varied");

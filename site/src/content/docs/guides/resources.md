@@ -201,7 +201,9 @@ curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -
   has the rest.
 - **The file.** A UTF-8 byte order mark, a row of the record's top-level fields, and CR LF
   after every row, which is what a spreadsheet opens cleanly. An empty cell is null or
-  nothing, `""` is empty text, and a group or a list is its JSON text.
+  nothing, `""` is empty text, and a group or a list is its JSON text. Text in a field
+  that may hold text or something else is written as JSON too, in quotes, which is how
+  such a field is read when a file is taken back in.
 - **Formulas.** Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is
   one a spreadsheet would run. It is written with a `'` before it, so the file is safe to
   open. A number is left as it is.
@@ -237,8 +239,11 @@ curl -H "Content-Type: text/csv" --data-binary @orders.csv localhost:3000/orders
 - **Records that point at others.** A record has to point at one that is stored already,
   and not at one in the same file.
 
-The typed client has `createFromCsv`, which takes the file's text. The generated list
-page has no Import button yet.
+The typed client has `createFromCsv`, which takes the file's text or the `File` itself.
+The generated list page has an Import button beside Export, where the page can create:
+it sends the file picked as it is, a file past 5 MiB not at all, and says how many
+records were stored, or that none was, with each issue by its row and column. Stored,
+the list is read again from its start.
 
 ## The typed client
 
@@ -375,6 +380,5 @@ Rust routes into a folder of its own.
 ## Not here yet
 
 A picker that searches for the record a field points at (the one from 0.5.0 offers the
-first 200), an Import button on the list page and a file that updates the records it
-names, rules about which records a caller may touch, and a filter by more than equality and a range (any of several values, or a search inside
+first 200), a file that updates the records it names, rules about which records a caller may touch, and a filter by more than equality and a range (any of several values, or a search inside
 text).

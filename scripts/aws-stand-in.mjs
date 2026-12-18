@@ -1043,7 +1043,27 @@ const behindBalancer = async ({ ask, made, forged, api, create }) => {
     answer.body?.kind === "identified" &&
     answer.body.subject === made.subject &&
     answer.body.issuer === made.issuer;
-  const written = await ask(made.person)("POST", create.path, [], create.body);
+  // The first request there is, asked until something other than a 502
+  // answers it, for a minute and a half. Every pod is new here, and so are
+  // the policies between them: on a cluster that enforces those, the network
+  // takes a moment to learn that a new pod is one the server's policy lets
+  // in, and until it has, what stands before the server answers 502 for a
+  // server it could not reach. `frontAnswers` (in `rollout.mjs`) waits out
+  // the same moment for a cluster of one's own; nothing did here, and a
+  // runner that asked four seconds after the pods were made was answered so.
+  // Only that answer is waited out, and only here: a server that is reached
+  // and refuses is a failure at once, and one that is still not reached after
+  // the wait is the failure it was.
+  const reached = async (until) => {
+    const answer = await ask(made.person)("POST", create.path, [], create.body);
+
+    if (answer.code !== 502 || Date.now() >= until) return answer;
+
+    await pause(SECOND);
+
+    return reached(until);
+  };
+  const written = await reached(Date.now() + 90 * SECOND);
   const id = written.body?.id;
   const read = id === undefined ? undefined : await ask(made.person)("GET", `${create.path}/${id}`);
 
@@ -1651,15 +1671,26 @@ export const awsOverlay = async ({
     inCluster(["sh", "-c", "cat > /deploy/kubernetes/aws/terraform.env"], {
       input: `${fact}${registry}\n${within}${network}\n${names}${dns[0]}\n${where}${urlTo(host)}\n${kept}${MADE_UP_SECRET}\n`,
     });
+  // What the cluster holds and what its pods last said, for a failure to be
+  // read by, and then what the cluster itself last said.
+  //
+  // Each is asked for half a minute and no longer. A cluster that has stopped
+  // answering, which has happened on a runner, holds every one of these for
+  // as long as it is let: at the ten minutes a command here has, the four of
+  // them outlast the job, which is then stopped with the failure unsaid.
+  // Twice a job has ended that way, at its limit and with nothing to read.
+  // The cluster's own log is Docker's to give and does not go through the
+  // cluster, so it is the one word of why that such a cluster still gives.
   const state = () =>
     [
-      ["get", "pods,jobs", "--output", "wide"],
-      ["logs", `job/${slug}-migrate`, "--tail", "20"],
-      ["logs", `deployment/${slug}`, "--tail", "20"],
-      ...pushedFront.map(() => ["logs", `deployment/${web}`, "--tail", "20"]),
-    ]
-      .map((line) => ours(line).said)
-      .join("\n");
+      ...[
+        ["get", "pods,jobs", "--output", "wide"],
+        ["logs", `job/${slug}-migrate`, "--tail", "20"],
+        ["logs", `deployment/${slug}`, "--tail", "20"],
+        ...pushedFront.map(() => ["logs", `deployment/${web}`, "--tail", "20"]),
+      ].map((line) => ours(line, { timeout: 30 * SECOND }).said),
+      sh("docker", ["logs", "--tail", "40", cluster], { timeout: 30 * SECOND }).said,
+    ].join("\n");
   const firstFailure = (results) => results.find((result) => result.status !== 0);
   /** A file of this machine's taken away, told as a command is: it is done as one of a list of them. */
   const removed = (path) => {

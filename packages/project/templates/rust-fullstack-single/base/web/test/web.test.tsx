@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { File as NodeFile } from "node:buffer";
+
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -100,6 +102,64 @@ const stored = (
 /** The pages of those that have a page for one of their records, too. */
 const recorded = exampled.filter(({ page }) => page.record !== undefined);
 
+/**
+ * The cells of a CSV a row at a time, each as the text it was written as: the
+ * service ends every row with CR LF, the last one too, so each cell is
+ * followed by a comma or by that.
+ */
+const csvRows = (text: string): readonly (readonly string[])[] =>
+  [...text.matchAll(/("(?:[^"]|"")*"|[^,\r\n"]*)(,|\r\n)/g)]
+    .reduce<readonly (readonly string[])[]>(
+      (rows, [, cell = "", after]) => {
+        const row = [...(rows.at(-1) ?? []), cell];
+
+        return after === "\r\n" ? [...rows.slice(0, -1), row, []] : [...rows.slice(0, -1), row];
+      },
+      [[]],
+    )
+    .filter((row) => row.length > 0);
+
+/**
+ * A file of the records a service holds at a path, made the way a person
+ * would make one: its list, as the service writes it, with the columns it
+ * writes itself (a key it mints, the moments it stamps) taken out. Which
+ * those are, the service says: a file that names them is refused with them,
+ * at row 1, and a file that is that row alone stores nothing.
+ */
+const fileOf = async (service: Served, path: string): Promise<string> => {
+  const listed = await service.fetch(`${service.url}${path}`, {
+    headers: { accept: "text/csv" },
+  });
+  const [header = [], ...rows] = csvRows((await listed.text()).replace(/^\uFEFF/, ""));
+  const probe = await service.fetch(`${service.url}${path}`, {
+    method: "POST",
+    headers: { "content-type": "text/csv; charset=utf-8" },
+    body: `${header.join(",")}\r\n`,
+  });
+  const refused =
+    probe.status === 422
+      ? (
+          (await probe.json()) as Readonly<{
+            issues: readonly Readonly<{ row: number; path: string }>[];
+          }>
+        ).issues
+          .filter((issue) => issue.row === 1)
+          .map((issue) => issue.path)
+      : [];
+  const kept = header.flatMap((name, index) => (refused.includes(name) ? [] : [index]));
+
+  return [header, ...rows]
+    .map((row) => `${kept.map((index) => row[index] ?? "").join(",")}\r\n`)
+    .join("");
+};
+
+/** Where the rows in view are in the list: the page's own line, beside any notice. */
+const rangeShown = (): string =>
+  screen
+    .getAllByRole("status")
+    .map((status) => status.textContent ?? "")
+    .find((said) => / to /.test(said) && !said.startsWith("Stored")) ?? "";
+
 describe("the app", () => {
   it("reads the example of every resource that has one", () => {
     // `./service.ts` reads each from the text of a generated file. One it
@@ -175,6 +235,35 @@ describe("the app", () => {
 
       // The page's own line about where the rows in view are in the list.
       await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 to 1 of 1"));
+    },
+  );
+
+  it.skipIf(exampled.length === 0)(
+    "takes in a file of records through the page's own Import, and shows them in the list",
+    async ({ skip }) => {
+      // The file is made from a service that holds a record, and taken in by
+      // one that holds none.
+      const holding = await served();
+      const record = await stored(holding, exampled);
+
+      // No resource that has a page takes a create: nothing to make one of.
+      if (record === undefined) return skip();
+
+      const file = await fileOf(holding, record.page.path);
+      const service = await served();
+
+      at(record.page.path);
+      render(<Frame session={session(service)} url={service.url} />);
+      await screen.findByRole("button", { name: "Import" });
+      // What the browser's picker hands the page once a file is picked in it.
+      fireEvent.change(screen.getByLabelText("Import a file", { selector: "input" }), {
+        target: { files: [new NodeFile([file], `${record.page.path.slice(1)}.csv`)] },
+      });
+
+      // Said as a notice and not as a problem, and the list asked for again.
+      expect(await screen.findByText(/^Stored 1 /)).toBeDefined();
+      await waitFor(() => expect(rangeShown()).toBe("1 to 1 of 1"));
+      expect(screen.queryByRole("alert")).toBeNull();
     },
   );
 

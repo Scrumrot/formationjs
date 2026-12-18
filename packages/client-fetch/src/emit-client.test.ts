@@ -524,6 +524,23 @@ describe("what the adapter reports", () => {
       "OrderRemoveReply",
     ]);
   });
+
+  it("says what a file sent to the create can be answered, for a page that sends one", () => {
+    const output = adapt([field("total", text)]);
+
+    expect(output.calls?.imported).toEqual({
+      name: "createFromCsv",
+      done: "ok",
+      others: ["invalid", "malformed", "too_large", "unreachable", "unexpected"],
+    });
+    // A file somebody picked is sent as its bytes, untouched: read as text, a
+    // byte that is not UTF-8 would be stored as a stand-in character.
+    expect(client([field("total", text)])).toContain(
+      "createFromCsv: (csv: string | Blob) => Promise<OrderImportReply>;",
+    );
+    // Nothing to send one to where there is no create.
+    expect(adapt([field("total", text)], { operations: ["list"] }).calls?.imported).toBeUndefined();
+  });
 });
 
 describe("what the adapter says its list is narrowed by", () => {

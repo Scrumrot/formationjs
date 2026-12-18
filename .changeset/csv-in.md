@@ -27,8 +27,8 @@ null where it may not; `""` is empty text. A text cell is its text, with one `'`
 where the way out put it before a formula, so what a list wrote of a field is read back as
 it was. A number is read as JSON reads one, a whole number has to be whole, true and
 false are in any case, and a group or a list is its JSON, held to the bounds a body is. A
-field that may hold anything is read as JSON too, so text in one has to be written as
-JSON, in quotes, which the way out does not do. A row whose cells are more bytes together
+field that may hold text or something else is read as JSON too, so text in one is written
+as JSON, in quotes, which is how the way out writes it. A row whose cells are more bytes together
 than a create's body may be (`MAX_BODY_BYTES`) is an issue of that row: a file is many
 records, and not a way to store one fifty times the size.
 Every record is then held to the create's validator and checks, and its references are

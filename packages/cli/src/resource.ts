@@ -76,6 +76,7 @@ import type {
 } from "@formationjs/server-kit";
 import {
   DECIMAL_PATTERN,
+  MAX_CSV_BYTES,
   MAX_LIMIT,
   WHOLE_PATTERN,
   csvFilename,
@@ -936,6 +937,19 @@ const listPageOf = (
               call: calls.exported,
               filename: csvFilename(resource),
               plural: spoken(resource.plural).toLowerCase(),
+            },
+          }),
+      // An Import button, where the client can send the create a file of
+      // records (the page draws it only where it creates): what is said of
+      // how many were stored says what they are, and a file the routes would
+      // not read is not sent.
+      ...(calls.imported === undefined
+        ? {}
+        : {
+            imported: {
+              call: calls.imported,
+              plural: spoken(resource.plural).toLowerCase(),
+              limit: MAX_CSV_BYTES,
             },
           }),
       // A control for each field the routes narrow a list by that a person

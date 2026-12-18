@@ -1,3 +1,5 @@
+import { File as NodeFile } from "node:buffer";
+
 import type { OrderBody, OrderClient, OrderWire } from "@generated/resources/orders";
 import {
   createMemoryOrderRepository,
@@ -1864,5 +1866,215 @@ describe("a resource's page, the list handed over as a file", () => {
     render(<OrderListPage client={client} may={{ create: false, edit: false, remove: false }} />);
 
     expect(await screen.findByRole("button", { name: "Export" })).toBeTruthy();
+  });
+});
+
+describe("a resource's page, a file of records taken in", () => {
+  /**
+   * A cell of a file of records: text quoted, with its quotes doubled; a
+   * number and a true or false as they are; a group or a list as its JSON,
+   * quoted. As a list's own file writes them, for what this suite writes.
+   */
+  const cellOf = (value: unknown): string =>
+    typeof value === "number" || typeof value === "boolean"
+      ? String(value)
+      : `"${(typeof value === "string" ? value : JSON.stringify(value)).replaceAll('"', '""')}"`;
+
+  /** The orders as a file: a row naming the columns, then one for each order. */
+  const csvOf = (orders: readonly OrderBody[]): string => {
+    const columns = Object.keys(orders[0] ?? {});
+
+    return [
+      columns.join(","),
+      ...orders.map((order) =>
+        columns.map((column) => cellOf((order as Record<string, unknown>)[column])).join(","),
+      ),
+    ]
+      .map((row) => `${row}\r\n`)
+      .join("");
+  };
+
+  /**
+   * A file as a browser hands one over. Node's own, and not jsdom's: jsdom's
+   * holds its bytes where nothing but jsdom can read them, and the page hands
+   * the file to `fetch` as it is.
+   */
+  const picked = (contents: string | Uint8Array, name = "orders.csv"): File =>
+    new NodeFile([contents], name, { type: "text/csv" }) as unknown as File;
+
+  /** The file input the Import button opens, which is never drawn. */
+  const pickerOf = (): HTMLInputElement =>
+    screen.getByLabelText("Import a file", { selector: "input" });
+
+  /** The routes, and every file sent to them, each as the bytes it arrived as. */
+  const importing = (
+    answer: (sent: () => Promise<Response>) => Promise<Response> = (sent) => sent(),
+  ): Readonly<{ client: OrderClient; sent: () => readonly number[] }> => {
+    const sent = vi.fn<(size: number) => void>();
+    const client = serving(async (url, init, routes) => {
+      const type = new Headers(init?.headers).get("content-type") ?? "";
+
+      if (!type.startsWith("text/csv")) return routes(url, init);
+
+      sent(init?.body instanceof NodeFile ? init.body.size : -1);
+
+      return answer(() => routes(url, init));
+    });
+
+    return { client, sent: () => sent.mock.calls.map(([size]) => size) };
+  };
+
+  /** Where the rows in view are in the list: the pager's own line, beside any notice. */
+  const rangeNow = (): string =>
+    screen.getAllByRole("status").find((one) => /^\d+ to \d+ of \d+$/.test(one.textContent ?? ""))
+      ?.textContent ?? "";
+
+  it("sends a file once, says how many it stored, and reads the list again from its start", async () => {
+    const user = userEvent.setup();
+    const { client, sent } = importing();
+    const file = picked(
+      csvOf([orderFor("Ada Lovelace", "PO 1"), orderFor("Grace Hopper", "PO 2")]),
+    );
+
+    await storedAll(client, ["Edsger Dijkstra"]);
+    render(<OrderListPage client={client} pageSize={1} />);
+    await waitFor(() => expect(rangeShown()).toBe("1 to 1 of 1"));
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.upload(pickerOf(), file);
+
+    expect((await screen.findByText("Stored 2 orders.")).closest("[role=status]")).not.toBeNull();
+    // The list was asked for again, and has them.
+    await waitFor(() => expect(rangeNow()).toBe("1 to 1 of 3"));
+    expect(sent()).toEqual([file.size]);
+    expect((await everything(client)).map((order) => order.customer.name).sort()).toEqual([
+      "Ada Lovelace",
+      "Edsger Dijkstra",
+      "Grace Hopper",
+    ]);
+    // And nothing said of it as a problem.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says one with the singular, and sends the same file again when it is picked again", async () => {
+    const user = userEvent.setup();
+    const { client, sent } = importing();
+    const file = picked(csvOf([orderFor("Ada Lovelace", "PO 1")]));
+
+    render(<OrderListPage client={client} />);
+    await user.upload(pickerOf(), file);
+    expect(await screen.findByText("Stored 1 order.")).toBeTruthy();
+    await waitFor(() => expect(namesShown()).toEqual(["Ada Lovelace"]));
+    await user.upload(pickerOf(), file);
+
+    await waitFor(() => expect(namesShown()).toEqual(["Ada Lovelace", "Ada Lovelace"]));
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("is disabled and says so while a file is on its way, and sends no second one then", async () => {
+    const user = userEvent.setup();
+    const held: { let?: () => void } = {};
+    const { client, sent } = importing((send) =>
+      new Promise<void>((resolve) => Object.assign(held, { let: resolve })).then(() => send()),
+    );
+    const file = picked(csvOf([orderFor("Ada Lovelace", "PO 1")]));
+
+    render(<OrderListPage client={client} />);
+    await user.upload(pickerOf(), file);
+
+    const busy = await screen.findByRole("button", { name: "Importing..." });
+
+    expect((busy as HTMLButtonElement).disabled).toBe(true);
+    await user.upload(pickerOf(), picked(csvOf([orderFor("Grace Hopper", "PO 2")])));
+    expect(sent()).toHaveLength(1);
+
+    act(() => held.let?.());
+
+    expect(await screen.findByText("Stored 1 order.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+  });
+
+  it("stores nothing of a file with issues, and lists the first ten by row and column", async () => {
+    const user = userEvent.setup();
+    const { client } = importing();
+    const wrong = Array.from({ length: 12 }, (_, at) => ({
+      ...orderFor(`Someone ${at}`),
+      currency: "XXX",
+    })) as unknown as readonly OrderBody[];
+
+    render(<OrderListPage client={client} />);
+    await user.upload(pickerOf(), picked(csvOf([orderFor("Ada Lovelace"), ...wrong])));
+
+    const alert = await screen.findByRole("alert");
+
+    expect(alert.textContent).toContain(
+      "Nothing was stored: the file has 12 problems, and these are the first 10. Row 1 is the one that names the columns.",
+    );
+
+    const issues = within(alert).getAllByRole("listitem");
+
+    expect(issues).toHaveLength(10);
+    // The header is row 1 and Ada is row 2: the first wrong order is row 3.
+    expect(issues[0]?.textContent).toMatch(/^Row 3, currency: /);
+    expect(await everything(client)).toEqual([]);
+  });
+
+  it("says where a file stops being UTF-8, from its bytes as they were picked, and stores nothing", async () => {
+    const user = userEvent.setup();
+    const { client } = importing();
+    const text = csvOf([orderFor("Ada Lovelace"), orderFor("Grace Hopper")]);
+    // A byte no UTF-8 has, in the third row. Read as text, it would have been
+    // a stand-in character, and stored.
+    const at = text.indexOf("Grace");
+    const bytes = new TextEncoder().encode(text);
+    const spoiled = Uint8Array.from(bytes, (byte, index) => (index === at ? 0xff : byte));
+
+    render(<OrderListPage client={client} />);
+    await user.upload(pickerOf(), picked(spoiled));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Nothing was stored: at row 3 the file stops being CSV, or stops being UTF-8.",
+    );
+    expect(await everything(client)).toEqual([]);
+  });
+
+  it("sends nothing larger than the routes read, and says it can be sent in parts", async () => {
+    const user = userEvent.setup();
+    const { client, sent } = importing();
+
+    render(<OrderListPage client={client} />);
+    await user.upload(pickerOf(), picked(new Uint8Array(5 * 1024 * 1024 + 1)));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Nothing was stored: the file is larger than 5 MiB, which is the most one import takes. Split it into smaller files and import each.",
+    );
+    expect(sent()).toEqual([]);
+  });
+
+  it("says a refusal as the page says it elsewhere, and keeps what it said until it is put away", async () => {
+    const user = userEvent.setup();
+    const { client } = importing(() => Promise.reject(new Error("offline")));
+
+    render(<OrderListPage client={client} />);
+    await user.upload(pickerOf(), picked(csvOf([orderFor("Ada Lovelace")])));
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The server could not be reached. Check your connection and try again.",
+    );
+    // Over the list until whoever reads it is done with it: MUI's close, or
+    // shadcn's own button.
+    await user.click(screen.getByRole("button", { name: /^(Close|Dismiss)$/ }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is not there for someone who may not create", async () => {
+    const client = serving();
+
+    render(<OrderListPage client={client} may={{ create: false }} />);
+
+    expect(await screen.findByRole("button", { name: "Export" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
+    expect(screen.queryByLabelText("Import a file", { selector: "input" })).toBeNull();
   });
 });

@@ -303,6 +303,13 @@ const COLUMNS: readonly string[] = [
 ];
 
 /**
+ * The columns that may hold text or something else, which a file taken in
+ * reads as JSON for that reason: text in one is written as its JSON, in
+ * quotes (`jsonCell`), so that it is read back as the text it was.
+ */
+const AS_JSON: readonly string[] = ["metadata"];
+
+/**
  * Whether a request's `Accept` header asks for the list as CSV: whether any of
  * its entries names `text/csv`, in any case and whatever parameters it has,
  * unless one of them is `q=0`, which is how a client says "anything but this".
@@ -372,6 +379,15 @@ const cell = (value: unknown): string =>
       : textCell(typeof value === "string" ? value : JSON.stringify(value));
 
 /**
+ * A value as a cell of a column that is read back as JSON. Text is its JSON,
+ * in quotes: bare, `5` would come back a number and `open` would be refused.
+ * It starts with a quote, so no spreadsheet takes it for a formula and it has
+ * no guard put before it. Anything else is written as it is anywhere.
+ */
+const jsonCell = (value: unknown): string =>
+  cell(typeof value === "string" ? JSON.stringify(value) : value);
+
+/**
  * The records as CSV: a byte order mark, which is how a spreadsheet knows the
  * file is UTF-8, then a row naming the columns, then a row for each record.
  * Every row ends with CR LF, the last one too.
@@ -386,7 +402,9 @@ const csvOf = (records: readonly Order[]): string =>
     ...records.map((record) => {
       const written = new Map(Object.entries(JSON.parse(JSON.stringify(record)) as object));
 
-      return COLUMNS.map((column) => cell(written.get(column)));
+      return COLUMNS.map((column) =>
+        AS_JSON.includes(column) ? jsonCell(written.get(column)) : cell(written.get(column)),
+      );
     }),
   ]
     .map((row) => `${row.join(",")}\r\n`)

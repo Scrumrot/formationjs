@@ -2075,11 +2075,22 @@ if (docker.status !== 0) {
         ]
           .map((line) => kubectl(line))
           .find((result) => result.status !== 0);
+      // What the cluster holds and what its pods last said, for a failure to
+      // be read by, and then what the cluster itself last said. The last is
+      // for a cluster that has stopped answering, which has happened on a
+      // runner: every line here was then asked of the same cluster, each was
+      // stopped at its limit, and the failure had nothing under it. The
+      // cluster's own log is Docker's to give and does not go through the
+      // cluster. Each is asked briefly, so that a cluster in that state costs
+      // half a minute a line here and not five.
+      const briefly = (command) => said(sh("docker", command, { timeout: 30 * SECOND }));
+      const told = (args) => briefly(["exec", cluster, "kubectl", "--namespace", slug, ...args]);
       const state = () =>
-        said(ours(["get", "pods,jobs", "--output", "wide"])) +
-        said(ours(["logs", `job/${slug}-migrate`, "--tail", "20"])) +
-        said(ours(["logs", `deployment/${slug}`, "--tail", "20"])) +
-        (front ? said(ours(["logs", `deployment/${slug}-web`, "--tail", "20"])) : "");
+        told(["get", "pods,jobs", "--output", "wide"]) +
+        told(["logs", `job/${slug}-migrate`, "--tail", "20"]) +
+        told(["logs", `deployment/${slug}`, "--tail", "20"]) +
+        (front ? told(["logs", `deployment/${slug}-web`, "--tail", "20"]) : "") +
+        briefly(["logs", "--tail", "40", cluster]);
       const first = deploy();
 
       if (first !== undefined) return `${tail(first)}\n${state()}`;

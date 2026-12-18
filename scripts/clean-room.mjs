@@ -2677,17 +2677,29 @@ const inContainers = (variant) => {
 
             return before !== undefined && before.code !== 0 ? before : runner(command);
           }, Promise.resolve(undefined));
-        /** What the cluster holds and what its pods last said, for a failure to be read by. */
+        /**
+         * What the cluster holds and what its pods last said, for a failure to
+         * be read by, and then what the cluster itself last said.
+         *
+         * The last is for a cluster that has stopped answering, which has
+         * happened on a runner: a wait was stopped at its limit, every line
+         * here was then asked of the same cluster and was stopped at its own,
+         * and the failure was reported with nothing under it. The cluster's
+         * own log is Docker's to give and does not go through the cluster.
+         * Each is asked briefly, so that a cluster in that state costs half a
+         * minute here and not five for every line.
+         */
         const state = async () =>
           (
-            await Promise.all(
-              [
+            await Promise.all([
+              ...[
                 "get pods,jobs --output wide",
                 `logs job/${slug}-migrate --tail 20`,
                 `logs deployment/${slug} --tail 20`,
                 ...(front ? [`logs deployment/${slug}-web --tail 20`] : []),
-              ].map((command) => ours(command)),
-            )
+              ].map((command) => ours(command, { timeout: 30 * SECOND })),
+              docker(`logs --tail 40 ${cluster}`, { timeout: 30 * SECOND }),
+            ])
           )
             .map((result) => result.output)
             .join("\n");

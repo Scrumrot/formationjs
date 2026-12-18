@@ -1302,6 +1302,113 @@ const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, 
     ],
   );
 
+/** What a list page is told of its Import button, where it has one. */
+type ImportSite = NonNullable<ListPageSite["import"]>;
+
+/**
+ * The Import button, drawn as Export is, and the browser's own file picker it
+ * opens, which is never drawn: a file input is drawn by each browser its own
+ * way, and shadcn's `Input` would draw it as a box. The button is a button,
+ * so it is reached and pressed by keyboard as any other is. Neither is drawn
+ * for someone who may not create. While a file is on its way the button is
+ * disabled and says so.
+ */
+const importButton = (site: ImportSite): readonly ElementNode[] => [
+  when(
+    isDefined(site.handler),
+    element(
+      "Button",
+      [
+        staticProp("type", "button"),
+        staticProp("variant", "outline"),
+        exprProp("disabled", site.sending),
+        eventProp("click", site.handler),
+      ],
+      [exprNode(cond(site.sending, lit(site.busyLabel), lit(site.label)))],
+    ),
+  ),
+  when(
+    isDefined(site.handler),
+    element(
+      "input",
+      [
+        exprProp("ref", site.picker),
+        staticProp("type", "file"),
+        staticProp("accept", site.accept),
+        staticProp("hidden"),
+        // Never reached by anyone, since it is never drawn: named all the same,
+        // for whatever finds a page's inputs by what they are.
+        staticProp("aria-label", `${site.label} a file`),
+        eventProp("change", site.picked),
+      ],
+      [],
+    ),
+  ),
+];
+
+/**
+ * What came of the last file, over the list where the problem banner is, and
+ * as it is drawn: an alert that a screen reader reads out as it appears, or a
+ * notice that is a status and not an error where records were stored. Each
+ * issue is an item of a list inside it, so that it is read with the rest. It
+ * stays until it is dismissed, or another file is picked.
+ */
+const importOutcome = (site: ImportSite): ElementNode => {
+  const stored = member(site.outcome, "stored");
+  const issues = member(site.outcome, "issues");
+
+  return when(
+    isDefined(site.outcome),
+    element(
+      "Alert",
+      [
+        exprProp("variant", cond(stored, lit("default"), lit("destructive"))),
+        exprProp("role", cond(stored, lit("status"), lit("alert"))),
+      ],
+      [
+        // Everything inside the description: an Alert is a grid that has a
+        // place for a title and a description and for nothing else.
+        element(
+          "AlertDescription",
+          [],
+          [
+            element("p", [], [exprNode(member(site.outcome, "said"))]),
+            when(
+              binary("!==", member(issues, "length"), lit(0)),
+              element(
+                "ul",
+                [staticProp("className", "list-disc pl-4")],
+                [
+                  {
+                    kind: "each",
+                    items: issues,
+                    item: "issue",
+                    index: "at",
+                    // The routes' own order, which does not change while it
+                    // is shown: an issue is where it is in the list.
+                    key: ref("at"),
+                    body: element("li", [], [exprNode(ref("issue"))]),
+                  },
+                ],
+              ),
+            ),
+            element(
+              "Button",
+              [
+                staticProp("type", "button"),
+                staticProp("variant", "outline"),
+                staticProp("size", "sm"),
+                eventProp("click", site.dismiss),
+              ],
+              [text("Dismiss")],
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+};
+
 const listPage: UiAdapter["listPage"] = ({
   title,
   id,
@@ -1309,6 +1416,7 @@ const listPage: UiAdapter["listPage"] = ({
   reload,
   create,
   export: exported,
+  import: taken,
   filters,
   table: records,
   pager,
@@ -1329,6 +1437,24 @@ const listPage: UiAdapter["listPage"] = ({
             ),
           ),
         ];
+  // The files, in and out: quieter than the new record, as each changes
+  // nothing on its own that a person has not picked.
+  const files = [
+    ...(exported === undefined
+      ? []
+      : [
+          element(
+            "Button",
+            [
+              staticProp("type", "button"),
+              staticProp("variant", "outline"),
+              eventProp("click", exported.handler),
+            ],
+            [text(exported.label)],
+          ),
+        ]),
+    ...(taken === undefined ? [] : importButton(taken)),
+  ];
 
   return element(
     "div",
@@ -1343,32 +1469,23 @@ const listPage: UiAdapter["listPage"] = ({
             [staticProp("className", "text-2xl font-semibold tracking-tight")],
             [text(title)],
           ),
-          // The file beside the new record, and quieter: it changes nothing. One
-          // group, so that the heading keeps the other side of the row to itself.
-          ...(exported === undefined
+          // The files beside the new record, and quieter: they change nothing.
+          // One group, so that the heading keeps the other side of the row to
+          // itself.
+          ...(files.length === 0
             ? creating
             : [
                 element(
                   "div",
                   [staticProp("className", "flex items-center gap-2")],
-                  [
-                    element(
-                      "Button",
-                      [
-                        staticProp("type", "button"),
-                        staticProp("variant", "outline"),
-                        eventProp("click", exported.handler),
-                      ],
-                      [text(exported.label)],
-                    ),
-                    ...creating,
-                  ],
+                  [...files, ...creating],
                 ),
               ]),
         ],
       ),
       ...(filters === undefined ? [] : [filterBar(id, filters)]),
       problemBanner(problem, reload),
+      ...(taken === undefined ? [] : [importOutcome(taken)]),
       records,
       element(
         "div",

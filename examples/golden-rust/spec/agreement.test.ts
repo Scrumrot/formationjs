@@ -665,6 +665,13 @@ const namesTried = (record: Readonly<Record<string, Json>>, key: string): readon
   ]),
 ];
 
+/**
+ * The properties that may hold text or something else, by resource: the ones
+ * a list asked for as CSV writes text in as JSON (`AS_JSON` in each side's
+ * handlers), of which these take text at all.
+ */
+const LOOSE: Readonly<Record<string, readonly string[]>> = { devices: ["reading"] };
+
 /** A record with some of its properties replaced, and the ones marked absent taken out. */
 const putIn = (
   record: Readonly<Record<string, Json>>,
@@ -1642,7 +1649,19 @@ describe("the Rust service answers as the TypeScript one does", () => {
               ? numbers.map((number) => ({ [name]: number }))
               : [],
         );
-        const bodies = [first, ...[...ordered, ...csvBodies].map((put) => putIn(first, put))];
+        // And in a property that may hold text or something else, which both
+        // write as its JSON, in quotes, so that a file taken in reads back the
+        // text it was: every text above, text that spells a number, a true,
+        // nothing and JSON of its own, and what is not text.
+        const looseBodies = (LOOSE[slug] ?? []).flatMap((name) =>
+          [...texts, "5", "true", "null", '{"a":1}', 5, true, [1, "a"]].map((value) => ({
+            [name]: value,
+          })),
+        );
+        const bodies = [
+          first,
+          ...[...ordered, ...csvBodies, ...looseBodies].map((put) => putIn(first, put)),
+        ];
 
         type Exported = Readonly<{
           status: number;
@@ -1861,7 +1880,19 @@ describe("the Rust service answers as the TypeScript one does", () => {
               ? numbers.map((number) => ({ [name]: number }))
               : [],
         );
-        const bodies = [first, ...[...ordered, ...csvBodies].map((put) => putIn(first, put))];
+        // And in a property that may hold text or something else, which both
+        // write as its JSON, in quotes, so that a file taken in reads back the
+        // text it was: every text above, text that spells a number, a true,
+        // nothing and JSON of its own, and what is not text.
+        const looseBodies = (LOOSE[slug] ?? []).flatMap((name) =>
+          [...texts, "5", "true", "null", '{"a":1}', 5, true, [1, "a"]].map((value) => ({
+            [name]: value,
+          })),
+        );
+        const bodies = [
+          first,
+          ...[...ordered, ...csvBodies, ...looseBodies].map((put) => putIn(first, put)),
+        ];
 
         type Exported = Readonly<{
           status: number;

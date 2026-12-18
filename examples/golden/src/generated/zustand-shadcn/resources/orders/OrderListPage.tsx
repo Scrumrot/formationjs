@@ -47,6 +47,26 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
           <Button type="button" variant="outline" onClick={page.exportList}>
             Export
           </Button>
+          {page.importFile !== undefined ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={page.importing}
+              onClick={page.importFile}
+            >
+              {page.importing ? "Importing..." : "Import"}
+            </Button>
+          ) : null}
+          {page.importFile !== undefined ? (
+            <input
+              ref={page.picker}
+              type="file"
+              accept=".csv,text/csv"
+              hidden
+              aria-label="Import a file"
+              onChange={page.picked}
+            />
+          ) : null}
           {page.create !== undefined ? (
             <Button type="button" onClick={page.create}>
               New order
@@ -267,6 +287,26 @@ export const OrderListPage = ({ client, pageSize = 25, onView, may = {} }: Order
             <p>{page.problem}</p>
             <Button type="button" variant="outline" size="sm" onClick={page.reload}>
               Load again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {page.imported !== undefined ? (
+        <Alert
+          variant={page.imported.stored ? "default" : "destructive"}
+          role={page.imported.stored ? "status" : "alert"}
+        >
+          <AlertDescription>
+            <p>{page.imported.said}</p>
+            {page.imported.issues.length !== 0 ? (
+              <ul className="list-disc pl-4">
+                {page.imported.issues.map((issue, at) => (
+                  <li key={at}>{issue}</li>
+                ))}
+              </ul>
+            ) : null}
+            <Button type="button" variant="outline" size="sm" onClick={page.dismissImport}>
+              Dismiss
             </Button>
           </AlertDescription>
         </Alert>
