@@ -1044,7 +1044,8 @@ the order they are worth doing:
   the record's own page, and the form picks with a combobox (from 0.6.0), which
   narrows every record in the browser where the other resource's first 200 are all of
   them, and asks the server as somebody types (`<label>.contains`, 20 at a time, after
-  250 ms) where there are more and its label is text. An edit opened on a row that was
+  250 ms) where there are more and its label is text, in the order of the labels either
+  way. An edit opened on a row that was
   behind keeps what was typed and is not sent, where before the form was put back under
   the person. Not built: a search for a record whose label is not text (a number, a
   choice, or none, where past 200 records the key is still typed), and a page that was

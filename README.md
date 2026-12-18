@@ -1983,6 +1983,7 @@ answered 422 at create.
   Where there are more and the other resource's label is text its list can be asked
   about (`<label>.contains`), what is typed is asked of the server once it has stood
   for 250 ms, 20 records at a time, and an answer to an earlier question is dropped;
+  either way the records come in the order of their labels (`sort=<label>`);
   the list ends with "Showing 20 of 134. Type to narrow it." where it shows only some.
   It is the ARIA combobox pattern (Down, Up, Enter, Escape, and a polite live region
   for "Searching...", "No customer found." and that line), MUI's `Autocomplete` under

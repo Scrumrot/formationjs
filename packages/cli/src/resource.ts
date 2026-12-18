@@ -842,6 +842,9 @@ const relatedOf = (resource: Resource): readonly ListPageRelated[] => {
               ...(reference.to.labelContains === undefined
                 ? {}
                 : { contains: reference.to.labelContains }),
+              // And where its list has the label's order, the records are
+              // asked for in it: a list to look down for a name.
+              ...(reference.to.labelSort === undefined ? {} : { sort: reference.to.labelSort }),
             },
             // Picked in the form where the form has the field: one the
             // server fills is not in it.

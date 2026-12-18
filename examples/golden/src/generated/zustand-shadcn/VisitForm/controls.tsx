@@ -267,17 +267,27 @@ const usePick = <Key extends string | number>(
 };
 
 /**
- * What a pick's list is anchored to: the box and the button beside it. A
- * press in either is not a press outside the list, which would close it, since
- * the box is where the list is typed into.
+ * What a pick's list is anchored to: the box and the button beside it, and
+ * what of the two is not outside the list, which would close it.
  */
 const usePickAnchor = () => {
   const ref = useRef<HTMLDivElement>(null);
+  const within = (event: Event): boolean =>
+    ref.current?.contains(event.target as Node | null) === true;
 
   return {
     ref,
-    keepOpen: (event: Event): void => {
-      if (ref.current?.contains(event.target as Node | null) === true) event.preventDefault();
+    /** A press in the box or on the button is not a press outside: the box is where the list is typed into. */
+    pressed: (event: Event): void => {
+      if (within(event)) event.preventDefault();
+    },
+    /**
+     * The focus arriving in the box is not the focus leaving the list. On the
+     * button, or anywhere else, it is: the list closes, and what was typed
+     * and not chosen goes.
+     */
+    focused: (event: Event): void => {
+      if (within(event) && event.target instanceof HTMLInputElement) event.preventDefault();
     },
   };
 };
@@ -455,10 +465,7 @@ export const TextPickControl = ({
               onChange={(event) => pick.type(event.target.value)}
               onKeyDown={pick.keyDown}
               onClick={pick.show}
-              onBlur={() => {
-                pick.leave();
-                field.onBlur();
-              }}
+              onBlur={field.onBlur}
             />
             {clearable && field.value !== "" ? (
               <Button
@@ -478,7 +485,8 @@ export const TextPickControl = ({
           sideOffset={4}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          onInteractOutside={anchor.keepOpen}
+          onPointerDownOutside={anchor.pressed}
+          onFocusOutside={anchor.focused}
         >
           <div
             role="presentation"
@@ -578,10 +586,7 @@ export const NumberPickControl = ({
               onChange={(event) => pick.type(event.target.value)}
               onKeyDown={pick.keyDown}
               onClick={pick.show}
-              onBlur={() => {
-                pick.leave();
-                field.onBlur();
-              }}
+              onBlur={field.onBlur}
             />
             {clearable && field.value !== "" ? (
               <Button
@@ -601,7 +606,8 @@ export const NumberPickControl = ({
           sideOffset={4}
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => event.preventDefault()}
-          onInteractOutside={anchor.keepOpen}
+          onPointerDownOutside={anchor.pressed}
+          onFocusOutside={anchor.focused}
         >
           <div
             role="presentation"

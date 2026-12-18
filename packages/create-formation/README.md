@@ -16,7 +16,8 @@ npx create-formation my-api --dry-run        # show every file, write none
 npm create formation my-api -- --dry-run     # the same; flags go after the --
 ```
 
-PowerShell takes that `--` for itself, and npm then keeps the flags. Write it in quotes
+In PowerShell some versions of npm lose that `--` (11.4 does, 10.9 does not), and npm
+then keeps the flags. Write it in quotes
 there (`npm create formation my-api '--' --dry-run`) or use the `npx` spelling, which
 needs none in any shell. A run whose flags npm kept says so and writes nothing.
 

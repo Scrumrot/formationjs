@@ -436,22 +436,40 @@ const anchor = ref("anchor");
 
 /**
  * What a shadcn pick adds to the picks' shared code: what its list is
- * anchored to, the box and the button beside it, which a press in is not a
- * press outside the list.
+ * anchored to, the box and the button beside it, and which presses and which
+ * arrivals of the focus there are not ones outside the list.
+ *
+ * The list closes when the focus arrives somewhere else, which the popover
+ * itself tells (`onFocusOutside`), and not when the box loses it. Between the
+ * two the focus is on nothing, and a dialog that holds the focus in (Radix's,
+ * which shadcn's is) takes a node removed at that moment for the focused one
+ * removed, and takes the focus for itself: Tab from an open list then went to
+ * the dialog and not to the next control. Found in a browser; jsdom moves the
+ * focus without that moment.
  */
 const PICK_ANCHOR: ModuleText = {
   code: `/**
- * What a pick's list is anchored to: the box and the button beside it. A
- * press in either is not a press outside the list, which would close it, since
- * the box is where the list is typed into.
+ * What a pick's list is anchored to: the box and the button beside it, and
+ * what of the two is not outside the list, which would close it.
  */
 const usePickAnchor = () => {
   const ref = useRef<HTMLDivElement>(null);
+  const within = (event: Event): boolean =>
+    ref.current?.contains(event.target as Node | null) === true;
 
   return {
     ref,
-    keepOpen: (event: Event): void => {
-      if (ref.current?.contains(event.target as Node | null) === true) event.preventDefault();
+    /** A press in the box or on the button is not a press outside: the box is where the list is typed into. */
+    pressed: (event: Event): void => {
+      if (within(event)) event.preventDefault();
+    },
+    /**
+     * The focus arriving in the box is not the focus leaving the list. On the
+     * button, or anywhere else, it is: the list closes, and what was typed
+     * and not chosen goes.
+     */
+    focused: (event: Event): void => {
+      if (within(event) && event.target instanceof HTMLInputElement) event.preventDefault();
     },
   };
 };`,
@@ -536,16 +554,11 @@ const pickControl =
                       eventProp("change", raw("(event) => pick.type(event.target.value)")),
                       eventProp("keyDown", member(pick, "keyDown")),
                       eventProp("click", member(pick, "show")),
-                      // Leaving the box is leaving the field: what was typed and
-                      // not chosen goes, and the field is touched. A press in the
-                      // list is not leaving it (see the list's `onMouseDown`).
-                      eventProp(
-                        "blur",
-                        raw(`() => {
-                        pick.leave();
-                        field.onBlur();
-                      }`),
-                      ),
+                      // Leaving the box is the field touched, and no more: the
+                      // list closes when the focus arrives elsewhere (see
+                      // `PICK_ANCHOR`). A press in the list is not leaving the
+                      // box (see the list's `onMouseDown`).
+                      eventProp("blur", member(field, "onBlur")),
                     ]),
                     when(
                       binary(
@@ -578,7 +591,8 @@ const pickControl =
                 // reached by the keys the box reads.
                 eventProp("openAutoFocus", raw("(event) => event.preventDefault()")),
                 eventProp("closeAutoFocus", raw("(event) => event.preventDefault()")),
-                eventProp("interactOutside", member(anchor, "keepOpen")),
+                eventProp("pointerDownOutside", member(anchor, "pressed")),
+                eventProp("focusOutside", member(anchor, "focused")),
               ],
               [
                 element(

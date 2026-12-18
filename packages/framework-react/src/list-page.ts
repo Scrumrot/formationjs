@@ -113,6 +113,13 @@ export type RelatedTarget = Readonly<{
    * gives at once asks it as somebody types. Absent, a key past those is typed.
    */
   contains?: string;
+  /**
+   * The field its client's list is put in order by for the order of what its
+   * records are called (`name`), where its label has an order. Given, the
+   * records a form picks from are asked for in it. Absent, they come in the
+   * list's own order.
+   */
+  sort?: string;
 }>;
 
 export type ListPageStateInput = Readonly<{
@@ -411,6 +418,14 @@ type RelatedPick<Key> =
     }>;
 
 /**
+ * The order a list is asked for, as part of what it is asked: by the field
+ * named, and nothing where none is, which is the list's own order.
+ */
+const ordered = <By extends string>(
+  by: By | undefined,
+): Readonly<{ sort?: Readonly<{ by: By }> }> => (by === undefined ? {} : { sort: { by } });
+
+/**
  * What the page knows of the records one field points at. Kept beside the
  * client it is about (\`of\`): a client handed in later knows nothing yet.
  */
@@ -442,14 +457,16 @@ const knowing = <Key>(of: unknown): Known<Key> => ({
  * where it is picked from: every record there is, where that page held them
  * all, and otherwise a question asked as somebody types, where the label can
  * be asked about (\`search\`). Where it cannot, the key is typed: a form that
- * offered the first page would hide the rest.
+ * offered the first page would hide the rest. The records are asked for in
+ * the order of what they are called, where the list has that order (\`by\`):
+ * a list to pick from is looked down for a name.
  *
  * Nothing here is said to the person looking. An answer that is not the
  * records (they may not list them, the server did not answer) leaves every key
  * as it is and the field typed, which is the page as it is without this.
  */
-const useRelated = <Key extends string | number, Item, Filter = never>(
-  related: Related<Key, Item, Filter> | undefined,
+const useRelated = <Key extends string | number, Item, Filter = never, By extends string = never>(
+  related: Related<Key, Item, Filter, By> | undefined,
   inView: readonly Key[],
   keyOf: (item: Item) => Key,
   labelOf: (item: Item) => string,
@@ -457,6 +474,9 @@ const useRelated = <Key extends string | number, Item, Filter = never>(
   // records whose label holds it. \`undefined\` where the field is not picked
   // or its label cannot be asked about.
   search: ((typed: string) => Filter) | undefined,
+  // The field the records are put in order by: what they are called.
+  // \`undefined\` where the list has no such order, and they come in its own.
+  by: By | undefined,
   // How many times the page has written to the records asked about, where
   // they are its own: each write is a reason to ask again.
   written = 0,
@@ -472,7 +492,7 @@ const useRelated = <Key extends string | number, Item, Filter = never>(
     // the list's own question is.
     const question = new AbortController();
 
-    void client.list({ limit: ALL_AT_ONCE, offset: 0 }).then(({ page }) => {
+    void client.list({ limit: ALL_AT_ONCE, offset: 0, ...ordered(by) }).then(({ page }) => {
       if (question.signal.aborted) return;
 
       const items = page?.items ?? [];
@@ -492,7 +512,7 @@ const useRelated = <Key extends string | number, Item, Filter = never>(
     return () => question.abort();
     // Not \`keyOf\` and \`labelOf\`: they read a record the same way every time,
     // and are made again on every render.
-  }, [client, written]);
+  }, [client, by, written]);
 
   // Each key in view that the first page did not hold and nobody has asked
   // for yet, once each. Not while the first page is on its way, which may
@@ -543,8 +563,8 @@ const useRelated = <Key extends string | number, Item, Filter = never>(
             client
               .list(
                 typed === ""
-                  ? { limit: PICK_PAGE, offset: 0 }
-                  : { limit: PICK_PAGE, offset: 0, filter: search(typed) },
+                  ? { limit: PICK_PAGE, offset: 0, ...ordered(by) }
+                  : { limit: PICK_PAGE, offset: 0, filter: search(typed), ...ordered(by) },
               )
               .then(({ page }) =>
                 page === undefined
@@ -559,7 +579,7 @@ const useRelated = <Key extends string | number, Item, Filter = never>(
               ),
     // Not \`search\`, \`keyOf\` and \`labelOf\`: they ask and read the same way
     // every time, and are made again on every render.
-    [client, searches],
+    [client, searches, by],
   );
   const choices: RelatedPick<Key> | undefined =
     known.choices !== undefined
@@ -1027,6 +1047,10 @@ const wrongIn = (narrowing: Narrowing, name: Narrowed): string | undefined => {
         related.to.contains !== undefined && picks.includes(related)
           ? `(typed) => ({ ${keyed(related.to.contains)}: typed })`
           : "undefined"
+      },
+      ${
+        // In the order of what they are called, where their list has it.
+        related.to.sort === undefined ? "undefined" : JSON.stringify(related.to.sort)
       },${when(related.own, "\n      view.written,")}
     ),`,
     )

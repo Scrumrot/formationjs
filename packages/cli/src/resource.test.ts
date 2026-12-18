@@ -1812,7 +1812,14 @@ describe("a resource's page", () => {
     expect(state).toContain('(typed) => ({ "label.contains": typed }),');
     expect(state.match(/\.contains/g)?.length).toBe(2);
     expect(state).toContain(
-      'patientId?: Related<string, Readonly<{ id: string; label?: string | number | null }>, Readonly<{ "label.contains"?: string }>> | undefined;',
+      'patientId?: Related<string, Readonly<{ id: string; label?: string | number | null }>, Readonly<{ "label.contains"?: string }>, "label"> | undefined;',
+    );
+    // Both are asked for in the order of what they are called: a number has
+    // an order though nobody searches it, and its filter is said to be none.
+    expect(state).toContain('(typed) => ({ "label.contains": typed }),\n      "label",');
+    expect(state).toContain('      undefined,\n      "label",');
+    expect(state).toContain(
+      'wardId?: Related<string, Readonly<{ id: string; label?: string | number | null }>, never, "label"> | undefined;',
     );
   });
 

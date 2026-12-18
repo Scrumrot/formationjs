@@ -24,13 +24,21 @@ asked is dropped, and the list ends with "Showing 20 of 134. Type to narrow it."
 shows only some. A label that is a number or a choice, or no label, leaves the key typed
 past 200 records, as before; so does a list that is refused, and nothing alarming is said.
 
+The records come in the order of what they are called, in both cases: the page asks the
+other resource's list for them by its label (`sort=name`) where the label is a field the
+list can be sorted by. They came in the list's own order before, which for a key the
+server makes up is no order at all. `ReferenceTarget` carries `labelSort` for it, and
+`sortFields` takes any resource with fields, a key and operations.
+
 It is the ARIA combobox pattern: the box has the role, says whether its list is open,
 which list it controls and which option the keyboard is on; Down and Up move, Enter picks,
 Escape closes the list and goes back to what was held; "Searching...", "No customer
 found." and the line above are said in a polite live region. Under MUI it is
 `Autocomplete`, told not to narrow the options itself. Under shadcn it is the app's
 `Input` over a Radix popover from the `radix-ui` package its components already import:
-no `cmdk`, and no new shadcn component. A field the schema lets be left out can be
+no `cmdk`, and no new shadcn component. Its list closes when the focus arrives somewhere
+else and not when the box loses it: under a dialog, which holds the focus in, closing it
+at that moment sent Tab to the dialog and not to the next control. A field the schema lets be left out can be
 emptied, and a record held that no list holds is shown by its label where the page knows
 it, and by its key until then.
 

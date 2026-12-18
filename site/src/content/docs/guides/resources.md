@@ -157,7 +157,8 @@ and not by its key:
   it narrows all of them in the browser, by the rule `.contains` has on the server. Past
   200, where the label is text, it asks the server (`<label>.contains`) once typing has
   stood for 250 ms, 20 records at a time, and says "Showing 20 of 134. Type to narrow
-  it." where it shows only some. It is the ARIA combobox pattern: Down and Up move,
+  it." where it shows only some. Either way the records come in the order of their
+  labels. It is the ARIA combobox pattern: Down and Up move,
   Enter picks, Escape goes back to what was held, and what is said of the list is said
   in a polite live region. Past 200 records whose label is a number, a choice or none,
   the key is typed as before.

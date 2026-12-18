@@ -95,13 +95,22 @@ export type ReferenceTarget = Readonly<{
   operations: readonly Operation[];
   /**
    * The parameter its list is asked by for the records whose label holds some
-   * text (\`name.contains\`, \`CONTAINS\`), where its label is one of
-   * \`containsFields\`. What lets a form that points at one of more records
+   * text (`name.contains`, `CONTAINS`), where its label is one of
+   * `containsFields`. What lets a form that points at one of more records
    * than a page holds ask for them as somebody types. Absent where it has no
    * label, where the label is not text somebody types, and for routes
    * formation did not write, which read no such parameter.
    */
   labelContains?: string;
+  /**
+   * The field its list is put in order by for a list in the order of what its
+   * records are called (`sort=name`), where its label is one of `sortFields`.
+   * What lets a form that picks one of its records offer them as a person
+   * looks for one, and not in the order of their keys, which for a key the
+   * server makes up is no order at all. Absent where it has no label, where
+   * the label has no order, and for routes formation did not write.
+   */
+  labelSort?: string;
 }>;
 
 /**
@@ -965,7 +974,7 @@ const unreferable = (message: string, path: readonly string[]): Diagnostic => ({
 /** What of a resource another one's field has to know to point at it. */
 export const referenceTarget = (
   resource: Pick<Resource, "name" | "plural" | "slug" | "key" | "operations" | "label"> &
-    Pick<ReferenceTarget, "labelContains">,
+    Pick<ReferenceTarget, "labelContains" | "labelSort">,
 ): ReferenceTarget => ({
   name: resource.name,
   plural: resource.plural,
@@ -974,23 +983,32 @@ export const referenceTarget = (
   ...(resource.label === undefined ? {} : { label: resource.label }),
   operations: resource.operations,
   ...(resource.labelContains === undefined ? {} : { labelContains: resource.labelContains }),
+  ...(resource.labelSort === undefined ? {} : { labelSort: resource.labelSort }),
 });
 
 /**
- * The parameter a resource's list is asked by for the records whose label
- * holds some text (\`ReferenceTarget.labelContains\`): the label's own among
- * \`containsFields\`, and nothing for routes formation did not write.
+ * What a resource's list can be asked about its label, for whoever picks one
+ * of its records: the parameter that asks for the records whose label holds
+ * some text (`ReferenceTarget.labelContains`, the label's own among
+ * `containsFields`), and the field that puts the list in the label's order
+ * (`labelSort`, the label where it is one of `sortFields`). Neither for
+ * routes formation did not write, which read no such parameter.
  */
-const labelContainsOf = (
-  resource: Pick<Resource, "fields" | "managed" | "operations" | "label">,
+const labelAsksOf = (
+  resource: Pick<Resource, "fields" | "key" | "managed" | "operations" | "label">,
   heldElsewhere: boolean,
-): Pick<ReferenceTarget, "labelContains"> => {
-  const parameter =
-    resource.label === undefined || heldElsewhere
-      ? undefined
-      : containsFields(resource).find((field) => field.name === resource.label)?.parameter;
+): Pick<ReferenceTarget, "labelContains" | "labelSort"> => {
+  const { label } = resource;
 
-  return parameter === undefined ? {} : { labelContains: parameter };
+  if (label === undefined || heldElsewhere) return {};
+
+  const parameter = containsFields(resource).find((field) => field.name === label)?.parameter;
+  const ordered = sortFields(resource).some((field) => field.name === label);
+
+  return {
+    ...(parameter === undefined ? {} : { labelContains: parameter }),
+    ...(ordered ? { labelSort: label } : {}),
+  };
 };
 
 // ---- What a record is known by ---------------------------------------------------
@@ -1178,9 +1196,10 @@ export const targetFromForm = (
           key: lookup.key,
           ...(label === undefined ? {} : { label }),
           operations: canonical(options.operations),
-          ...labelContainsOf(
+          ...labelAsksOf(
             {
               fields: form.fields,
+              key: lookup.key,
               managed: managedOf(form.fields, lookup.key),
               operations: canonical(options.operations),
               ...(label === undefined ? {} : { label }),
@@ -1240,9 +1259,10 @@ export const resourceFromForm = (
     key,
     ...(label === undefined ? {} : { label }),
     operations: canonical(options.operations),
-    ...labelContainsOf(
+    ...labelAsksOf(
       {
         fields: form.fields,
+        key,
         managed,
         operations: canonical(options.operations),
         ...(label === undefined ? {} : { label }),
@@ -1618,7 +1638,9 @@ const KEY_SORT_KINDS: Readonly<Record<KeyType, SortKind>> = {
  * if it is left out it is for a field with a shorter name, which is kept or
  * left out for a shorter one still.
  */
-export const sortFields = (resource: Resource): readonly SortField[] => {
+export const sortFields = (
+  resource: Pick<Resource, "fields" | "key" | "operations">,
+): readonly SortField[] => {
   const ordered: readonly SortField[] = supports(resource, "list")
     ? [
         ...(resource.key.origin === "added"

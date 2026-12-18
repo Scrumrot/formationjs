@@ -1260,6 +1260,28 @@ describe("VisitForm (fields that hold another record's key)", () => {
     expect(visit.values().patientId).toBe(ada);
   });
 
+  it("goes back to what was held when the focus moves on with nothing chosen, and lets it move on", async () => {
+    const user = userEvent.setup();
+
+    render(<VisitForm onSubmit={vi.fn()} choices={choices} />);
+    await pick(user, /^Patient/, "Grace Hopper");
+
+    // Typed over with the list open on what matches, and then Tab, which is
+    // not a choice: the list closes and the box says what it holds again.
+    await user.clear(box(/^Patient/));
+    await user.type(box(/^Patient/), "Ad", { skipClick: true });
+    expect(listed()).toEqual(["Ada Lovelace"]);
+    await user.tab();
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await waitFor(() => expect(box(/^Patient/).value).toBe("Grace Hopper"));
+    expect(visit.values().patientId).toBe(grace);
+    // And the focus is on the next control. In a browser, under a dialog that
+    // holds the focus in, a list closed as its box lost the focus sent it to
+    // the dialog instead (see `PICK_ANCHOR` in ui-shadcn); jsdom has no such
+    // moment, so this holds where the focus lands and not that fault.
+    expect(document.activeElement).toBe(box(/^Room/));
+  });
+
   it("types the key where it is handed nothing to pick from", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
