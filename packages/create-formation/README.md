@@ -12,8 +12,13 @@ schema and no database to install. It is `formation create` under the name `npm 
 looks for; every flag `formation create` takes works here too.
 
 ```bash
-npm create formation my-api -- --dry-run     # show every file, write none
+npx create-formation my-api --dry-run        # show every file, write none
+npm create formation my-api -- --dry-run     # the same; flags go after the --
 ```
+
+PowerShell takes that `--` for itself, and npm then keeps the flags. Write it in quotes
+there (`npm create formation my-api '--' --dry-run`) or use the `npx` spelling, which
+needs none in any shell. A run whose flags npm kept says so and writes nothing.
 
 The project's package name is the directory's name, or what `--name` says. A `--name` has
 to follow npm's rules for the name of a new package: lower case, URL-safe characters, an

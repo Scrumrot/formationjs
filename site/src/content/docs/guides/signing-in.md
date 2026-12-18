@@ -10,7 +10,7 @@ the rules for who may read, write and delete each resource, and tell a deployed 
 where its identity provider is.
 
 ```bash
-npm create formation@latest my-app -- --template fullstack --auth oidc
+npx create-formation@latest my-app --template fullstack --auth oidc
 ```
 
 | `--auth`             | How a caller is identified                                                                |

@@ -48,6 +48,10 @@ describe("what is done about a command", () => {
     ["formation sync", ["sync"]],
     ["npm run sync", ["sync"]],
     [
+      "npx create-formation@latest my-app --template fullstack --auth oidc",
+      ["create", "my-app", "--template", "fullstack", "--auth", "oidc"],
+    ],
+    [
       "npm create formation@latest my-app -- --template fullstack --auth oidc",
       ["create", "my-app", "--template", "fullstack", "--auth", "oidc"],
     ],
