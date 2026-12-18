@@ -1,5 +1,16 @@
 # create-formation
 
+## 0.1.5
+
+### Patch Changes
+
+- 31f2640: The message for flags npm kept says whose fault it is: in PowerShell some versions of npm
+  lose the `--` (11.4 does, 10.9 does not), where it said PowerShell takes it. What it
+  refuses and the two spellings it offers are as they were.
+- Updated dependencies [3eeb3ef]
+- Updated dependencies [6e372b3]
+  - @formationjs/cli@0.6.0
+
 ## 0.1.4
 
 ### Patch Changes
