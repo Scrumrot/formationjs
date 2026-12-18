@@ -21,7 +21,7 @@ import {
   stoppedWithin,
 } from "../src/front";
 import type { BuiltApp, FrontSettings } from "../src/front";
-import { listeningFrom, sentOnFrom, speaksTo } from "../src/front-settings";
+import { listeningFrom, sentOnFrom, speaksTo, unusable } from "../src/front-settings";
 
 // What a browser meets once the app is deployed (`src/front.ts`): asked over
 // HTTP, as a browser asks, with a stand-in where the service would be so that
@@ -573,6 +573,45 @@ describe("the page, as it is served", () => {
     );
     expect(policyFor("n", speaksTo({}))).toContain("connect-src 'self';");
   });
+
+  it("is refused what its deployment adds that is not an origin, before any of it is in a policy", () => {
+    expect(unusable({})).toEqual([]);
+    expect(
+      unusable({
+        WEB_CONNECT:
+          " https://maps.example  wss://live.example:8443 https://*.files.example http://10.0.0.7:9090\n",
+      }),
+    ).toEqual([]);
+
+    // What ends one instruction of a policy and begins another: a line for
+    // each piece, and the first names what was written.
+    const another = unusable({ WEB_CONNECT: "https://maps.example; frame-ancestors *" });
+
+    expect(another).toHaveLength(3);
+    expect(another[0]).toContain('WEB_CONNECT lists "https://maps.example;". It is the origins');
+
+    // And everything else an origin is not: a path, a name and a password, a
+    // word of the policy's own, a character a header cannot carry. Held to
+    // the letters the Rust program that serves an app holds one to, so the
+    // first few are refused too: one setting, one meaning.
+    [
+      "http://[::1]:9090",
+      "https://files.example:*",
+      "https://files.example:65536",
+      "HTTPS://files.example",
+      "https://files.example/",
+      "https://files.example/uploads",
+      "https://jane:secret@files.example",
+      "'unsafe-inline'",
+      "*",
+      "data:",
+      "files.example",
+      "https://files.example\u0001",
+      "https://files.example,https://maps.example",
+    ].forEach((entry) => {
+      expect(unusable({ WEB_CONNECT: `https://maps.example ${entry}` })).toHaveLength(1);
+    });
+  });
 });
 
 describe("reading the built app", () => {
@@ -671,6 +710,22 @@ describe("the front, asked over HTTP", () => {
     expect(picture.headers.get("content-encoding")).toBeNull();
     // And it is the same file either way.
     expect(await zipped.text()).toBe(SCRIPT);
+  });
+
+  it("reads gzip named in capitals or with a space before its weight, and not gzip weighed at nothing", async () => {
+    const { at } = await staged();
+    const coded = async (reads: string): Promise<string | null> =>
+      (
+        await fetch(`${at}/assets/index-abc123.js`, { headers: { "accept-encoding": reads } })
+      ).headers.get("content-encoding");
+
+    expect(await coded("GZIP")).toBe("gzip");
+    expect(await coded("br, gzip ;q=1.0")).toBe("gzip");
+    expect(await coded("gzip; q=0.001")).toBe("gzip");
+    // How a caller says it does not read it. Compressed all the same, the
+    // file would be one it could not show.
+    expect(await coded("gzip;q=0, identity")).toBeNull();
+    expect(await coded("identity, GZIP ; Q=0.000")).toBeNull();
   });
 
   it("answers a question about a file without sending the file", async () => {
@@ -1209,6 +1264,23 @@ describe("the front, asked over HTTP", () => {
     const { at } = await staged({ api: new URL(quiet.at), patienceMs: 100 });
 
     expect((await fetch(`${at}/api/tasks`)).status).toBe(502);
+  });
+
+  it("cuts its answer short when the service goes in the middle of one, and leaves nobody waiting", async () => {
+    // A service that is stopped closes its connections, and the one it was
+    // answering on closes with the answer half said. No fault on the
+    // connection: an end, before the length it promised.
+    const half = await listening((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json", "content-length": "1000" });
+      response.write('{"half":');
+      setTimeout(() => response.socket?.end(), 20);
+    });
+    const { at } = await staged({ api: new URL(half.at) });
+    const answer = await fetch(`${at}/api/tasks`);
+
+    expect(answer.status).toBe(200);
+    // Left open, this is a test that never ends: the rest never comes.
+    await expect(answer.text()).rejects.toThrow();
   });
 
   it("tells whoever asks to connect afresh next time, once it is on its way out", async () => {

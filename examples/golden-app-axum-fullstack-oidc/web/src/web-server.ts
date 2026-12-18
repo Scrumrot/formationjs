@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 
 import { front, readBuiltApp, stoppedWithin } from "./front";
-import { listeningFrom, sentOnFrom, speaksTo, told, unsaid } from "./front-settings";
+import { listeningFrom, sentOnFrom, speaksTo, told, unsaid, unusable } from "./front-settings";
 
 // The entry point of the app once it is deployed: `node dist/web-server.js`,
 // in a container of its own beside the service's. It serves what
@@ -40,15 +40,21 @@ const BUILT = "dist/web";
 // And which headers the service is sent (`sentOnFrom`, beside it). A name
 // there that could never be sent on stops the process too: a header
 // somebody asked for and the service never receives is found out here, when
-// it is a line to read, and not later as a service that knows nobody. Both
-// are read before either is said, so that everything wrong is said at once.
+// it is a line to read, and not later as a service that knows nobody.
+//
+// And what the page is told and may speak to (`unusable`, beside them): an
+// origin in WEB_CONNECT that is not one would be written into every page's
+// policy as it stands. All three are read before any is said, so that
+// everything wrong is said at once.
 const listening = listeningFrom(process.env);
 const sending = sentOnFrom(process.env);
+const refused = [
+  ...[listening, sending].flatMap((read) => (read.kind === "invalid" ? read.problems : [])),
+  ...unusable(process.env),
+];
 
-if (listening.kind === "invalid" || sending.kind === "invalid") {
-  [listening, sending]
-    .flatMap((read) => (read.kind === "invalid" ? read.problems : []))
-    .forEach((problem) => console.error(problem));
+if (listening.kind === "invalid" || sending.kind === "invalid" || refused.length > 0) {
+  refused.forEach((problem) => console.error(problem));
   process.exit(1);
 }
 

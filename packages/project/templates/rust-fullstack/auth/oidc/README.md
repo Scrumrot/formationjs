@@ -279,6 +279,11 @@ The provider's origin is added to what the app may speak to. One that takes a si
 code at another origin than its issuer's needs that one in `WEB_CONNECT`: the browser's
 console names the origin the policy refused.
 
+An `OIDC_ISSUER` with a name or a password in it stops this process, and so does one at an
+address a page's policy cannot name: the app is told the setting in a page sent to anyone
+who asks, and has to be let speak to the provider. One over plain http that is not on this
+machine is said as the process starts, and not refused: the app will sign nobody in there.
+
 <!-- formation:end -->
 
 <!-- formation:block serving-the-app-3 -->

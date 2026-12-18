@@ -329,11 +329,22 @@ const sendJson = (
     head,
   );
 
-/** Whether the request said it reads gzip. */
+/**
+ * Whether the request said it reads gzip: named, in either case, and not with
+ * a weight of nothing. `gzip;q=0` is how a caller says it does not read it,
+ * and sent a compressed file it would have nothing it could show. The weight
+ * is asked only whether it is nothing. Which coding a caller would rather
+ * have is no question here, where there are two answers and one of them
+ * (the file as it is) every caller reads.
+ */
 const readsGzip = (request: IncomingMessage): boolean =>
   String(request.headers["accept-encoding"] ?? "")
     .split(",")
-    .some((coding) => coding.trim().split(";")[0] === "gzip");
+    .some((coding) => {
+      const [name, ...said] = coding.split(";").map((part) => part.trim().toLowerCase());
+
+      return name === "gzip" && !said.some((part) => /^q=0(?:\.0{0,3})?$/.test(part));
+    });
 
 const sendFile = (
   request: IncomingMessage,
@@ -925,6 +936,17 @@ const pass = (
   outgoing.on("response", (answer) => {
     response.writeHead(answer.statusCode ?? 502, carried(answer.headers));
     answer.pipe(response);
+    // The service went in the middle of its answer, and without a fault on
+    // the connection: it closed, as a process that is stopped closes. Nothing
+    // says so but this. No error is raised for it (`outgoing` has one only
+    // for a connection that broke), and `pipe` ends what it writes to only
+    // when what it reads ends, which this never does. As measured, the
+    // caller was left waiting for the rest for as long as it cared to. So
+    // the answer is cut short, which is what happened, and the caller's
+    // client reads that as "not the answer".
+    answer.on("close", () => {
+      if (!answer.complete) response.destroy();
+    });
   });
 
   // The service is not there, or went quiet. If nothing has been sent, the

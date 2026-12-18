@@ -577,6 +577,30 @@ describe("the settings a server is started with", () => {
     ).toEqual(ANONYMOUS);
   });
 
+  it("lets go of what a file leaves around the proxy's word, as around every other setting", async () => {
+    const told = (word: string): ReturnType<typeof identifyFrom> =>
+      identifyFrom(
+        {
+          CLIENT_CERT_SUBJECT_HEADER: "ssl-client-subject-dn",
+          CLIENT_CERT_VERIFIED_HEADER: "x-verified",
+          CLIENT_CERT_VERIFIED_VALUE: word,
+        },
+        unheard,
+      );
+    const fromFile = told(" yes\r\n");
+
+    expect(
+      await fromFile?.(sent({ "x-verified": "yes", "ssl-client-subject-dn": JANE })),
+    ).toMatchObject({ kind: "identified" });
+    expect(await fromFile?.(sent({ "x-verified": "no", "ssl-client-subject-dn": JANE }))).toEqual(
+      ANONYMOUS,
+    );
+    // And one with nothing but that in it is one nobody set: nginx's word.
+    expect(
+      await told(" \n")?.(sent({ "x-verified": "SUCCESS", "ssl-client-subject-dn": JANE })),
+    ).toMatchObject({ kind: "identified" });
+  });
+
   it("reads the roles it is told, and gives nobody any when told none", async () => {
     const headers = sent({ "ssl-client-subject-dn": JANE });
 
