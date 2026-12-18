@@ -455,19 +455,47 @@ const lower = (column: string, bound: Bound): string =>
 const upper = (column: string, bound: Bound): string =>
   `${column} ${bound.exclusive === true ? "<" : "<="} ${bound.value}`;
 
+/**
+ * Whether text is held to a length its column has no way to check: the
+ * schema says one, and the column is not `text`.
+ *
+ * `char_length` is a function of text. A `uuid` column has none (`function
+ * char_length(uuid) does not exist`), so a check written with it was a
+ * `create table` Postgres refused, and the first migration of a schema that
+ * said `format: uuid` beside `minLength: 1` did not run. Asked of the column's
+ * type and not of the format, so that the next format given a type of its own
+ * is covered by being given one.
+ */
+const lengthUnchecked = (shape: Extract<FieldShape, { kind: "string" }>): boolean =>
+  scalarType(shape) !== "text" && ((shape.min?.value ?? 0) > 0 || shape.max !== undefined);
+
 /** The conditions a column can check exactly as the API does. */
 const rulesOf = (shape: FieldShape, column: string): readonly Rule[] => {
   // No `default` arm: a new shape has to say what, if anything, a table checks.
   switch (shape.kind) {
     case "string":
-      return [
-        ...(shape.min !== undefined && shape.min.value > 0
-          ? [{ rule: "min_length", expression: `char_length(${column}) >= ${shape.min.value}` }]
-          : []),
-        ...(shape.max === undefined
-          ? []
-          : [{ rule: "max_length", expression: `char_length(${column}) <= ${shape.max.value}` }]),
-      ];
+      // Only of a column that is text: see `lengthUnchecked`, which is how the
+      // rule is then said to be the API's alone.
+      return scalarType(shape) !== "text"
+        ? []
+        : [
+            ...(shape.min !== undefined && shape.min.value > 0
+              ? [
+                  {
+                    rule: "min_length",
+                    expression: `char_length(${column}) >= ${shape.min.value}`,
+                  },
+                ]
+              : []),
+            ...(shape.max === undefined
+              ? []
+              : [
+                  {
+                    rule: "max_length",
+                    expression: `char_length(${column}) <= ${shape.max.value}`,
+                  },
+                ]),
+          ];
     case "number":
       return [
         ...(shape.min === undefined ? [] : [{ rule: "min", expression: lower(column, shape.min) }]),
@@ -569,7 +597,10 @@ const named = (table: string, column: string, rules: readonly Rule[]): readonly 
 const uncheckedOf = (shape: FieldShape): readonly string[] => {
   switch (shape.kind) {
     case "string":
-      return shape.pattern === undefined ? [] : ["its pattern"];
+      return [
+        ...(lengthUnchecked(shape) ? ["its length"] : []),
+        ...(shape.pattern === undefined ? [] : ["its pattern"]),
+      ];
     case "number":
       return shape.step === undefined ? [] : [`being a multiple of ${shape.step}`];
     case "date":

@@ -687,6 +687,87 @@ const statements = (resource: Resource, sortName: string): Statements => {
 const AT = `"formation:at"`;
 
 /**
+ * And what it calls the table where it asks for the type of the table's rows.
+ * Like the one above, a name no column has: a column's name is letters, digits
+ * and underscores (`snake`), and a column of this name would be what the
+ * statement selected in place of the row.
+ */
+const ROW = `"formation:row"`;
+
+/**
+ * A blank of the type a table's rows are, for `jsonb_populate_record` to make
+ * rows of: a row of the table, asked for where there is none.
+ *
+ * Not `null::"orders"`, which it was. A cast names a type, and a type is
+ * looked for among Postgres's own before a schema's: a table called `text`,
+ * `date`, `name` or `record` was cast to the type of that name, and the
+ * statement failed for every file (`column sent.code does not exist`). A
+ * table after `from` is looked for the other way about, so the row's type is
+ * the table's whatever the table is called. It is planned once and reads
+ * nothing.
+ */
+const rowType = (table: string): string => `(select ${ROW} from ${table} as ${ROW} where false)`;
+
+/**
+ * A name a statement makes up for itself, made longer until no table it reads
+ * has it.
+ */
+const freeOf = (tables: readonly string[], name: string): string =>
+  tables.includes(name) ? freeOf(tables, `${name}_`) : name;
+
+/**
+ * What the statement that stores a file of records calls its three steps:
+ * what was sent, what of it is refused, what was stored. Each as an
+ * identifier, quoted.
+ *
+ * They are `"sent"`, `"refused"` and `"stored"` wherever those are free, and
+ * that has to be asked. A name given in `with` is, to everything after it in
+ * the statement, the table of that name: `from "sent"` reads what `with "sent"`
+ * made, and never a table called `sent`. A resource whose table that is had
+ * every key in a file refused as taken, by the file itself, and one that
+ * pointed at such a table had every record refused as pointing at nothing.
+ * So each is chosen against the tables the statement reads, the resource's
+ * own and every one a field of it points at, and is made longer until it is
+ * none of them.
+ *
+ * Exported for the Rust repository, whose statement takes the same steps.
+ */
+export const createAllNames = (
+  resource: Resource,
+): Readonly<{ sent: string; refused: string; stored: string }> => {
+  const tables = [tableName(resource), ...pointingColumns(resource).map(({ table }) => table)];
+
+  return {
+    sent: ident(freeOf(tables, "sent")),
+    refused: ident(freeOf(tables, "refused")),
+    stored: ident(freeOf(tables, "stored")),
+  };
+};
+
+/**
+ * Why the statement that stores a file of records refuses one, as the
+ * statement says it: the key is held already, the key is in the file twice,
+ * a field names a record there is not.
+ *
+ * It says which of these beside the field, and never in the field's place.
+ * It used to answer one text, a kind or else the field's name, and a field
+ * may be called anything: one called `taken` that pointed at nothing was read
+ * as a key that was held, and in Rust was a second `"taken"` arm of one
+ * `match`, which does not compile where warnings are errors.
+ *
+ * Exported for the Rust repository, which reads the same answer.
+ */
+export const IMPORT_REFUSALS = {
+  taken: "taken",
+  repeated: "repeated",
+  dangling: "dangling",
+} as const;
+
+/** One of them and its field as the statement holds the two: a text array, the field blank where there is none. */
+const refusal = (kind: keyof typeof IMPORT_REFUSALS, field?: string): string =>
+  `array[${sqlText(IMPORT_REFUSALS[kind])}, ${field === undefined ? "null" : sqlText(field)}]`;
+
+/**
  * The one statement that stores a file of records: every one of them, or none.
  *
  * One statement, and not a transaction of many, because what this module is
@@ -696,12 +777,17 @@ const AT = `"formation:at"`;
  *
  * The records are one parameter, a JSON array of objects keyed by column, and
  * each is made a row of the table by the table's own type
- * (`jsonb_populate_record`), so a value is converted to its column as the
- * column reads it. Each row is asked, in order, what would refuse it: a key
- * the client mints that is held already, or by a row before it in the file; a
- * field that names a record there is not. Only where none is refused is any
- * stored, in the order of the file, and the statement answers with how many,
- * and with what was refused: the place of each, from 0, why, and the field.
+ * (`jsonb_populate_record`, over `rowType`), so a value is converted to its
+ * column as the column reads it. Each row is asked, in order, what would
+ * refuse it: a key the client mints that is held already, or by a row before
+ * it in the file; a field that names a record there is not. Only where none
+ * is refused is any stored, in the order of the file, and the statement
+ * answers with how many, and with what was refused: the place of each, from
+ * 0, why (`IMPORT_REFUSALS`), and the field where it is a field's doing, each
+ * a value of its own.
+ *
+ * What the statement calls its own steps is `createAllNames`, and never what
+ * a table it reads is called.
  *
  * A write of somebody else's can still come between, after what was asked:
  * the key taken, the record pointed at gone. The table then refuses the whole
@@ -719,18 +805,19 @@ export const createAllSql = (resource: Resource): string => {
   // there by the time a foreign key looks.
   const own = (to: string): boolean =>
     to === tableName(resource) && resource.key.mintedBy === "client";
+  const { sent, refused, stored } = createAllNames(resource);
   const reasons = [
     ...(resource.key.mintedBy === "client"
       ? [
-          `when exists (select from ${table} as "held" where "held".${keyColumn} = "sent".${keyColumn}) then 'taken'`,
-          `when row_number() over (partition by "sent".${keyColumn} order by "sent".${AT}) > 1 then 'repeated'`,
+          `when exists (select from ${table} as "held" where "held".${keyColumn} = ${sent}.${keyColumn}) then ${refusal("taken")}`,
+          `when row_number() over (partition by ${sent}.${keyColumn} order by ${sent}.${AT}) > 1 then ${refusal("repeated")}`,
         ]
       : []),
     ...pointingColumns(resource)
       .filter((pointing) => written.includes(pointing.field))
       .map(
         (pointing) =>
-          `when "sent".${ident(pointing.column)} is not null${own(pointing.table) ? ` and "sent".${ident(pointing.column)} is distinct from "sent".${keyColumn}` : ""} and not exists (select from ${ident(pointing.table)} as "held" where "held".${ident(pointing.key)} = "sent".${ident(pointing.column)}) then ${sqlText(pointing.field)}`,
+          `when ${sent}.${ident(pointing.column)} is not null${own(pointing.table) ? ` and ${sent}.${ident(pointing.column)} is distinct from ${sent}.${keyColumn}` : ""} and not exists (select from ${ident(pointing.table)} as "held" where "held".${ident(pointing.key)} = ${sent}.${ident(pointing.column)}) then ${refusal("dangling", pointing.field)}`,
       ),
   ];
   const names = created.map((entry) => ident(entry.mapped.column.name));
@@ -741,14 +828,16 @@ export const createAllSql = (resource: Resource): string => {
   );
 
   return [
-    `with "sent" as (select "row".${AT}, "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", ${AT}) cross join lateral jsonb_populate_record(null::${table}, "row"."value") as "record"),`,
+    `with ${sent} as (select "row".${AT}, "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", ${AT}) cross join lateral jsonb_populate_record(${rowType(table)}, "row"."value") as "record"),`,
     reasons.length === 0
-      ? `"refused" as (select 0 as "index", '' as "why" where false),`
-      : `"refused" as (select "index", "why" from (select "sent".${AT} - 1 as "index", case ${reasons.join(" ")} end as "why" from "sent") as "asked" where "why" is not null),`,
+      ? `${refused} as (select 0 as "index", '' as "why", '' as "field" where false),`
+      : // What a `case` answers is one value, so the kind and the field are an
+        // array of two there, and a column each by the time they are read.
+        `${refused} as (select "index", "found"[1] as "why", "found"[2] as "field" from (select ${sent}.${AT} - 1 as "index", case ${reasons.join(" ")} end as "found" from ${sent}) as "asked" where "found" is not null),`,
     created.length === 0
-      ? `"stored" as (insert into ${table} select from "sent" where not exists (select from "refused") returning 1)`
-      : `"stored" as (insert into ${table} (${names.join(", ")}) select ${values.join(", ")} from "sent" where not exists (select from "refused") order by ${AT} returning 1)`,
-    `select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`,
+      ? `${stored} as (insert into ${table} select from ${sent} where not exists (select from ${refused}) returning 1)`
+      : `${stored} as (insert into ${table} (${names.join(", ")}) select ${values.join(", ")} from ${sent} where not exists (select from ${refused}) order by ${AT} returning 1)`,
+    `select (select count(*) from ${stored}) as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from ${refused}) as "refused"`,
   ].join("\n");
 };
 
@@ -1090,24 +1179,31 @@ const createAllMethod = (resource: Resource, server: ServerBinding): readonly st
         `const attempt = async (left: number): Promise<${server.names.importResultType}> => {`,
         "try {",
         "const [row] = await rows(CREATE_ALL, [sent]);",
-        `const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string])[];`,
+        // Each as its place in the file, why, and the field where it is a field's
+        // doing. Why is read from the second and from nothing else: a field may be
+        // called what a kind is called.
+        `const refused = (row?.["refused"] ?? []) as readonly (readonly [number, string, string | null])[];`,
         "",
         "return refused.length === 0",
         `? { kind: "created", count: Number(row?.["created"] ?? 0) }`,
         ": {",
         `kind: "refused",`,
-        "refusals: refused.map(([index, why]) =>",
+        // Only what is read is named: where nothing points, no field, and where
+        // the key is the server's, no kind, there being one.
+        `refusals: refused.map(([${["index", resource.key.mintedBy === "client" ? "why" : "", ...(dangles(resource) ? ["field"] : [])].join(", ")}]) =>`,
         `(${[
           ...(resource.key.mintedBy === "client"
             ? [
-                `why === "taken" ? { index, kind: "taken" as const } :`,
+                `why === ${quote(IMPORT_REFUSALS.taken)} ? { index, kind: "taken" as const } :`,
                 ...(dangles(resource)
-                  ? [`why === "repeated" ? { index, kind: "repeated" as const } :`]
+                  ? [
+                      `why === ${quote(IMPORT_REFUSALS.repeated)} ? { index, kind: "repeated" as const } :`,
+                    ]
                   : []),
               ]
             : []),
           dangles(resource)
-            ? `{ index, kind: "dangling" as const, field: why as ${server.names.referenceType} }`
+            ? `{ index, kind: "dangling" as const, field: field as ${server.names.referenceType} }`
             : `{ index, kind: "repeated" as const }`,
         ].join(" ")}),`,
         "),",

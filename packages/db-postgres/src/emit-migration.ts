@@ -894,6 +894,13 @@ const alterTable = (before: TableDefinition, after: TableDefinition): readonly S
 // statement in between meets a key that names a table not yet created, a
 // column about to change, or a table about to be dropped. The index beside
 // each goes and comes with it.
+//
+// "To go" is more than a key the schema no longer has. A key that stays is
+// let go of and added again around a change of type at either end of it
+// (`retyped`), and a key of a table that is dropped is let go of where the
+// table it points at is dropped too (`letGo`): Postgres changes the type of
+// neither column while the key is between them, and drops no table that
+// another still points at.
 
 const sameForeignKey = (left: ForeignKey, right: ForeignKey): boolean =>
   left.name === right.name &&
@@ -904,21 +911,69 @@ const sameForeignKey = (left: ForeignKey, right: ForeignKey): boolean =>
 const sameIndex = (left: Index, right: Index): boolean =>
   left.name === right.name && left.column === right.column;
 
+/** The type a column of a table is held in, among some tables: nothing where they have no such column. */
+const typeIn = (
+  tables: readonly TableDefinition[],
+  table: string,
+  column: string,
+): string | undefined =>
+  tables
+    .find((candidate) => candidate.name === table)
+    ?.columns.find((candidate) => candidate.name === column)?.type;
+
+/** Every table of a migration, as the last one left it and as this one is to. */
+type Tables = Readonly<{ before: readonly TableDefinition[]; after: readonly TableDefinition[] }>;
+
+/**
+ * Whether a foreign key a table has and keeps is between columns either of
+ * which changes type: the column it is on, or the key it points at.
+ *
+ * A key that changes type takes what points at it along (a field that points
+ * holds that record's key), and with the foreign key in place Postgres
+ * changes neither: `foreign key constraint ... cannot be implemented`, the
+ * two columns being of different types for as long as one statement has run
+ * and the other has not. So such a key is let go of first and added again
+ * last, as one that changed is. Asked of the types as the snapshot and the
+ * schema have them, whether or not this file converts them: where it does
+ * not, the statements that would are commented out between the two, in the
+ * place they are to be run from.
+ */
+const retyped = (table: string, key: ForeignKey, tables: Tables): boolean =>
+  typeIn(tables.before, table, key.column) !== typeIn(tables.after, table, key.column) ||
+  typeIn(tables.before, key.table, key.key) !== typeIn(tables.after, key.table, key.key);
+
+/** Whether one version of a table has a key as the other does, with nothing about either end to change. */
+const keeps = (version: TableDefinition, key: ForeignKey, table: string, tables: Tables): boolean =>
+  foreignKeysOf(version).some((kept) => sameForeignKey(kept, key)) && !retyped(table, key, tables);
+
 /**
  * What a table that stays is let go of first: each key and index it has and
  * is not to have as it is. One on a column that is dropped is left to the
  * drop, which takes with it everything that was about the column.
  */
-const released = (before: TableDefinition, after: TableDefinition): readonly Step[] => {
+const released = (
+  before: TableDefinition,
+  after: TableDefinition,
+  tables: Tables,
+): readonly Step[] => {
   const stays = (column: string): boolean => after.columns.some((kept) => kept.name === column);
 
   return [
     ...foreignKeysOf(before)
-      .filter(
-        (key) =>
-          stays(key.column) && !foreignKeysOf(after).some((kept) => sameForeignKey(kept, key)),
-      )
-      .map((key) => step(alter(before.name, `drop constraint ${ident(key.name)}`))),
+      .filter((key) => stays(key.column) && !keeps(after, key, after.name, tables))
+      .map((key) =>
+        step(
+          alter(before.name, `drop constraint ${ident(key.name)}`),
+          // A key the schema still has is one a reader would not expect to
+          // see dropped, so the file says why, and that it comes back.
+          foreignKeysOf(after).some((kept) => sameForeignKey(kept, key))
+            ? [
+                `Added again at the end of this file. ${before.name}.${key.column} or ${key.table}.${key.key} changes type,`,
+                "and Postgres changes the type of neither while this key is between them.",
+              ]
+            : [],
+        ),
+      ),
     ...indexesOf(before)
       .filter(
         (index) => stays(index.column) && !indexesOf(after).some((kept) => sameIndex(kept, index)),
@@ -932,28 +987,39 @@ const released = (before: TableDefinition, after: TableDefinition): readonly Ste
  * as it is. A key added to a table that may hold rows says what stops it,
  * and how to find the rows that would.
  */
-const held = (before: TableDefinition | undefined, after: TableDefinition): readonly Step[] => [
+const held = (
+  before: TableDefinition | undefined,
+  after: TableDefinition,
+  tables: Tables,
+): readonly Step[] => [
   ...indexesOf(after)
     .filter(
       (index) => before === undefined || !indexesOf(before).some((kept) => sameIndex(kept, index)),
     )
     .map((index) => step(indexSql(after.name, index))),
   ...foreignKeysOf(after)
-    .filter(
-      (key) =>
-        before === undefined || !foreignKeysOf(before).some((kept) => sameForeignKey(kept, key)),
-    )
+    .filter((key) => before === undefined || !keeps(before, key, after.name, tables))
     .map((key) =>
       step(
         foreignKeySql(after.name, key),
         before === undefined
           ? []
-          : [
-              `Stops where a row of ${after.name} holds, in ${key.column}, the key of no row of ${key.table}.`,
-              "Such a row is one the schema now says cannot be. To see them before this runs:",
-              `  select * from ${ident(after.name)} where ${ident(key.column)} is not null`,
-              `    and ${ident(key.column)} not in (select ${ident(key.key)} from ${ident(key.table)});`,
-            ],
+          : foreignKeysOf(before).some((kept) => sameForeignKey(kept, key))
+            ? // The key it had, back after a change of type (`retyped`). A
+              // change this file leaves to be made by hand leaves the two
+              // columns of different types, and this is the statement that
+              // stops for it, so it is here that the file says so.
+              [
+                "The key that was dropped at the top of this file, now that the columns it is between",
+                `have changed type. Fails while ${after.name}.${key.column} and ${key.table}.${key.key} are not of one type:`,
+                "where the change of either is a TODO above, make that change before this runs.",
+              ]
+            : [
+                `Stops where a row of ${after.name} holds, in ${key.column}, the key of no row of ${key.table}.`,
+                "Such a row is one the schema now says cannot be. To see them before this runs:",
+                `  select * from ${ident(after.name)} where ${ident(key.column)} is not null`,
+                `    and ${ident(key.column)} not in (select ${ident(key.key)} from ${ident(key.table)});`,
+              ],
       ),
     ),
 ];
@@ -968,39 +1034,60 @@ type TableChange = Readonly<{
   last: readonly Step[];
 }>;
 
+/**
+ * What a table that is dropped is let go of first: each key that holds it to
+ * another table that is dropped with it.
+ *
+ * Postgres drops no table that another still points at (`cannot drop table
+ * customers because other objects depend on it`), and the tables of a file
+ * are dropped in the order of their names, which is no order of what points
+ * at what. No order would do for two that point at each other. With these
+ * gone first, any does.
+ *
+ * Only those. A key to a table that stays goes with the table it is on, and
+ * so does one a table has to itself.
+ */
+const letGo = (table: TableDefinition, dropped: readonly TableDefinition[]): readonly Step[] =>
+  foreignKeysOf(table)
+    .filter((key) => key.table !== table.name && dropped.some((other) => other.name === key.table))
+    .map((key) => step(alter(table.name, `drop constraint ${ident(key.name)}`)));
+
 const changesBetween = (
   before: readonly TableDefinition[],
   after: readonly TableDefinition[],
-): readonly TableChange[] => [
-  ...after.flatMap((table): readonly TableChange[] => {
-    const existing = before.find((candidate) => candidate.name === table.name);
-    const steps =
-      existing === undefined ? [step(createTableSql(table))] : alterTable(existing, table);
-    const first = existing === undefined ? [] : released(existing, table);
-    const last = held(existing, table);
+): readonly TableChange[] => {
+  const tables: Tables = { before, after };
+  const dropped = before.filter((table) => !after.some((kept) => kept.name === table.name));
 
-    return steps.length + first.length + last.length === 0
-      ? []
-      : [
-          {
-            table: table.name,
-            kind: existing === undefined ? "create" : "alter",
-            first,
-            steps,
-            last,
-          },
-        ];
-  }),
-  // Dropped tables last, so nothing that is about to go is altered first.
-  ...before
-    .filter((table) => !after.some((kept) => kept.name === table.name))
-    .map((table): TableChange => ({
+  return [
+    ...after.flatMap((table): readonly TableChange[] => {
+      const existing = before.find((candidate) => candidate.name === table.name);
+      const steps =
+        existing === undefined ? [step(createTableSql(table))] : alterTable(existing, table);
+      const first = existing === undefined ? [] : released(existing, table, tables);
+      const last = held(existing, table, tables);
+
+      return steps.length + first.length + last.length === 0
+        ? []
+        : [
+            {
+              table: table.name,
+              kind: existing === undefined ? "create" : "alter",
+              first,
+              steps,
+              last,
+            },
+          ];
+    }),
+    // Dropped tables last, so nothing that is about to go is altered first.
+    ...dropped.map((table): TableChange => ({
       table: table.name,
       kind: "drop",
-      // Its own keys and indexes go with it. One of another table that points
-      // at it is that table's to let go of, and it has: a field cannot point
-      // at a resource the project no longer has.
-      first: [],
+      // Its own keys and indexes go with it, but for a key to another table
+      // that goes too: see `letGo`. One of a table that stays and points at
+      // it is that table's to let go of, and it has: a field cannot point at
+      // a resource the project no longer has.
+      first: letGo(table, dropped),
       last: [],
       steps: [
         {
@@ -1009,7 +1096,8 @@ const changesBetween = (
         },
       ],
     })),
-];
+  ];
+};
 
 // ---- Writing ------------------------------------------------------------------
 

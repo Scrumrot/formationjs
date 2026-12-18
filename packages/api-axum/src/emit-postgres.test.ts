@@ -1,6 +1,6 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
-import type { ResourceOptions } from "@formationjs/resource";
-import { resourceFromForm } from "@formationjs/resource";
+import type { ReferenceTarget, ResourceOptions } from "@formationjs/resource";
+import { referenceTarget, resourceFromForm } from "@formationjs/resource";
 import { describe, expect, it } from "vitest";
 
 import type { AxumOutput } from "./index.js";
@@ -15,7 +15,9 @@ import { emitAxumResource } from "./index.js";
 const field = (
   name: string,
   shape: FieldShape,
-  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue">> = {},
+  extra: Partial<
+    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "references">
+  > = {},
 ): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
 
 const text: FieldShape = { kind: "string" };
@@ -499,5 +501,113 @@ describe("a statement as a literal", () => {
     // No column could be read back under that name by a Rust service, and one
     // read under U+FFFD in its place would be another property's.
     expect(postgres([field(`a${String.fromCharCode(0xd83d)}b`, text)])).toBe("");
+  });
+});
+
+describe("the statement that stores a file of records", () => {
+  const targetOf = (plural: string): ReferenceTarget => {
+    const outcome = resourceFromForm(
+      { name: "Shelf", fields: [field("code", text)], diagnostics: [] },
+      { key: "code", plural },
+    );
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return referenceTarget(outcome.value);
+  };
+
+  /** The statement, out of the raw string that holds it. */
+  const createAll = (source: string): string =>
+    /const CREATE_ALL: &str = r#"([^]*?)"#;/.exec(source)?.[1] ?? "";
+
+  /** What it names its steps, in the order it takes them. */
+  const steps = (statement: string): readonly string[] =>
+    [...statement.matchAll(/(?:^with |^)("[a-z_]+") as \(/gm)].map((match) => match[1] ?? "");
+
+  it("names its steps sent, refused and stored where no table it reads is called that", () => {
+    const statement = createAll(postgres([field("code", text)], { key: "code" }));
+
+    expect(steps(statement)).toEqual(['"sent"', '"refused"', '"stored"']);
+    expect(statement).toContain(
+      `case when exists (select from "orders" as "held" where "held"."code" = ("sent"."value"->>'code')::text) then array['taken', null] when row_number() over (partition by ("sent"."value"->>'code')::text order by "sent"."at") > 1 then array['repeated', null] end as "found" from "sent") as "asked" where "found" is not null`,
+    );
+  });
+
+  it.each(["sent", "refused", "stored"])(
+    "gives a step another name where the resource's own table is called %s",
+    (plural) => {
+      // `with "sent" as (...)` and then `from "sent" as "held"`: to Postgres the
+      // second is the first, and every key in a file was taken by the file.
+      const statement = createAll(postgres([field("code", text)], { key: "code", plural }));
+
+      expect(steps(statement)).toEqual(
+        ["sent", "refused", "stored"].map((step) => (step === plural ? `"${step}_"` : `"${step}"`)),
+      );
+      expect(statement).toContain(`(select from "${plural}" as "held" where`);
+      expect(statement).toContain(`insert into "${plural}" (`);
+      // And nothing of the statement still goes by the name the table has, but
+      // what reads or writes the table.
+      expect(
+        statement
+          .replaceAll(`from "${plural}" as "held"`, "")
+          .replaceAll(`insert into "${plural}" (`, "")
+          // What it answers with is a column, and is `"refused"` whatever a table is called.
+          .replace(/ as "refused"$/, ""),
+      ).not.toContain(`"${plural}"`);
+    },
+  );
+
+  it.each(["sent", "refused", "stored"])(
+    "gives a step another name where a field points at a table called %s",
+    (plural) => {
+      const statement = createAll(
+        postgres([field("shelf", text, { references: { resource: "Shelf" } })], {
+          others: [targetOf(plural)],
+        }),
+      );
+
+      expect(steps(statement)).toEqual(
+        ["sent", "refused", "stored"].map((step) => (step === plural ? `"${step}_"` : `"${step}"`)),
+      );
+      expect(statement).toContain(
+        `and not exists (select from "${plural}" as "held" where "held"."code" = (${plural === "sent" ? '"sent_"' : '"sent"'}."value"->>'shelf')::text) then array['dangling', 'shelf']`,
+      );
+    },
+  );
+
+  it("reads why a record was refused apart from the field, so that a field may be called anything", () => {
+    // One text for both was two `"taken"` arms in one `match` here: an
+    // unreachable pattern, which the crate's `#![deny(warnings)]` refuses.
+    const source = postgres(
+      [
+        field("code", text),
+        field("taken", text, { references: { resource: "Shelf" } }),
+        field("repeated", text, { references: { resource: "Shelf" } }),
+        field("dangling", text, { references: { resource: "Shelf" } }),
+      ],
+      { key: "code", others: [targetOf("shelves")] },
+    );
+    const from = source.indexOf(".filter_map(|(index, why, field)|");
+    const arms = source.slice(from, source.indexOf(".collect(),", from)).split("\n");
+
+    expect(arms).toEqual([
+      ".filter_map(|(index, why, field)| match (why.as_str(), field.as_deref()) {",
+      '("taken", _) => Some(OrderImportRefusal::Taken(index)),',
+      '("repeated", _) => Some(OrderImportRefusal::Repeated(index)),',
+      '("dangling", Some("taken")) => Some(OrderImportRefusal::Dangling(index, OrderReference::Taken)),',
+      '("dangling", Some("repeated")) => Some(OrderImportRefusal::Dangling(index, OrderReference::Repeated)),',
+      '("dangling", Some("dangling")) => Some(OrderImportRefusal::Dangling(index, OrderReference::Dangling)),',
+      "_ => None,",
+      "})",
+      "",
+    ]);
+    // No pattern is there twice, whatever the fields are called.
+    expect(new Set(arms).size).toBe(arms.length);
+    expect(source).toContain(
+      "let row: Result<(i64, Json<Vec<(usize, String, Option<String>)>>), sqlx::Error> = sqlx::query_as(CREATE_ALL)",
+    );
+    expect(createAll(source)).toContain(
+      `(select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`,
+    );
   });
 });

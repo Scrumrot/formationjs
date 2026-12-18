@@ -336,6 +336,72 @@ describe("constraints", () => {
     ]);
   });
 
+  it("holds no uuid to a length, which a uuid column has none of, and says the API does", () => {
+    // `char_length` is a function of text: of a `uuid` column it is a
+    // `create table` Postgres refuses, whatever the table holds.
+    const table = emitTable(
+      resourceOf([
+        field("ref", { kind: "string", format: "uuid", min: { value: 1 }, max: { value: 36 } }),
+        field("other", { kind: "string", format: "uuid", max: { value: 36 } }, { nullable: true }),
+        field("plain", { kind: "string", format: "uuid" }),
+        // No rule at all: nothing above nothing is not a rule a table lacks.
+        field("least", { kind: "string", format: "uuid", min: { value: 0 } }),
+        // And text of any other format is text, with a length to check.
+        field("mail", { kind: "string", format: "email", min: { value: 1 } }),
+      ]),
+    );
+
+    expect(columnOf(table.content, "ref")).toBe('"ref" uuid not null');
+    expect(columnOf(table.content, "other")).toBe('"other" uuid');
+    expect(columnOf(table.content, "mail")).toBe(
+      '"mail" text not null constraint "orders_mail_min_length" check (char_length("mail") >= 1)',
+    );
+    expect(table.content).not.toMatch(/char_length\("(?:ref|other|plain|least)"\)/);
+    expect(table.content.split("\n").filter((line) => line.includes("not checked here"))).toEqual([
+      "  -- not checked here, only by the API: its length",
+      "  -- not checked here, only by the API: its length",
+    ]);
+    expect(table.diagnostics.map((entry) => [entry.code, entry.path, entry.message])).toEqual([
+      [
+        "resource/constraint-not-enforced",
+        ["ref"],
+        '"ref": its length is checked by the API\'s validator and not by the table.',
+      ],
+      [
+        "resource/constraint-not-enforced",
+        ["other"],
+        '"other": its length is checked by the API\'s validator and not by the table.',
+      ],
+    ]);
+  });
+
+  it("holds a key that is a uuid to no length either, and a list of them only to how many", () => {
+    const keyed = emitTable(
+      resourceOf(
+        [field("ref", { kind: "string", format: "uuid", min: { value: 36 }, max: { value: 36 } })],
+        { key: "ref" },
+      ),
+    );
+    const listed = emitTable(
+      resourceOf([
+        field("refs", {
+          kind: "array",
+          of: { kind: "string", format: "uuid", min: { value: 36 } },
+          max: { value: 3 },
+        }),
+      ]),
+    );
+
+    expect(columnOf(keyed.content, "ref")).toBe('"ref" uuid primary key');
+    expect(keyed.content).toContain("-- not checked here, only by the API: its length");
+    expect(columnOf(listed.content, "refs")).toBe(
+      '"refs" uuid[] not null constraint "orders_refs_max_items" check (cardinality("refs") <= 3)',
+    );
+    expect(listed.content).toContain(
+      "-- not checked here, only by the API: the rules on each item",
+    );
+  });
+
   it("counts a nested list's items inside its document", () => {
     const lines: FieldShape = {
       kind: "array",

@@ -257,18 +257,46 @@ const ifMatchOf: readonly string[] = [
 ];
 
 /**
+ * How a read that did not reach a body's end is told apart, as the arms of a
+ * `match` on what axum's own `Bytes` extractor refused it with: out of time,
+ * over the limit, or neither.
+ *
+ * Every failure was once `TooLarge`, then every one but a timeout. But a body
+ * also stops for reasons that are neither: the connection went, or what
+ * arrived was not the chunks it said it was. The TypeScript bindings answer
+ * that 400, as a body that is not what it should be, and these answered 413,
+ * so that a file's `Malformed` was a value no route could hand over.
+ *
+ * Which failure was the limit is axum's to say and not this module's: it
+ * knows the type the limit fails with (`http_body_util::LengthLimitError`),
+ * which a generated crate does not list among what it depends on, and its
+ * extractor says so in the rejection (`LengthLimitError`). So the body is
+ * read by that extractor, with the limit the handlers declare put on the
+ * request first (`DefaultBodyLimit::apply`), in place of `to_bytes`, whose
+ * error does not say which it was. Both rejections are `non_exhaustive`, and
+ * one axum adds later is a body that was not read: `unread`.
+ */
+const unreadArms = (timedOut: string, tooLarge: string, unread: string): readonly string[] => [
+  `Err(error) if out_of_time(&error) => ${timedOut},`,
+  `Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => ${tooLarge},`,
+  `Err(_) => ${unread},`,
+];
+
+/**
  * A file of records, read as a body is, to its own limit, and handed over as
  * the bytes it is: the handlers say where a file stops being UTF-8.
  */
 const fileOf = (names: RustNames): readonly string[] => [
-  "/// A request body as the bytes of a file of records: read up to the limit the",
-  "/// handlers declare for one and no further, and handed over unread, as a body",
-  "/// is (`body_of`), and refused the same way.",
-  `async fn file_of(body: Body) -> ${names.file} {`,
-  "match axum::body::to_bytes(body, MAX_CSV_BYTES).await {",
+  "/// A request's body as the bytes of a file of records: read up to the limit",
+  "/// the handlers declare for one and no further, and handed over unread, as a",
+  "/// body is (`body_of`), and refused the same way: `TimedOut`, `TooLarge`, or",
+  "/// `Malformed` for one that stopped arriving part way.",
+  `async fn file_of(mut request: Request) -> ${names.file} {`,
+  "DefaultBodyLimit::max(MAX_CSV_BYTES).apply(&mut request);",
+  "",
+  "match Bytes::from_request(request, &()).await {",
   `Ok(bytes) => ${names.file}::Bytes(bytes.to_vec()),`,
-  `Err(error) if out_of_time(&error) => ${names.file}::TimedOut,`,
-  `Err(_) => ${names.file}::TooLarge,`,
+  ...unreadArms(`${names.file}::TimedOut`, `${names.file}::TooLarge`, `${names.file}::Malformed`),
   "}",
   "}",
   "",
@@ -284,16 +312,27 @@ const bodyOf = (names: RustNames): readonly string[] => [
   "/// asked whether the caller may. A caller who may not is told so with what",
   "/// they sent left unread.",
   "///",
-  "/// A body that could not be read to its end is one of two things. Read past",
+  "/// A body that could not be read to its end is one of three things. Read past",
   "/// the time the request was given, which whatever serves these routes says",
   "/// with an error whose cause is a `std::io::Error` of kind `TimedOut`: that",
-  "/// is `TimedOut`, and nothing else is. Anything else that stopped the read is",
-  "/// `TooLarge`, the limit itself among it.",
-  `async fn body_of(body: Body) -> ${names.body} {`,
-  "let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {",
+  "/// is `TimedOut`, and nothing else is. Longer than the limit, which axum's own",
+  "/// reading of a body says with the rejection it has for it: `TooLarge`. And",
+  "/// anything else that stopped the read (the connection went, or what arrived",
+  "/// was not what it said it was) is a body that is not one: `Malformed`.",
+  "///",
+  "/// The limit is put on the request for axum's `Bytes` extractor to read by,",
+  "/// in place of any the app has set for every route: this is the one the",
+  "/// handlers declare.",
+  `async fn body_of(mut request: Request) -> ${names.body} {`,
+  "DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);",
+  "",
+  "let bytes = match Bytes::from_request(request, &()).await {",
   "Ok(bytes) => bytes,",
-  `Err(error) if out_of_time(&error) => return ${names.body}::TimedOut,`,
-  `Err(_) => return ${names.body}::TooLarge,`,
+  ...unreadArms(
+    `return ${names.body}::TimedOut`,
+    `return ${names.body}::TooLarge`,
+    `return ${names.body}::Malformed`,
+  ),
   "};",
   "let text = String::from_utf8_lossy(&bytes);",
   "",
@@ -563,9 +602,9 @@ const handlersFor = (
       // A body whose `Content-Type` is `text/csv` is a file of records, and any
       // other is a create's, read as JSON as it always was.
       "let answer = if handlers::sends_csv(headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
-      `handlers::create_from_csv(${caller}&*repository, file_of(request.into_body())).await`,
+      `handlers::create_from_csv(${caller}&*repository, file_of(request)).await`,
       "} else {",
-      `handlers::create(${caller}&*repository, body_of(request.into_body())).await`,
+      `handlers::create(${caller}&*repository, body_of(request)).await`,
       "};",
       `let answer = handlers::recorded(&audit, AuditOperation::Create, ${caller}None, &arrived, answer).await;`,
       "// The path the request was sent to is the path these routes are nested",
@@ -596,7 +635,7 @@ const handlersFor = (
       arrived,
       "let key = key_in(request.uri());",
       "let if_match = if_match_of(&headers);",
-      "let body = body_of(request.into_body());",
+      "let body = body_of(request);",
       `let answer = handlers::update(${caller}&*repository, &key, body, if_match.as_deref()).await;`,
       `let answer = handlers::recorded(&audit, AuditOperation::Update, ${caller}Some(&key), &arrived, answer).await;`,
       "",
@@ -612,7 +651,7 @@ const handlersFor = (
       arrived,
       "let key = key_in(request.uri());",
       "let if_match = if_match_of(&headers);",
-      "let body = body_of(request.into_body());",
+      "let body = body_of(request);",
       `let answer = handlers::revise(${caller}&*repository, &key, body, if_match.as_deref()).await;`,
       `let answer = handlers::recorded(&audit, AuditOperation::Revise, ${caller}Some(&key), &arrived, answer).await;`,
       "",
@@ -727,10 +766,19 @@ export const emitRoutes = (
   ].sort();
   const extract = [
     ...(records ? ["ConnectInfo"] : []),
+    // What a body is read with: see `unreadArms`.
+    ...(reads ? ["DefaultBodyLimit", "FromRequest"] : []),
     ...(creates ? ["OriginalUri"] : []),
     ...(lists ? ["Query"] : []),
     ...(reads ? ["Request"] : []),
     "State",
+  ];
+
+  // What axum refuses a body with, and a query: named so that which it was can
+  // be read off it.
+  const rejections = [
+    ...(reads ? ["BytesRejection", "FailedToBufferBody"] : []),
+    ...(lists ? ["QueryRejection"] : []),
   ];
 
   return [
@@ -738,8 +786,12 @@ export const emitRoutes = (
     ...(records ? ["use std::net::SocketAddr;"] : []),
     "use std::sync::Arc;",
     "",
-    ...(reads ? ["use axum::body::Body;"] : []),
-    ...(lists ? ["use axum::extract::rejection::QueryRejection;"] : []),
+    ...(reads ? ["use axum::body::Bytes;"] : []),
+    ...(rejections.length === 0
+      ? []
+      : [
+          `use axum::extract::rejection::${rejections.length === 1 ? (rejections[0] ?? "") : `{${rejections.join(", ")}}`};`,
+        ]),
     `use axum::extract::{${extract.join(", ")}};`,
     `use axum::http::{${[...(guarded || records || lists ? ["HeaderMap"] : []), ...(records || lists ? ["HeaderName"] : []), ...(creates || records || lists ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded || addressesOne(resource) || lists ? ["header"] : [])].join(", ")}};`,
     "use axum::response::{IntoResponse, Response};",

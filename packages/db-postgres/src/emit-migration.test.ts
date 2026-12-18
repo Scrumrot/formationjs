@@ -181,6 +181,37 @@ describe("a migrated database is the database a fresh one would be", () => {
     expect(migrated.columns.length).toBeGreaterThan(0);
   });
 
+  it("where a uuid is held to a length: created, added, and made of text that was", async () => {
+    // A length check on a `uuid` column is one Postgres has no function for
+    // (`char_length(uuid) does not exist`), so each of these was a migration
+    // that stopped: the first one a project ever ran, for the first.
+    const sized: FieldShape = {
+      kind: "string",
+      format: "uuid",
+      min: { value: 1 },
+      max: { value: 36 },
+    };
+    const held: FieldShape = { kind: "string", min: { value: 1 }, max: { value: 36 } };
+    const first: Version = { fields: [field("ref", sized), field("code", held)] };
+    const second: Version = {
+      fields: [
+        field("ref", sized),
+        field("code", sized),
+        field("other", sized, { optional: true }),
+      ],
+    };
+    const { migrated, fresh } = await evolve(
+      [[first], [second]],
+      [
+        `insert into "orders" ("ref", "code") values ('11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222')`,
+      ],
+    );
+
+    expect(migrated).toEqual(fresh);
+    expect(migrated.constraints).toEqual([expect.objectContaining({ conname: "orders_pkey" })]);
+    expect(sqlOf(plan([[first], [second]])[1])).not.toContain("char_length");
+  });
+
   it("after columns are added, with a default, as optional, and as a list", async () => {
     const v2: Version = {
       fields: [
@@ -1352,6 +1383,180 @@ describe("one table held to another", () => {
     } finally {
       await database.close();
     }
+  });
+
+  describe("when tables that are held to each other go in one migration", () => {
+    const named = (name: string, fields: readonly FieldNode[]): Version => ({ name, fields });
+    // Each pair is two tables whose names sort both ways about, since the
+    // tables of a file are dropped in the order of their names: `customers`
+    // before the `orders` that point at it was a file Postgres stopped at
+    // (`cannot drop table customers because other objects depend on it`).
+    const pairs: readonly Readonly<{ label: string; pointed: string; pointer: string }>[] = [
+      { label: "the one pointed at first by name", pointed: "Customer", pointer: "Order" },
+      { label: "the one that points first by name", pointed: "Zone", pointer: "Order" },
+    ];
+
+    it.each(pairs)(
+      "drops both where one points at the other, $label",
+      async ({ pointed, pointer }) => {
+        const target = named(pointed, [field("name", text)]);
+        const versions: readonly Version[] = [
+          target,
+          {
+            ...named(pointer, [
+              field("title", text),
+              field("heldBy", uuid, { references: { resource: pointed } }),
+            ]),
+            options: { others: [referenceTarget(resourceOf(target))] },
+          },
+        ];
+        const { migrated, fresh } = await evolve([versions, []]);
+
+        expect(migrated).toEqual(fresh);
+        expect(migrated.columns).toEqual([]);
+      },
+    );
+
+    it("drops both where each points at the other, and one that points at itself", async () => {
+      const employee = (fields: readonly FieldNode[]): Version => named("Employee", fields);
+      const team = (fields: readonly FieldNode[]): Version => named("Team", fields);
+      const known = [
+        referenceTarget(resourceOf(employee([field("name", text)]))),
+        referenceTarget(resourceOf(team([field("name", text)]))),
+      ];
+      const versions: readonly Version[] = [
+        {
+          ...employee([
+            field("name", text),
+            field("teamId", uuid, { nullable: true, references: { resource: "Team" } }),
+            field("managerId", uuid, { nullable: true, references: { resource: "Employee" } }),
+          ]),
+          options: { others: known },
+        },
+        {
+          ...team([
+            field("name", text),
+            field("leadId", uuid, { nullable: true, references: { resource: "Employee" } }),
+          ]),
+          options: { others: known },
+        },
+      ];
+      const steps = [versions, []];
+      const { migrated, fresh } = await evolve(steps);
+
+      expect(migrated).toEqual(fresh);
+      expect(migrated.columns).toEqual([]);
+      // What holds one of them to the other is let go of before either goes.
+      // What holds a table to itself goes with the table, and is not named.
+      expect(
+        liveSql(plan(steps)[1])
+          .split("\n")
+          .filter((line) => line !== ""),
+      ).toEqual([
+        'alter table "employees" drop constraint "employees_team_id_fkey";',
+        'alter table "teams" drop constraint "teams_lead_id_fkey";',
+        'drop table "employees";',
+        'drop table "teams";',
+      ]);
+    });
+
+    it("lets go of nothing for a table that goes while the one it points at stays", () => {
+      expect(
+        liveSql(plan([[customer, pointing], [customer]])[1])
+          .split("\n")
+          .filter((line) => line !== ""),
+      ).toEqual(['drop table "orders";']);
+    });
+  });
+
+  describe("when a key changes type, and what points at it with it", () => {
+    // A customer whose key is the client's, as text and then as a uuid, and
+    // an order that points at it and so holds a key of the same type.
+    const keyed = (shape: FieldShape): readonly Version[] => {
+      const target: Version = {
+        name: "Customer",
+        fields: [field("id", shape), field("name", text)],
+      };
+
+      return [
+        target,
+        {
+          fields: [
+            field("title", text),
+            field("customerId", shape, { references: { resource: "Customer" } }),
+            field("previousId", uuid, { nullable: true, references: { resource: "Order" } }),
+          ],
+          options: { others: [referenceTarget(resourceOf(target))] },
+        },
+      ];
+    };
+    const steps = [keyed(text), keyed(uuid)];
+
+    it("lets go of the key between them first, changes both columns, and holds them again", async () => {
+      // With the foreign key in place Postgres changes neither column: `foreign
+      // key constraint "orders_customer_id_fkey" cannot be implemented`.
+      const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
+
+      expect(migrated).toEqual(fresh);
+      expect(
+        liveSql(plan(steps)[1])
+          .split("\n")
+          .filter((line) => line !== ""),
+      ).toEqual([
+        'alter table "orders" drop constraint "orders_customer_id_fkey";',
+        'alter table "customers" alter column "id" type uuid using "id"::uuid;',
+        'alter table "orders" alter column "customer_id" type uuid using "customer_id"::uuid;',
+        'alter table "orders" add constraint "orders_customer_id_fkey" foreign key ("customer_id") references "customers" ("id") on delete restrict;',
+      ]);
+      // A key the schema still has is dropped, so the file says why, and where
+      // it comes back says what stops it.
+      expect(sqlOf(plan(steps)[1])).toContain(
+        [
+          "-- Added again at the end of this file. orders.customer_id or customers.id changes type,",
+          "-- and Postgres changes the type of neither while this key is between them.",
+          'alter table "orders" drop constraint "orders_customer_id_fkey";',
+        ].join("\n"),
+      );
+      expect(sqlOf(plan(steps)[1])).toContain(
+        [
+          "-- The key that was dropped at the top of this file, now that the columns it is between",
+          "-- have changed type. Fails while orders.customer_id and customers.id are not of one type:",
+          "-- where the change of either is a TODO above, make that change before this runs.",
+          'alter table "orders" add constraint "orders_customer_id_fkey"',
+        ].join("\n"),
+      );
+    });
+
+    it("does the same for a table whose key a field of its own points at", async () => {
+      const person = (shape: FieldShape): readonly Version[] => [
+        {
+          name: "Person",
+          fields: [
+            field("id", shape),
+            field("parentId", shape, { nullable: true, references: { resource: "Person" } }),
+          ],
+          options: { plural: "people" },
+        },
+      ];
+      const { migrated, fresh } = await evolve(
+        [person(text), person(uuid)],
+        [
+          `insert into "people" ("id") values ('${A_CUSTOMER}');
+           insert into "people" ("id", "parent_id") values ('${NOBODY}', '${A_CUSTOMER}');`,
+        ],
+      );
+
+      expect(migrated).toEqual(fresh);
+    });
+
+    it("leaves a key alone where neither column it is between changes type", () => {
+      const renamed = keyed(text).map((version) => ({
+        ...version,
+        fields: [...version.fields, field("note", text, { optional: true })],
+      }));
+
+      expect(liveSql(plan([keyed(text), renamed])[1])).not.toContain("fkey");
+    });
   });
 
   it("writes a table that points at nothing into the snapshot as it always was", () => {
