@@ -105,9 +105,9 @@ select jsonb_build_object(
 from "row""#;
 
 const CREATE_ALL: &str = r#"with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),
-"refused" as (select "index", "why" from (select "sent"."at" - 1 as "index", case when ("sent"."value"->>'teamId')::uuid is not null and not exists (select from "teams" as "held" where "held"."id" = ("sent"."value"->>'teamId')::uuid) then 'teamId' when ("sent"."value"->>'mentorId')::uuid is not null and not exists (select from "members" as "held" where "held"."id" = ("sent"."value"->>'mentorId')::uuid) then 'mentorId' when ("sent"."value"->>'badgeCode')::text is not null and not exists (select from "badges" as "held" where "held"."code" = ("sent"."value"->>'badgeCode')::text) then 'badgeCode' when ("sent"."value"->>'deskNumber')::bigint is not null and not exists (select from "desks" as "held" where "held"."number" = ("sent"."value"->>'deskNumber')::bigint) then 'deskNumber' end as "why" from "sent") as "asked" where "why" is not null),
+"refused" as (select "index", "found"[1] as "why", "found"[2] as "field" from (select "sent"."at" - 1 as "index", case when ("sent"."value"->>'teamId')::uuid is not null and not exists (select from "teams" as "held" where "held"."id" = ("sent"."value"->>'teamId')::uuid) then array['dangling', 'teamId'] when ("sent"."value"->>'mentorId')::uuid is not null and not exists (select from "members" as "held" where "held"."id" = ("sent"."value"->>'mentorId')::uuid) then array['dangling', 'mentorId'] when ("sent"."value"->>'badgeCode')::text is not null and not exists (select from "badges" as "held" where "held"."code" = ("sent"."value"->>'badgeCode')::text) then array['dangling', 'badgeCode'] when ("sent"."value"->>'deskNumber')::bigint is not null and not exists (select from "desks" as "held" where "held"."number" = ("sent"."value"->>'deskNumber')::bigint) then array['dangling', 'deskNumber'] end as "found" from "sent") as "asked" where "found" is not null),
 "stored" as (insert into "members" ("name", "team_id", "mentor_id", "badge_code", "desk_number") select ("sent"."value"->>'name')::text, ("sent"."value"->>'teamId')::uuid, ("sent"."value"->>'mentorId')::uuid, ("sent"."value"->>'badgeCode')::text, ("sent"."value"->>'deskNumber')::bigint from "sent" where not exists (select from "refused") order by "at" returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused""#;
 
 const UPDATE: &str = r#"with "row" as (
   update "members"
@@ -298,7 +298,7 @@ impl MemberRepository for PostgresMemberRepository {
         let mut attempt = 1;
 
         loop {
-            let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> =
+            let row: Result<(i64, Json<Vec<(usize, String, Option<String>)>>), sqlx::Error> =
                 sqlx::query_as(CREATE_ALL)
                     .bind(Json(&inputs))
                     .fetch_one(&self.pool)
@@ -315,24 +315,34 @@ impl MemberRepository for PostgresMemberRepository {
                     return Ok(MemberImported::Refused(
                         refused
                             .into_iter()
-                            .filter_map(|(index, why)| match why.as_str() {
-                                "teamId" => Some(MemberImportRefusal::Dangling(
-                                    index,
-                                    MemberReference::TeamId,
-                                )),
-                                "mentorId" => Some(MemberImportRefusal::Dangling(
-                                    index,
-                                    MemberReference::MentorId,
-                                )),
-                                "badgeCode" => Some(MemberImportRefusal::Dangling(
-                                    index,
-                                    MemberReference::BadgeCode,
-                                )),
-                                "deskNumber" => Some(MemberImportRefusal::Dangling(
-                                    index,
-                                    MemberReference::DeskNumber,
-                                )),
-                                _ => None,
+                            .filter_map(|(index, why, field)| {
+                                match (why.as_str(), field.as_deref()) {
+                                    ("dangling", Some("teamId")) => {
+                                        Some(MemberImportRefusal::Dangling(
+                                            index,
+                                            MemberReference::TeamId,
+                                        ))
+                                    }
+                                    ("dangling", Some("mentorId")) => {
+                                        Some(MemberImportRefusal::Dangling(
+                                            index,
+                                            MemberReference::MentorId,
+                                        ))
+                                    }
+                                    ("dangling", Some("badgeCode")) => {
+                                        Some(MemberImportRefusal::Dangling(
+                                            index,
+                                            MemberReference::BadgeCode,
+                                        ))
+                                    }
+                                    ("dangling", Some("deskNumber")) => {
+                                        Some(MemberImportRefusal::Dangling(
+                                            index,
+                                            MemberReference::DeskNumber,
+                                        ))
+                                    }
+                                    _ => None,
+                                }
                             })
                             .collect(),
                     ));

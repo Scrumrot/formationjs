@@ -131,15 +131,13 @@ describe("who may", () => {
     // Awaited in the route, a body was read whole before the handler that
     // refuses the caller had been asked.
     // A file of records, the same.
+    expect(routes).toContain("handlers::create(&caller, &*repository, body_of(request)).await\n");
     expect(routes).toContain(
-      "handlers::create(&caller, &*repository, body_of(request.into_body())).await\n",
+      "handlers::create_from_csv(&caller, &*repository, file_of(request)).await\n",
     );
-    expect(routes).toContain(
-      "handlers::create_from_csv(&caller, &*repository, file_of(request.into_body())).await\n",
-    );
-    expect(routes).not.toContain("file_of(request.into_body()).await");
-    expect(routes.split("let body = body_of(request.into_body());")).toHaveLength(3);
-    expect(routes).not.toContain("body_of(request.into_body()).await");
+    expect(routes).not.toContain("file_of(request).await");
+    expect(routes.split("let body = body_of(request);")).toHaveLength(3);
+    expect(routes).not.toContain("body_of(request).await");
     // And each handler that takes one waits for it after it has asked.
     expect(handlers).toContain(
       [
@@ -274,6 +272,66 @@ describe("who may", () => {
   });
 });
 
+// A body can stop arriving for a reason that is neither its length nor the
+// time: the connection went, or what arrived was not the chunks it said it
+// was. The TypeScript bindings answer that 400, as a body that is not one.
+// Here every such read was `TooLarge`, 413, and a file's `Malformed` was a
+// value no route could hand over. Which failure is the limit is axum's to
+// say (its extractor's rejection names it), so a body is read by that.
+describe("a body that stopped arriving part way", () => {
+  const routes = fileOf(emit([field("total", text)]), "routes.rs");
+
+  it("is a file that is malformed, and too large only where it was over the limit", () => {
+    expect(routes).toContain(
+      [
+        "async fn file_of(mut request: Request) -> OrderFile {",
+        "DefaultBodyLimit::max(MAX_CSV_BYTES).apply(&mut request);",
+        "",
+        "match Bytes::from_request(request, &()).await {",
+        "Ok(bytes) => OrderFile::Bytes(bytes.to_vec()),",
+        "Err(error) if out_of_time(&error) => OrderFile::TimedOut,",
+        "Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => OrderFile::TooLarge,",
+        "Err(_) => OrderFile::Malformed,",
+        "}",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("is a JSON body that is malformed, the same", () => {
+    expect(routes).toContain("Err(_) => return OrderBody::Malformed,");
+    // No read answers 413 for whatever stopped it: only the limit does.
+    expect(routes).not.toMatch(/Err\(_\) => (?:return )?Order(?:Body|File)::TooLarge/);
+    expect(routes).not.toContain("to_bytes");
+  });
+
+  it("names what it reads a body with, and nothing of it where no route reads one", () => {
+    expect(routes).toContain("use axum::body::Bytes;\n");
+    expect(routes).toContain(
+      "use axum::extract::rejection::{BytesRejection, FailedToBufferBody, QueryRejection};\n",
+    );
+    expect(routes).toContain(
+      "use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, OriginalUri, Query, Request, State};\n",
+    );
+
+    const listed = fileOf(
+      emit([field("total", text)], { operations: ["list", "read"] }),
+      "routes.rs",
+    );
+
+    expect(listed).toContain("use axum::extract::rejection::QueryRejection;\n");
+    expect(listed).toContain("use axum::extract::{Query, State};\n");
+    expect(listed).not.toMatch(/Bytes|DefaultBodyLimit|FromRequest/);
+
+    const written = fileOf(emit([field("total", text)], { operations: ["update"] }), "routes.rs");
+
+    expect(written).toContain(
+      "use axum::extract::rejection::{BytesRejection, FailedToBufferBody};\n",
+    );
+    expect(written).not.toContain("file_of");
+  });
+});
+
 // Every failure to read a body was once a body too large, 413. A body whose
 // request ran out of time is not that: whoever sent it was answered 408 by
 // whatever keeps the time, and the record of who changed what has to say the
@@ -288,10 +346,15 @@ describe("a body that was cut off by time", () => {
   it("is told from one that was too large by what the read failed with", () => {
     expect(routes).toContain(
       [
-        "let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {",
+        "async fn body_of(mut request: Request) -> OrderBody {",
+        "DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);",
+        "",
+        "let bytes = match Bytes::from_request(request, &()).await {",
         "Ok(bytes) => bytes,",
         "Err(error) if out_of_time(&error) => return OrderBody::TimedOut,",
-        "Err(_) => return OrderBody::TooLarge,",
+        "Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => return OrderBody::TooLarge,",
+        "Err(_) => return OrderBody::Malformed,",
+        "};",
       ].join("\n"),
     );
     // Looked for down the chain of causes: axum wraps what a body failed

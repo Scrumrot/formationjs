@@ -112,6 +112,41 @@ export const listeningFrom = (settings: Settings): Listening => {
 const listed = (setting: string | undefined): readonly string[] =>
   (setting ?? "").split(/\s+/).filter((origin) => origin !== "");
 
+/**
+ * Whether text is an origin as a page's policy writes one: `https`, `http`,
+ * `wss` or `ws`, then `://`, a host and, where there is one, a port, with
+ * nothing after. The host is names of letters, digits and `-` with dots
+ * between, and may begin `*.`, which is the policy's own way of saying every
+ * host under one. The rule, letter for letter, of the Rust program that
+ * serves an app itself (`is_origin`, in its `src/web.rs`): one setting is
+ * read by both and has to mean one thing.
+ *
+ * It is this narrow because of where it goes. Each origin is written into the
+ * `Content-Security-Policy` header as it stands (`policyFor`, in
+ * `src/front.ts`), where a `;` ends one instruction and begins another, and
+ * where `*` and `'unsafe-inline'` are words of the policy's own. Held to
+ * this, what is listed can only ever be one more place the page may speak to.
+ * And a character a header cannot carry would fail each page as it was asked
+ * for, and not here.
+ */
+const isOrigin = (text: string): boolean => {
+  const read =
+    /^(?:https|http|wss|ws):\/\/(?:\*\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::([0-9]+))?$/.exec(
+      text,
+    );
+
+  return read !== null && (read[1] === undefined || Number(read[1]) <= 65_535);
+};
+
+/** A line for each thing `WEB_CONNECT` lists that is not an origin. */
+const misnamed = (settings: Settings): readonly string[] =>
+  listed(said(settings, "WEB_CONNECT"))
+    .filter((entry) => !isOrigin(entry))
+    .map(
+      (entry) =>
+        `WEB_CONNECT lists ${JSON.stringify(entry)}. It is the origins beside its own that the app may send requests to, with spaces between. Each is https, http, wss or ws, then ://, a host and, where it has one, a port, with nothing after it: https://sso.example.com, or https://*.example.com for every host under one. Leave it unset for none.`,
+    );
+
 const given = (setting: string | undefined): setting is string =>
   setting !== undefined && setting !== "";
 
@@ -131,11 +166,14 @@ const TOLD: Readonly<Record<string, string>> = {
 export const told = (settings: Settings): Readonly<Record<string, string>> =>
   Object.fromEntries(
     Object.entries(TOLD).flatMap(([name, from]) => {
-      const value = settings[from];
+      // As the service reads the same settings: what a file leaves around
+      // one is let go, so that the two halves are told one provider and not
+      // one with a line end after it.
+      const value = said(settings, from);
 
       // One that is not set is not said at all, so that the app falls back to
       // what it was built with and not to an empty answer.
-      return given(value) ? [[name, value] as const] : [];
+      return value === undefined ? [] : [[name, value] as const];
     }),
   );
 
@@ -146,9 +184,64 @@ export const told = (settings: Settings): Readonly<Record<string, string>> =>
  * where to send the browser, and hands it the code it comes back with.
  */
 export const speaksTo = (settings: Settings): readonly string[] => [
-  ...[URL.parse(settings["OIDC_ISSUER"] ?? "")?.origin].filter(given),
-  ...listed(settings["WEB_CONNECT"]),
+  ...[originOf(said(settings, "OIDC_ISSUER") ?? "")].filter(given),
+  ...listed(said(settings, "WEB_CONNECT")),
 ];
+
+/**
+ * Where the provider is, as a policy names a place: its scheme, host and
+ * port, and nothing of its path. `undefined` where it is nowhere a policy can
+ * name.
+ *
+ * Read as a browser will read it, and then held to the same letters as an
+ * origin somebody listed (`isOrigin`): what comes back is written into a
+ * header between other rules of the policy.
+ */
+const originOf = (issuer: string): string | undefined => {
+  const address = URL.parse(issuer);
+
+  return address !== null &&
+    (address.protocol === "https:" || address.protocol === "http:") &&
+    isOrigin(address.origin)
+    ? address.origin
+    : undefined;
+};
+
+/**
+ * A line for an `OIDC_ISSUER` the app cannot be served with. The service has
+ * nothing against either. It is serving the page that cannot be done, and
+ * this process does nothing else.
+ *
+ * One with a name or a password in it, what stands before an `@`: the app is
+ * told the setting as it stands (`told`), in a page sent to anyone who asks.
+ * That line does not show the setting, as every other does. It is written
+ * where this process's lines go, and what it would show is the password.
+ *
+ * And one at an address no policy can name. Refused, and not left out: with
+ * the provider missing from the policy the browser refuses every request the
+ * app sends it, and what somebody sees is an app that cannot sign anybody in
+ * and does not say why.
+ */
+const misplaced = (settings: Settings): readonly string[] => {
+  const issuer = said(settings, "OIDC_ISSUER");
+
+  // Nothing to name: the app signs in where it was built to (`unsaid`).
+  if (issuer === undefined) return [];
+
+  const address = URL.parse(issuer);
+
+  if (address !== null && (address.username !== "" || address.password !== "")) {
+    return [
+      "OIDC_ISSUER has a name or a password in it, before an @, and is not shown here for that reason. The app is told where to sign in by the page it is served with, and that page is sent to anyone who asks for it: what the setting holds would be written into it. A provider is named by the address its tokens carry as iss, which has neither.",
+    ];
+  }
+
+  return originOf(issuer) === undefined
+    ? [
+        `OIDC_ISSUER is ${JSON.stringify(issuer)}. The app signs in there, and sends requests there to do it, so the page it is served with has to name the provider among the places it may send requests to: and a page's policy cannot name this one. What it can name is https or http, then ://, a host written in letters, digits, - and dots, and a port where there is one: the provider at https://sso.example.com/realms/app is named as https://sso.example.com.`,
+      ]
+    : [];
+};
 
 /** The setting a deployment names more headers to hand on in. */
 const MORE = "API_FORWARD_HEADERS";
@@ -195,14 +288,53 @@ const TOKEN: Named = { name: "authorization", by: "src/front-settings.ts" };
 export const sentOnFrom = (settings: Settings): SendsOn => sendingOn([TOKEN, ...added(settings)]);
 
 /**
+ * Whether a provider is asked over plain http somewhere other than this
+ * machine. The app asks one over http only at `localhost` or `127.0.0.1`
+ * (`overHttp`, in `src/web/session.ts`), which is how one is run while
+ * developing, and refuses any other before it has sent a request.
+ */
+const overHttpElsewhere = (issuer: string | undefined): boolean => {
+  const address = URL.parse(issuer ?? "");
+
+  return (
+    address !== null &&
+    address.protocol === "http:" &&
+    address.hostname !== "localhost" &&
+    address.hostname !== "127.0.0.1"
+  );
+};
+
+/**
  * What to say when the process starts, where a setting the app will want is
  * not there. Said and not refused: an app built with `VITE_OIDC_ISSUER` and
  * `VITE_OIDC_CLIENT_ID` carries its own, and is served as it is.
+ *
+ * And where the provider is over plain http and not on this machine, which
+ * the app will not sign anybody in at. Said and not refused here too: the
+ * service takes such a provider's tokens when it is told to
+ * (`OIDC_JWKS_UNENCRYPTED`), for callers that are not this app.
  */
-export const unsaid = (settings: Settings): readonly string[] =>
-  ["OIDC_ISSUER", "OIDC_CLIENT_ID"]
-    .filter((name) => !given(settings[name]))
+export const unsaid = (settings: Settings): readonly string[] => [
+  ...["OIDC_ISSUER", "OIDC_CLIENT_ID"]
+    .filter((name) => said(settings, name) === undefined)
     .map(
       (name) =>
         `${name} is not set: the app will sign in where it was built to (VITE_${name}), and say it has nowhere to, if that was nowhere.`,
-    );
+    ),
+  ...(overHttpElsewhere(said(settings, "OIDC_ISSUER"))
+    ? [
+        "OIDC_ISSUER is over plain http and is not on this machine: the app will sign nobody in there. It asks a provider over http only at localhost or 127.0.0.1, which is how one is run while developing, and any other has to be https. The service takes that provider's tokens as it is told to, whoever sends them.",
+      ]
+    : []),
+];
+
+/**
+ * One line for each setting read here that cannot be what its name says.
+ * `src/web-server.ts` stops on any, beside what `listeningFrom` and
+ * `sentOnFrom` refuse, so that everything wrong is said at once and before
+ * anything is served.
+ */
+export const unusable = (settings: Settings): readonly string[] => [
+  ...misplaced(settings),
+  ...misnamed(settings),
+];

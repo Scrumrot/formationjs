@@ -35,6 +35,7 @@ import {
 
 import type { Guard } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
+import { auditEntryType } from "./emit-audit-entry.js";
 import {
   CSV_LIMIT,
   CSV_MESSAGES,
@@ -1142,13 +1143,25 @@ const versioning = (resource: Resource, names: ServerNames): readonly string[] =
         " * name. A tag is compared without the `W/` that a proxy which compresses an",
         " * answer puts before it: that changes how the record was written out, and",
         " * not the record.",
+        " *",
+        " * The record's version is worked out once, and only for a header that is a",
+        " * list of tags: it is the record written out and hashed, and asked of every",
+        " * tag in turn it was that as many times as the header had tags.",
         " */",
         // The pattern is written where it is asked and not as a constant of the
         // module: a constant's name is one more that no resource could be called.
-        `const matches = (ifMatch: string, record: ${names.recordType}): boolean =>`,
-        '  ifMatch.trim() === "*" ||',
-        '  (/^[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*(?:,[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*)*$/.test(ifMatch) &&',
-        '    (ifMatch.match(/"[^"]*"/g) ?? []).some((tag) => tag === versionOf(record)));',
+        // The version is bound before the tags are gone through, and not asked
+        // for inside what goes through them. Not `includes(versionOf(record))`,
+        // which asks once too: over `match(...) ?? []` it does not compile, the
+        // empty list being one of nothing and `includes` then taking nothing.
+        `const matches = (ifMatch: string, record: ${names.recordType}): boolean => {`,
+        'if (ifMatch.trim() === "*") return true;',
+        'if (!/^[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*(?:,[ \\t]*(?:W\\/)?"[^"]*"[ \\t]*)*$/.test(ifMatch)) return false;',
+        "",
+        "const version = versionOf(record);",
+        "",
+        'return (ifMatch.match(/"[^"]*"/g) ?? []).some((tag) => tag === version);',
+        "};",
         "",
         "// The record is not the one the request says was read: someone has written to it",
         "// since. Nothing was written, and what is held now is a read away.",
@@ -1222,24 +1235,80 @@ export const csvHelpers = (resource: Resource, names: ServerNames): readonly str
           "",
         ]),
     "/**",
-    ` * Whether a request's \`Accept\` header asks for the list as CSV: whether any of`,
-    ` * its entries names \`${CSV_MEDIA_TYPE}\`, in any case and whatever parameters it has,`,
-    ' * unless one of them is `q=0`, which is how a client says "anything but this".',
-    " * Nothing else is CSV, a type with a wildcard in it among it: a client that",
-    " * has always been answered JSON goes on being answered JSON.",
+    ` * Whether a request's \`Accept\` header asks for the list as CSV: it names`,
+    ` * \`${CSV_MEDIA_TYPE}\`, in any case and whatever parameters it has, with a weight above`,
+    " * nothing, and does not weigh JSON more. A type with a wildcard in it is never",
+    " * a request for CSV: a client that has always been answered JSON goes on being",
+    " * answered JSON.",
+    " *",
+    " * A weight is `q=` and a number from 0 to 1 with up to three decimals, read",
+    " * here in thousandths so that nothing is compared as a fraction. An entry with",
+    " * none weighs 1, and so does one whose weight is not written that way. An",
+    " * entry that states two weighs the less of them: `q=1;q=0` still says",
+    ' * "anything but this", as it always has here. A type named twice weighs the',
+    " * most it was given.",
+    " *",
+    // The widest wildcard is said in words: written out, it would end this
+    // comment in the module it is written into.
+    " * JSON's weight is what the header gives `application/json`, or failing that",
+    " * any `application` type, or failing that any type at all: JSON is what",
+    " * anything else is answered with, so a wildcard speaks for it, the nearer one",
+    " * first. Named by none of them it weighs nothing. So a header of",
+    " * `application/json, text/csv;q=0.1` is answered JSON, which it prefers, where",
+    " * every entry that named CSV used to be taken for a request for it.",
+    " *",
+    " * The header is cut at the commas and semicolons that are outside quotes. A",
+    ' * parameter may hold either in quotes (`ext="a,b"`), and cut at every comma',
+    " * the entry ended there: a weight of nothing after it was read as some other",
+    " * entry's. A header with a quote that is never closed is read as none, since",
+    " * there is no telling where its entries end.",
     " *",
     " * A header that holds anything but printable ASCII, spaces and tabs is read as",
     " * none. The Rust output cannot read such a header as text at all, and the two",
     " * must not answer one request in two ways.",
     " */",
-    "const asksForCsv = (accept: string | undefined): boolean =>",
-    "accept !== undefined &&",
-    "/^[\\t\\x20-\\x7e]*$/.test(accept) &&",
-    `accept.split(",").some((entry) => {`,
-    `const [type = "", ...parameters] = entry.split(";").map((part) => part.replace(/^[ \\t]+|[ \\t]+$/g, ""));`,
+    "const asksForCsv = (accept: string | undefined): boolean => {",
+    "if (",
+    "accept === undefined ||",
+    "!/^[\\t\\x20-\\x7e]*$/.test(accept) ||",
+    '!/^(?:[^"]|"(?:[^"\\\\]|\\\\.)*")*$/.test(accept)',
+    ") {",
+    "return false;",
+    "}",
     "",
-    `return type.toLowerCase() === ${tsString(CSV_MEDIA_TYPE)} && !parameters.some((parameter) => /^q=0(?:\\.0{0,3})?$/i.test(parameter));`,
+    "// Each entry as the type it names and its weight, in thousandths.",
+    'const entries = (accept.match(/(?:[^",]|"(?:[^"\\\\]|\\\\.)*")+/g) ?? []).map((entry) => {',
+    'const [type = "", ...parameters] = (entry.match(/(?:[^";]|"(?:[^"\\\\]|\\\\.)*")+/g) ?? []).map(',
+    '(part) => part.replace(/^[ \\t]+|[ \\t]+$/g, ""),',
+    ");",
+    "// The least of the weights an entry states, and 1 where it states none. One",
+    "// weight is all HTTP gives an entry: of two, a weight of nothing is the one",
+    "// that is believed, as it was when only that weight was looked for.",
+    "const weight = parameters",
+    ".flatMap((parameter) => {",
+    "const stated = /^q=(?:(1)(?:\\.0{0,3})?|0(?:\\.(\\d{0,3}))?)$/i.exec(parameter);",
+    "",
+    "return stated === null",
+    "? []",
+    ': [stated[1] === undefined ? Number((stated[2] ?? "").padEnd(3, "0")) : 1000];',
+    "})",
+    ".reduce((least, stated) => Math.min(least, stated), 1000);",
+    "",
+    "return { type: type.toLowerCase(), weight };",
     "});",
+    "// The most a type was given, or nothing where no entry names it.",
+    "const weightOf = (type: string): number | undefined =>",
+    "entries",
+    ".filter((entry) => entry.type === type)",
+    ".reduce<number | undefined>(",
+    "(most, entry) => (most === undefined || entry.weight > most ? entry.weight : most),",
+    "undefined,",
+    ");",
+    `const csv = weightOf(${tsString(CSV_MEDIA_TYPE)}) ?? 0;`,
+    'const json = weightOf("application/json") ?? weightOf("application/*") ?? weightOf("*/*") ?? 0;',
+    "",
+    "return csv > 0 && csv >= json;",
+    "};",
     "",
     "/**",
     " * What a spreadsheet takes a cell for a formula by, where the cell starts with",
@@ -1705,65 +1774,66 @@ const auditTypes = (
   " * addresses, which are personal data where the people are: who may read the",
   " * entries is to be decided with that in mind.",
   " */",
-  `export type ${AUDIT_ENTRY_TYPE} = Readonly<{`,
-  "  /** Which resource, by the name its routes are served under. */",
-  "  resource: string;",
-  `  operation: ${attempts(resource, audited)
-    .map((attempt) => tsString(attempt))
-    .join(" | ")};`,
-  "  /**",
-  ...(keepsReads(audited)
-    ? [
-        "   * Which record: as the address named it, or as a create made it. Absent for",
-        "   * a list, which names none, and for a create that made none.",
-      ]
-    : [
-        "   * Which record: as the address named it, or as a create made it. Absent for",
-        "   * a create that made none.",
-      ]),
-  "   */",
-  "  key?: string;",
-  ...(guarded
-    ? [
-        keepsReads(audited)
-          ? "  /** Who asked, as the app identified them. */"
-          : "  /** Who tried, as the app identified them. */",
-        `  caller: ${CALLER_TYPE};`,
-      ]
-    : []),
-  "  /**",
-  ...(keepsReads(audited)
-    ? [
-        "   * What it was answered with. Something was changed for the 200, 201 and 204",
-        "   * of an operation that changes a record, and for nothing else.",
-      ]
-    : [
-        "   * What the attempt was answered with. Something was changed for 200, 201 and",
-        "   * 204, and for nothing else.",
-      ]),
-  "   */",
-  "  status: number;",
-  ...(countsListed(resource, audited)
-    ? [
-        "  /**",
-        "   * How many records were handed over: the length of the page a list was",
-        "   * answered with. There for a list that was answered with one (200), and",
-        "   * for nothing else. Which records, and what they hold, is not said.",
-        "   */",
-        "  returned?: number;",
-      ]
-    : []),
-  ...(attempts(resource, audited).includes("create")
-    ? [
-        "  /**",
-        "   * How many records a file of them stored: there for a create from a file",
-        "   * that stored them (201), and for nothing else. Which records, and what",
-        "   * they hold, is not said.",
-        "   */",
-        "  created?: number;",
-      ]
-    : []),
-  `}> & ${ARRIVED_TYPE};`,
+  // The parts and how each is typed are the app's too (`auditEntryType`):
+  // what is said here is what this resource's own entry holds of them.
+  ...auditEntryType({
+    resource: ["  /** Which resource, by the name its routes are served under. */"],
+    operation: { doc: [], attempts: attempts(resource, audited) },
+    key: [
+      "  /**",
+      ...(keepsReads(audited)
+        ? [
+            "   * Which record: as the address named it, or as a create made it. Absent for",
+            "   * a list, which names none, and for a create that made none.",
+          ]
+        : [
+            "   * Which record: as the address named it, or as a create made it. Absent for",
+            "   * a create that made none.",
+          ]),
+      "   */",
+    ],
+    caller: guarded
+      ? {
+          doc: [
+            keepsReads(audited)
+              ? "  /** Who asked, as the app identified them. */"
+              : "  /** Who tried, as the app identified them. */",
+          ],
+          optional: false,
+        }
+      : undefined,
+    status: [
+      "  /**",
+      ...(keepsReads(audited)
+        ? [
+            "   * What it was answered with. Something was changed for the 200, 201 and 204",
+            "   * of an operation that changes a record, and for nothing else.",
+          ]
+        : [
+            "   * What the attempt was answered with. Something was changed for 200, 201 and",
+            "   * 204, and for nothing else.",
+          ]),
+      "   */",
+    ],
+    returned: countsListed(resource, audited)
+      ? [
+          "  /**",
+          "   * How many records were handed over: the length of the page a list was",
+          "   * answered with. There for a list that was answered with one (200), and",
+          "   * for nothing else. Which records, and what they hold, is not said.",
+          "   */",
+        ]
+      : undefined,
+    created: attempts(resource, audited).includes("create")
+      ? [
+          "  /**",
+          "   * How many records a file of them stored: there for a create from a file",
+          "   * that stored them (201), and for nothing else. Which records, and what",
+          "   * they hold, is not said.",
+          "   */",
+        ]
+      : undefined,
+  }),
   "",
   "/**",
   " * Where entries go, which is the app's to say. It is waited for before the",

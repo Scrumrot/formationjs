@@ -285,6 +285,8 @@ export type AuditEntry = Readonly<{
   status: number;
   /** How many records a list handed over, for one that was answered with a page. */
   returned?: number;
+  /** How many records a file of them stored, for a create from a file that stored them. */
+  created?: number;
 }> &
   Arrived;
 

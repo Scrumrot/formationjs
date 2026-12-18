@@ -526,7 +526,11 @@ export const identifyFrom = (
       : {
           verified: {
             header: verifiedHeader,
-            value: environment["CLIENT_CERT_VERIFIED_VALUE"] || VERIFIED,
+            // Read as every other setting is, with what a file leaves around
+            // it let go. As it was written, a line end after the word (a
+            // secret kept in a file has one) was part of what the header had
+            // to say, no proxy says it, and every caller was nobody.
+            value: settingIn(environment, "CLIENT_CERT_VERIFIED_VALUE") || VERIFIED,
           },
         }),
     roles: roles === "" ? {} : rolesIn(roles),

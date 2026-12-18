@@ -59,16 +59,26 @@ const everyField = (field: FieldNode): readonly FieldNode[] =>
   everyPlaced(field).map((placed) => placed.field);
 
 /**
- * A field, with the branch of a union it is declared in, where it is in one:
- * straight in it, or further down, in a section or a row of the branch's.
+ * A field, with every branch of a union it is declared in, outermost first:
+ * straight in one, or further down, in a section or a row of the branch's,
+ * or in a branch of a union that is itself in one.
  *
  * Further down too, because that is where two branches differ as often as
  * not: a pickup's `shipping.address` that may be left out beside a
  * delivery's that may not. Kept only for a branch's own fields, such an
  * address was asked of neither branch, and what it requires was required of
  * a pickup.
+ *
+ * And every branch, not the nearest. A union in a branch of another is
+ * declared once for each branch of the outer one, and what its fields are
+ * differs by that: `customs` in the standard carrier's branch may be left
+ * out of a local shipment and not of one abroad. Kept with the carrier's
+ * branch alone, the first of those said "left out under the standard
+ * carrier", the form took a blank `customs` out of a shipment abroad as
+ * well, and the schema refused it for a section the form itself had
+ * removed.
  */
-type Placed = Readonly<{ field: FieldNode; branch?: Branch }>;
+type Placed = Readonly<{ field: FieldNode; within: readonly Branch[] }>;
 
 /**
  * Which union, by its path pattern, the property that says which branch it is
@@ -76,29 +86,27 @@ type Placed = Readonly<{ field: FieldNode; branch?: Branch }>;
  */
 type Branch = Readonly<{ under: string; tag: string; is: string | number }>;
 
-const everyPlaced = (field: FieldNode, branch?: Branch): readonly Placed[] => {
+const everyPlaced = (field: FieldNode, within: readonly Branch[] = []): readonly Placed[] => {
   const variant = variantFieldOf(field);
   const alternative = alternativeFieldOf(field);
 
   return [
-    { field, ...(branch === undefined ? {} : { branch }) },
+    { field, within },
     ...(field.shape.kind === "object"
-      ? field.shape.fields.flatMap((child) => everyPlaced(child, branch))
+      ? field.shape.fields.flatMap((child) => everyPlaced(child, within))
       : isListField(field)
-        ? everyPlaced(rowField(field), branch)
+        ? everyPlaced(rowField(field), within)
         : variant !== undefined
           ? variant.variants.flatMap((one) =>
               one.fields.flatMap((child) =>
-                // The nearest union is the one whose branches declare it.
-                everyPlaced(child, {
-                  under: pathPattern(field.path),
-                  tag: variant.discriminator,
-                  is: one.tag,
-                }),
+                everyPlaced(child, [
+                  ...within,
+                  { under: pathPattern(field.path), tag: variant.discriminator, is: one.tag },
+                ]),
               ),
             )
           : alternative !== undefined
-            ? everyPlaced(rowField(alternative.list), branch)
+            ? everyPlaced(rowField(alternative.list), within)
             : []),
   ];
 };
@@ -139,14 +147,16 @@ export const leftOutOf = (
   });
 };
 
-type BranchLeftOut = LeftOut & Branch;
+/** A part, and every branch it is declared in, outermost first: at least one. */
+type BranchLeftOut = LeftOut & Readonly<{ within: readonly Branch[] }>;
 
 /**
  * The parts left out in some branches of a union and not in others that
  * declare a field of the same name: an address a pickup may have and a
- * delivery must. These are asked of the branch that is chosen. Left to the
- * rule above, such a part was left out of neither, and what the optional one
- * requires was required of a pickup too.
+ * delivery must. These are asked of the branches that are chosen, every one
+ * the part stands under (see `Placed`). Left to the rule above, such a part
+ * was left out of neither, and what the optional one requires was required
+ * of a pickup too.
  */
 export const branchLeftOutOf = (
   fields: readonly FieldNode[],
@@ -156,20 +166,23 @@ export const branchLeftOutOf = (
 
   return fields
     .flatMap((field) => everyPlaced(field))
-    .flatMap(({ field, branch }) => {
+    .flatMap(({ field, within }) => {
       const pattern = pathPattern(field.path);
 
-      return branch !== undefined && mayBeLeftOut(field) && !everywhere.includes(pattern)
-        ? [{ pattern, as: emptyOf(field, policy), ...branch }]
+      return within.length > 0 && mayBeLeftOut(field) && !everywhere.includes(pattern)
+        ? [{ pattern, as: emptyOf(field, policy), within }]
         : [];
     });
 };
+
+const branchText = (branch: Branch): string =>
+  `{ under: ${jsonText(branch.under)}, tag: ${jsonText(branch.tag)}, is: ${jsonText(branch.is)} }`;
 
 const branchTable = (parts: readonly BranchLeftOut[]): string =>
   `[${parts
     .map(
       (part) =>
-        `{ at: ${jsonText(part.pattern)}, under: ${jsonText(part.under)}, tag: ${jsonText(part.tag)}, is: ${jsonText(part.is)}, as: ${String(part.as)} }`,
+        `{ at: ${jsonText(part.pattern)}, within: [${part.within.map(branchText).join(", ")}], as: ${String(part.as)} }`,
     )
     .join(", ")}]`;
 
@@ -226,14 +239,15 @@ const nullAt: readonly string[] = ${patternList(asNull)};
             ? `
 /**
  * The parts only some branches of a union let be left out, where another
- * declares a field of the same name: which union, which property of it says
- * the branch, and what it says of the one that does.
+ * declares a field of the same name. \`within\` is every union the part is
+ * in, outermost first: which union, which property of it says the branch,
+ * and what it says of the one that does. A part is left out only where all
+ * of them say so: a union in a branch of another is not the same union in
+ * the branch beside it.
  */
 const leftOutInBranch: readonly Readonly<{
   at: string;
-  under: string;
-  tag: string;
-  is: string | number;
+  within: readonly Readonly<{ under: string; tag: string; is: string | number }>[];
   as: null | undefined;
 }>[] = ${branchTable(branched)};
 `
@@ -279,12 +293,15 @@ const sentAt = (value: unknown, pattern: string${inBranch ? ", above: Above = []
       : value;
 ${
   inBranch
-    ? `  // Asked of the union the part is in, however far above it that is: a
-  // part may be a section of a section of the branch.
+    ? `  // Asked of every union the part is in, however far above it each is: a
+  // part may be a section of a section of the branch, and the branch may be
+  // of a union in a branch of another.
   const branch = leftOutInBranch.find(
     (part) =>
       part.at === pattern &&
-      above.some(([at, section]) => at === part.under && section[part.tag] === part.is),
+      part.within.every((one) =>
+        above.some(([at, section]) => at === one.under && section[one.tag] === one.is),
+      ),
   );
 
   if (branch !== undefined && nothingIn(held)) return branch.as;

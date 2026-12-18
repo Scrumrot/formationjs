@@ -532,9 +532,20 @@ to 3600, and any of them there and empty taken for unset. One that cannot be wha
 name says stops this process with a line that says so (`listeningFrom`, in
 `web/src/front-settings.ts`).
 
+Each origin in `WEB_CONNECT` is held to being one: `https`, `http`, `wss` or `ws`, then
+`://`, a host (which may begin `*.`) and a port where it has one, with nothing after.
+Anything else (a path, a `;`, one of the policy's own words such as `*` or
+`'unsafe-inline'`) stops this process too, with a line that says so (`unusable`, in
+`web/src/front-settings.ts`): each is written into every page's policy as it stands.
+
 The provider's origin is added to what the app may speak to. One that takes a sign-in's
 code at another origin than its issuer's needs that one in `WEB_CONNECT`: the browser's
 console names the origin the policy refused.
+
+An `OIDC_ISSUER` with a name or a password in it stops this process, and so does one at an
+address a page's policy cannot name: the app is told the setting in a page sent to anyone
+who asks, and has to be let speak to the provider. One over plain http that is not on this
+machine is said as the process starts, and not refused: the app will sign nobody in there.
 
 It answers plain HTTP, like the service. TLS ends at whatever is in front of it, and that
 is the only thing that needs to be: the service is reached through here.

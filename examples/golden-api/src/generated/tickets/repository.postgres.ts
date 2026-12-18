@@ -73,10 +73,10 @@ const SORTED: Readonly<Record<TicketSort["by"], readonly [ascending: string, des
 const CREATE = `insert into "tickets" ("subject", "body", "priority", "email", "status")
 values ($1, $2, $3, $4, $5)
 returning ${COLUMNS}`;
-const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record(null::"tickets", "row"."value") as "record"),
-"refused" as (select 0 as "index", '' as "why" where false),
+const CREATE_ALL = `with "sent" as (select "row"."formation:at", "record".* from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "formation:at") cross join lateral jsonb_populate_record((select "formation:row" from "tickets" as "formation:row" where false), "row"."value") as "record"),
+"refused" as (select 0 as "index", '' as "why", '' as "field" where false),
 "stored" as (insert into "tickets" ("subject", "body", "priority", "email", "status") select "subject", "body", "priority", "email", "status" from "sent" where not exists (select from "refused") order by "formation:at" returning 1)
-select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
+select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from "refused") as "refused"`;
 const UPDATE = `update "tickets"
 set "subject" = $2, "body" = $3, "priority" = $4, "email" = $5
 where "id" = $1

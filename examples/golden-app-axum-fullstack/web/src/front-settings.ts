@@ -106,6 +106,41 @@ const listed = (setting: string | undefined): readonly string[] =>
   (setting ?? "").split(/\s+/).filter((origin) => origin !== "");
 
 /**
+ * Whether text is an origin as a page's policy writes one: `https`, `http`,
+ * `wss` or `ws`, then `://`, a host and, where there is one, a port, with
+ * nothing after. The host is names of letters, digits and `-` with dots
+ * between, and may begin `*.`, which is the policy's own way of saying every
+ * host under one. The rule, letter for letter, of the Rust program that
+ * serves an app itself (`is_origin`, in its `src/web.rs`): one setting is
+ * read by both and has to mean one thing.
+ *
+ * It is this narrow because of where it goes. Each origin is written into the
+ * `Content-Security-Policy` header as it stands (`policyFor`, in
+ * `src/front.ts`), where a `;` ends one instruction and begins another, and
+ * where `*` and `'unsafe-inline'` are words of the policy's own. Held to
+ * this, what is listed can only ever be one more place the page may speak to.
+ * And a character a header cannot carry would fail each page as it was asked
+ * for, and not here.
+ */
+const isOrigin = (text: string): boolean => {
+  const read =
+    /^(?:https|http|wss|ws):\/\/(?:\*\.)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::([0-9]+))?$/.exec(
+      text,
+    );
+
+  return read !== null && (read[1] === undefined || Number(read[1]) <= 65_535);
+};
+
+/** A line for each thing `WEB_CONNECT` lists that is not an origin. */
+const misnamed = (settings: Settings): readonly string[] =>
+  listed(said(settings, "WEB_CONNECT"))
+    .filter((entry) => !isOrigin(entry))
+    .map(
+      (entry) =>
+        `WEB_CONNECT lists ${JSON.stringify(entry)}. It is the origins beside its own that the app may send requests to, with spaces between. Each is https, http, wss or ws, then ://, a host and, where it has one, a port, with nothing after it: https://sso.example.com, or https://*.example.com for every host under one. Leave it unset for none.`,
+    );
+
+/**
  * What the app is told: a `<meta>` in its page for each, by name. Nothing
  * here is a secret, and nothing that is one may be added: the page is sent to
  * anyone who asks for it.
@@ -118,7 +153,8 @@ export const told = (_settings: Settings): Readonly<Record<string, string>> => (
  * (`connect-src`, in `src/front.ts`). `WEB_CONNECT` adds to it where the app
  * is deployed: origins, with spaces between.
  */
-export const speaksTo = (settings: Settings): readonly string[] => listed(settings["WEB_CONNECT"]);
+export const speaksTo = (settings: Settings): readonly string[] =>
+  listed(said(settings, "WEB_CONNECT"));
 
 /** The setting a deployment names more headers to hand on in. */
 const MORE = "API_FORWARD_HEADERS";
@@ -157,3 +193,11 @@ export const sentOnFrom = (settings: Settings): SendsOn => sendingOn(added(setti
 
 /** What to say when the process starts, where a setting the app will want is not there. */
 export const unsaid = (_settings: Settings): readonly string[] => [];
+
+/**
+ * One line for each setting read here that cannot be what its name says.
+ * `src/web-server.ts` stops on any, beside what `listeningFrom` and
+ * `sentOnFrom` refuse, so that everything wrong is said at once and before
+ * anything is served.
+ */
+export const unusable = (settings: Settings): readonly string[] => misnamed(settings);

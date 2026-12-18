@@ -107,6 +107,66 @@ describe("reading a check", () => {
     expect(reading.unread.map(({ text }) => text)).toEqual(["(qty % 2) = 0"]);
   });
 
+  it("takes a cast off only where it is a cast of the whole side, to a type and nothing after", () => {
+    // A sum of two columns, the first of them cast: not a rule about the first.
+    expect(read("((((amount)::numeric + credit) >= (0)::numeric))")).toEqual({
+      rules: [],
+      unread: [
+        { text: "((amount)::numeric + credit) >= (0)::numeric", names: ["amount", "credit"] },
+      ],
+    });
+    // Written by hand: what follows the cast is the rest of the condition.
+    expect(read("(price >= 10::numeric OR is_free)").rules).toEqual([]);
+    expect(read("(qty >= 0::numeric + bonus)").rules).toEqual([]);
+    expect(read("(qty + bonus::numeric >= 0)").rules).toEqual([]);
+    expect(read("(code::text || suffix ~ '^[A-Z]+$')").rules).toEqual([]);
+    // The casts that are of the whole side are still taken off, one after another too.
+    expect(rules("(((qty)::numeric >= 0.5))")).toEqual([
+      { kind: "bound", column: "qty", op: ">=", value: 0.5 },
+    ]);
+    expect(rules("(qty >= '5'::integer::numeric)")).toEqual([
+      { kind: "bound", column: "qty", op: ">=", value: 5 },
+    ]);
+    expect(rules("(starts <= '10'::numeric(4,1))")).toEqual([
+      { kind: "bound", column: "starts", op: "<=", value: 10 },
+    ]);
+    expect(rules("(stamp_tz = ANY (ARRAY['a'::character varying(3), 'b'::public.kind]))")).toEqual([
+      { kind: "one-of", column: "stamp_tz", values: ["a", "b"] },
+    ]);
+  });
+
+  it("does not read a column cast to a type that changes its value as the column", () => {
+    // 9.5 passes this check, and would not pass a minimum of 10.
+    expect(read("(((price)::integer >= 10))").rules).toEqual([]);
+    // Cut to three characters before it is counted or matched.
+    expect(read("((char_length((name)::character varying(3)) >= 2))").rules).toEqual([]);
+    expect(read("(((code)::character(1) ~ '^[A-Z]$'::text))").rules).toEqual([]);
+  });
+
+  it("reads no part of a check as a rule where an OR stands beside its ANDs", () => {
+    // AND binds tighter: the bound on qty is half of one alternative.
+    const reading = read("(qty >= 0 AND status = 'open' OR status = 'cancelled')");
+
+    expect(reading.rules).toEqual([]);
+    expect(reading.unread.map(({ text }) => text)).toEqual([
+      "qty >= 0 AND status = 'open' OR status = 'cancelled'",
+    ]);
+    expect(read("(status = 'cancelled' OR qty >= 0 AND qty <= 9)").rules).toEqual([]);
+    expect(read("(qty >= 0 AND kind = ANY (ARRAY['a'::text]) OR flag)").rules).toEqual([]);
+    // A CASE's conditions decide, and do not have to hold.
+    expect(
+      read("(CASE WHEN kind = 'x' THEN true ELSE flag AND qty >= 0 AND other END)").rules,
+    ).toEqual([]);
+    // An OR inside one part leaves the other parts the rules they are.
+    expect(rules("(((qty >= 0) AND ((a > 0) OR (b > 0))))")).toEqual([
+      { kind: "bound", column: "qty", op: ">=", value: 0 },
+    ]);
+  });
+
+  it("reads a list only where it is the whole of its side", () => {
+    expect(read("(kind = ANY (ARRAY['a'::text, 'b'::text]) IS NOT FALSE)").rules).toEqual([]);
+  });
+
   it("reads a check nested deeper than it unwraps as one it does not recognise, and does not fail", () => {
     const deep = `(${"(".repeat(5000)}qty > 0${")".repeat(5000)})`;
 

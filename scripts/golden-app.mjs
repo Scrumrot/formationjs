@@ -394,16 +394,16 @@ const faults = [
   {
     name: "a write that goes over whatever version it was held to",
     file: HANDLERS,
-    from: ".some((tag) => tag === versionOf(record)));",
-    // The record is still read, so that the fault compiles: a parameter
-    // nothing reads does not.
-    to: ".some((tag) => tag === versionOf(record) || tag.length > 0));",
+    from: ".some((tag) => tag === version);",
+    // The version is still read, so that the fault compiles: a name nothing
+    // reads does not.
+    to: ".some((tag) => tag === version || tag.length > 0);",
   },
   {
     name: "a write that is refused whatever version it names",
     file: HANDLERS,
-    from: ".some((tag) => tag === versionOf(record)));",
-    to: ".some((tag) => tag === `not ${versionOf(record)}`));",
+    from: ".some((tag) => tag === version);",
+    to: ".some((tag) => tag === `not ${version}`);",
   },
   // A list asked for as CSV is the same list as the JSON one, written as a
   // file. The project's tests hold every file to the JSON list beside it, so

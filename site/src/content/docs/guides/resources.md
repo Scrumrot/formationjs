@@ -224,6 +224,8 @@ the same records, narrowed, sorted and refused as the JSON list is:
 curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -o orders.csv
 ```
 
+- **When.** Where `Accept` names `text/csv` and does not weigh JSON more. A header of
+  `application/json, text/csv;q=0.1` is answered JSON, and so is `*/*`.
 - **How much.** Up to 10,000 records, which is also how many when no `limit` is given.
   `X-Total-Count` says how many the list has, so a file cut short shows it, and `offset`
   has the rest.

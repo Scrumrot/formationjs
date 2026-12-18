@@ -201,10 +201,15 @@ const versionIn = (response: Response): { version?: string } => {
  * A file out of a response, as the text it is, or `UNDECODED` where it is not
  * CSV or did not arrive whole. Its byte order mark is kept: `response.text()`
  * would take it off, and a spreadsheet reads UTF-8 by it.
+ *
+ * CSV is what the answer's type says it is: the type itself, before any
+ * parameter and in any case. A type that only starts as it does is another
+ * type, and what it holds is not known to be a file of records.
  */
 const csvIn = async (response: Response): Promise<string | typeof UNDECODED> => {
-  if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/csv"))
-    return UNDECODED;
+  const type = (response.headers.get("content-type") ?? "").split(";")[0] ?? "";
+
+  if (type.trim().toLowerCase() !== "text/csv") return UNDECODED;
 
   try {
     return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());
@@ -215,24 +220,41 @@ const csvIn = async (response: Response): Promise<string | typeof UNDECODED> => 
 
 /**
  * How many records a file holds: its rows, but the one that names the
- * columns. A row ends with CR LF, and one inside a cell is inside quotes, a
- * quote inside a cell being written twice, so a row ends where CR LF comes
- * after an even number of quotes: in every other piece between them.
+ * columns, and never fewer than none. A file with nothing in it has no such
+ * row to leave out, and holds no records.
+ *
+ * A row ends at a line end, and one inside a cell is inside quotes, a quote
+ * inside a cell being written twice, so a row ends where a line end comes
+ * after an even number of quotes: in every other piece between them. The
+ * routes end a row with CR LF. LF alone and CR alone end one too: whatever is
+ * on the way may have written the lines again, and a file of records counted
+ * as none would be said to hold none. What follows the last line end is a
+ * row as well, where anything does.
  */
-const rowsIn = (csv: string): number =>
-  csv
+const rowsIn = (csv: string): number => {
+  const ended = csv
     .split('"')
     .filter((_, at) => at % 2 === 0)
-    .reduce((count, piece) => count + piece.split("\r\n").length - 1, 0) - 1;
+    .reduce((count, piece) => count + piece.split(/\r\n|\r|\n/).length - 1, 0);
+  // The byte order mark is not a row, and nor is nothing at all.
+  const unended = /[^\r\n]$/.test(csv.replace(/^\uFEFF/, "")) ? 1 : 0;
+
+  return Math.max(0, ended + unended - 1);
+};
 
 /**
  * How many records the list has as it was narrowed: `X-Total-Count`, where
  * it is a whole number, and `UNDECODED` where it is not one or not there.
+ *
+ * A whole number as the routes write one: digits and nothing else. `Number`
+ * alone reads the empty text as 0, which is a list of none, and takes
+ * `1e3` and `0x10` for numbers too.
  */
 const totalIn = (response: Response): number | typeof UNDECODED => {
-  const total = Number(response.headers.get("x-total-count") ?? Number.NaN);
+  const sent = response.headers.get("x-total-count") ?? "";
+  const total = /^[0-9]+$/.test(sent) ? Number(sent) : Number.NaN;
 
-  return Number.isSafeInteger(total) && total >= 0 ? total : UNDECODED;
+  return Number.isSafeInteger(total) ? total : UNDECODED;
 };
 
 /**

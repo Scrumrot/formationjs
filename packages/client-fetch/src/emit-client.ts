@@ -204,16 +204,16 @@ const exportsCsv = (input: ClientAdapterInput): boolean =>
 const importsCsv = (input: ClientAdapterInput): boolean =>
   supports(input.resource, "create") && isOurs(input);
 
-/** Whether any reply carries one record, as opposed to a page of them. */
-const carriesRecord = (resource: Resource): boolean =>
-  supports(resource, "read") || writes(resource);
-
 const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /**
- * Whether any method reads a JSON body out of a response, and so needs
- * `decode`. Every operation but delete does, and what each reads is a record
- * or a page of them, so this is also whether the record's wire type is needed.
+ * Whether any reply carries a record or a page of them, and so whether the
+ * record's wire type is needed: every operation but delete has one that does.
+ *
+ * Not whether `decode` is written, which this once also decided. A remove
+ * that can be told what points at the record reads a body too, so a resource
+ * that only deletes and is pointed at had a reader with no decoder under it.
+ * What is written of the readers is decided by what calls them (`reached`).
  */
 const decodes = (resource: Resource): boolean =>
   resource.operations.some((operation) => operation !== "delete");
@@ -505,9 +505,60 @@ const members = (
 };
 
 /**
- * Reading a reply, emitted reader by reader: only the ones some method of
- * this client calls, because one declared and never called does not compile
- * where this code lands.
+ * A declaration the client may write above its factory: the name the rest of
+ * the module calls it by, and its lines.
+ */
+type Helper = Readonly<{ name: string; lines: readonly string[] }>;
+
+const helper = (name: string, lines: readonly string[]): Helper => ({ name, lines });
+
+/** Whether a line is a comment, which can name a thing without using it. */
+const isComment = (line: string): boolean => /^\s*(\/\/|\/\*|\*)/.test(line);
+
+/**
+ * The names some code is written in: what each run of words and dots starts
+ * with, so `reply` of `reply.response.status` and `versionIn` of a spread
+ * `...versionIn(`, and nothing of a member that follows something else. The
+ * `.decode(` of a `TextDecoder` is therefore not taken for the client's own
+ * `decode`. Text in double quotes is left out: a kind of reply, and in the
+ * type of what points at a record the names of a schema's own fields, any of
+ * which may be spelt as a helper is.
+ */
+const wordsOf = (lines: readonly string[]): readonly string[] =>
+  lines
+    .filter((line) => !isComment(line))
+    .flatMap((line) => line.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(/[^\w$.]+/))
+    .map((run) => run.replace(/^\.{3}/, "").split(".")[0] ?? "");
+
+/**
+ * The helpers some code needs, in the order they are given: the ones it names,
+ * the ones those name, and so on until nothing is added.
+ *
+ * Asked of the text and not of the resource, on purpose. Each helper used to
+ * be written under a question of its own about the operations (does any
+ * method read a record? is there a list?), and each caller was written under
+ * another, so the two could disagree: a resource that only deletes and is
+ * pointed at had `referrerIn` and none of the four names it is written in.
+ * There is no second question here to get wrong. A helper is written exactly
+ * when something written names it, which is also what `noUnusedLocals` asks
+ * where this code lands: one declared and never named does not compile there.
+ */
+const reached = (helpers: readonly Helper[], code: readonly string[]): readonly Helper[] => {
+  const grow = (kept: readonly Helper[]): readonly Helper[] => {
+    const words = wordsOf([...code, ...kept.flatMap(({ lines }) => lines)]);
+    const named = helpers.filter(({ name }) => words.includes(name));
+
+    // Nothing kept is ever dropped (its words are still there), so the same
+    // count is the same helpers, and the count can only rise so far.
+    return named.length === kept.length ? kept : grow(named);
+  };
+
+  return grow([]);
+};
+
+/**
+ * Every reader of a reply there is, each under its name. Which of them a
+ * client has is not decided here: see `reached`.
  *
  * Each reader looks before it types. The check is shallow on purpose. To know
  * a record's fields are right takes the validator, and importing that here
@@ -515,7 +566,7 @@ const members = (
  * calls an API. What can be told for nothing is told: `null` is not a record,
  * and another server's 422 is not a list of issues.
  */
-const readers = (input: ClientAdapterInput, names: ClientNames): readonly string[] => {
+const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper[] => {
   const { resource, server, routes } = input;
   const remote =
     routes === undefined
@@ -527,205 +578,243 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly string
         });
 
   return [
-    ...(decodes(resource)
-      ? [
-          "// A body that is not JSON is not something these routes send, so it is a",
-          "// value to test for rather than an exception to catch.",
-          `const UNDECODED = Symbol("undecoded");`,
-          "",
-          "const decode = async (response: Response): Promise<unknown> => {",
-          "try {",
-          "return (await response.json()) as unknown;",
-          "} catch {",
-          "return UNDECODED;",
-          "}",
-          "};",
-          "",
-          "// The one place a reply's untyped JSON is given the type its route answers",
-          "// with. Every reader below has looked at the value before it says so.",
-          "const typed = <T>(value: unknown): T => value as T;",
-          "",
-          "/** Whether a decoded value is an object, and not a list or null: the least a record is. */",
-          "const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>",
-          `  typeof value === "object" && value !== null && !Array.isArray(value);`,
-          "",
-        ]
-      : []),
-    ...(carriesRecord(resource)
-      ? (remote?.record ?? [
-          "/**",
-          " * A record out of a response, or `UNDECODED` when what came back is not one.",
-          " * That it is an object is all that is asked. Whether its fields are right is",
-          " * the validator's question, and the validator stays on the server: this",
-          " * module takes nothing from there but types.",
-          " */",
-          `const recordIn = async (response: Response): Promise<${names.wireType} | typeof UNDECODED> => {`,
-          "const value = await decode(response);",
-          "",
-          `return isObject(value) ? typed<${names.wireType}>(value) : UNDECODED;`,
-          "};",
-          "",
-          "/**",
-          " * The version a record was answered with, to be spread into its reply: its",
-          " * `ETag`, as it stands. Nothing where the answer had none, which is what a",
-          " * proxy that takes the header away leaves, or a page on another origin whose",
-          " * server does not let it be read. A write then names no version, and goes",
-          " * over whatever is there, as it did before there were versions.",
-          " */",
-          "const versionIn = (response: Response): { version?: string } => {",
-          `const version = response.headers.get("etag");`,
-          "",
-          "return version === null ? {} : { version };",
-          "};",
-          "",
-        ])
-      : []),
-    ...(exportsCsv(input)
-      ? [
-          "/**",
-          " * A file out of a response, as the text it is, or `UNDECODED` where it is not",
-          " * CSV or did not arrive whole. Its byte order mark is kept: `response.text()`",
-          " * would take it off, and a spreadsheet reads UTF-8 by it.",
-          " */",
-          "const csvIn = async (response: Response): Promise<string | typeof UNDECODED> => {",
-          `if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith(${tsString(CSV_MEDIA_TYPE)})) return UNDECODED;`,
-          "",
-          "try {",
-          `return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());`,
-          "} catch {",
-          "return UNDECODED;",
-          "}",
-          "};",
-          "",
-          "/**",
-          " * How many records a file holds: its rows, but the one that names the",
-          " * columns. A row ends with CR LF, and one inside a cell is inside quotes, a",
-          " * quote inside a cell being written twice, so a row ends where CR LF comes",
-          " * after an even number of quotes: in every other piece between them.",
-          " */",
-          "const rowsIn = (csv: string): number =>",
-          "csv",
-          `.split('"')`,
-          ".filter((_, at) => at % 2 === 0)",
-          `.reduce((count, piece) => count + piece.split("\\r\\n").length - 1, 0) - 1;`,
-          "",
-          "/**",
-          " * How many records the list has as it was narrowed: `X-Total-Count`, where",
-          " * it is a whole number, and `UNDECODED` where it is not one or not there.",
-          " */",
-          "const totalIn = (response: Response): number | typeof UNDECODED => {",
-          `const total = Number(response.headers.get("x-total-count") ?? Number.NaN);`,
-          "",
-          "return Number.isSafeInteger(total) && total >= 0 ? total : UNDECODED;",
-          "};",
-          "",
-        ]
-      : []),
-    ...(supports(resource, "list")
-      ? (remote?.page ?? [
-          "/**",
-          " * A page out of a response, held to the same standard: a list of objects, and",
-          " * how many there are in all.",
-          " */",
-          `const pageIn = async (response: Response): Promise<OnTheWire<${server.names.pageType}> | typeof UNDECODED> => {`,
-          "const value = await decode(response);",
-          "",
-          "return isObject(value) &&",
-          `Array.isArray(value["items"]) &&`,
-          `value["items"].every(isObject) &&`,
-          `typeof value["total"] === "number"`,
-          `? typed<OnTheWire<${server.names.pageType}>>(value)`,
-          ": UNDECODED;",
-          "};",
-          "",
-        ])
-      : []),
-    ...(tellsReferrer(input)
-      ? [
-          "/**",
-          " * What points at a record, out of a 409 that says so, or `UNDECODED` when the",
-          " * body is not that: a 409 is also a record written to while a write was on",
-          " * its way, and whatever stands in front of the routes can answer one too.",
-          " */",
-          `const referrerIn = async (response: Response): Promise<${referrerType(resource)} | typeof UNDECODED> => {`,
-          "const value = await decode(response);",
-          `const by = isObject(value) && value["error"] === "referenced" ? value["by"] : undefined;`,
-          "",
-          `return isObject(by) && typeof by["resource"] === "string" && typeof by["field"] === "string"`,
-          `? typed<${referrerType(resource)}>(by)`,
-          ": UNDECODED;",
-          "};",
-          "",
-        ]
-      : []),
-    ...(carriesIssues(input)
-      ? (remote?.issues ?? [
-          "const isIssue = (value: unknown): boolean =>",
-          `  isObject(value) && typeof value["path"] === "string" && typeof value["message"] === "string";`,
-          "",
-          "/**",
-          " * The issues out of a 422, or `UNDECODED` when the body is not these routes'",
-          " * own. A 422 is not theirs alone: a gateway on the way can answer one too, and",
-          " * what it says is not a list of issues.",
-          " */",
-          `const issuesIn = async (response: Response): Promise<readonly ${server.names.issueType}[] | typeof UNDECODED> => {`,
-          "const value = await decode(response);",
-          "",
-          "return isObject(value) &&",
-          `value["error"] === "invalid" &&`,
-          `Array.isArray(value["issues"]) &&`,
-          `value["issues"].every(isIssue)`,
-          `? typed<readonly ${server.names.issueType}[]>(value["issues"])`,
-          ": UNDECODED;",
-          "};",
-          "",
-        ])
-      : []),
-    ...(importsCsv(input)
-      ? [
-          "/** Whether a decoded value is a whole number of at least `least`. */",
-          "const isCount = (value: unknown, least: number): value is number =>",
-          `typeof value === "number" && Number.isSafeInteger(value) && value >= least;`,
-          "",
-          "/** How many records a file stored, out of its 201, or `UNDECODED`. */",
-          "const createdIn = async (response: Response): Promise<number | typeof UNDECODED> => {",
-          "const value = await decode(response);",
-          "",
-          `return isObject(value) && isCount(value["created"], 0) ? value["created"] : UNDECODED;`,
-          "};",
-          "",
-          "/**",
-          " * The row a file stopped being one on, out of its 400, or `UNDECODED` where",
-          " * the 400 is not the routes' own.",
-          " */",
-          "const rowIn = async (response: Response): Promise<number | typeof UNDECODED> => {",
-          "const value = await decode(response);",
-          "",
-          `return isObject(value) && value["error"] === "malformed" && isCount(value["row"], 1)`,
-          `? value["row"]`,
-          ": UNDECODED;",
-          "};",
-          "",
-          "/**",
-          " * A file's issues out of its 422, each with its row, and how many there were",
-          " * in all; or `UNDECODED` where the 422 is not the routes' own.",
-          " */",
-          "const rowIssuesIn = async (",
-          "response: Response,",
-          `): Promise<Readonly<{ issues: readonly ${server.names.rowIssueType}[]; total: number }> | typeof UNDECODED> => {`,
-          "const value = await decode(response);",
-          "",
-          "return isObject(value) &&",
-          `value["error"] === "invalid" &&`,
-          `Array.isArray(value["issues"]) &&`,
-          `value["issues"].every((issue) => isIssue(issue) && isObject(issue) && isCount(issue["row"], 1)) &&`,
-          `isCount(value["total"], value["issues"].length)`,
-          `? { issues: typed<readonly ${server.names.rowIssueType}[]>(value["issues"]), total: value["total"] }`,
-          ": UNDECODED;",
-          "};",
-          "",
-        ]
-      : []),
+    helper("UNDECODED", [
+      "// A body that is not JSON is not something these routes send, so it is a",
+      "// value to test for rather than an exception to catch.",
+      `const UNDECODED = Symbol("undecoded");`,
+      "",
+    ]),
+    helper("decode", [
+      "const decode = async (response: Response): Promise<unknown> => {",
+      "try {",
+      "return (await response.json()) as unknown;",
+      "} catch {",
+      "return UNDECODED;",
+      "}",
+      "};",
+      "",
+    ]),
+    helper("typed", [
+      "// The one place a reply's untyped JSON is given the type its route answers",
+      "// with. Every reader below has looked at the value before it says so.",
+      "const typed = <T>(value: unknown): T => value as T;",
+      "",
+    ]),
+    helper("isObject", [
+      "/** Whether a decoded value is an object, and not a list or null: the least a record is. */",
+      "const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>",
+      `  typeof value === "object" && value !== null && !Array.isArray(value);`,
+      "",
+    ]),
+    helper(
+      "recordIn",
+      remote?.record ?? [
+        "/**",
+        " * A record out of a response, or `UNDECODED` when what came back is not one.",
+        " * That it is an object is all that is asked. Whether its fields are right is",
+        " * the validator's question, and the validator stays on the server: this",
+        " * module takes nothing from there but types.",
+        " */",
+        `const recordIn = async (response: Response): Promise<${names.wireType} | typeof UNDECODED> => {`,
+        "const value = await decode(response);",
+        "",
+        `return isObject(value) ? typed<${names.wireType}>(value) : UNDECODED;`,
+        "};",
+        "",
+      ],
+    ),
+    helper("versionIn", [
+      "/**",
+      " * The version a record was answered with, to be spread into its reply: its",
+      " * `ETag`, as it stands. Nothing where the answer had none, which is what a",
+      " * proxy that takes the header away leaves, or a page on another origin whose",
+      " * server does not let it be read. A write then names no version, and goes",
+      " * over whatever is there, as it did before there were versions.",
+      " */",
+      "const versionIn = (response: Response): { version?: string } => {",
+      `const version = response.headers.get("etag");`,
+      "",
+      "return version === null ? {} : { version };",
+      "};",
+      "",
+    ]),
+    helper("csvIn", [
+      "/**",
+      " * A file out of a response, as the text it is, or `UNDECODED` where it is not",
+      " * CSV or did not arrive whole. Its byte order mark is kept: `response.text()`",
+      " * would take it off, and a spreadsheet reads UTF-8 by it.",
+      " *",
+      " * CSV is what the answer's type says it is: the type itself, before any",
+      " * parameter and in any case. A type that only starts as it does is another",
+      " * type, and what it holds is not known to be a file of records.",
+      " */",
+      "const csvIn = async (response: Response): Promise<string | typeof UNDECODED> => {",
+      `const type = (response.headers.get("content-type") ?? "").split(";")[0] ?? "";`,
+      "",
+      `if (type.trim().toLowerCase() !== ${tsString(CSV_MEDIA_TYPE)}) return UNDECODED;`,
+      "",
+      "try {",
+      `return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await response.arrayBuffer());`,
+      "} catch {",
+      "return UNDECODED;",
+      "}",
+      "};",
+      "",
+    ]),
+    helper("rowsIn", [
+      "/**",
+      " * How many records a file holds: its rows, but the one that names the",
+      " * columns, and never fewer than none. A file with nothing in it has no such",
+      " * row to leave out, and holds no records.",
+      " *",
+      " * A row ends at a line end, and one inside a cell is inside quotes, a quote",
+      " * inside a cell being written twice, so a row ends where a line end comes",
+      " * after an even number of quotes: in every other piece between them. The",
+      " * routes end a row with CR LF. LF alone and CR alone end one too: whatever is",
+      " * on the way may have written the lines again, and a file of records counted",
+      " * as none would be said to hold none. What follows the last line end is a",
+      " * row as well, where anything does.",
+      " */",
+      "const rowsIn = (csv: string): number => {",
+      "const ended = csv",
+      `.split('"')`,
+      ".filter((_, at) => at % 2 === 0)",
+      ".reduce((count, piece) => count + piece.split(/\\r\\n|\\r|\\n/).length - 1, 0);",
+      "// The byte order mark is not a row, and nor is nothing at all.",
+      `const unended = /[^\\r\\n]$/.test(csv.replace(/^\\uFEFF/, "")) ? 1 : 0;`,
+      "",
+      "return Math.max(0, ended + unended - 1);",
+      "};",
+      "",
+    ]),
+    helper("totalIn", [
+      "/**",
+      " * How many records the list has as it was narrowed: `X-Total-Count`, where",
+      " * it is a whole number, and `UNDECODED` where it is not one or not there.",
+      " *",
+      " * A whole number as the routes write one: digits and nothing else. `Number`",
+      " * alone reads the empty text as 0, which is a list of none, and takes",
+      " * `1e3` and `0x10` for numbers too.",
+      " */",
+      "const totalIn = (response: Response): number | typeof UNDECODED => {",
+      `const sent = response.headers.get("x-total-count") ?? "";`,
+      "const total = /^[0-9]+$/.test(sent) ? Number(sent) : Number.NaN;",
+      "",
+      "return Number.isSafeInteger(total) ? total : UNDECODED;",
+      "};",
+      "",
+    ]),
+    helper(
+      "pageIn",
+      remote?.page ?? [
+        "/**",
+        " * A page out of a response, held to the same standard: a list of objects, and",
+        " * how many there are in all.",
+        " */",
+        `const pageIn = async (response: Response): Promise<OnTheWire<${server.names.pageType}> | typeof UNDECODED> => {`,
+        "const value = await decode(response);",
+        "",
+        "return isObject(value) &&",
+        `Array.isArray(value["items"]) &&`,
+        `value["items"].every(isObject) &&`,
+        `typeof value["total"] === "number"`,
+        `? typed<OnTheWire<${server.names.pageType}>>(value)`,
+        ": UNDECODED;",
+        "};",
+        "",
+      ],
+    ),
+    helper("referrerIn", [
+      "/**",
+      " * What points at a record, out of a 409 that says so, or `UNDECODED` when the",
+      " * body is not that: a 409 is also a record written to while a write was on",
+      " * its way, and whatever stands in front of the routes can answer one too.",
+      " */",
+      `const referrerIn = async (response: Response): Promise<${referrerType(resource)} | typeof UNDECODED> => {`,
+      "const value = await decode(response);",
+      `const by = isObject(value) && value["error"] === "referenced" ? value["by"] : undefined;`,
+      "",
+      `return isObject(by) && typeof by["resource"] === "string" && typeof by["field"] === "string"`,
+      `? typed<${referrerType(resource)}>(by)`,
+      ": UNDECODED;",
+      "};",
+      "",
+    ]),
+    helper("isIssue", [
+      "const isIssue = (value: unknown): boolean =>",
+      `  isObject(value) && typeof value["path"] === "string" && typeof value["message"] === "string";`,
+      "",
+    ]),
+    helper(
+      "issuesIn",
+      remote?.issues ?? [
+        "/**",
+        " * The issues out of a 422, or `UNDECODED` when the body is not these routes'",
+        " * own. A 422 is not theirs alone: a gateway on the way can answer one too, and",
+        " * what it says is not a list of issues.",
+        " */",
+        `const issuesIn = async (response: Response): Promise<readonly ${server.names.issueType}[] | typeof UNDECODED> => {`,
+        "const value = await decode(response);",
+        "",
+        "return isObject(value) &&",
+        `value["error"] === "invalid" &&`,
+        `Array.isArray(value["issues"]) &&`,
+        `value["issues"].every(isIssue)`,
+        `? typed<readonly ${server.names.issueType}[]>(value["issues"])`,
+        ": UNDECODED;",
+        "};",
+        "",
+      ],
+    ),
+    helper("isCount", [
+      "/** Whether a decoded value is a whole number of at least `least`. */",
+      "const isCount = (value: unknown, least: number): value is number =>",
+      `typeof value === "number" && Number.isSafeInteger(value) && value >= least;`,
+      "",
+    ]),
+    helper("createdIn", [
+      "/** How many records a file stored, out of its 201, or `UNDECODED`. */",
+      "const createdIn = async (response: Response): Promise<number | typeof UNDECODED> => {",
+      "const value = await decode(response);",
+      "",
+      `return isObject(value) && isCount(value["created"], 0) ? value["created"] : UNDECODED;`,
+      "};",
+      "",
+    ]),
+    helper("rowIn", [
+      "/**",
+      " * The row a file stopped being one on, out of its 400, or `UNDECODED` where",
+      " * the 400 is not the routes' own.",
+      " */",
+      "const rowIn = async (response: Response): Promise<number | typeof UNDECODED> => {",
+      "const value = await decode(response);",
+      "",
+      `return isObject(value) && value["error"] === "malformed" && isCount(value["row"], 1)`,
+      `? value["row"]`,
+      ": UNDECODED;",
+      "};",
+      "",
+    ]),
+    helper("rowIssuesIn", [
+      "/**",
+      " * A file's issues out of its 422, each with its row, and how many there were",
+      " * in all; or `UNDECODED` where the 422 is not the routes' own.",
+      " */",
+      "const rowIssuesIn = async (",
+      "response: Response,",
+      `): Promise<Readonly<{ issues: readonly ${server.names.rowIssueType}[]; total: number }> | typeof UNDECODED> => {`,
+      "const value = await decode(response);",
+      "",
+      "return isObject(value) &&",
+      `value["error"] === "invalid" &&`,
+      `Array.isArray(value["issues"]) &&`,
+      `value["issues"].every((issue) => isIssue(issue) && isObject(issue) && isCount(issue["row"], 1)) &&`,
+      `isCount(value["total"], value["issues"].length)`,
+      `? { issues: typed<readonly ${server.names.rowIssueType}[]>(value["issues"]), total: value["total"] }`,
+      ": UNDECODED;",
+      "};",
+      "",
+    ]),
   ];
 };
 
@@ -1090,7 +1179,11 @@ export const emitClient = (input: ClientAdapterInput): string => {
     ...resource.operations.map((operation) => signatures[operation]),
     "}>;",
     "",
-    ...readers(input, names),
+    // Only the readers the methods below call, and what those are written in.
+    ...reached(
+      readers(input, names),
+      resource.operations.flatMap((operation) => bodies[operation]),
+    ).flatMap(({ lines }) => lines),
     `const unexpected = (response: Response): ${names.failureType} => ({`,
     `  kind: "unexpected",`,
     "  status: response.status,",

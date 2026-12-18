@@ -1,12 +1,12 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
-import type { Resource, ResourceOptions } from "@formationjs/resource";
+import type { Operation, Resource, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { ServerKitOutput } from "./adapters.js";
 import { DEFAULT_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "./emit-handlers.js";
-import { pathItems } from "./emit-openapi.js";
+import { componentNames, describeResource, pathItems } from "./emit-openapi.js";
 import { emitServerKit } from "./emit-server-kit.js";
 import { serverNames } from "./names.js";
 
@@ -71,6 +71,94 @@ describe("when it is written", () => {
     expect(asked.files.map((file) => file.path)).toContain("openapi.ts");
     expect(asked.binding.openapiModule).toBe("openapi");
     expect(asked.binding.publicValues["openapi"]).toEqual(["orderOpenApi"]);
+  });
+});
+
+describe("the names a description files its schemas under", () => {
+  const OPERATIONS: readonly Operation[] = ["list", "read", "create", "update", "delete"];
+  // Every set of operations a resource can have: thirty-one of them.
+  const OPERATION_SETS: readonly (readonly Operation[])[] = Array.from({ length: 31 }, (_, at) =>
+    OPERATIONS.filter((_operation, bit) => (((at + 1) >> bit) & 1) === 1),
+  );
+  // A key the schema declares, and one the server adds: the second has the
+  // record without it filed beside the record.
+  const KEYED: readonly (readonly FieldNode[])[] = [
+    [field("id", text), field("total", text)],
+    [field("total", text)],
+  ];
+  /** The keys of `schemas` in the module that was written, in the order they are written. */
+  const written = (source: string): readonly string[] =>
+    (source.slice(source.indexOf("schemas: {")).match(/^"(\w+)": /gm) ?? []).map((entry) =>
+      entry.slice(1, entry.indexOf('"', 1)),
+    );
+  const every = OPERATION_SETS.flatMap((operations) =>
+    KEYED.map((fields) => ({ operations, fields, resource: resourceOf(fields, { operations }) })),
+  );
+
+  it("are all among the names a project is told to hold apart, whatever the resource does", () => {
+    // A project reads `componentNames` to refuse two resources that would
+    // file one name. It was a list of five written where it was read, and an
+    // `Order` that takes a file also files an `OrderRowIssue`: the name of
+    // another resource's record, or of an `OrderRow`'s issue.
+    const unlisted = every.flatMap(({ operations, fields, resource }) => {
+      const listed = componentNames(resource, serverNames(resource));
+
+      return written(moduleOf(fields, { operations }))
+        .filter((name) => !listed.includes(name))
+        .map((name) => `${operations.join(" ")}: ${name}`);
+    });
+
+    expect(unlisted).toEqual([]);
+    // And the check reads something: a module files names, and these are they.
+    expect(written(moduleOf([field("total", text)]))).toEqual([
+      "Order",
+      "OrderWithoutKey",
+      "OrderInput",
+      "OrderPatch",
+      "OrderPage",
+      "OrderIssue",
+      "OrderRowIssue",
+    ]);
+  });
+
+  it("are the same names where the description is worked out as data, for routes in another language", () => {
+    expect(
+      every.map(({ resource }) =>
+        Object.keys(
+          describeResource(resource, serverNames(resource), undefined, { reviseConflicts: false })
+            .schemas,
+        ),
+      ),
+    ).toEqual(every.map(({ operations, fields }) => written(moduleOf(fields, { operations }))));
+  });
+
+  it("lists five whatever the resource does, and the other two only where they are filed", () => {
+    const names = (fields: readonly FieldNode[], operations: readonly Operation[]) => {
+      const resource = resourceOf(fields, { operations });
+
+      return componentNames(resource, serverNames(resource));
+    };
+    const five = ["Order", "OrderInput", "OrderPatch", "OrderPage", "OrderIssue"];
+
+    // Which of the five a description holds changes with the operations, and
+    // a clash should not wait for the day one is added.
+    expect(names([field("id", text), field("total", text)], ["delete"])).toEqual(five);
+    // An issue of a row, where a create takes a file of records.
+    expect(names([field("id", text), field("total", text)], ["create"])).toEqual([
+      ...five,
+      "OrderRowIssue",
+    ]);
+    // The record without its key, where the key is the server's to add.
+    expect(names([field("total", text)], ["read"])).toEqual([...five, "OrderWithoutKey"]);
+    // No name twice: a project compares lists, and one resource's own names
+    // do not meet.
+    expect(
+      every.every(({ resource }) => {
+        const listed = componentNames(resource, serverNames(resource));
+
+        return listed.every((name, at) => listed.indexOf(name) === at);
+      }),
+    ).toBe(true);
   });
 });
 

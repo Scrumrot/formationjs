@@ -282,9 +282,19 @@ export const createMemorySeatRepository = (
   // How many times a revise or a remove asks before it gives up.
   const ATTEMPTS = 5;
 
+  /**
+   * The record a create stores, made and not stored. Whatever can fail in making
+   * one fails here, before anything is kept: a file of records is all made
+   * before any of it is stored.
+   */
+  const made = (input: SeatInput): Seat => {
+    return {
+      ...input,
+    };
+  };
+
   // Named, where it would otherwise be returned as it is written, because a
-  // revise ends in a replace and asks this repository for it, and a file of
-  // records is stored a create at a time.
+  // revise ends in a replace and asks this repository for it.
   const repository: SeatRepository = {
     list: async ({ limit, offset, filter = {}, sort }) => {
       const all = [...records.values()]
@@ -297,9 +307,7 @@ export const createMemorySeatRepository = (
     create: async (input) => {
       if (records.has(input.number)) return { kind: "conflict" };
 
-      const record: Seat = {
-        ...input,
-      };
+      const record = made(input);
 
       records.set(record.number, record);
       return { kind: "created", record };
@@ -321,9 +329,14 @@ export const createMemorySeatRepository = (
 
       if (refusals.length > 0) return { kind: "refused", refusals };
 
-      // Every create is called before any is awaited: each stores its record as it
-      // is called, so they are all stored before another request is served.
-      await Promise.all(inputs.map((input) => repository.create(input)));
+      // Every record is made before any is stored: one that cannot be made throws
+      // here, with nothing kept. Nothing is awaited, so they are all stored before
+      // another request is served.
+      const file = inputs.map((input) => made(input));
+
+      file.forEach((record) => {
+        records.set(record.number, record);
+      });
 
       return { kind: "created", count: inputs.length };
     },

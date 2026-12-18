@@ -469,6 +469,55 @@ describe("a whole project", () => {
     }
   });
 
+  it("sets a project it would create beside what its own directory holds, and not this server's", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-create-changes-"));
+    const of = (answer: Answer, path: string) =>
+      answer.value.files?.find((file) => file.path === path);
+
+    try {
+      // Files of the directory the server runs in, with the names a project
+      // has too. The project goes two folders down, and is not there yet.
+      await writeFile(join(cwd, "package.json"), '{ "name": "parent", "private": true }\n');
+      await writeFile(join(cwd, "README.md"), "# The parent\n");
+
+      const client = await connect(cwd);
+      const fresh = await call(client, "create_project", { directory: "apps/api", changes: true });
+
+      expect(fresh.failed).toBe(false);
+      expect(of(fresh, "package.json")?.status).toBe("planned");
+      // Nothing is where the project will be, so no file of it has lines
+      // that go: only new SQL is shown, whole.
+      expect(of(fresh, "package.json")?.diff).toBeUndefined();
+      expect(of(fresh, "README.md")?.diff).toBeUndefined();
+      expect(
+        (fresh.value.files ?? [])
+          .filter((file) => file.diff !== undefined)
+          .filter((file) => !file.path.endsWith(".sql") || !file.diff?.startsWith("@@ -0,0 "))
+          .map((file) => file.path),
+      ).toEqual([]);
+      // Asked to show its changes, it made none.
+      expect((await readdir(cwd)).sort()).toEqual(["README.md", "package.json"]);
+
+      // And where the project's directory does hold a file, that is the one
+      // the lines are of.
+      await mkdir(join(cwd, "apps/api"), { recursive: true });
+      await writeFile(join(cwd, "apps/api/README.md"), "# Mine\n");
+
+      const over = await call(client, "create_project", {
+        directory: "apps/api",
+        changes: true,
+        force: true,
+      });
+
+      expect(over.failed).toBe(false);
+      expect(of(over, "README.md")?.diff).toContain("-# Mine");
+      expect(of(over, "README.md")?.diff).not.toContain("The parent");
+      expect(of(over, "package.json")?.diff).toBeUndefined();
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
   it("creates a project that asks who is calling when it is told how they are identified", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-auth-"));
 

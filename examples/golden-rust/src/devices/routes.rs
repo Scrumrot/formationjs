@@ -2,9 +2,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::body::Body;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{ConnectInfo, OriginalUri, Query, Request, State};
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, FailedToBufferBody, QueryRejection};
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, FromRequest, OriginalUri, Query, Request, State,
+};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -158,16 +160,27 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
 /// asked whether the caller may. A caller who may not is told so with what
 /// they sent left unread.
 ///
-/// A body that could not be read to its end is one of two things. Read past
+/// A body that could not be read to its end is one of three things. Read past
 /// the time the request was given, which whatever serves these routes says
 /// with an error whose cause is a `std::io::Error` of kind `TimedOut`: that
-/// is `TimedOut`, and nothing else is. Anything else that stopped the read is
-/// `TooLarge`, the limit itself among it.
-async fn body_of(body: Body) -> DeviceBody {
-    let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
+/// is `TimedOut`, and nothing else is. Longer than the limit, which axum's own
+/// reading of a body says with the rejection it has for it: `TooLarge`. And
+/// anything else that stopped the read (the connection went, or what arrived
+/// was not what it said it was) is a body that is not one: `Malformed`.
+///
+/// The limit is put on the request for axum's `Bytes` extractor to read by,
+/// in place of any the app has set for every route: this is the one the
+/// handlers declare.
+async fn body_of(mut request: Request) -> DeviceBody {
+    DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);
+
+    let bytes = match Bytes::from_request(request, &()).await {
         Ok(bytes) => bytes,
         Err(error) if out_of_time(&error) => return DeviceBody::TimedOut,
-        Err(_) => return DeviceBody::TooLarge,
+        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
+            return DeviceBody::TooLarge;
+        }
+        Err(_) => return DeviceBody::Malformed,
     };
     let text = String::from_utf8_lossy(&bytes);
 
@@ -199,14 +212,20 @@ fn out_of_time(error: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
-/// A request body as the bytes of a file of records: read up to the limit the
-/// handlers declare for one and no further, and handed over unread, as a body
-/// is (`body_of`), and refused the same way.
-async fn file_of(body: Body) -> DeviceFile {
-    match axum::body::to_bytes(body, MAX_CSV_BYTES).await {
+/// A request's body as the bytes of a file of records: read up to the limit
+/// the handlers declare for one and no further, and handed over unread, as a
+/// body is (`body_of`), and refused the same way: `TimedOut`, `TooLarge`, or
+/// `Malformed` for one that stopped arriving part way.
+async fn file_of(mut request: Request) -> DeviceFile {
+    DefaultBodyLimit::max(MAX_CSV_BYTES).apply(&mut request);
+
+    match Bytes::from_request(request, &()).await {
         Ok(bytes) => DeviceFile::Bytes(bytes.to_vec()),
         Err(error) if out_of_time(&error) => DeviceFile::TimedOut,
-        Err(_) => DeviceFile::TooLarge,
+        Err(BytesRejection::FailedToBufferBody(FailedToBufferBody::LengthLimitError(_))) => {
+            DeviceFile::TooLarge
+        }
+        Err(_) => DeviceFile::Malformed,
     }
 }
 
@@ -327,9 +346,9 @@ async fn create<R: DeviceRepository, A: Audit>(
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok()),
     ) {
-        handlers::create_from_csv(&*repository, file_of(request.into_body())).await
+        handlers::create_from_csv(&*repository, file_of(request)).await
     } else {
-        handlers::create(&*repository, body_of(request.into_body())).await
+        handlers::create(&*repository, body_of(request)).await
     };
     let answer = handlers::recorded(&audit, AuditOperation::Create, None, &arrived, answer).await;
     // The path the request was sent to is the path these routes are nested
@@ -358,7 +377,7 @@ async fn update<R: DeviceRepository, A: Audit>(
     let arrived = arrived_of(&headers, peer);
     let key = key_in(request.uri());
     let if_match = if_match_of(&headers);
-    let body = body_of(request.into_body());
+    let body = body_of(request);
     let answer = handlers::update(&*repository, &key, body, if_match.as_deref()).await;
     let answer =
         handlers::recorded(&audit, AuditOperation::Update, Some(&key), &arrived, answer).await;
@@ -375,7 +394,7 @@ async fn revise<R: DeviceRepository, A: Audit>(
     let arrived = arrived_of(&headers, peer);
     let key = key_in(request.uri());
     let if_match = if_match_of(&headers);
-    let body = body_of(request.into_body());
+    let body = body_of(request);
     let answer = handlers::revise(&*repository, &key, body, if_match.as_deref()).await;
     let answer =
         handlers::recorded(&audit, AuditOperation::Revise, Some(&key), &arrived, answer).await;

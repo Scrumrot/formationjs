@@ -7,7 +7,14 @@ import { expressAdapter } from "@formationjs/api-express";
 import { fastifyAdapter } from "@formationjs/api-fastify";
 import { honoAdapter } from "@formationjs/api-hono";
 import { fetchAdapter } from "@formationjs/client-fetch";
-import type { Diagnostic, FormIR, GeneratedFile, Outcome, RemoteRoutes } from "@formationjs/core";
+import type {
+  Diagnostic,
+  FieldNode,
+  FormIR,
+  GeneratedFile,
+  Outcome,
+  RemoteRoutes,
+} from "@formationjs/core";
 import { camelCase, failed, hasErrors, legible, listFilterControl, ok } from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
 import type { ListPageFilterRules, ListPageRelated } from "@formationjs/framework-react";
@@ -80,6 +87,7 @@ import {
   MAX_CSV_BYTES,
   MAX_LIMIT,
   WHOLE_PATTERN,
+  componentNames,
   csvFilename,
   emitServerKit,
   emitWebKit,
@@ -312,11 +320,12 @@ export type GeneratedResource = Readonly<{
   web?: Readonly<{ folder: string; files: readonly GeneratedFile[] }>;
   /**
    * The names its description may file a schema under: the record, what a
-   * client sends, a page of records, one thing wrong with a body. Present when
-   * a description was generated. Within one resource they cannot meet. They
-   * are listed for the project, where every resource's schemas go into one
-   * document (`components.schemas`) and two of one name cannot both be there.
-   * All four are listed whatever the operations: which of them a description
+   * client sends, a page of records, one thing wrong with a body, and the
+   * rest of what `componentNames` lists. Present when a description was
+   * generated. Within one resource they cannot meet. They are listed for the
+   * project, where every resource's schemas go into one document
+   * (`components.schemas`) and two of one name cannot both be there. All of
+   * them are listed whatever the operations: which of them a description
    * uses today changes with `operations`, and a clash should not wait for that.
    */
   components?: readonly string[];
@@ -575,15 +584,10 @@ const emitServed = (
     ...(stored?.table === undefined ? {} : { table: stored.table }),
     ...(kit.binding.openapiModule === undefined
       ? {}
-      : {
-          components: [
-            kit.binding.names.recordType,
-            kit.binding.names.inputType,
-            kit.binding.names.patchType,
-            kit.binding.names.pageType,
-            kit.binding.names.issueType,
-          ],
-        }),
+      : // Every name the description may file a schema under, as the module
+        // that files them lists them. Written out here it was five names, and
+        // up to two short of what is filed: those two met in silence.
+        { components: componentNames(resource, kit.binding.names) }),
     mount: {
       slug: resource.slug,
       name: camelCase(resource.plural),
@@ -813,6 +817,19 @@ const FILTER_RULES: ListPageFilterRules = {
 };
 
 /**
+ * Whether a field is text that is a secret: `format: "password"`.
+ *
+ * The question the form, the table and the record's own component each ask
+ * before they draw a field (`pickKindOf`, `cellOf`), written again here
+ * because `@formationjs/core` asks it in line in each of those and exports
+ * no name for it. It has to stay the same question: what this says is a
+ * secret and they do not, or the other way about, is a page handing a
+ * component a prop it does not declare.
+ */
+const isSecret = (field: FieldNode): boolean =>
+  field.shape.kind === "string" && field.shape.format === "password";
+
+/**
  * The fields of a resource whose value is another resource's record's key,
  * as its page asks that resource about them: every reference to a resource
  * whose records can be listed, which is what the page asks first. A
@@ -822,12 +839,21 @@ const FILTER_RULES: ListPageFilterRules = {
  * Asked of a page only. What hands the page the other resources is the app a
  * project writes round its pages (`pages.tsx`), and a table or a record drawn
  * without a page has nobody to hand it anything.
+ *
+ * A field that is a secret is left out (`isSecret`). Nothing the page draws
+ * has it to show as a record: the table gives it no column, the record read
+ * on its own no line, and the form types it behind dots and picks nothing. So
+ * none of the three declares the `related` or the `choices` a page would
+ * hand it for that field, and where it was the only field that points, a page
+ * that handed them did not compile. Nor should it be asked about: the page
+ * asks for the record under each key in view, by an address the key is in.
  */
 const relatedOf = (resource: Resource): readonly ListPageRelated[] => {
   const sent = inputFields(resource).map(fieldName);
+  const secret = resource.fields.filter(isSecret).map(fieldName);
 
   return resource.references.flatMap((reference) =>
-    reference.to.operations.includes("list")
+    reference.to.operations.includes("list") && !secret.includes(reference.field)
       ? [
           {
             field: reference.field,

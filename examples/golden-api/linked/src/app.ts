@@ -364,6 +364,8 @@ export type AuditEntry = Readonly<{
   caller?: Caller;
   /** What it was answered with. Something was changed for 200, 201 and 204 only. */
   status: number;
+  /** How many records a file of them stored, for a create from a file that stored them. */
+  created?: number;
 }> &
   Arrived;
 

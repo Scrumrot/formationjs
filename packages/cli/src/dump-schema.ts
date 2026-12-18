@@ -905,6 +905,32 @@ const propertiesOf = (self: Chosen, dump: DumpRead, chosen: readonly Chosen[]): 
         mapped.kind === "string" && mapped.maxLength !== undefined
           ? { ...keywords, maxLength: smaller(keywords.maxLength, mapped.maxLength) }
           : keywords;
+      const allowed = sized.enum ?? (mapped.kind === "enum" ? mapped.values : undefined);
+
+      // A list of no values: an enum type created with none, or two lists
+      // (the type's and a check's, or two checks') with nothing in common.
+      // What is true of the column is that it can hold no value, and a
+      // schema has no word for that: `"enum": []` is not a list a JSON Schema
+      // may have, and formation refuses it. So the field is not written, and
+      // why is said, rather than a file that nothing can read.
+      if (allowed !== undefined && allowed.length === 0) {
+        const typed = mapped.kind === "enum" && mapped.values.length === 0;
+
+        return {
+          diagnostics: [
+            said(
+              "dump/column-left-out",
+              `It is left out. ${
+                typed
+                  ? `Its type, ${quoted(column.type.text)}, is an enum with no values`
+                  : "Its type and its checks each list the values it may hold, and no value is in every list"
+              }, so the column can hold ${column.notNull ? "nothing, and the table no row" : "nothing but null"}. A list of no values is not something a schema can state: give ${typed ? "the type a value" : "the lists a value in common"} and run again, or write the field by hand.`,
+              path,
+            ),
+          ],
+        };
+      }
+
       const isKey = column.name === self.key.name;
       const filled = filledBy(column);
       const stamp =

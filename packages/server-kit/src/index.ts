@@ -88,7 +88,13 @@ export {
   csvSpelled,
 } from "./emit-handlers.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";
-export { SECURITY_SCHEME, describeResource, emitOpenApi, pathItems } from "./emit-openapi.js";
+export {
+  SECURITY_SCHEME,
+  componentNames,
+  describeResource,
+  emitOpenApi,
+  pathItems,
+} from "./emit-openapi.js";
 export { HEADER_LINES, SENT_ONCE, sentOnce } from "./emit-headers.js";
 export {
   ADDRESS_AT_LEAST,

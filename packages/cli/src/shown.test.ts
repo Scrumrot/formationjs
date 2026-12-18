@@ -79,6 +79,39 @@ describe("what a run would change, as lines", () => {
     });
   });
 
+  it("says in one line that a file differs only in its line ends, and shows a real change without them", async () => {
+    // What a checkout that converts line ends leaves on disk, beside what
+    // is generated: the same lines, each ended another way.
+    const shown = await inFolder(
+      {
+        ...held,
+        "src/model.ts": "a\r\nB\r\nc\r\n",
+        "src/table.sql": "create table t (\r\n  a int\r\n);\r\n",
+      },
+      (cwd) => withChanges(planned, cwd),
+    );
+    const of = (path: string) => shown.files.find((file) => file.path === path);
+
+    expect(of("src/model.ts")?.diff).toBe("Only the line ends differ: CRLF, or LF.");
+    expect(of("src/table.sql")?.diff).toBe(
+      [
+        "@@ -1,3 +1,4 @@",
+        " create table t (",
+        "-  a int",
+        "+  a int,",
+        "+  b int",
+        " );",
+        "The line ends differ too: CRLF, or LF.",
+      ].join("\n"),
+    );
+    // Still a file that changes, and SQL still first.
+    expect(shownFirst(shown.files).map((file) => file.path)).toEqual([
+      "migrations/0002.sql",
+      "src/table.sql",
+      "src/model.ts",
+    ]);
+  });
+
   it("says nothing more of a file that is the same, or one that would be removed", async () => {
     const shown = await inFolder(held, (cwd) => withChanges(planned, cwd));
 

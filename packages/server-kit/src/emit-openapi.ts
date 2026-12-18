@@ -788,6 +788,55 @@ const addsKey = (resource: Resource): boolean => resource.key.origin === "added"
 const ownSchemaName = (names: ServerNames): string => `${names.recordType}WithoutKey`;
 
 /**
+ * The names a resource's description files a schema under, in the order they
+ * are filed: what `emitOpenApi` writes as the keys of `schemas`, and what
+ * `describeResource` answers them as. Which there are turns on what the
+ * resource does and on who mints its key.
+ */
+const filedNames = (resource: Resource, names: ServerNames): readonly string[] => [
+  ...(describesRecord(resource)
+    ? [names.recordType, ...(addsKey(resource) ? [ownSchemaName(names)] : [])]
+    : []),
+  ...(readsBody(resource) ? [names.inputType] : []),
+  ...(supports(resource, "update") ? [names.patchType] : []),
+  ...Object.keys(fixedSchemas(resource, names)),
+];
+
+/**
+ * Every name a resource's description may file a schema under, for whoever
+ * puts several resources' schemas into one document. There is one schema to a
+ * name there, so two resources that both have one of these cannot be
+ * described together: the second would replace the first with nothing said.
+ * A project refuses the pair, by this list.
+ *
+ * The record, what a client sends, what a revise sends, a page and an issue
+ * are listed whatever the resource does: which of them a description holds
+ * changes with the operations, and a clash should not wait for the day one is
+ * added. Then whatever else this description does file (`filedNames`): the
+ * record without the key the server adds, and one thing wrong with a row of a
+ * file. Those two only where they are filed, which is how the Rust output has
+ * always listed them (`emitAxumResource`), so one config is refused or let
+ * through alike whichever language its routes are in.
+ *
+ * The list used to be written out where it was read, five names long, and
+ * this module went on to file a sixth and a seventh. An `Order` that takes a
+ * file has an `OrderRowIssue`, which is also what a resource of that name
+ * calls its record, and what an `OrderRow` calls an issue. So it is said
+ * here, beside the code that files them, and from the same list of them.
+ */
+export const componentNames = (resource: Resource, names: ServerNames): readonly string[] => {
+  const always = [
+    names.recordType,
+    names.inputType,
+    names.patchType,
+    names.pageType,
+    names.issueType,
+  ];
+
+  return [...always, ...filedNames(resource, names).filter((name) => !always.includes(name))];
+};
+
+/**
  * Placing a schema in the document, emitted into every module that describes
  * a validator.
  *

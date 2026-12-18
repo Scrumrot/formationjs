@@ -113,6 +113,45 @@ describe("two texts, a line at a time", () => {
     ]);
   });
 
+  it("is said in one line where two texts differ only in their line ends, with no pair of lines", () => {
+    // A checkout that converts line ends, set beside what is generated:
+    // every line differs by a character nobody sees, and none by its text.
+    expect(unified("line1\r\nline2\r\nline3\r\n", "line1\nline2\nline3\n")).toEqual([
+      "Only the line ends differ: CRLF, or LF.",
+    ]);
+    expect(unified("a\nb\nc\n", "a\nb\r\nc\n")).toEqual([
+      "Only the line ends differ: CRLF, or LF.",
+    ]);
+    expect(unified("a\r\nb\r\n", "a\nb")).toEqual([
+      "Only the line ends differ (CRLF, or LF), and how the file ends (with a line break, or without).",
+    ]);
+    // The same ends in both is no difference, whichever they are.
+    expect(unified("a\r\nb\r\n", "a\r\nb\r\n")).toEqual([]);
+    expect(unified("a\r\nb", "a\r\nb\r\n")).toEqual([
+      "Only how the file ends differs: with a line break, or without.",
+    ]);
+  });
+
+  it("sets lines side by side without their ends where more differs, and says once that the ends differ too", () => {
+    expect(unified("a\r\nb\r\nc\r\n", "a\nB\nc\n")).toEqual([
+      "@@ -1,3 +1,3 @@",
+      " a",
+      "-b",
+      "+B",
+      " c",
+      "The line ends differ too: CRLF, or LF.",
+    ]);
+    // It is said of the lines the two share. A line whose text changed is
+    // shown as changed, which it is, and without its end like the rest.
+    expect(unified("a\r\n", "b\n")).toEqual(["@@ -1 +1 @@", "-a", "+b"]);
+    // A last line with no break has no end to differ by.
+    expect(unified("a\r\nb", "A\r\nb\n")).toEqual(["@@ -1,2 +1,2 @@", "-a", "+A", " b"]);
+    // Two texts that end their lines alike are shown as ever, CRLF or not,
+    // and no line shown holds a carriage return.
+    expect(unified("a\r\nb\r\n", "a\r\nB\r\n")).toEqual(["@@ -1,2 +1,2 @@", " a", "-b", "+B"]);
+    expect(unified("", "a\r\n")).toEqual(["@@ -0,0 +1 @@", "+a"]);
+  });
+
   it("reads a file rewritten from top to bottom at once, as all of one gone and all of the other come", () => {
     const before = text(Array.from({ length: 2500 }, (_, at) => `old ${at}`));
     const after = text(Array.from({ length: 2500 }, (_, at) => `new ${at}`));
@@ -129,6 +168,16 @@ describe("two texts, a line at a time", () => {
     expect(
       unified(text(lines), text(lines.map((line, at) => (at === 10000 ? "changed" : line)))),
     ).toHaveLength(9);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("is quick on one line set beside a great many", () => {
+    // The table's first row is as long as the longer text. Made a cell at a
+    // time by copying, it took time that grew with the square of that.
+    const many = text(Array.from({ length: 60_000 }, (_, at) => `line ${at}`));
+    const started = Date.now();
+
+    expect(unified("only\n", many)).toHaveLength(60_002);
     expect(Date.now() - started).toBeLessThan(2000);
   });
 

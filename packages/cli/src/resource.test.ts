@@ -1812,15 +1812,72 @@ describe("a resource's page", () => {
     expect(state).toContain('(typed) => ({ "label.contains": typed }),');
     expect(state.match(/\.contains/g)?.length).toBe(2);
     expect(state).toContain(
-      'patientId?: Related<string, Readonly<{ id: string; label?: string | number | null }>, Readonly<{ "label.contains"?: string }>, "label"> | undefined;',
+      'patientId?: Related<string, Readonly<{ id: string; label?: string | number | null | undefined }>, Readonly<{ "label.contains"?: string }>, "label"> | undefined;',
     );
     // Both are asked for in the order of what they are called: a number has
     // an order though nobody searches it, and its filter is said to be none.
     expect(state).toContain('(typed) => ({ "label.contains": typed }),\n      "label",');
     expect(state).toContain('      undefined,\n      "label",');
     expect(state).toContain(
-      'wardId?: Related<string, Readonly<{ id: string; label?: string | number | null }>, never, "label"> | undefined;',
+      'wardId?: Related<string, Readonly<{ id: string; label?: string | number | null | undefined }>, never, "label"> | undefined;',
     );
+  });
+
+  it("asks another resource nothing about a field that points at its record and is a secret", async () => {
+    // Text that is a secret is in no table and no record that is read, and a
+    // form does not pick it: it is typed behind dots. So nothing declares the
+    // `related` or the `choices` a page would hand them for it. The page
+    // handed them all the same (four TS2322), and its hook would have asked
+    // for the record under each secret in view, by name, in an address.
+    const patients = targetFromForm(
+      {
+        name: "Patient",
+        fields: ["code", "name"].map((name) => ({
+          path: [name],
+          label: name,
+          optional: false,
+          nullable: false,
+          shape: { kind: "string" },
+        })),
+        diagnostics: [],
+      } as FormIR,
+      { key: "code" },
+    );
+    const secret = { type: "string", format: "password", "x-formation-references": "Patient" };
+    const plain = { type: "string", "x-formation-references": "Patient" };
+    const visit = (properties: Readonly<Record<string, unknown>>) =>
+      generateFrom(
+        { title: "Visit", type: "object", required: Object.keys(properties), properties },
+        { server: served, form: formed, listPage: drawn, project: true, others: patients },
+      );
+    const alone = await visit({ note: { type: "string" }, badge: secret });
+    const written = [
+      "useVisitListPage.ts",
+      "VisitListPage.tsx",
+      "VisitListTable.tsx",
+      "VisitDetails.tsx",
+      "useVisitDetailsPage.ts",
+      "VisitDetailsPage.tsx",
+      "VisitForm/VisitForm.tsx",
+    ].map((path) => contentOf(alone, path));
+
+    // Every one of them was written, and none says a word of another resource.
+    expect(written.map((content) => content.length > 0)).toEqual(written.map(() => true));
+    expect(written.map((content) => /\b(related|choices)\b/i.test(content))).toEqual(
+      written.map(() => false),
+    );
+    // Nor is the app that draws the page told to hand it one.
+    expect(alone.listPage?.related).toEqual([]);
+
+    // Beside a field that points and is no secret, only that one is asked about.
+    const beside = await visit({ badge: secret, patientCode: plain });
+    const state = contentOf(beside, "useVisitListPage.ts");
+
+    expect(state).toContain("patientCode?: Related<string, ");
+    expect(state).not.toContain("badge?: Related<");
+    expect(contentOf(beside, "useVisitDetailsPage.ts")).not.toContain("badge?: Related<");
+    expect(contentOf(beside, "VisitListTable.tsx")).not.toContain("badge?: ((key: string)");
+    expect(beside.listPage?.related).toEqual([{ field: "patientCode", to: "Patient" }]);
   });
 
   it("opens a row in a component that draws the whole record, the list a table has no column for among it", async () => {

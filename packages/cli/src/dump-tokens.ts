@@ -118,6 +118,9 @@ const ATOM = new RegExp(
     "!=",
     "!~\\*?",
     "~\\*",
+    // One token, so that a message quoting a default says `||` as the file
+    // does and not `| |`, which nobody searching the file would find.
+    "\\|\\|",
     "[\\s\\S]",
   ].join("|"),
   "g",
@@ -138,8 +141,20 @@ type Mode =
   | Readonly<{ kind: "code" }>
   /** A `--` comment, or a psql backslash command: both run to the end of the line. */
   | Readonly<{ kind: "line" }>
-  /** A `/* *\/` comment. They nest in Postgres, which is why it has a depth. */
-  | Readonly<{ kind: "block"; depth: number }>
+  /**
+   * A `/* *\/` comment. They nest in Postgres, which is why it has a depth.
+   *
+   * The other two fields are for the marks an atom cuts in half. Atoms are
+   * found without knowing the mode, and an operator's atom may end in the
+   * `*` of a `*\/` (`~*` then `/`), or a `*\/` atom may hold the `/` of a
+   * `/*` (`2*` then `/* note *\/`).
+   *
+   * `star`: the atom before ended in a `*`, so a `/` at the front of the
+   * next closes the comment. `half`: the comment was opened by the `/` that
+   * ended the atom before, so the first character of the next is the `*` of
+   * that opening and nothing else.
+   */
+  | Readonly<{ kind: "block"; depth: number; star: boolean; half: boolean }>
   /**
    * A string. `escapes` for an escape string (`E'...'`), where a backslash
    * makes the next character itself; `escaping` once one has been seen.
@@ -179,6 +194,14 @@ type Reading = Readonly<{
 }>;
 
 const CODE: Mode = { kind: "code" };
+
+/** Inside a comment `depth` deep; `half` where the `*` of its opening is still to come. */
+const blockAt = (depth: number, half: boolean): Mode => ({
+  kind: "block",
+  depth,
+  star: false,
+  half,
+});
 
 /** Whether this statement keeps another token: see `READ` and `KEPT`. */
 const keeps = (reading: Reading): boolean => {
@@ -234,7 +257,14 @@ const inCode = (reading: Reading, atom: Atom): Reading => {
 
   if (text === "\n" || BLANK.test(text)) return reading;
   if (text === "--" || text === "\\") return { ...reading, mode: { kind: "line" } };
-  if (text === "/*") return { ...reading, mode: { kind: "block", depth: 1 } };
+  if (text === "/*") return { ...reading, mode: blockAt(1, false) };
+  // `*/*` is a `*` and then a comment's opening, as Postgres reads it: an
+  // operator ends where a `/*` begins. The atom took the `/` with the `*`
+  // before it, so the comment is opened here and the `*` of its opening,
+  // which is the front of the next atom, is passed over there.
+  if (text === "*/" && reading.source.charAt(atom.at + text.length) === "*") {
+    return { ...symbol(reading, "*"), mode: blockAt(1, true) };
+  }
   if (text === "'") {
     const prefix = reading.prefix;
     // Asked of a statement that is not kept too: an escape string read as a
@@ -330,6 +360,37 @@ const closeQuoted = (reading: Reading, text: string): Reading => ({
   mode: CODE,
 });
 
+/**
+ * An atom inside a comment. Nothing there is an operator, a string or a
+ * name: only the comment's own two marks mean anything, and they are looked
+ * for as Postgres looks for them, a character at a time, whatever atoms the
+ * characters came in. So `~*` followed by `/` closes the comment, where
+ * reading the atoms alone would see an operator and a slash and leave every
+ * statement after it inside a comment that never ends.
+ *
+ * What is left of an atom after the mark it was cut by is read again, as an
+ * atom of its own, wherever that mark left the reader.
+ */
+const inBlock = (reading: Reading, mode: Extract<Mode, { kind: "block" }>, atom: Atom): Reading => {
+  const text = atom.text;
+  const after = (next: Reading): Reading =>
+    text.length === 1 ? next : step(next, { text: text.slice(1), at: atom.at + 1 });
+  const out: Mode = mode.depth === 1 ? CODE : blockAt(mode.depth - 1, false);
+
+  // The `*` of the opening itself: it cannot also close what it opened
+  // (`/*/` is a comment still open), so it is passed over and not looked at.
+  if (mode.half) return after({ ...reading, mode: { ...mode, half: false } });
+  if (mode.star && text.startsWith("/")) return after({ ...reading, mode: out });
+  if (text === "/*") return { ...reading, mode: blockAt(mode.depth + 1, false) };
+  if (text === "*/") return { ...reading, mode: out };
+
+  const star = text.endsWith("*");
+
+  // Most atoms of a comment change nothing, and a comment may be most of a
+  // file: the reading is only made again where `star` turns.
+  return star === mode.star ? reading : { ...reading, mode: { ...mode, star } };
+};
+
 /** One atom, wherever the reader is. */
 const step = (reading: Reading, atom: Atom): Reading => {
   const mode = reading.mode;
@@ -341,11 +402,7 @@ const step = (reading: Reading, atom: Atom): Reading => {
     case "line":
       return atom.text === "\n" ? { ...reading, mode: CODE } : reading;
     case "block":
-      return atom.text === "/*"
-        ? { ...reading, mode: { kind: "block", depth: mode.depth + 1 } }
-        : atom.text === "*/"
-          ? { ...reading, mode: mode.depth === 1 ? CODE : { kind: "block", depth: mode.depth - 1 } }
-          : reading;
+      return inBlock(reading, mode, atom);
     case "string":
       return inString(reading, mode, atom);
     case "string-closing":

@@ -445,6 +445,151 @@ describe("a database written the way a person writes one", () => {
   });
 });
 
+// ---- What is half understood --------------------------------------------------------
+
+describe("what a statement only half says", () => {
+  const properties = (run: Run, table = "t"): Readonly<Record<string, unknown>> =>
+    (run.schemas.find((each) => each.table === table)?.document["properties"] ?? {}) as Readonly<
+      Record<string, unknown>
+    >;
+  const required = (run: Run, table = "t"): unknown =>
+    run.schemas.find((each) => each.table === table)?.document["required"];
+  // A table called `t` is one formation would name otherwise, which is said
+  // of every table here and is not what any of these is about.
+  const about = (run: Run): readonly string[] =>
+    said(run).filter((line) => !line.startsWith("dump/plural-named"));
+
+  it("writes no rule from a check that is about more than one column and one value, and says each", () => {
+    const run = fromDump(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  amount integer,",
+        "  credit numeric,",
+        "  price numeric,",
+        "  is_free boolean,",
+        "  qty integer,",
+        "  status text,",
+        "  CONSTRAINT nonneg CHECK ((((amount)::numeric + credit) >= (0)::numeric)),",
+        "  CONSTRAINT price_or_free CHECK (price >= 10::numeric OR is_free),",
+        "  CHECK (qty >= 0 AND status = 'open' OR status = 'cancelled')",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(properties(run)).toMatchObject({
+      amount: { type: ["integer", "null"] },
+      price: { type: ["number", "null"] },
+      qty: { type: ["integer", "null"] },
+      status: { type: ["string", "null"] },
+    });
+    expect(JSON.stringify(properties(run))).not.toMatch(/minimum|enum/);
+    expect(said(run).filter((line) => line.startsWith("dump/check-dropped"))).toEqual([
+      "dump/check-dropped t",
+      "dump/check-dropped t",
+      "dump/check-dropped t",
+    ]);
+  });
+
+  it("writes no default from an expression that begins with a value, and says it is filled", () => {
+    const run = fromDump(
+      "CREATE TABLE t (id integer PRIMARY KEY, code text DEFAULT ('v1-'::text || (gen_random_uuid())::text));",
+    );
+
+    expect(properties(run)["code"]).toEqual({ type: ["string", "null"] });
+    expect(said(run)).toContain("dump/default-dropped t.code");
+    expect(run.diagnostics.find((each) => each.code === "dump/default-dropped")?.message).toContain(
+      "('v1-'::text || (gen_random_uuid())::text)",
+    );
+  });
+
+  it("keeps a column and its NOT NULL whatever words stand in its definition", () => {
+    const run = fromDump(
+      [
+        "CREATE TABLE public.customers (id integer PRIMARY KEY);",
+        "CREATE TABLE public.t (",
+        "  id integer PRIMARY KEY,",
+        "  exclude boolean NOT NULL,",
+        "  customer_id integer REFERENCES public.customers(id) ON DELETE SET DEFAULT NOT NULL",
+        ");",
+        "CREATE TABLE public.files (id integer PRIMARY KEY, kind storage.file_kind NOT NULL, name text NOT NULL);",
+      ].join("\n"),
+    );
+
+    expect(properties(run)).toEqual({
+      id: { type: "integer" },
+      exclude: { type: "boolean" },
+      customerId: { type: "integer", "x-formation-references": "Customer" },
+    });
+    expect(required(run)).toEqual(["id", "exclude", "customerId"]);
+    // The table is written; the column of a type the dump does not create
+    // is left out of it, by name, as any such column is.
+    expect(properties(run, "files")).toEqual({ id: { type: "integer" }, name: { type: "string" } });
+    expect(said(run)).toContain("dump/column-left-out files.kind");
+    expect(said(run).filter((line) => line.startsWith("dump/statement-unread"))).toEqual([]);
+  });
+
+  it("reads serial written by hand as pg_dump's own three statements are read", () => {
+    const byHand = fromDump("CREATE TABLE t (id serial PRIMARY KEY, seq bigserial, n integer);");
+    const dumped = fromDump(
+      [
+        "CREATE TABLE public.t (id integer NOT NULL, seq bigint NOT NULL, n integer);",
+        "CREATE SEQUENCE public.t_id_seq AS integer START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;",
+        "ALTER SEQUENCE public.t_id_seq OWNED BY public.t.id;",
+        "CREATE SEQUENCE public.t_seq_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;",
+        "ALTER SEQUENCE public.t_seq_seq OWNED BY public.t.seq;",
+        "ALTER TABLE ONLY public.t ALTER COLUMN id SET DEFAULT nextval('public.t_id_seq'::regclass);",
+        "ALTER TABLE ONLY public.t ALTER COLUMN seq SET DEFAULT nextval('public.t_seq_seq'::regclass);",
+        "ALTER TABLE ONLY public.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);",
+      ].join("\n"),
+    );
+
+    expect(properties(byHand)).toEqual({
+      id: { type: "integer", readOnly: true },
+      seq: { type: "integer" },
+      n: { type: ["integer", "null"] },
+    });
+    // Neither is required: the database fills both where a row leaves them out.
+    expect(required(byHand)).toBeUndefined();
+    expect(about(byHand)).toEqual(["dump/server-filled t.id", "dump/default-dropped t.seq"]);
+    expect(properties(dumped)).toEqual(properties(byHand));
+    expect(required(dumped)).toEqual(required(byHand));
+    expect(about(dumped)).toEqual(about(byHand));
+  });
+
+  it("writes no list of no values, and says the column that could hold none", () => {
+    const run = fromDump(
+      [
+        "CREATE TYPE public.empty_e AS ENUM ();",
+        "CREATE TYPE public.state AS ENUM ('open', 'closed');",
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  e public.empty_e NOT NULL,",
+        "  f public.empty_e,",
+        "  state public.state CHECK (state = ANY (ARRAY['archived'::public.state])),",
+        "  kind text CHECK (kind = ANY (ARRAY['a'::text, 'b'::text])) CHECK (kind = ANY (ARRAY['c'::text])),",
+        "  size text CHECK (size = ANY (ARRAY['s'::text, 'm'::text])) CHECK (size = ANY (ARRAY['m'::text, 'l'::text]))",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(properties(run)).toEqual({
+      id: { type: "integer" },
+      size: { type: ["string", "null"], enum: ["m", null] },
+    });
+    expect(required(run)).toEqual(["id"]);
+    expect(JSON.stringify(run.schemas)).not.toContain('"enum":[]');
+    expect(about(run)).toEqual([
+      "dump/column-left-out t.e",
+      "dump/column-left-out t.f",
+      "dump/column-left-out t.state",
+      "dump/column-left-out t.kind",
+    ]);
+    expect(run.diagnostics[0]?.message).toContain("an enum with no values");
+    expect(run.diagnostics[3]?.message).toContain("no value is in every list");
+  });
+});
+
 // ---- Hostile names ------------------------------------------------------------------
 
 describe("a dump written to do harm", () => {

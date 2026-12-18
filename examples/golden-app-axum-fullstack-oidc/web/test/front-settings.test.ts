@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { SENT_ON, pageFor, policyFor, sentOn } from "../src/front";
-import { sentOnFrom, speaksTo, told, unsaid } from "../src/front-settings";
+import { sentOnFrom, speaksTo, told, unsaid, unusable } from "../src/front-settings";
 
 // What the deployed app is told about signing in, by the process that serves
 // it (`src/front-settings.ts`), and what that lets the page speak to.
@@ -67,11 +67,72 @@ describe("where the deployed app may send requests", () => {
     expect(speaksTo({})).toEqual([]);
     expect(speaksTo({ OIDC_ISSUER: "not an address" })).toEqual([]);
   });
+
+  it("is told one provider with the service, whatever a file left around the setting", () => {
+    const fromFile = { ...SETTINGS, OIDC_ISSUER: ` ${SETTINGS.OIDC_ISSUER}\r\n` };
+
+    expect(told(fromFile)["oidc-issuer"]).toBe(SETTINGS.OIDC_ISSUER);
+    expect(speaksTo({ ...fromFile, WEB_CONNECT: "\thttps://auth.example.mil\n" })).toEqual([
+      "https://sso.example.mil",
+      "https://auth.example.mil",
+    ]);
+    expect(told({ ...SETTINGS, OIDC_CLIENT_ID: " \n" })).not.toHaveProperty("oidc-client-id");
+    expect(unsaid({ ...SETTINGS, OIDC_CLIENT_ID: " \n" })).toHaveLength(1);
+  });
+});
+
+describe("what stops it before it serves anything", () => {
+  it("is nothing, for a provider at an address and for none", () => {
+    expect(unusable(SETTINGS)).toEqual([]);
+    expect(unusable({})).toEqual([]);
+    expect(unusable({ ...SETTINGS, OIDC_ISSUER: "http://localhost:9090/realms/dev\n" })).toEqual(
+      [],
+    );
+  });
+
+  it("is a provider that is not an address a browser goes to", () => {
+    expect(unusable({ OIDC_ISSUER: "not an address" })).toEqual([
+      expect.stringContaining('OIDC_ISSUER is "not an address". The app signs in there'),
+    ]);
+    // An address of a kind, with no origin: the page would be let speak to "null".
+    expect(unusable({ OIDC_ISSUER: "urn:example:provider" })).toHaveLength(1);
+    expect(unusable({ OIDC_ISSUER: "sso.example.mil/realms/app" })).toHaveLength(1);
+    // And an address a browser goes to that a policy has no letters for.
+    expect(unusable({ OIDC_ISSUER: "http://[::1]:9090/realms/dev" })).toHaveLength(1);
+    expect(speaksTo({ OIDC_ISSUER: "http://[::1]:9090/realms/dev" })).toEqual([]);
+  });
+
+  it("is a provider with a name and a password in it, and the line does not repeat them", () => {
+    const refused = unusable({ OIDC_ISSUER: "https://jane:hunter2@sso.example.mil/realms/app" });
+
+    expect(refused).toEqual([expect.stringContaining("a name or a password in it, before an @")]);
+    expect(refused.join(" ")).not.toContain("hunter2");
+    expect(unusable({ OIDC_ISSUER: "https://jane@sso.example.mil" })).toHaveLength(1);
+  });
+
+  it("is also what WEB_CONNECT lists that is not an origin, each said beside the provider's", () => {
+    expect(
+      unusable({
+        OIDC_ISSUER: "urn:example:provider",
+        WEB_CONNECT: "https://auth.example.mil/token",
+      }),
+    ).toHaveLength(2);
+  });
 });
 
 describe("what is said when it starts", () => {
   it("is nothing, when it was told where to sign in and as what", () => {
     expect(unsaid(SETTINGS)).toEqual([]);
+  });
+
+  it("says that the app will sign nobody in at a provider over plain http that is not on this machine", () => {
+    const elsewhere = { ...SETTINGS, OIDC_ISSUER: "http://sso.example.mil/realms/app" };
+
+    expect(unsaid(elsewhere)).toEqual([expect.stringContaining("OIDC_ISSUER is over plain http")]);
+    // Said, and not refused: the service may be told to take its tokens.
+    expect(unusable(elsewhere)).toEqual([]);
+    expect(unsaid({ ...SETTINGS, OIDC_ISSUER: "http://localhost:9090/realms/dev" })).toEqual([]);
+    expect(unsaid({ ...SETTINGS, OIDC_ISSUER: "http://127.0.0.1:9090/realms/dev" })).toEqual([]);
   });
 
   it("names each setting it was not given, and what the app will do without it", () => {

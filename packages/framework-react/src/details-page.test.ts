@@ -172,7 +172,7 @@ describe("a page for a record that points at others", () => {
   it("takes the other resources, each optional, typed by what their clients answer", () => {
     expect(source).toContain("related?: PurchaseOrderDetailsPageRelated | undefined;");
     expect(source).toContain(
-      "supplierId?: Related<string, Readonly<{ id: string; name?: string | number | null }>> | undefined;",
+      "supplierId?: Related<string, Readonly<{ id: string; name?: string | number | null | undefined }>> | undefined;",
     );
     expect(source).toContain(
       '"line-of"?: Related<number, Readonly<{ uuid: number }>> | undefined;',
@@ -184,7 +184,7 @@ describe("a page for a record that points at others", () => {
   it("asks each for the one record it points at, by its key, and shows the key until it is known", () => {
     expect(source).toContain("void read(key).then(({ record }) => {");
     expect(source).toContain(
-      "shown === undefined ? undefined : (shown.supplierId ?? undefined), (item) => item.name === undefined || item.name === null ? String(item.id) : String(item.name),",
+      'shown === undefined ? undefined : (shown.supplierId ?? undefined), (item) => String(item.name ?? "").trim() === "" ? String(item.id) : String(item.name),',
     );
     expect(source).toContain('shown === undefined ? undefined : (shown["line-of"] ?? undefined)');
     expect(source).toContain(": String(shown),");

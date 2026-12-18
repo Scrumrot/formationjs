@@ -541,7 +541,11 @@ pub fn identify_from(
         },
         verified: (!verified_header.is_empty()).then(|| Verified {
             header: verified_header,
-            value: setting("CLIENT_CERT_VERIFIED_VALUE")
+            // Read as every other setting is, with what a file leaves
+            // around it let go. As it was written, a line end after the word
+            // (a secret kept in a file has one) was part of what the header
+            // had to say, no proxy says it, and every caller was nobody.
+            value: Some(read("CLIENT_CERT_VERIFIED_VALUE"))
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| VERIFIED.to_string()),
         }),

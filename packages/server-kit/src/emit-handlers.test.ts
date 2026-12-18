@@ -2,6 +2,7 @@ import type { FieldNode, FieldShape } from "@formationjs/core";
 import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
 import type { Audited, ResourceOptions } from "@formationjs/resource";
 import { resourceFromForm } from "@formationjs/resource";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { Guard, ServerKitOutput } from "./adapters.js";
@@ -1533,5 +1534,117 @@ describe("how many records a list handed over, in what is put on record", () => 
     // The URL is the handler's, and an entry is made without it.
     expect(entry).not.toContain("url");
     expect(entry).not.toContain("query");
+  });
+});
+
+describe("whether If-Match names the record as it is held", () => {
+  // The emitted `matches`, run, over a `versionOf` that counts how often it
+  // is asked: a record's version is its JSON written out and hashed, which is
+  // the whole cost of the question.
+  const matching = (): Readonly<{
+    matches: (ifMatch: string, record: unknown) => boolean;
+    asked: () => number;
+  }> => {
+    const source = handlers([field("total", text)]);
+    const declared = source.slice(
+      source.indexOf("const matches = "),
+      source.indexOf("// The record is not the one the request says was read"),
+    );
+    const count = { asked: 0 };
+    const matches = new Function(
+      "versionOf",
+      `${ts.transpileModule(declared, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText}\nreturn matches;`,
+    )(() => {
+      count.asked += 1;
+
+      return '"held"';
+    }) as (ifMatch: string, record: unknown) => boolean;
+
+    return { matches, asked: () => count.asked };
+  };
+
+  it("works the record's version out once, however many tags the header lists", () => {
+    // Once for each tag, it was: a header of a thousand tags had the record
+    // written out and hashed a thousand times before it was refused.
+    const { matches, asked } = matching();
+    const tags = Array.from({ length: 1000 }, (_, at) => `"tag-${at}"`).join(", ");
+
+    expect(matches(tags, {})).toBe(false);
+    expect(asked()).toBe(1);
+  });
+
+  it("is written so that it compiles, which a shorter way to ask once did not", () => {
+    // `(ifMatch.match(...) ?? []).includes(versionOf(record))` asks once too,
+    // and is refused by the compiler: the empty list is a list of nothing, and
+    // `includes` over "tags or nothing" takes an argument of no type at all.
+    // Transpiled, as the tests above run it, that is not seen.
+    const source = handlers([field("total", text)]);
+    const declared = source.slice(
+      source.indexOf("const matches = "),
+      source.indexOf("// The record is not the one the request says was read"),
+    );
+    const faultsOf = (text: string): readonly string[] => {
+      const name = "matches.ts";
+      const host = ts.createCompilerHost({});
+      const program = ts.createProgram({
+        rootNames: [name],
+        options: {
+          strict: true,
+          noUncheckedIndexedAccess: true,
+          exactOptionalPropertyTypes: true,
+          noEmit: true,
+          types: [],
+          target: ts.ScriptTarget.ES2022,
+        },
+        host: {
+          ...host,
+          fileExists: (path) => path === name || host.fileExists(path),
+          readFile: (path) => (path === name ? text : host.readFile(path)),
+          getSourceFile: (path, languageVersion) =>
+            path === name
+              ? ts.createSourceFile(path, text, languageVersion, true)
+              : host.getSourceFile(path, languageVersion),
+        },
+      });
+
+      return ts
+        .getPreEmitDiagnostics(program)
+        .map((fault) => ts.flattenDiagnosticMessageText(fault.messageText, " "));
+    };
+    const around = (body: string): string =>
+      `type Order = Readonly<{ total: string }>;\ndeclare const versionOf: (record: Order) => string;\n${body}\nexport { matches };\n`;
+
+    expect(faultsOf(around(declared))).toEqual([]);
+    // And the check can fail: the shorter way, held to the same.
+    expect(
+      faultsOf(
+        around(
+          'const matches = (ifMatch: string, record: Order): boolean => (ifMatch.match(/"[^"]*"/g) ?? []).includes(versionOf(record));',
+        ),
+      ),
+    ).toEqual(["Argument of type 'string' is not assignable to parameter of type 'never'."]);
+  }, 60_000);
+
+  it("does not work it out at all for a header that needs none", () => {
+    const { matches, asked } = matching();
+
+    expect(matches("*", {})).toBe(true);
+    expect(matches(" * ", {})).toBe(true);
+    // Not a list of tags: read as nothing, with nothing to compare.
+    expect(matches("held", {})).toBe(false);
+    expect(matches('"a", *', {})).toBe(false);
+    expect(asked()).toBe(0);
+  });
+
+  it("answers as it did: any tag of the list, weak or not, and a comma inside one is part of it", () => {
+    const { matches } = matching();
+
+    expect(matches('"held"', {})).toBe(true);
+    expect(matches('W/"held"', {})).toBe(true);
+    expect(matches('"other", W/"held" , "third"', {})).toBe(true);
+    expect(matches('"other", "third"', {})).toBe(false);
+    expect(matches('"a,held,b"', {})).toBe(false);
+    expect(matches('"a,*,b"', {})).toBe(false);
+    expect(matches("", {})).toBe(false);
   });
 });

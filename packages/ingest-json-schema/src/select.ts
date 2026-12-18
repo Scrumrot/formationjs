@@ -18,6 +18,19 @@ export const isRecord = (value: unknown): value is JsonRecord =>
 export const own = (record: JsonRecord, key: string): unknown =>
   Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 
+/**
+ * Whether a schema allows null and nothing else, in any of the three ways a
+ * document says so. Here, beside the other questions both the reading and the
+ * walk over a document's names ask: an alternative that is null is not one of
+ * the kinds of value a field may be, and the two have to agree on that.
+ */
+export const isNullSchema = (schema: unknown): boolean =>
+  isRecord(schema) &&
+  (own(schema, "type") === "null" ||
+    own(schema, "const") === null ||
+    (Array.isArray(own(schema, "enum")) &&
+      (own(schema, "enum") as readonly unknown[]).every((value) => value === null)));
+
 // JSON Pointer (RFC 6901) inside a URI fragment: percent-decoding comes first,
 // then `~1` → `/`, then `~0` → `~`. The order matters — `~01` must come out as
 // `~1`, not `/`.

@@ -1334,9 +1334,61 @@ const typeMembers = (
   delete: `remove: <Refusal = never>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => Promise<${names.removalType}<Refusal>>;`,
 });
 
-const createMethod = (resource: Resource, names: ServerNames): readonly string[] => {
+/**
+ * The record a create stores, made and not stored: `made`, declared in the
+ * repository's factory above the methods that call it.
+ *
+ * Apart from `create` because a file of records needs the two things a
+ * create does kept apart. A record is made of what the app supplies
+ * (`options.managed`), which is the app's code and can throw. With making and
+ * storing in one step, a file was stored a row at a time until a row could not
+ * be made, and the rows already stored stayed: so did the rows after it, each
+ * create being a promise of its own. A database stores none of such a file.
+ * Made first, all of them, nothing is stored unless every one could be.
+ *
+ * It awaits nothing, as `create` awaited nothing before it stored: no other
+ * request is served between a check and the store that follows it.
+ */
+const madeFunction = (resource: Resource, names: ServerNames): readonly string[] => {
   const key = resource.key;
   const stamped = [...managedWith(resource, "created-at"), ...managedWith(resource, "updated-at")];
+
+  return [
+    "/**",
+    " * The record a create stores, made and not stored. Whatever can fail in making",
+    " * one fails here, before anything is kept: a file of records is all made",
+    " * before any of it is stored.",
+    " */",
+    `const made = (input: ${names.inputType}): ${names.recordType} => {`,
+    ...(numbers(resource)
+      ? [
+          "// Moved on whether or not the record is then stored, as a database's",
+          "// sequence is: a number is never handed out twice, and some are never used.",
+          "numbered.last += 1;",
+          "",
+        ]
+      : []),
+    ...(stamped.length > 0 ? ["const now = new Date();", ""] : []),
+    "return {",
+    spreadInput(resource),
+    ...(needsManaged(resource) ? ["...options.managed(input),"] : []),
+    ...(key.mintedBy === "server" ? [`${keyText(key.name)}: ${mintOf(resource)},`] : []),
+    ...(mintsUuid(resource)
+      ? [
+          "// In lower case, as a database holds a uuid.",
+          `${keyText(key.name)}: ${access("input", key.name)}.toLowerCase(),`,
+        ]
+      : []),
+    ...defaults(resource),
+    ...stamps(stamped),
+    "};",
+    "};",
+    "",
+  ];
+};
+
+const createMethod = (resource: Resource): readonly string[] => {
+  const key = resource.key;
   const sent = access("input", key.name);
 
   return [
@@ -1369,18 +1421,7 @@ const createMethod = (resource: Resource, names: ServerNames): readonly string[]
           "",
         ]
       : []),
-    ...(numbers(resource) ? ["numbered.last += 1;", ""] : []),
-    ...(stamped.length > 0 ? ["const now = new Date();"] : []),
-    `const record: ${names.recordType} = {`,
-    spreadInput(resource),
-    ...(needsManaged(resource) ? ["...options.managed(input),"] : []),
-    ...(key.mintedBy === "server" ? [`${keyText(key.name)}: ${mintOf(resource)},`] : []),
-    ...(mintsUuid(resource)
-      ? [`${key.name === "key" ? "key" : `${keyText(key.name)}: key`},`]
-      : []),
-    ...defaults(resource),
-    ...stamps(stamped),
-    "};",
+    "const record = made(input);",
     "",
     `records.set(${access("record", key.name)}, record);`,
     `return { kind: "created", record };`,
@@ -1395,8 +1436,13 @@ const createMethod = (resource: Resource, names: ServerNames): readonly string[]
  * wrong in besides: a key an earlier record of the same file has. Nothing is
  * stored until every one has passed, and nothing is awaited between the
  * asking and the storing, so no other request is served in between: what was
- * asked about is what is stored over. Each is then stored by `create`, which
- * awaits nothing either, and so is the record a create would have made.
+ * asked about is what is stored over.
+ *
+ * Then every record is made, by what makes a create's (`made`), and only
+ * then is any stored. Not by `create`, a row at a time, as it was: making a
+ * record calls the app's own code, and where that threw for one row, the rows
+ * before it and after it were already kept and the file was answered as
+ * failed. What each row is asked above is all `create` would have asked it.
  */
 const createAllMethod = (resource: Resource, names: ServerNames): readonly string[] => {
   const key = resource.key;
@@ -1444,9 +1490,14 @@ const createAllMethod = (resource: Resource, names: ServerNames): readonly strin
           "",
         ]
       : []),
-    "// Every create is called before any is awaited: each stores its record as it",
-    "// is called, so they are all stored before another request is served.",
-    "await Promise.all(inputs.map((input) => repository.create(input)));",
+    "// Every record is made before any is stored: one that cannot be made throws",
+    "// here, with nothing kept. Nothing is awaited, so they are all stored before",
+    "// another request is served.",
+    "const file = inputs.map((input) => made(input));",
+    "",
+    "file.forEach((record) => {",
+    `records.set(${access("record", key.name)}, record);`,
+    "});",
     "",
     `return { kind: "created", count: inputs.length };`,
     "},",
@@ -1509,7 +1560,7 @@ const methods = (
         "},",
       ],
   read: ["read: async (id) => records.get(id),"],
-  create: [...createMethod(resource, names), ...createAllMethod(resource, names)],
+  create: [...createMethod(resource), ...createAllMethod(resource, names)],
   update: [...updateMethod(resource, names), ...reviseMethod(names)],
   delete: removeMethod(resource, names),
 });
@@ -1705,11 +1756,12 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
       : []),
     ...danglingFunction(resource, names),
     ...referrerFunction(resource, names),
-    ...(supports(resource, "update") || supports(resource, "create")
+    ...(supports(resource, "create") ? madeFunction(resource, names) : []),
+    // Only a revise asks the repository for one of its own methods. A file of
+    // records did too, when it was stored a create at a time; it is not now.
+    ...(supports(resource, "update")
       ? [
-          supports(resource, "update")
-            ? "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it, and a file of\n// records is stored a create at a time."
-            : "// Named, where it would otherwise be returned as it is written, because a\n// file of records is stored a create at a time.",
+          "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it.",
           `const repository: ${names.repositoryType} = {`,
           ...resource.operations.flatMap((operation) => bodies[operation]),
           "};",

@@ -1,6 +1,8 @@
 import type { MappedColumn } from "@formationjs/db-postgres";
 import {
+  IMPORT_REFUSALS,
   constraintsFrom,
+  createAllNames,
   foreignKeyFields,
   holdsJsonNull,
   ident,
@@ -282,7 +284,16 @@ const statementsFor = (resource: Resource): Statements => {
  * mints that is held already, or by a record before it in the file; a field
  * that names a record there is not, unless it is the record itself. Only where
  * none is refused is any stored, in the order of the file. It answers with how
- * many, and with what was refused, each as its place in the file and why.
+ * many, and with what was refused, each as its place in the file, why
+ * (`IMPORT_REFUSALS`) and the field where it is a field's doing.
+ *
+ * Why and the field are a value each. As one text, a kind or else a field's
+ * name, a field called `taken` was a second `"taken"` arm in the `match`
+ * that reads the answer, which a crate that denies warnings does not compile.
+ *
+ * What the statement calls its own steps is `createAllNames`, which the
+ * TypeScript statement goes by too: `"sent"` unless a table it reads is
+ * called that, since to Postgres the step would then be that table.
  */
 const createAllStatement = (resource: Resource): string => {
   const columns = mappedColumns(resource);
@@ -291,8 +302,13 @@ const createAllStatement = (resource: Resource): string => {
   const keyColumn = ident(keyMapped?.column.name ?? "id");
   const writable = inputFields(resource).map(fieldName);
   const written = columns.filter((mapped) => writable.includes(mapped.column.field));
+  const { sent, refused, stored } = createAllNames(resource);
+  // A function, and not the text, as what replaces: in the text `$` would
+  // mean something, and a name is not held to having none.
   const from = (mapped: MappedColumn): string =>
-    sentValue(mapped, 1).replace(/\$1(?!\d)/g, `"sent"."value"`);
+    sentValue(mapped, 1).replace(/\$1(?!\d)/g, () => `${sent}."value"`);
+  const refusal = (kind: keyof typeof IMPORT_REFUSALS, field?: string): string =>
+    `array[${literal(IMPORT_REFUSALS[kind])}, ${field === undefined ? "null" : literal(field)}]`;
   const client = resource.key.mintedBy === "client" && keyMapped !== undefined;
   const sentKey = client && keyMapped !== undefined ? from(keyMapped) : "";
   const pointing = pointingColumns(resource).filter((entry) =>
@@ -301,8 +317,8 @@ const createAllStatement = (resource: Resource): string => {
   const reasons = [
     ...(client
       ? [
-          `when exists (select from ${table} as "held" where "held".${keyColumn} = ${sentKey}) then 'taken'`,
-          `when row_number() over (partition by ${sentKey} order by "sent"."at") > 1 then 'repeated'`,
+          `when exists (select from ${table} as "held" where "held".${keyColumn} = ${sentKey}) then ${refusal("taken")}`,
+          `when row_number() over (partition by ${sentKey} order by ${sent}."at") > 1 then ${refusal("repeated")}`,
         ]
       : []),
     ...pointing.flatMap((entry) => {
@@ -312,20 +328,22 @@ const createAllStatement = (resource: Resource): string => {
       return mapped === undefined
         ? []
         : [
-            `when ${from(mapped)} is not null${own ? ` and ${from(mapped)} is distinct from ${sentKey}` : ""} and not exists (select from ${ident(entry.table)} as "held" where "held".${ident(entry.key)} = ${from(mapped)}) then '${entry.field.replace(/'/g, "''")}'`,
+            `when ${from(mapped)} is not null${own ? ` and ${from(mapped)} is distinct from ${sentKey}` : ""} and not exists (select from ${ident(entry.table)} as "held" where "held".${ident(entry.key)} = ${from(mapped)}) then ${refusal("dangling", entry.field)}`,
           ];
     }),
   ];
 
   return [
-    `with "sent" as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),`,
+    `with ${sent} as (select "row"."at", "row"."value" from jsonb_array_elements($1::jsonb) with ordinality as "row"("value", "at")),`,
     reasons.length === 0
-      ? `"refused" as (select 0 as "index", '' as "why" where false),`
-      : `"refused" as (select "index", "why" from (select "sent"."at" - 1 as "index", case ${reasons.join(" ")} end as "why" from "sent") as "asked" where "why" is not null),`,
+      ? `${refused} as (select 0 as "index", '' as "why", '' as "field" where false),`
+      : // What a `case` answers is one value, so the kind and the field are an
+        // array of two there, and a column each by the time they are read.
+        `${refused} as (select "index", "found"[1] as "why", "found"[2] as "field" from (select ${sent}."at" - 1 as "index", case ${reasons.join(" ")} end as "found" from ${sent}) as "asked" where "found" is not null),`,
     written.length === 0
-      ? `"stored" as (insert into ${table} select from "sent" where not exists (select from "refused") returning 1)`
-      : `"stored" as (insert into ${table} (${written.map((mapped) => ident(mapped.column.name)).join(", ")}) select ${written.map(from).join(", ")} from "sent" where not exists (select from "refused") order by "at" returning 1)`,
-    `select (select count(*) from "stored") as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why") order by "index"), '[]'::jsonb) from "refused") as "refused"`,
+      ? `${stored} as (insert into ${table} select from ${sent} where not exists (select from ${refused}) returning 1)`
+      : `${stored} as (insert into ${table} (${written.map((mapped) => ident(mapped.column.name)).join(", ")}) select ${written.map(from).join(", ")} from ${sent} where not exists (select from ${refused}) order by "at" returning 1)`,
+    `select (select count(*) from ${stored}) as "created", (select coalesce(jsonb_agg(jsonb_build_array("index", "why", "field") order by "index"), '[]'::jsonb) from ${refused}) as "refused"`,
   ].join("\n");
 };
 
@@ -350,7 +368,9 @@ const createAllMethod = (resource: Resource, names: RustNames): readonly string[
     "let mut attempt = 1;",
     "",
     "loop {",
-    "let row: Result<(i64, Json<Vec<(usize, String)>>), sqlx::Error> = sqlx::query_as(CREATE_ALL)",
+    // Each refusal is its place in the file, why, and the field where it is a
+    // field's doing: three values, so that no field's name is read as why.
+    "let row: Result<(i64, Json<Vec<(usize, String, Option<String>)>>), sqlx::Error> = sqlx::query_as(CREATE_ALL)",
     ".bind(Json(&inputs))",
     ".fetch_one(&self.pool)",
     ".await;",
@@ -366,17 +386,20 @@ const createAllMethod = (resource: Resource, names: RustNames): readonly string[
           `return Ok(${names.imported}::Refused(`,
           "refused",
           ".into_iter()",
-          ".filter_map(|(index, why)| match why.as_str() {",
+          // Matched as the pair they are. A field is only looked at beside
+          // the kind that has one, so one called `taken` is no second arm for
+          // a key that is: that was an unreachable pattern, and no crate.
+          ".filter_map(|(index, why, field)| match (why.as_str(), field.as_deref()) {",
           ...(resource.key.mintedBy === "client"
             ? [
-                `"taken" => Some(${names.importRefusal}::Taken(index)),`,
-                `"repeated" => Some(${names.importRefusal}::Repeated(index)),`,
+                `(${rustString(IMPORT_REFUSALS.taken)}, _) => Some(${names.importRefusal}::Taken(index)),`,
+                `(${rustString(IMPORT_REFUSALS.repeated)}, _) => Some(${names.importRefusal}::Repeated(index)),`,
               ]
             : []),
           ...(dangles(resource)
             ? variants.map(
                 ({ field, variant }) =>
-                  `${rustString(field)} => Some(${names.importRefusal}::Dangling(index, ${names.reference}::${variant})),`,
+                  `(${rustString(IMPORT_REFUSALS.dangling)}, Some(${rustString(field)})) => Some(${names.importRefusal}::Dangling(index, ${names.reference}::${variant})),`,
               )
             : []),
           "_ => None,",

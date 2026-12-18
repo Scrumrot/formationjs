@@ -1,5 +1,5 @@
 import type { CheckRead } from "./dump-read.js";
-import { numberIn, peeled, sqlText } from "./dump-read.js";
+import { castOf, numberIn, peeled, sqlText, uncast } from "./dump-read.js";
 import type { Token } from "./dump-tokens.js";
 
 /**
@@ -17,6 +17,12 @@ import type { Token } from "./dump-tokens.js";
  * accepts more than the table did and never less, so what is written is
  * never stricter than the database. A condition joined by `OR`, or one about
  * two columns, is read as one this does not recognise, whole.
+ *
+ * A rule is one column on one side and one literal on the other, each the
+ * whole of its side. Anything more on a side (a sum, a second column, an
+ * `OR` after the number) makes the condition one about something else, and
+ * reading the part that is recognised out of it would write a rule the
+ * table does not have.
  */
 
 export type Comparison = ">=" | ">" | "<=" | "<" | "=";
@@ -60,8 +66,11 @@ const LENGTHS = new Set(["char_length", "character_length", "length"]);
 const isSymbol = (token: Token | undefined, text: string): boolean =>
   token?.kind === "symbol" && token.text === text;
 
-const isWord = (token: Token | undefined, word: string): boolean =>
-  token?.kind === "word" && token.text.toLowerCase() === word;
+/** A keyword as written, folded to lower case; nothing for a quoted name, which is never a keyword. */
+const wordOf = (token: Token | undefined): string =>
+  token?.kind === "word" ? token.text.toLowerCase() : "";
+
+const isWord = (token: Token | undefined, word: string): boolean => wordOf(token) === word;
 
 const nameOf = (token: Token | undefined): string | undefined =>
   token?.kind === "word"
@@ -70,22 +79,33 @@ const nameOf = (token: Token | undefined): string | undefined =>
       ? token.text
       : undefined;
 
-/** Tokens before the first `::` at the depth of the first: a value without its cast. */
-const uncast = (tokens: readonly Token[]): readonly Token[] => {
-  const depth = tokens[0]?.depth ?? 0;
-  const cast = tokens.findIndex((token) => isSymbol(token, "::") && token.depth === depth);
-
-  return cast === -1 ? tokens : tokens.slice(0, cast);
-};
-
-/** A value with its parentheses and its casts taken off, as pg_dump wraps them: `((code)::text)`. */
+/**
+ * A value with its parentheses and its cast taken off, as pg_dump wraps
+ * them: `((code)::text)`. Only a cast of the whole value is taken off
+ * (`uncast`): `(amount)::numeric + credit` stays the sum it is.
+ */
 const bare = (tokens: readonly Token[]): readonly Token[] => peeled(uncast(peeled(tokens)));
+
+/**
+ * The types a column may be cast to and still be compared as itself: the
+ * ones pg_dump writes on a column where the check was written without a
+ * cast (`(code)::text` for a varchar, `(qty)::numeric` for an integer held
+ * to a fraction). A cast to anything else changes the value before it is
+ * compared (`(price)::integer >= 10` lets 9.5 through, and a type with a
+ * length cuts it), so the condition is not a rule about the column.
+ */
+const SAME_VALUE = new Set(["text", "character varying", "varchar", "numeric", "double precision"]);
 
 /** The column a side names, alone: `qty`, `(code)::text`. */
 const columnIn = (tokens: readonly Token[]): string | undefined => {
-  const value = bare(tokens);
+  const inner = peeled(tokens);
+  const cast = castOf(inner);
+  const value = peeled(cast?.value ?? inner);
+  const kept = (cast?.types ?? []).every(
+    (type) => SAME_VALUE.has(type.name) && type.modifiers.length === 0 && !type.array,
+  );
 
-  return value.length === 1 ? nameOf(value[0]) : undefined;
+  return value.length === 1 && kept ? nameOf(value[0]) : undefined;
 };
 
 /** The column whose characters a side counts: `char_length(title)`, `char_length((name)::text)`. */
@@ -115,8 +135,12 @@ const stringIn = (tokens: readonly Token[]): string | undefined => {
  * `(ARRAY['a'::character varying, ...])::text[]`.
  */
 const listIn = (tokens: readonly Token[]): readonly (string | number)[] | undefined => {
-  const open = tokens[1];
-  const argument = isWord(tokens[0], "any") && isSymbol(open, "(") ? tokens.slice(2, -1) : [];
+  const after = tokens.slice(1);
+  const unwrapped = isWord(tokens[0], "any") ? peeled(after) : after;
+  // The parenthesis `ANY` opens has to be the one that ends the side, which
+  // is what taking it off shows: where the side goes on past the list
+  // (`= ANY (...) + 1`), nothing is round the whole of it and it is no list.
+  const argument = unwrapped.length < after.length ? unwrapped : [];
   // Bare only where the list is wrapped and cast as a whole: each value in
   // it has a cast of its own, and taking the first of those for the list's
   // would cut the list at its first value.
@@ -203,7 +227,10 @@ const ruleOf = (tokens: readonly Token[]): Rule | undefined => {
       : undefined;
 };
 
-/** A condition split where `AND` joins it at its own depth: each part has to hold. */
+/**
+ * A condition split where `AND` joins it at its own depth: each part has to
+ * hold.
+ */
 const conditionsOf = (tokens: readonly Token[]): readonly (readonly Token[])[] => {
   const condition = peeled(tokens);
   const depth = condition[0]?.depth ?? 0;
@@ -234,16 +261,44 @@ const namesIn = (tokens: readonly Token[]): readonly string[] =>
   });
 
 /**
- * A `BETWEEN` that pg_dump left as it was written has an `AND` of its own
- * inside it, which is not one that joins two conditions. A check with one
- * is read as one condition, and so as one this does not recognise.
+ * The words that, standing beside an `AND`, make it something other than a
+ * join of two conditions that each have to hold. `OR` binds looser than
+ * `AND`, so in `qty >= 0 AND status = 'open' OR status = 'cancelled'` the
+ * bound on `qty` is half of one alternative and holds for no row by itself.
+ * A `CASE` has conditions of its own between its words, which decide and do
+ * not have to hold.
  */
-const hasBetween = (tokens: readonly Token[]): boolean =>
-  tokens.some((token) => isWord(token, "between"));
+const NOT_JOINED = new Set(["or", "case"]);
+
+/**
+ * Whether a check is one condition whatever `AND` it holds, and so one this
+ * does not recognise, whole: none of its parts is a rule by itself.
+ *
+ * A word of `NOT_JOINED` where the `AND`s that would split it are, which is
+ * the check's own depth: deeper, it is inside a part, and that part is
+ * unrecognised alone. Or a `BETWEEN` that pg_dump left as it was written,
+ * which has an `AND` of its own that joins no conditions.
+ */
+const isWhole = (tokens: readonly Token[]): boolean => {
+  const condition = peeled(tokens);
+  const depth = condition[0]?.depth ?? 0;
+
+  return (
+    tokens.some((token) => isWord(token, "between")) ||
+    condition.some((token) => token.depth === depth && NOT_JOINED.has(wordOf(token)))
+  );
+};
 
 export const readCheck = (check: CheckRead): CheckReading => {
-  const parts = hasBetween(check.tokens) ? [check.tokens] : conditionsOf(check.tokens);
-  const read = parts.map((part) => ({ part, rule: part.length === 0 ? undefined : ruleOf(part) }));
+  const whole = isWhole(check.tokens);
+  const parts = whole ? [check.tokens] : conditionsOf(check.tokens);
+  // A whole check is not asked whether it is a rule: it is known not to be
+  // one, and asking would be trusting that nothing in it happens to read as
+  // a column, an operator and a number.
+  const read = parts.map((part) => ({
+    part,
+    rule: whole || part.length === 0 ? undefined : ruleOf(part),
+  }));
 
   return {
     rules: read.flatMap(({ part, rule }) =>

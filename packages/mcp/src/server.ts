@@ -573,7 +573,12 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
         cwd,
       );
 
-      const result = await shown(ran, args, cwd);
+      // A created project's paths are relative to the project, which is the
+      // directory it was given and not this server's. Read against this
+      // server's, a project to be made in `apps/api` was shown as changes to
+      // the `package.json` and the `README.md` of the directory above it,
+      // which it would not touch, while nothing of its own exists yet.
+      const result = await shown(ran, args, resolve(cwd, args.directory));
 
       return answer(
         {

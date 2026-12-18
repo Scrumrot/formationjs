@@ -560,7 +560,10 @@ describe("the repository module", () => {
     // Sent again in another case it is the same key, as a uuid column has it.
     expect(repository).toContain("const key = input.id.toLowerCase();");
     expect(repository).toContain('if (records.has(key)) return { kind: "conflict" };');
-    expect(repository).toContain("id: key,");
+    // And the record is made with it so, where a record is made: for a create
+    // and for every row of a file alike.
+    expect(repository).toContain("id: input.id.toLowerCase(),");
+    expect(repository).toContain("records.set(record.id, record);");
     expect(repository).toContain(".map((record) => ({ ...record, id: record.id.toLowerCase() }))");
   });
 
@@ -1239,10 +1242,14 @@ describe("a revise in the repository", () => {
     expect(source).not.toContain("OrderChange");
     expect(source).not.toContain("REVISE_ATTEMPTS");
     expect(source).toContain("return {\n");
-    // Named where records are created: a file of them is stored a create at
-    // a time, and asks the repository for its create.
+    // Nor named where records are only created. It was, when a file of them
+    // was stored a create at a time and asked the repository for its create;
+    // every record of a file is now made before any is stored, by what makes
+    // a create's, and nothing asks the repository for itself.
     expect(creating).not.toContain("revise");
-    expect(creating).toContain("const repository: OrderRepository = {");
-    expect(creating).toContain("return repository;");
+    expect(creating).not.toContain("repository.create(");
+    expect(creating).not.toContain("const repository: OrderRepository = {");
+    expect(creating).toContain("return {\n");
+    expect(creating).toContain("const file = inputs.map((input) => made(input));");
   });
 });

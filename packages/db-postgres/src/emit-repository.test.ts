@@ -1,10 +1,11 @@
+import { PGlite } from "@electric-sql/pglite";
 import type { FieldNode, FieldShape } from "@formationjs/core";
-import type { ResourceOptions } from "@formationjs/resource";
-import { resourceFromForm } from "@formationjs/resource";
+import type { Resource, ResourceOptions } from "@formationjs/resource";
+import { referenceTarget, resourceFromForm } from "@formationjs/resource";
 import { emitServerKit } from "@formationjs/server-kit";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 
-import { postgresAdapter } from "./index.js";
+import { createAllSql, emitTable, postgresAdapter } from "./index.js";
 
 // The statements and conversions the golden project's resources do not
 // reach. That the statements *run*, and that the routes cannot tell this
@@ -15,7 +16,10 @@ const field = (
   name: string,
   shape: FieldShape,
   extra: Partial<
-    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "requiredInOutput">
+    Pick<
+      FieldNode,
+      "optional" | "nullable" | "readOnly" | "defaultValue" | "requiredInOutput" | "references"
+    >
   > = {},
 ): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
 
@@ -750,5 +754,191 @@ describe("a revise", () => {
     expect(source).not.toContain("revise");
     expect(source).not.toContain("xmin");
     expect(source).not.toContain("OrderChange");
+  });
+});
+
+// ---- A file of records, in a real Postgres ----------------------------------
+//
+// The one statement that stores a file is asked here of a database (PGlite, in
+// process), because what it gets wrong does not show in its text: a name the
+// statement makes up for itself is a table's name to Postgres as soon as some
+// table has it, and a word it answers with is a field's name as soon as some
+// field has it.
+
+const database = new PGlite();
+
+afterAll(() => database.close());
+
+const derived = (
+  name: string,
+  fields: readonly FieldNode[],
+  options: ResourceOptions,
+): Resource => {
+  const outcome = resourceFromForm({ name, fields, diagnostics: [] }, options);
+
+  if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+  return outcome.value;
+};
+
+/** What the statement answers with, for records keyed by column. */
+const stored = async (
+  resource: Resource,
+  records: readonly Readonly<Record<string, unknown>>[],
+): Promise<unknown> =>
+  (await database.query(createAllSql(resource), [JSON.stringify(records)])).rows[0];
+
+describe("the statement that stores a file of records", () => {
+  it("reads the table a resource is held in, though the table has a name the statement uses", async () => {
+    // `with "sent" as (...)` and then `from "sent" as "held"`: the second was
+    // the first to Postgres, so every key was "taken" by the file itself.
+    const sent = derived("Sent", [field("code", text)], { key: "code", plural: "sent" });
+
+    await database.exec(emitTable(sent).content);
+
+    expect(createAllSql(sent)).toContain('from "sent" as "held"');
+    expect(await stored(sent, [{ code: "a" }, { code: "b" }])).toEqual({ created: 2, refused: [] });
+    expect(await stored(sent, [{ code: "c" }, { code: "a" }, { code: "c" }])).toEqual({
+      created: 0,
+      refused: [
+        [1, "taken", null],
+        [2, "repeated", null],
+      ],
+    });
+  });
+
+  it.each(["sent", "refused", "stored"])(
+    "reads a table called %s that a field points at",
+    async (plural) => {
+      const target = derived("Target", [field("code", text)], { key: "code", plural });
+      const pointer = derived(
+        "Pointer",
+        [field("code", text), field("to", text, { references: { resource: "Target" } })],
+        { key: "code", plural: `pointers_at_${plural}`, others: [referenceTarget(target)] },
+      );
+
+      // Each test's tables are its own: `drop` first, since `sent` was made above.
+      await database.exec(`drop table if exists "${plural}" cascade;`);
+      await database.exec(emitTable(target).content);
+      await database.exec(emitTable(pointer).content);
+      await database.query(`insert into "${plural}" ("code") values ('there')`);
+
+      expect(await stored(pointer, [{ code: "p", to: "there" }])).toEqual({
+        created: 1,
+        refused: [],
+      });
+      expect(await stored(pointer, [{ code: "q", to: "nowhere" }])).toEqual({
+        created: 0,
+        refused: [[0, "dangling", "to"]],
+      });
+    },
+  );
+
+  it.each(["text", "date", "name", "record"])(
+    "makes rows of the table's own type where the table is called %s, which a type of Postgres's is too",
+    async (plural) => {
+      // `null::"text"` is a blank of the type `text`, and not of the table's rows.
+      const thing = derived(
+        "Thing",
+        [field("code", text), field("count", whole), field("made", instant)],
+        { key: "code", plural },
+      );
+
+      await database.exec(emitTable(thing).content);
+
+      expect(
+        await stored(thing, [{ code: "a", count: 3, made: "2026-12-18T10:00:00.000Z" }]),
+      ).toEqual({ created: 1, refused: [] });
+      expect(
+        (
+          await database.query(
+            `select "code", "count"::int as "count", "made" = '2026-12-18T10:00:00Z' as "made" from "${plural}"`,
+          )
+        ).rows,
+      ).toEqual([{ code: "a", count: 3, made: true }]);
+    },
+  );
+
+  it("makes up no name that a table it reads has, whichever of them it is", () => {
+    const names = (plural: string): readonly string[] =>
+      [
+        ...createAllSql(derived("Thing", [field("code", text)], { key: "code", plural })).matchAll(
+          /(?:^with |^)("[a-z_]+") as \(/gm,
+        ),
+      ].map((match) => match[1] ?? "");
+
+    expect(names("things")).toEqual(['"sent"', '"refused"', '"stored"']);
+    expect(names("sent")).toEqual(['"sent_"', '"refused"', '"stored"']);
+    expect(names("refused")).toEqual(['"sent"', '"refused_"', '"stored"']);
+    expect(names("stored")).toEqual(['"sent"', '"refused"', '"stored_"']);
+  });
+
+  it.each(["taken", "repeated", "dangling"])(
+    "says a field called %s points at nothing, and never takes its name for the kind of refusal",
+    async (name) => {
+      const target = derived("Shelf", [field("code", text)], {
+        key: "code",
+        plural: `shelves_for_${name}`,
+      });
+      const book = derived(
+        "Book",
+        [field("code", text), field(name, text, { references: { resource: "Shelf" } })],
+        { key: "code", plural: `books_with_${name}`, others: [referenceTarget(target)] },
+      );
+
+      await database.exec(emitTable(target).content);
+      await database.exec(emitTable(book).content);
+      await database.query(`insert into "shelves_for_${name}" ("code") values ('there')`);
+
+      expect(await stored(book, [{ code: "a", [name]: "there" }])).toEqual({
+        created: 1,
+        refused: [],
+      });
+      // In one file: a key that is held, one that is in the file twice, and a
+      // field that names a record there is not. Three kinds, and the field's
+      // name is no part of which.
+      expect(
+        await stored(book, [
+          { code: "a", [name]: "there" },
+          { code: "b", [name]: "nowhere" },
+          { code: "c", [name]: "there" },
+          { code: "c", [name]: "there" },
+        ]),
+      ).toEqual({
+        created: 0,
+        refused: [
+          [0, "taken", null],
+          [1, "dangling", name],
+          [3, "repeated", null],
+        ],
+      });
+    },
+  );
+
+  it("reads which kind of refusal it is from the kind, and never from a field's name", () => {
+    const shelf = derived("Shelf", [field("code", text)], { key: "code" });
+    const fields = [
+      field("code", text),
+      field("taken", text, { references: { resource: "Shelf" } }),
+    ];
+    const both = repository(fields, { key: "code", others: [referenceTarget(shelf)] });
+
+    expect(both).toContain(
+      "refusals: refused.map(([index, why, field]) =>\n" +
+        '(why === "taken" ? { index, kind: "taken" as const } : why === "repeated" ? { index, kind: "repeated" as const } : { index, kind: "dangling" as const, field: field as OrderReference }),',
+    );
+    // Where only one can refuse, only what says which is read.
+    expect(repository([field("code", text)], { key: "code" })).toContain(
+      "refusals: refused.map(([index, why]) =>\n" +
+        '(why === "taken" ? { index, kind: "taken" as const } : { index, kind: "repeated" as const }),',
+    );
+    expect(
+      repository([field("taken", text, { references: { resource: "Shelf" } })], {
+        others: [referenceTarget(shelf)],
+      }),
+    ).toContain(
+      "refusals: refused.map(([index, , field]) =>\n" +
+        '({ index, kind: "dangling" as const, field: field as OrderReference }),',
+    );
   });
 });

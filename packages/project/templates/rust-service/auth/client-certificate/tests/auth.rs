@@ -510,6 +510,55 @@ async fn it_asks_the_proxy_for_its_verdict_when_told_where_that_is_in_nginxs_wor
 }
 
 #[tokio::test]
+async fn it_lets_go_of_what_a_file_leaves_around_the_proxys_word_as_around_every_other_setting() {
+    let from_a_file = [
+        ("CLIENT_CERT_SUBJECT_HEADER", "ssl-client-subject-dn"),
+        ("CLIENT_CERT_VERIFIED_HEADER", "x-client-verified"),
+        ("CLIENT_CERT_VERIFIED_VALUE", " true\r\n"),
+    ];
+    // And one with nothing but that in it is one nobody set: nginx's word.
+    let left_empty = [
+        ("CLIENT_CERT_SUBJECT_HEADER", "ssl-client-subject-dn"),
+        ("CLIENT_CERT_VERIFIED_HEADER", "x-client-verified"),
+        ("CLIENT_CERT_VERIFIED_VALUE", " \n"),
+    ];
+
+    assert_eq!(
+        started_with(
+            &from_a_file,
+            &[
+                ("x-client-verified", "true"),
+                ("ssl-client-subject-dn", JANE)
+            ],
+        )
+        .await,
+        identified(JANE, &[])
+    );
+    assert_eq!(
+        started_with(
+            &from_a_file,
+            &[
+                ("x-client-verified", "false"),
+                ("ssl-client-subject-dn", JANE)
+            ],
+        )
+        .await,
+        Caller::Anonymous
+    );
+    assert_eq!(
+        started_with(
+            &left_empty,
+            &[
+                ("x-client-verified", "SUCCESS"),
+                ("ssl-client-subject-dn", JANE)
+            ],
+        )
+        .await,
+        identified(JANE, &[])
+    );
+}
+
+#[tokio::test]
 async fn it_reads_the_roles_it_is_told_and_gives_nobody_any_when_told_none() {
     let roles = format!(r#"{{ "{JANE}": ["maintainer"] }}"#);
     let headers = [("x-subject", JANE)];
