@@ -264,8 +264,9 @@ export const codeOf = (markdown) => {
 
 /**
  * The `formation` commands in a piece of code: `formation add …`,
- * `npx formation add …`, and `npm create formation … -- …`, which is
- * `formation create`. Each as the command's name and what follows it.
+ * `npx formation add …`, and `npx create-formation …` or
+ * `npm create formation … -- …`, which are `formation create`. Each as the
+ * command's name and what follows it.
  *
  * @param {string} code
  * @returns {readonly { command: string | undefined, rest: readonly string[] }[]}
@@ -283,7 +284,9 @@ export const invocationsIn = (code) =>
         ? [{ command: words[1], rest: words.slice(2) }]
         : words[0] === "npm" && words[1] === "create" && /^formation(@.+)?$/.test(words[2] ?? "")
           ? [{ command: "create", rest: words.slice(3) }]
-          : [],
+          : /^create-formation(@.+)?$/.test(words[0] ?? "")
+            ? [{ command: "create", rest: words.slice(1) }]
+            : [],
     );
 
 /**

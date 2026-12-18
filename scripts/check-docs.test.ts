@@ -156,6 +156,14 @@ describe("the commands and flags a page mentions", () => {
     expect(invocationsIn("npm create formation@latest my-app -- --template fullstack")).toEqual([
       { command: "create", rest: ["my-app", "--", "--template", "fullstack"] },
     ]);
+    // The spelling the pages show. Unknown, it was no command at all, and a
+    // flag of it that no release has would have been passed without a word.
+    expect(invocationsIn("npx create-formation@latest my-app --template fullstack")).toEqual([
+      { command: "create", rest: ["my-app", "--template", "fullstack"] },
+    ]);
+    expect(invocationsIn("npx create-formation my-api --dry-run")).toEqual([
+      { command: "create", rest: ["my-api", "--dry-run"] },
+    ]);
     expect(invocationsIn("cd app && formation generate a.json")).toEqual([
       { command: "generate", rest: ["a.json"] },
     ]);
