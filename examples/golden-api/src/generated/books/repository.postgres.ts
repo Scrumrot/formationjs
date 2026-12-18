@@ -36,17 +36,21 @@ const json = (value: unknown): string | null =>
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "title", "isbn", "pages", "shelf"`;
 
-const LIST = `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) order by "id" limit $8 offset $9`;
-const COUNT = `select count(*) as "total" from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint)`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $10 offset $11`;
+const COUNT = `select count(*) as "total" from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) order by`,
+    `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $8 offset $9`,
+    `limit $10 offset $11`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -105,7 +109,7 @@ export const createPostgresBookRepository = (client: SqlClient): BookRepository 
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.title ?? null,
@@ -115,6 +119,8 @@ export const createPostgresBookRepository = (client: SqlClient): BookRepository 
         filter["id.to"] ?? null,
         filter["pages.from"] ?? null,
         filter["pages.to"] ?? null,
+        filter["title.contains"] ?? null,
+        filter["isbn.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

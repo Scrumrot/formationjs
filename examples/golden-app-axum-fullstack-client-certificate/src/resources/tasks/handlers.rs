@@ -16,8 +16,8 @@ pub use crate::app::{Caller, Identify};
 
 use super::model::{Task, TaskInput, TaskIssue, TaskKey, parse_task_input};
 use super::repository::{
-    TaskCreated, TaskFilter, TaskListQuery, TaskPage, TaskRanges, TaskRemoved, TaskRepository,
-    TaskRevised, TaskSort, TaskSortBy, TaskStorageError,
+    TaskContains, TaskCreated, TaskFilter, TaskListQuery, TaskPage, TaskRanges, TaskRemoved,
+    TaskRepository, TaskRevised, TaskSort, TaskSortBy, TaskStorageError,
 };
 
 /// What an answer that is not a success carries.
@@ -964,7 +964,10 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<TaskSort>, TaskIssue> {
 /// hold in the field named before it, or the most, that value included. A field
 /// that has no range has no such parameter here, and one sent is refused like
 /// any other name this list does not have.
-const FILTERS: [&str; 10] = [
+///
+/// One that ends `.contains` is text the field named before it contains, A to
+/// Z in either case and nothing else folded, up to 200 characters of it.
+const FILTERS: [&str; 12] = [
     "title",
     "notes",
     "done",
@@ -975,6 +978,8 @@ const FILTERS: [&str; 10] = [
     "createdAt.to",
     "updatedAt.from",
     "updatedAt.to",
+    "title.contains",
+    "notes.contains",
 ];
 
 /// Whether text is what a pattern says it is. A pattern that does not compile
@@ -1049,11 +1054,12 @@ fn instant(raw: &str) -> Option<String> {
     })
 }
 
-/// Reads one parameter into the filter or the ranges, or says why its value is
-/// not one its field could hold.
+/// Reads one parameter into the filter, the ranges or `contains`, or says why
+/// its value is not one its field could hold.
 fn narrow(
     filter: &mut TaskFilter,
     ranges: &mut TaskRanges,
+    contains: &mut TaskContains,
     name: &str,
     value: &str,
 ) -> Option<&'static str> {
@@ -1090,6 +1096,20 @@ fn narrow(
             Some(value) => ranges.updated_at.to = Some(value),
             None => return Some("Must be a date and time in UTC, as 2030-01-21T09:30:00Z"),
         },
+        "title.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.title = Some(value.to_string());
+        }
+        "notes.contains" => {
+            if value.chars().count() > 200 {
+                return Some("Must be at most 200 characters");
+            }
+
+            contains.notes = Some(value.to_string());
+        }
         _ => return Some(UNKNOWN),
     }
 
@@ -1101,7 +1121,7 @@ fn narrow(
 /// field could not hold. Every parameter but the ones that page and sort is
 /// accounted for, because a filter that was misspelled and passed over is
 /// answered with every record, as if it had been asked for.
-fn narrowed(query: &[(String, String)]) -> (TaskFilter, TaskRanges, Vec<TaskIssue>) {
+fn narrowed(query: &[(String, String)]) -> (TaskFilter, TaskRanges, TaskContains, Vec<TaskIssue>) {
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
@@ -1113,6 +1133,7 @@ fn narrowed(query: &[(String, String)]) -> (TaskFilter, TaskRanges, Vec<TaskIssu
 
     let mut filter = TaskFilter::default();
     let mut ranges = TaskRanges::default();
+    let mut contains = TaskContains::default();
     let mut issues = Vec::new();
 
     for name in asked {
@@ -1130,7 +1151,7 @@ fn narrowed(query: &[(String, String)]) -> (TaskFilter, TaskRanges, Vec<TaskIssu
             // asked for it answers with an error where it should find nothing.
             Some("Holds a character that cannot be stored")
         } else {
-            narrow(&mut filter, &mut ranges, name, value)
+            narrow(&mut filter, &mut ranges, &mut contains, name, value)
         };
 
         if let Some(message) = refused {
@@ -1141,7 +1162,7 @@ fn narrowed(query: &[(String, String)]) -> (TaskFilter, TaskRanges, Vec<TaskIssu
         }
     }
 
-    (filter, ranges, issues)
+    (filter, ranges, contains, issues)
 }
 
 /// A key as the text in a URL, or `None` for text that is no key at all.
@@ -1460,7 +1481,9 @@ fn revised_by(current: &Task, body: &Value) -> Value {
 /// A parameter in `FILTERS` named for a field narrows the list to the records
 /// that hold exactly the value given. One that ends `.from` or `.to` narrows it to
 /// the records that hold at least, or at most, the value given in the field
-/// named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.
+/// named before it, and one that ends `.contains` to the records whose text
+/// there contains the text given. Any other, `limit`, `offset` and `sort`
+/// apart, is a 422.
 /// `sort` names one of the fields in `TaskSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
 ///
@@ -1478,7 +1501,7 @@ pub async fn list<R: TaskRepository>(
         return Ok(denied);
     }
 
-    let (filter, ranges, mut issues) = narrowed(query);
+    let (filter, ranges, contains, mut issues) = narrowed(query);
     // What is wrong with what narrows the list, then what is wrong with its order.
     let sort = sort_of(query).unwrap_or_else(|unsorted| {
         issues.push(unsorted);
@@ -1503,6 +1526,7 @@ pub async fn list<R: TaskRepository>(
             offset: whole_number(first(query, "offset"), 0),
             filter,
             ranges,
+            contains,
             sort,
         })
         .await?;

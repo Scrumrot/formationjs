@@ -90,6 +90,15 @@ nothing is in that range, and the list is empty. An end that cannot be read is a
 422, and so is an end of a field that has no range. `/openapi.json` lists each resource's
 ranges.
 
+A list is narrowed to the records whose text contains some by one more parameter, named
+for a field of text a person types: `?title.contains=milk` for the records with `milk`
+anywhere in their title. The letters A to Z match in either case and nothing else is
+folded: an accented letter does not match its capital, and no text is normalised. `%`, `_` and `\` are
+themselves. A record that holds nothing in the field is never found, and empty text finds
+every record that holds some. It narrows with the filters and ranges beside it, and text
+longer than 200 characters is answered 422. A choice, a date and a uuid have none. On
+Postgres it reads every row the other filters leave: no index is made for it.
+
 A list is put in order by `sort`, which names one field: `?sort=title` for the smallest
 first, and `?sort=-title` for the largest. The fields are the ones that hold one plain
 value: text, a number, true or false, a date or a time, the key and the server's own

@@ -347,7 +347,19 @@ describe("the two ends of a range in a list's query", () => {
       '"price.to"',
       '"dueOn.from"',
       '"dueOn.to"',
+      // And what a field's text contains after them all.
+      '"status.contains"',
     ]);
+  });
+
+  it("reads what a field's text contains as it was sent, up to 200 code points", () => {
+    const source = listed([field("title", text), field("id", { kind: "string", format: "uuid" })]);
+
+    expect(source).toContain(
+      '["title.contains", (raw) => [...raw].length <= 200 ? { filter: { "title.contains": raw } } : { message: "Must be at most 200 characters" }],',
+    );
+    // A uuid is no text to look in.
+    expect(source).not.toContain('"id.contains"');
   });
 
   it("takes a number as a query spells one, and nothing a double cannot hold", () => {

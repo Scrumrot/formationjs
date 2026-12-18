@@ -1276,8 +1276,20 @@ decision that has not been made.
   `?status=open&gift=true` answers the records that hold exactly those values, by the
   client's own top-level fields that are text, true or false, or a whole number. Not by a
   secret (`format: password`), which a query string is no place for. There is no "any of
-  these", no search inside text, no filter on a nested value, and no index made for a
-  filtered column. A parameter that is not a filter is answered 422 and never passed over.
+  these", no filter on a nested value, and no index made for a filtered column. A
+  parameter that is not a filter is answered 422 and never passed over.
+- **A list is narrowed to the text a field contains.** `?name.contains=acme` answers the
+  records whose `name` holds `acme` anywhere, by the client's own top-level fields of text
+  a person types: not a choice, a date, a uuid or a secret. The letters A to Z match in
+  either case and nothing else is folded or normalised, because that is the part of
+  lowercasing JavaScript, Rust and Postgres agree on with no setting; Postgres is asked
+  with `strpos` over `translate`, never `like` or `lower()`, so `%`, `_` and `\` are
+  themselves. A record that holds nothing there is never found, empty text finds every
+  record that holds some, and it narrows with the filters and ranges beside it. Text past
+  200 characters, one given twice and one of a field that has none are answered 422. The
+  list page's box for such a field asks this and not equality. Not built: a search across
+  several fields at once, one that folds accents or ranks what it finds, and an index for
+  it: on Postgres it reads every row the other filters leave.
 - **A range has two ends, and both are in it.** `?total.from=10&total.to=20` answers the
   records that hold at least 10 and at most 20 in `total`, and either end is given without
   the other. A range is of any top-level field that is a whole number, a fraction, a day

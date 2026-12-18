@@ -181,6 +181,20 @@ export const badgeOpenApi = (mount = "/badges") => {
               description: "Only the badges that hold exactly this value.",
               schema: { type: "string" },
             },
+            {
+              name: "code.contains",
+              in: "query",
+              description:
+                "Only the badges whose `code` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
+            {
+              name: "colour.contains",
+              in: "query",
+              description:
+                "Only the badges whose `colour` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
           ],
           responses: {
             "200": {

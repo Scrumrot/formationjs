@@ -25,11 +25,11 @@ macro_rules! listed {
   'name', "name"
 )
 from "teams"
-where ($1::text is null or "name" = $1)
+where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $2 offset $3"#
+limit $3 offset $4"#
         )
     };
 }
@@ -37,7 +37,7 @@ limit $2 offset $3"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""id""#);
 
-const COUNT: &str = r#"select count(*) from "teams" where ($1::text is null or "name" = $1)"#;
+const COUNT: &str = r#"select count(*) from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -168,16 +168,23 @@ impl PostgresTeamRepository {
 
 impl TeamRepository for PostgresTeamRepository {
     async fn list(&self, query: TeamListQuery) -> Result<TeamPage, TeamStorageError> {
-        // One value for each filter, and none where the list is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Team>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.name.as_deref())
+            .bind(query.contains.name.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
             .bind(query.filter.name.as_deref())
+            .bind(query.contains.name.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

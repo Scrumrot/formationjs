@@ -33,6 +33,16 @@ pub struct SeatRanges {
     pub number: SeatRange<i64>,
 }
 
+/// The text a list is narrowed to the records that contain it, one for each
+/// field that can be asked. The letters A to Z match in either case and nothing
+/// else is folded; a record that holds nothing in the field contains nothing,
+/// and empty text is in every record that holds some. A field that is `None`
+/// narrows nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeatContains {
+    pub label: Option<String>,
+}
+
 /// A field a list can be put in order of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SeatSortBy {
@@ -65,7 +75,7 @@ pub struct SeatSort {
 }
 
 /// Which slice a list returns, of which records and in what order: all of them
-/// when the filter and the ranges are their defaults, and in the list's own order when `sort` is
+/// when the filter, the ranges and `contains` are their defaults, and in the list's own order when `sort` is
 /// `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeatListQuery {
@@ -73,6 +83,7 @@ pub struct SeatListQuery {
     pub offset: usize,
     pub filter: SeatFilter,
     pub ranges: SeatRanges,
+    pub contains: SeatContains,
     pub sort: Option<SeatSort>,
 }
 
@@ -196,6 +207,23 @@ fn within<T: std::cmp::PartialOrd>(held: Option<T>, from: Option<T>, to: Option<
     }
 }
 
+/// Whether what a record holds contains the text asked, the letters A to Z in
+/// either case and nothing else folded: a run of the same code points, anywhere
+/// in it. A record that holds nothing there contains nothing, and empty text is
+/// in every text. Nothing in the asked text is a pattern.
+///
+/// `to_ascii_lowercase` and not `to_lowercase`, which folds far more than A to
+/// Z, and not as the TypeScript repository or a database would fold either:
+/// A to Z is the part all of them agree on.
+fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {
+    asked.is_none_or(|asked| {
+        held.is_some_and(|held| {
+            held.to_ascii_lowercase()
+                .contains(&asked.to_ascii_lowercase())
+        })
+    })
+}
+
 /// Whether a record holds every value a list was narrowed to. Exactly that
 /// value: a record that leaves the field out holds none, as in a database, where
 /// nothing is equal to a blank. Compared as the JSON a record is sent as, so
@@ -203,8 +231,14 @@ fn within<T: std::cmp::PartialOrd>(held: Option<T>, from: Option<T>, to: Option<
 ///
 /// And whether it is in every range the list was narrowed to, read off the
 /// same JSON.
-fn holds(filter: &SeatFilter, ranges: &SeatRanges, record: &Seat) -> bool {
-    if *filter == SeatFilter::default() && *ranges == SeatRanges::default() {
+///
+/// And whether its text contains what each `.contains` asks, read off the
+/// same JSON.
+fn holds(filter: &SeatFilter, ranges: &SeatRanges, contains: &SeatContains, record: &Seat) -> bool {
+    if *filter == SeatFilter::default()
+        && *ranges == SeatRanges::default()
+        && *contains == SeatContains::default()
+    {
         return true;
     }
 
@@ -224,6 +258,10 @@ fn holds(filter: &SeatFilter, ranges: &SeatRanges, record: &Seat) -> bool {
             held.get("number").and_then(Value::as_i64),
             ranges.number.from,
             ranges.number.to,
+        )
+        && found_in(
+            held.get("label").and_then(Value::as_str),
+            contains.label.as_deref(),
         )
 }
 
@@ -310,7 +348,7 @@ impl SeatRepository for MemorySeatRepository {
         let mut all: Vec<&Seat> = held
             .records
             .values()
-            .filter(|record| holds(&query.filter, &query.ranges, record))
+            .filter(|record| holds(&query.filter, &query.ranges, &query.contains, record))
             .collect();
         let total = all.len();
 

@@ -164,8 +164,16 @@ export type ListPageStateInput = Readonly<{
     type: string;
     /** The module that exports it, as the page's file imports it. */
     from: string;
-    /** In the order their controls are drawn. */
-    fields: readonly Readonly<{ name: string; kind: ListPageFilterKind }>[];
+    /**
+     * In the order their controls are drawn. `contains`, given for a field of
+     * text, is the member of the client's filter that asks for the records
+     * whose text there contains what was typed (`title.contains`), and is what
+     * the field's control asks by in place of `name`: somebody who types
+     * `milk` into Title wants the titles with milk in them. Taken as it is
+     * given, as the ends of a range are, and for their reason. Left out, the
+     * control asks for exactly what was typed.
+     */
+    fields: readonly Readonly<{ name: string; kind: ListPageFilterKind; contains?: string }>[];
     /**
      * What a control that takes a number or a day is held to, and what is
      * said beside one that breaks it. Asked for whatever the fields are, and
@@ -578,7 +586,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const controls: readonly Readonly<{ name: string; reading: string; rule?: Rule }>[] = [
     ...narrowedBy.map((field) => ({
       name: field.name,
-      reading: `({ ${keyed(field.name)}: ${READING[field.kind]} })`,
+      reading: `({ ${keyed(field.kind === "text" ? (field.contains ?? field.name) : field.name)}: ${READING[field.kind]} })`,
       ...(field.kind === "integer" ? { rule: "WHOLE" as const } : {}),
     })),
     ...ends.map((end) => ({

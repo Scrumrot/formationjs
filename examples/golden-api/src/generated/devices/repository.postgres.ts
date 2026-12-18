@@ -37,17 +37,21 @@ const anyJson = (value: unknown): string => JSON.stringify(value ?? null);
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "name", "reading", "frequency", "interval", "paired_with", to_char("seen_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "seen_at"`;
 
-const LIST = `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) order by "id" limit $7 offset $8`;
-const COUNT = `select count(*) as "total" from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz))`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $8 offset $9`;
+const COUNT = `select count(*) as "total" from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) order by`,
+    `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $7 offset $8`,
+    `limit $8 offset $9`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -127,7 +131,7 @@ export const createPostgresDeviceRepository = (client: SqlClient): DeviceReposit
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.name ?? null,
@@ -136,6 +140,7 @@ export const createPostgresDeviceRepository = (client: SqlClient): DeviceReposit
         filter["interval.to"] ?? null,
         filter["seenAt.from"] ?? null,
         filter["seenAt.to"] ?? null,
+        filter["name.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

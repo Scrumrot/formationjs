@@ -266,6 +266,33 @@ describe("the answers the routes are designed to give", () => {
     expect(stamped.kind === "ok" && stamped.page.total).toBe(3);
   });
 
+  it("narrows a list, and its CSV, to the text a field contains, under the parameter's name", async () => {
+    const { client } = products();
+    const skus = async (filter: ProductFilter): Promise<readonly string[] | false> => {
+      const listed = await client.list({ filter });
+
+      return listed.kind === "ok" && listed.page.items.map((item) => item.sku);
+    };
+
+    await client.create({ ...validProduct, name: "Oat MILK" });
+    await client.create({ ...validProduct, sku: "ABC-2", name: "Caf\u00e9 & Co+ 100%" });
+    await client.create({ ...validProduct, sku: "ABC-3", name: "Buttermilk", stock: 9 });
+
+    expect(await skus({ "name.contains": "milk" })).toEqual(["ABC-1", "ABC-3"]);
+    // Everything in it a query has to encode, sent as it is.
+    expect(await skus({ "name.contains": "\u00e9 & co+ 100%" })).toEqual(["ABC-2"]);
+    expect(await skus({ "name.contains": "milk", stock: 9 })).toEqual(["ABC-3"]);
+    expect(await skus({ "name.contains": "" })).toEqual(["ABC-1", "ABC-2", "ABC-3"]);
+    expect(await client.list({ filter: { "name.contains": "m".repeat(201) } })).toEqual({
+      kind: "invalid",
+      issues: [{ path: "name.contains", message: "Must be at most 200 characters" }],
+    });
+
+    const exported = await client.listCsv({ filter: { "name.contains": "MILK" } });
+
+    expect(exported.kind === "ok" && exported.rows).toBe(2);
+  });
+
   it("is told, as issues, of an end the filter's type allows and its field cannot hold", async () => {
     const { client } = products();
 

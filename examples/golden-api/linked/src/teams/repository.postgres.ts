@@ -29,17 +29,21 @@ const typed = <T>(value: unknown): T => value as T;
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "name"`;
 
-const LIST = `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) order by "id" limit $2 offset $3`;
-const COUNT = `select count(*) as "total" from "teams" where ($1::text is null or "name" = $1)`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $3 offset $4`;
+const COUNT = `select count(*) as "total" from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) order by`,
+    `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $2 offset $3`,
+    `limit $3 offset $4`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -137,9 +141,9 @@ export const createPostgresTeamRepository = (client: SqlClient): TeamRepository 
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter, and null where the list is not narrowed by it:
+      // One value for each filter and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
-      const narrowed = [filter.name ?? null];
+      const narrowed = [filter.name ?? null, filter["name.contains"] ?? null];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,

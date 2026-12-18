@@ -3,6 +3,7 @@ import { fromJsonSchema } from "@formationjs/ingest-json-schema";
 import type { Resource } from "@formationjs/resource";
 import {
   LIST_PARAMETERS,
+  containsFields,
   filterFields,
   rangeFields,
   resourceFromForm,
@@ -71,12 +72,14 @@ const reads = (text: string | undefined, holder: string, name: string): boolean 
 
 /**
  * Every parameter that narrows a resource's list, in the order every reader
- * has them in: one for each field it is narrowed by, and then the two ends of
- * each range, the least before the most.
+ * has them in: one for each field it is narrowed by, then the two ends of
+ * each range, the least before the most, and then what each field of text is
+ * asked to contain.
  */
 const narrowing = (resource: Resource): readonly string[] => [
   ...filterFields(resource).map((field) => field.name),
   ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+  ...containsFields(resource).map(({ parameter }) => parameter),
 ];
 
 /** The fields a component was said not to show, by the first name on their path. */

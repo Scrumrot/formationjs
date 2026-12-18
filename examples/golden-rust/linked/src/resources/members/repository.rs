@@ -34,6 +34,17 @@ pub struct MemberRanges {
     pub desk_number: MemberRange<i64>,
 }
 
+/// The text a list is narrowed to the records that contain it, one for each
+/// field that can be asked. The letters A to Z match in either case and nothing
+/// else is folded; a record that holds nothing in the field contains nothing,
+/// and empty text is in every record that holds some. A field that is `None`
+/// narrows nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberContains {
+    pub name: Option<String>,
+    pub badge_code: Option<String>,
+}
+
 /// A field a list can be put in order of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemberSortBy {
@@ -81,7 +92,7 @@ pub struct MemberSort {
 }
 
 /// Which slice a list returns, of which records and in what order: all of them
-/// when the filter and the ranges are their defaults, and in the list's own order when `sort` is
+/// when the filter, the ranges and `contains` are their defaults, and in the list's own order when `sort` is
 /// `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberListQuery {
@@ -89,6 +100,7 @@ pub struct MemberListQuery {
     pub offset: usize,
     pub filter: MemberFilter,
     pub ranges: MemberRanges,
+    pub contains: MemberContains,
     pub sort: Option<MemberSort>,
 }
 
@@ -303,6 +315,23 @@ fn within<T: std::cmp::PartialOrd>(held: Option<T>, from: Option<T>, to: Option<
     }
 }
 
+/// Whether what a record holds contains the text asked, the letters A to Z in
+/// either case and nothing else folded: a run of the same code points, anywhere
+/// in it. A record that holds nothing there contains nothing, and empty text is
+/// in every text. Nothing in the asked text is a pattern.
+///
+/// `to_ascii_lowercase` and not `to_lowercase`, which folds far more than A to
+/// Z, and not as the TypeScript repository or a database would fold either:
+/// A to Z is the part all of them agree on.
+fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {
+    asked.is_none_or(|asked| {
+        held.is_some_and(|held| {
+            held.to_ascii_lowercase()
+                .contains(&asked.to_ascii_lowercase())
+        })
+    })
+}
+
 /// Whether a record holds every value a list was narrowed to. Exactly that
 /// value: a record that leaves the field out holds none, as in a database, where
 /// nothing is equal to a blank. Compared as the JSON a record is sent as, so
@@ -310,8 +339,19 @@ fn within<T: std::cmp::PartialOrd>(held: Option<T>, from: Option<T>, to: Option<
 ///
 /// And whether it is in every range the list was narrowed to, read off the
 /// same JSON.
-fn holds(filter: &MemberFilter, ranges: &MemberRanges, record: &Member) -> bool {
-    if *filter == MemberFilter::default() && *ranges == MemberRanges::default() {
+///
+/// And whether its text contains what each `.contains` asks, read off the
+/// same JSON.
+fn holds(
+    filter: &MemberFilter,
+    ranges: &MemberRanges,
+    contains: &MemberContains,
+    record: &Member,
+) -> bool {
+    if *filter == MemberFilter::default()
+        && *ranges == MemberRanges::default()
+        && *contains == MemberContains::default()
+    {
         return true;
     }
 
@@ -335,6 +375,14 @@ fn holds(filter: &MemberFilter, ranges: &MemberRanges, record: &Member) -> bool 
             held.get("deskNumber").and_then(Value::as_i64),
             ranges.desk_number.from,
             ranges.desk_number.to,
+        )
+        && found_in(
+            held.get("name").and_then(Value::as_str),
+            contains.name.as_deref(),
+        )
+        && found_in(
+            held.get("badgeCode").and_then(Value::as_str),
+            contains.badge_code.as_deref(),
         )
 }
 
@@ -507,7 +555,7 @@ impl MemberRepository for MemoryMemberRepository {
         let mut all: Vec<&Member> = held
             .records
             .values()
-            .filter(|record| holds(&query.filter, &query.ranges, record))
+            .filter(|record| holds(&query.filter, &query.ranges, &query.contains, record))
             .collect();
         let total = all.len();
 

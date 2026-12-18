@@ -27,11 +27,11 @@ macro_rules! listed {
   'display_name', "display_name_81564add"
 )
 from "tags"
-where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4)
+where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $5 offset $6"#
+limit $9 offset $10"#
         )
     };
 }
@@ -39,7 +39,7 @@ limit $5 offset $6"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""slug" collate "C""#);
 
-const COUNT: &str = r#"select count(*) from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4)"#;
+const COUNT: &str = r#"select count(*) from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -154,13 +154,22 @@ impl PostgresTagRepository {
 
 impl TagRepository for PostgresTagRepository {
     async fn list(&self, query: TagListQuery) -> Result<TagPage, TagStorageError> {
-        // One value for each filter, and none where the list is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Tag>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.slug.as_deref())
             .bind(query.filter.名前.as_deref())
             .bind(query.filter.display_name.as_deref())
             .bind(query.filter.display_name_2.as_deref())
+            .bind(query.contains.slug.as_deref())
+            .bind(query.contains.名前.as_deref())
+            .bind(query.contains.display_name.as_deref())
+            .bind(query.contains.display_name_2.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -170,6 +179,10 @@ impl TagRepository for PostgresTagRepository {
             .bind(query.filter.名前.as_deref())
             .bind(query.filter.display_name.as_deref())
             .bind(query.filter.display_name_2.as_deref())
+            .bind(query.contains.slug.as_deref())
+            .bind(query.contains.名前.as_deref())
+            .bind(query.contains.display_name.as_deref())
+            .bind(query.contains.display_name_2.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

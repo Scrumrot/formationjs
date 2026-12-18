@@ -28,11 +28,11 @@ macro_rules! listed {
   'shelf', "shelf"
 )
 from "books"
-where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint)
+where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $8 offset $9"#
+limit $10 offset $11"#
         )
     };
 }
@@ -40,7 +40,7 @@ limit $8 offset $9"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""id""#);
 
-const COUNT: &str = r#"select count(*) from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint)"#;
+const COUNT: &str = r#"select count(*) from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -147,9 +147,13 @@ impl PostgresBookRepository {
 
 impl BookRepository for PostgresBookRepository {
     async fn list(&self, query: BookListQuery) -> Result<BookPage, BookStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Book>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.title.as_deref())
             .bind(query.filter.isbn.as_deref())
@@ -158,6 +162,8 @@ impl BookRepository for PostgresBookRepository {
             .bind(query.ranges.id.to)
             .bind(query.ranges.pages.from)
             .bind(query.ranges.pages.to)
+            .bind(query.contains.title.as_deref())
+            .bind(query.contains.isbn.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -170,6 +176,8 @@ impl BookRepository for PostgresBookRepository {
             .bind(query.ranges.id.to)
             .bind(query.ranges.pages.from)
             .bind(query.ranges.pages.to)
+            .bind(query.contains.title.as_deref())
+            .bind(query.contains.isbn.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

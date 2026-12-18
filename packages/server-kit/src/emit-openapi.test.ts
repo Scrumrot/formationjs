@@ -197,8 +197,19 @@ describe("the ends of a range, described", () => {
       "dueOn.to",
       "createdAt.from",
       "createdAt.to",
+      // Then what a field's text contains.
+      "status.contains",
     ]);
     expect(parameters(order).every((parameter) => parameter.in === "query")).toBe(true);
+  });
+
+  it("say what a field's text contains, by the rule, in a line, at most 200 characters of it", () => {
+    const asked = parameters(order).find((parameter) => parameter.name === "status.contains");
+
+    expect(asked?.schema).toEqual({ type: "string", maxLength: 200 });
+    expect(asked?.description).toBe(
+      "Only the orders whose `status` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+    );
   });
 
   it("are each described by a schema of the field's own kind", () => {

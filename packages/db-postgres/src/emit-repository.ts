@@ -1,4 +1,5 @@
 import type {
+  ContainsField,
   FilterKind,
   Operation,
   RangeField,
@@ -7,6 +8,7 @@ import type {
   SortKind,
 } from "@formationjs/resource";
 import {
+  containsFields,
   fieldName,
   filterFields,
   holdsNull,
@@ -415,7 +417,46 @@ const RANGE_EXPRESSIONS: Readonly<Record<RangeKind, (value: string) => string>> 
  * and whoever binds values to it has to count as it does.
  */
 export const narrowingParameters = (resource: Resource): number =>
-  filterFields(resource).length + 2 * rangeFields(resource).length;
+  filterFields(resource).length +
+  2 * rangeFields(resource).length +
+  containsFields(resource).length;
+
+/** The letters `CONTAINS` folds, and what each is folded to, in the same order. */
+const CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const SMALL = "abcdefghijklmnopqrstuvwxyz";
+
+/**
+ * Text with A to Z in lower case and nothing else changed, as SQL. Not
+ * `lower()`, which folds by the database's own rules, and those are whatever
+ * it was created with. `translate` changes the characters it is told to and
+ * no others.
+ */
+const foldedSql = (value: string): string => `translate(${value}, '${CAPITALS}', '${SMALL}')`;
+
+/**
+ * One `.contains` as a test, the asked text in the parameter numbered `at`:
+ * whether the folded text is found in the folded column, by `strpos`, which
+ * reads its second argument as text and nothing else. Not `like`, in which
+ * `%`, `_` and `\` mean something, and which would have the asked text
+ * escaped where this has it bound as it came.
+ *
+ * `strpos` with empty text is 1, so empty text is found in every row that
+ * holds some, and with a NULL column it is NULL, so a row that holds nothing
+ * is never found. Both are `CONTAINS`'s rule.
+ *
+ * No index serves this: it reads every row the other tests leave. None is
+ * written for it, since one that would (a trigram index on the folded column)
+ * needs an extension a database may not have.
+ */
+const containsTerm = (
+  { name }: ContainsField,
+  at: number,
+  columns: readonly MappedColumn[],
+): string => {
+  const column = ident(columns.find((mapped) => mapped.column.field === name)?.column.name ?? name);
+
+  return `($${at}::text is null or strpos(${foldedSql(column)}, ${foldedSql(`$${at}::text`)}) > 0)`;
+};
 
 /**
  * One range as two tests, its least in the parameter numbered `first` and its
@@ -448,8 +489,9 @@ const rangeTerms = (
  * What narrows a list, as a `where` clause with a space before it, or nothing
  * for a resource no field narrows. One parameter for each filter, numbered
  * from `$1` in the order of `filterFields`; then two for each range, its least
- * and its most, in the order of `rangeFields`. Each is null where the list is
- * not narrowed by it.
+ * and its most, in the order of `rangeFields`; then one for each `.contains`,
+ * in the order of `containsFields`. Each is null where the list is not
+ * narrowed by it.
  *
  * So the statement is one text whatever was asked, and never put together from
  * a request. A filter says `=` and a range `>=` and `<=`, and no more: a row
@@ -459,6 +501,7 @@ const rangeTerms = (
  */
 export const listWhere = (resource: Resource, columns: readonly MappedColumn[]): string => {
   const filters = filterFields(resource);
+  const ranges = rangeFields(resource).length;
   const terms = [
     ...filters.map(({ name, kind }, index) => {
       const column = columns.find((mapped) => mapped.column.field === name)?.column.name ?? name;
@@ -467,6 +510,9 @@ export const listWhere = (resource: Resource, columns: readonly MappedColumn[]):
     }),
     ...rangeFields(resource).flatMap((range, index) =>
       rangeTerms(range, filters.length + 2 * index + 1, columns),
+    ),
+    ...containsFields(resource).map((searched, index) =>
+      containsTerm(searched, filters.length + 2 * ranges + index + 1, columns),
     ),
   ];
 
@@ -535,6 +581,14 @@ const statements = (resource: Resource, sortName: string): Statements => {
 
   const byOperation: Readonly<Record<Operation, readonly string[]>> = {
     list: [
+      ...(containsFields(resource).length === 0
+        ? []
+        : [
+            "// What a field contains is asked with `strpos` over text with A to Z folded",
+            "// (`translate`), which no index serves: it reads every row the other tests",
+            "// leave, and no index is written for it. One that would, a trigram index on",
+            "// the folded column, needs an extension this database may not have.",
+          ]),
       `const LIST = ${template(`${picked} ${order} ${sliced}`)};`,
       `const COUNT = ${template(`select count(*) as "total" from ${table}${where}`)};`,
       "",
@@ -872,13 +926,18 @@ const methods = (
       ]
     : [
         "list: async ({ limit, offset, filter = {}, sort }) => {",
-        rangeFields(resource).length === 0
+        rangeFields(resource).length === 0 && containsFields(resource).length === 0
           ? "// One value for each filter, and null where the list is not narrowed by it:"
-          : "// One value for each filter and each end of a range, and null where the list is not narrowed by it:",
+          : containsFields(resource).length === 0
+            ? "// One value for each filter and each end of a range, and null where the list is not narrowed by it:"
+            : rangeFields(resource).length === 0
+              ? "// One value for each filter and each `.contains`, and null where the list is not narrowed by it:"
+              : "// One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:",
         "// the statement is the same text whatever was asked.",
         `const narrowed = [${[
           ...filterFields(resource).map(({ name }) => name),
           ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+          ...containsFields(resource).map(({ parameter }) => parameter),
         ]
           .map((name) => `${access("filter", name)} ?? null`)
           .join(", ")}];`,

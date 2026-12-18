@@ -11,8 +11,10 @@ import type {
   SortKind,
 } from "@formationjs/resource";
 import {
+  CONTAINS,
   RANGE_FROM,
   RANGE_TO,
+  containsFields,
   defaultedFields,
   fieldName,
   filterFields,
@@ -396,6 +398,10 @@ const askingOptions = (resource: Resource, names: ServerNames): readonly string[
   ];
 };
 
+/** The letters `CONTAINS` folds, and what each is folded to, in the same order. */
+const CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const SMALL = "abcdefghijklmnopqrstuvwxyz";
+
 // Exhaustive on purpose: a new kind of filter has to say what TypeScript calls it.
 const FILTER_TYPES: Readonly<Record<FilterKind, string>> = {
   text: "string",
@@ -452,11 +458,15 @@ const inRange = ({ name, kind, from, to }: RangeField): string => {
  * "Holds" is exact equality, which is what a database's `=` is for a filter's
  * three kinds of value, and a range is a database's `>=` and `<=`. A record
  * that leaves the field out, or holds null, holds no value at all: `=` never
- * matches a NULL, and nothing is at least or at most one.
+ * matches a NULL, and nothing is at least or at most one. What a field's text
+ * contains is `CONTAINS`'s rule, which a database is asked with `translate`
+ * and `strpos`, and which is written out here rather than left to a method of
+ * a string's: none of them folds A to Z and nothing else.
  */
 const filterFunctions = (resource: Resource, names: ServerNames): readonly string[] => {
   const filters = filterFields(resource);
   const ranges = rangeFields(resource);
+  const searched = containsFields(resource);
   // What `within` is given, for the kinds of range this resource has and no
   // others: a comparison of text in a module with no day to compare is a
   // branch nothing reaches.
@@ -492,6 +502,29 @@ const filterFunctions = (resource: Resource, names: ServerNames): readonly strin
               "    (to === undefined || held <= to));",
               "",
             ]),
+        ...(searched.length === 0
+          ? []
+          : [
+              "/**",
+              " * Text with the letters A to Z in lower case and nothing else changed, each",
+              " * capital put in the place of its small letter as a database's `translate` is",
+              " * told to. Not a string's own lower-casing, which folds far more than that, and",
+              " * not as Rust folds it: A to Z is the part all of them agree on.",
+              " */",
+              "const folded = (text: string): string =>",
+              `  text.replace(/[A-Z]/g, (letter) => ${tsString(SMALL)}[${tsString(CAPITALS)}.indexOf(letter)] ?? letter);`,
+              "",
+              "/**",
+              " * Whether what a record holds contains the text asked, A to Z in either case",
+              " * and nothing else folded: a run of the same code points, anywhere in it. A",
+              " * record that holds nothing there contains nothing, and empty text is in",
+              " * every text. Nothing in the asked text is a pattern.",
+              " */",
+              "const contains = (held: string | null | undefined, asked: string | undefined): boolean =>",
+              "  asked === undefined ||",
+              "  (held !== null && held !== undefined && folded(held).includes(folded(asked)));",
+              "",
+            ]),
         "/**",
         ...(filters.length === 0
           ? [
@@ -506,6 +539,12 @@ const filterFunctions = (resource: Resource, names: ServerNames): readonly strin
               ...(ranges.length === 0
                 ? []
                 : [" * And whether it is in every range the list was narrowed to, likewise."]),
+              ...(searched.length === 0
+                ? []
+                : [
+                    ` * And whether its text contains what each \`${CONTAINS}\` asks, likewise: a`,
+                    " * record that holds nothing there contains nothing.",
+                  ]),
             ]),
         " */",
         "const holds =",
@@ -517,6 +556,10 @@ const filterFunctions = (resource: Resource, names: ServerNames): readonly strin
               `(${access("filter", name)} === undefined || ${access("record", name)} === ${access("filter", name)})`,
           ),
           ...ranges.map(inRange),
+          ...searched.map(
+            ({ name, parameter }) =>
+              `contains(${access("record", name)}, ${access("filter", parameter)})`,
+          ),
         ].join(" && ")};`,
         "",
       ];
@@ -533,6 +576,7 @@ const filterFunctions = (resource: Resource, names: ServerNames): readonly strin
 export const filterType = (resource: Resource, names: ServerNames): readonly string[] => {
   const filters = filterFields(resource);
   const ranges = rangeFields(resource);
+  const searched = containsFields(resource);
 
   return !narrowsList(resource)
     ? []
@@ -554,12 +598,22 @@ export const filterType = (resource: Resource, names: ServerNames): readonly str
               " * UTC (`2030-01-21T09:30:00.000Z`), compared to the millisecond. A record",
               " * that holds nothing in the field is in no range.",
             ]),
+        ...(searched.length === 0
+          ? []
+          : [
+              " *",
+              ` * A member that ends \`${CONTAINS}\` is text the field named before it contains:`,
+              " * the letters A to Z in either case and nothing else folded, anywhere in it.",
+              " * A record that holds nothing in the field contains nothing, and empty text",
+              " * is in every record that holds some.",
+            ]),
         " */",
         `export type ${names.filterType} = Readonly<{ ${[
           ...filters.map(({ name, kind }) => `${keyText(name)}?: ${FILTER_TYPES[kind]};`),
           ...ranges.flatMap(({ kind, from, to }) =>
             [from, to].map((parameter) => `${keyText(parameter)}?: ${RANGE_TYPES[kind]};`),
           ),
+          ...searched.map(({ parameter }) => `${keyText(parameter)}?: string;`),
         ].join(" ")} }>;`,
         "",
       ];

@@ -446,6 +446,71 @@ async fn ranged_by_what_it_holds(app: &Router, collection: &str, record: &Value)
     );
 }
 
+/// A list narrowed to the records whose text contains what a record holds,
+/// with A to Z the other way round, which still has the record: the letters A
+/// to Z match in either case. With one more letter after it, it is empty.
+/// Which fields can be asked is the generator's to say, so every text is
+/// tried: each either finds the record or is refused by name.
+async fn contained_by_what_it_holds(app: &Router, collection: &str, record: &Value) {
+    let Value::Object(fields) = record else {
+        return;
+    };
+
+    for (name, value) in fields {
+        let Value::String(text) = value else {
+            continue;
+        };
+
+        // Past this, the text is refused for its length, which says nothing
+        // of whether it was looked for.
+        if text.chars().count() >= 200 {
+            continue;
+        }
+
+        let parameter = format!("{name}.contains");
+        let swapped: String = text
+            .chars()
+            .map(|letter| {
+                if letter.is_ascii_uppercase() {
+                    letter.to_ascii_lowercase()
+                } else {
+                    letter.to_ascii_uppercase()
+                }
+            })
+            .collect();
+        let asked = format!("{collection}?{}={}", encoded(&parameter), encoded(&swapped));
+        let contained = send(app, "GET", &asked, None).await;
+
+        if contained.status == StatusCode::UNPROCESSABLE_ENTITY {
+            assert_eq!(
+                contained.body,
+                json!({ "error": "invalid", "issues": [{ "path": parameter, "message": NOT_A_FILTER }] }),
+                "{asked}"
+            );
+            continue;
+        }
+
+        assert_eq!(
+            contained.status,
+            StatusCode::OK,
+            "{asked}: {}",
+            contained.body
+        );
+        assert_eq!(contained.body["total"], json!(1), "{asked}");
+        assert_eq!(&contained.body["items"][0], record, "{asked}");
+
+        let asked = format!(
+            "{collection}?{}={}",
+            encoded(&parameter),
+            encoded(&format!("{text}x"))
+        );
+        let emptied = send(app, "GET", &asked, None).await;
+
+        assert_eq!(emptied.status, StatusCode::OK, "{asked}: {}", emptied.body);
+        assert_eq!(emptied.body, json!({ "items": [], "total": 0 }), "{asked}");
+    }
+}
+
 /// What a list says of a `sort` that names nothing it can be put in order of.
 const NOT_A_SORT: &str = "Not something this list can be sorted by";
 
@@ -569,6 +634,7 @@ async fn life_of(app: &Router, example: &ResourceExample) {
         );
         narrowed_by_what_it_holds(app, &collection, &created.body).await;
         ranged_by_what_it_holds(app, &collection, &created.body).await;
+        contained_by_what_it_holds(app, &collection, &created.body).await;
         sorted_by_what_it_holds(app, &collection, &created.body).await;
     }
 

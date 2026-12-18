@@ -84,6 +84,10 @@ describe("when the repository is written at all", () => {
   });
 });
 
+/** One `.contains` as the `where` writes it: the column's text and the asked text, A to Z folded. */
+const containing = (column: string, at: number): string =>
+  `($${at}::text is null or strpos(translate(${column}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($${at}::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
+
 describe("statements", () => {
   it("lets the table mint the key: an insert names only what a client sent", () => {
     const source = repository([field("total", whole), field("note", text, { optional: true })]);
@@ -296,7 +300,7 @@ describe("statements", () => {
     );
     // The same select and the same slice as the list's own statement.
     expect(source).toContain(
-      `[\`select \${COLUMNS} from "orders" where ($1::text is null or "status" = $1) and ($2::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $2::timestamptz)) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $3::timestamptz)) order by\`, order, \`limit $4 offset $5\`].join(" ");`,
+      `[\`select \${COLUMNS} from "orders" where ($1::text is null or "status" = $1) and ($2::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $2::timestamptz)) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $3::timestamptz)) and ${containing('"status"', 4)} order by\`, order, \`limit $5 offset $6\`].join(" ");`,
     );
     // Named beside whatever else the operations need from the repository.
     expect(source).toMatch(/^import type \{ [^}]*\bOrderSort \} from "\.\/repository";$/m);
@@ -343,15 +347,18 @@ describe("statements", () => {
       field("gift", { kind: "boolean" }, { optional: true }),
       field("order-ref", text),
     ]);
-    const where =
-      'where ($1::text is null or "status" = $1) and ($2::boolean is null or "gift" = $2) and ($3::text is null or "order_ref" = $3)';
+    const where = [
+      'where ($1::text is null or "status" = $1) and ($2::boolean is null or "gift" = $2) and ($3::text is null or "order_ref" = $3)',
+      containing('"status"', 4),
+      containing('"order_ref"', 5),
+    ].join(" and ");
 
     // The filters come first, so that the count takes the same parameters
     // under the same numbers; the page comes after them.
-    expect(source).toContain(`from "orders" ${where} order by "id" limit $4 offset $5`);
+    expect(source).toContain(`from "orders" ${where} order by "id" limit $6 offset $7`);
     expect(source).toContain(`select count(*) as "total" from "orders" ${where}\`;`);
     expect(source).toContain(
-      'const narrowed = [filter.status ?? null, filter.gift ?? null, filter["order-ref"] ?? null];',
+      'const narrowed = [filter.status ?? null, filter.gift ?? null, filter["order-ref"] ?? null, filter["status.contains"] ?? null, filter["order-ref.contains"] ?? null];',
     );
     expect(source).toContain(
       "rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [...narrowed, limit, offset]),",
@@ -377,15 +384,17 @@ describe("statements", () => {
       // To the millisecond on both sides, as a sort by it is.
       `($6::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $6::timestamptz))`,
       `($7::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $7::timestamptz))`,
+      // And what the text contains, after every range.
+      containing('"status"', 8),
     ].join(" and ");
 
     // After the filters, the least of each range before its most; the page
     // after all of them, and the count under the same numbers.
-    expect(source).toContain(`from "orders" ${where} order by "id" limit $8 offset $9`);
+    expect(source).toContain(`from "orders" ${where} order by "id" limit $9 offset $10`);
     expect(source).toContain(`select count(*) as "total" from "orders" ${where}\`;`);
     // A fixed text: one value for each end, and null where it was not asked.
     expect(source).toContain(
-      'const narrowed = [filter.status ?? null, filter["price.from"] ?? null, filter["price.to"] ?? null, filter["dueOn.from"] ?? null, filter["dueOn.to"] ?? null, filter["placedAt.from"] ?? null, filter["placedAt.to"] ?? null];',
+      'const narrowed = [filter.status ?? null, filter["price.from"] ?? null, filter["price.to"] ?? null, filter["dueOn.from"] ?? null, filter["dueOn.to"] ?? null, filter["placedAt.from"] ?? null, filter["placedAt.to"] ?? null, filter["status.contains"] ?? null];',
     );
     expect(source).toContain("rows(COUNT, narrowed),");
   });
@@ -422,8 +431,22 @@ describe("statements", () => {
 
     // `total` and `total.from` are filters; `total` has no range.
     expect(source).toContain(
-      'where ($1::bigint is null or "total" = $1) and ($2::text is null or "total_from" = $2) order by "id" limit $3 offset $4',
+      `where ($1::bigint is null or "total" = $1) and ($2::text is null or "total_from" = $2) and ${containing('"total_from"', 3)} order by "id" limit $4 offset $5`,
     );
+  });
+
+  it("asks what a field's text contains with A to Z folded, by strpos, and says what it costs", () => {
+    const source = repository([field("title", text, { optional: true })]);
+
+    expect(source).toContain(
+      `where ($1::text is null or "title" = $1) and ($2::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $3 offset $4`,
+    );
+    expect(source).toContain(
+      'const narrowed = [filter.title ?? null, filter["title.contains"] ?? null];',
+    );
+    // No pattern, and no folding a database does by rules of its own.
+    expect(source).not.toMatch(/\b(like|ilike|lower)\b/i);
+    expect(source).toContain("which no index serves: it reads every row the other tests");
   });
 
   it("compares a whole number as bigint, whatever the column is", () => {
@@ -443,14 +466,14 @@ describe("statements", () => {
     // A database's own collation is not: the in-memory repository sorts by the
     // rule this states, and can only agree with a rule it can reproduce.
     expect(repository([field("sku", text)], { key: "sku" })).toContain(
-      'order by "sku" collate "C" limit $2 offset $3',
+      'order by "sku" collate "C" limit $3 offset $4',
     );
     expect(
       repository([field("sku", text), field("createdAt", instant, { readOnly: true })], {
         key: "sku",
       }),
     ).toContain(
-      `order by date_trunc('milliseconds', "created_at"), "sku" collate "C" limit $4 offset $5`,
+      `order by date_trunc('milliseconds', "created_at"), "sku" collate "C" limit $5 offset $6`,
     );
     // A number and a uuid have one order already.
     expect(repository([field("id", whole, { readOnly: true })])).not.toContain("collate");

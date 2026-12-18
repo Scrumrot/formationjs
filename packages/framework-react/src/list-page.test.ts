@@ -213,6 +213,30 @@ describe("a list page that narrows its list", () => {
     );
   });
 
+  it("asks a box of text for what it contains where it is told how, under the name it was told", () => {
+    const searching = flat(
+      written(everything, {
+        form,
+        filter: {
+          ...filter,
+          fields: [
+            { name: "ward", kind: "text", contains: "ward.contains" },
+            // No `.contains` for it (a uuid, say): what was typed, exactly.
+            { name: "bed", kind: "text" },
+            { name: "urgent", kind: "boolean" },
+          ],
+        },
+      }),
+    );
+
+    // Held under the field's own name, as every control is; asked for by the
+    // name given, so that `milk` typed into it finds the wards with milk in them.
+    expect(searching).toContain('ward: (held) => ({ "ward.contains": held }),');
+    expect(searching).toContain("bed: (held) => ({ bed: held }),");
+    expect(searching).toContain('urgent: (held) => ({ urgent: held === "true" }),');
+    expect(searching).not.toContain("ward: (held) => ({ ward: held }),");
+  });
+
   it("types what it asks for by the client's own filter, from wherever that is declared", () => {
     expect(narrowing).toContain('import type { VisitFilter } from "./repository";');
     expect(narrowing).toContain("const filterOf = (narrowing: Narrowing): VisitFilter =>");

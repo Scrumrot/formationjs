@@ -206,8 +206,10 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * A list takes the request's URL, or its path and query, as the framework has
  * it, and reads the query itself: every framework parses one differently, and
  * which parameters were sent has to be one answer.
- * Each parameter in `FILTERS` narrows it to the records that hold exactly the
- * value given. Any other, `limit`, `offset` and `sort` apart, is a 422.
+ * A parameter in `FILTERS` named for a field narrows it to the records that
+ * hold exactly the value given. One that ends `.contains` narrows it to the
+ * records whose text in the field named before it contains the text given.
+ * Any other, `limit`, `offset` and `sort` apart, is a 422.
  * `sort` names one of `SORTS`, with a `-` before it for the largest first, and
  * is a 422 where it names anything else.
  *
@@ -309,6 +311,9 @@ type Narrowing = Readonly<{ filter: TagFilter }> | Readonly<{ message: string }>
  * The parameters this list is narrowed by, each with how its text is read. A
  * `Map` and not an object, so that `?constructor=` is looked for among these
  * names and nowhere else.
+ *
+ * One that ends `.contains` is text the field named before it contains, A to
+ * Z in either case and nothing else folded, up to 200 characters of it.
  */
 const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<
   string,
@@ -318,6 +323,34 @@ const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<
   ["名前", (raw) => ({ filter: { 名前: raw } })],
   ["displayName", (raw) => ({ filter: { displayName: raw } })],
   ["display_name", (raw) => ({ filter: { display_name: raw } })],
+  [
+    "slug.contains",
+    (raw) =>
+      [...raw].length <= 200
+        ? { filter: { "slug.contains": raw } }
+        : { message: "Must be at most 200 characters" },
+  ],
+  [
+    "名前.contains",
+    (raw) =>
+      [...raw].length <= 200
+        ? { filter: { "名前.contains": raw } }
+        : { message: "Must be at most 200 characters" },
+  ],
+  [
+    "displayName.contains",
+    (raw) =>
+      [...raw].length <= 200
+        ? { filter: { "displayName.contains": raw } }
+        : { message: "Must be at most 200 characters" },
+  ],
+  [
+    "display_name.contains",
+    (raw) =>
+      [...raw].length <= 200
+        ? { filter: { "display_name.contains": raw } }
+        : { message: "Must be at most 200 characters" },
+  ],
 ]);
 
 /**

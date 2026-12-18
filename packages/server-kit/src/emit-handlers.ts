@@ -2,6 +2,7 @@ import type { FieldNode } from "@formationjs/core";
 import { jsonText, tsString, ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
 import type {
   Audited,
+  ContainsField,
   FilterField,
   Operation,
   RangeField,
@@ -9,6 +10,8 @@ import type {
   Resource,
 } from "@formationjs/resource";
 import {
+  CONTAINS,
+  CONTAINS_MAX,
   DEFAULT_AUDITED,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
@@ -17,6 +20,7 @@ import {
   SORT_DESCENDING,
   SORT_MESSAGES,
   SORT_PARAMETER,
+  containsFields,
   fieldName,
   filterFields,
   holdsNull,
@@ -780,6 +784,14 @@ const boundReader = (parameter: string, kind: RangeKind): string => {
   }
 };
 
+/**
+ * The reader of the text a field is asked to contain. It is the text as it
+ * was sent, and is held to nothing a filter's text is not held to, past its
+ * length: counted in code points, as every implementation counts it.
+ */
+const containsReader = ({ parameter }: ContainsField): string =>
+  `[${tsString(parameter)}, (raw) => [...raw].length <= ${CONTAINS_MAX} ? { filter: { ${keyText(parameter)}: raw } } : { message: ${tsString(FILTER_MESSAGES.long)} }],`;
+
 /** The two readers a range has: one for each of its ends, the least first. */
 const rangeReaders = ({ kind, from, to }: RangeField): readonly string[] =>
   [from, to].map((parameter) => `[${tsString(parameter)}, ${boundReader(parameter, kind)}],`);
@@ -895,6 +907,7 @@ const readingHelpers = (
 const queryHelpers = (resource: Resource, names: ServerNames): readonly string[] => {
   const filters = filterFields(resource);
   const ranges = rangeFields(resource);
+  const searched = containsFields(resource);
   const asked = ["[...new Set(query.keys())]", `.filter((name) => ${paging})`];
 
   return [
@@ -934,6 +947,13 @@ const queryHelpers = (resource: Resource, names: ServerNames): readonly string[]
                 " * that has no range has no such parameter here, and one sent is refused like",
                 " * any other name this list does not have.",
               ]),
+          ...(searched.length === 0
+            ? []
+            : [
+                " *",
+                ` * One that ends \`${CONTAINS}\` is text the field named before it contains, A to`,
+                ` * Z in either case and nothing else folded, up to ${CONTAINS_MAX} characters of it.`,
+              ]),
           " */",
           "const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<",
           "  string,",
@@ -941,6 +961,7 @@ const queryHelpers = (resource: Resource, names: ServerNames): readonly string[]
           ">([",
           ...filters.map((filter) => `[${tsString(filter.name)}, ${reader(filter)}],`),
           ...ranges.flatMap(rangeReaders),
+          ...searched.map(containsReader),
           "]);",
           "",
           "/**",
@@ -2396,33 +2417,52 @@ const bodies = (
 const narrowedBy = (resource: Resource): readonly string[] => {
   const exact = filterFields(resource).length > 0;
   const ranged = rangeFields(resource).length > 0;
+  const searched = containsFields(resource).length > 0;
   const ends = `\`${RANGE_FROM}\` or \`${RANGE_TO}\``;
+  const contained = `\`${CONTAINS}\``;
 
-  // Each of the four written out whole: a sentence put together from halves
-  // reads like one in none of them.
-  return exact && ranged
+  // Each written out whole: a sentence put together from halves reads like
+  // one in none of them. A list with a `.contains` always has a filter, which
+  // is of the same text.
+  return exact && ranged && searched
     ? [
         " * A parameter in `FILTERS` named for a field narrows it to the records that",
         ` * hold exactly the value given. One that ends ${ends} narrows it to`,
         " * the records that hold at least, or at most, the value given in the field",
-        " * named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+        ` * named before it, and one that ends ${contained} to the records whose text`,
+        " * there contains the text given. Any other, `limit`, `offset` and `sort`",
+        " * apart, is a 422.",
       ]
-    : exact
+    : exact && searched
       ? [
-          " * Each parameter in `FILTERS` narrows it to the records that hold exactly the",
-          " * value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+          " * A parameter in `FILTERS` named for a field narrows it to the records that",
+          ` * hold exactly the value given. One that ends ${contained} narrows it to the`,
+          " * records whose text in the field named before it contains the text given.",
+          " * Any other, `limit`, `offset` and `sort` apart, is a 422.",
         ]
-      : ranged
+      : exact && ranged
         ? [
-            ` * Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
-            " * narrows it to the records that hold at least, or at most, the value given",
-            " * in the field named before it. Any other, `limit`, `offset` and `sort`",
-            " * apart, is a 422.",
+            " * A parameter in `FILTERS` named for a field narrows it to the records that",
+            ` * hold exactly the value given. One that ends ${ends} narrows it to`,
+            " * the records that hold at least, or at most, the value given in the field",
+            " * named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
           ]
-        : [
-            " * It is narrowed by nothing, so any parameter but `limit`, `offset` and",
-            " * `sort` is a 422.",
-          ];
+        : exact
+          ? [
+              " * Each parameter in `FILTERS` narrows it to the records that hold exactly the",
+              " * value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+            ]
+          : ranged
+            ? [
+                ` * Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
+                " * narrows it to the records that hold at least, or at most, the value given",
+                " * in the field named before it. Any other, `limit`, `offset` and `sort`",
+                " * apart, is a 422.",
+              ]
+            : [
+                " * It is narrowed by nothing, so any parameter but `limit`, `offset` and",
+                " * `sort` is a 422.",
+              ];
 };
 
 const summaries = (resource: Resource): Readonly<Record<Operation, string>> => ({

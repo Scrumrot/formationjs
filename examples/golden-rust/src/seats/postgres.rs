@@ -25,11 +25,11 @@ macro_rules! listed {
   'label', "label"
 )
 from "seats"
-where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint)
+where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $5 offset $6"#
+limit $6 offset $7"#
         )
     };
 }
@@ -37,7 +37,7 @@ limit $5 offset $6"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#""number""#);
 
-const COUNT: &str = r#"select count(*) from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint)"#;
+const COUNT: &str = r#"select count(*) from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -124,14 +124,19 @@ impl PostgresSeatRepository {
 
 impl SeatRepository for PostgresSeatRepository {
     async fn list(&self, query: SeatListQuery) -> Result<SeatPage, SeatStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Seat>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.number)
             .bind(query.filter.label.as_deref())
             .bind(query.ranges.number.from)
             .bind(query.ranges.number.to)
+            .bind(query.contains.label.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -141,6 +146,7 @@ impl SeatRepository for PostgresSeatRepository {
             .bind(query.filter.label.as_deref())
             .bind(query.ranges.number.from)
             .bind(query.ranges.number.to)
+            .bind(query.contains.label.as_deref())
             .fetch_one(&self.pool)
             .await?;
 

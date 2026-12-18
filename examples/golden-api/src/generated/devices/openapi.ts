@@ -224,6 +224,13 @@ export const deviceOpenApi = (mount = "/devices") => {
                 "Only the devices that hold at most this in `seenAt`, this value included. One that holds nothing there is left out. A date and time in UTC, ending in Z, compared to the millisecond.",
               schema: { type: "string", format: "date-time" },
             },
+            {
+              name: "name.contains",
+              in: "query",
+              description:
+                "Only the devices whose `name` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+              schema: { type: "string", maxLength: 200 },
+            },
           ],
           responses: {
             "200": {

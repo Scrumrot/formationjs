@@ -254,7 +254,8 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
     filter?: Readonly<{
       type: string;
       from: string;
-      fields: readonly (ListPageFilter & Readonly<{ kind: ListPageFilterKind }>)[];
+      fields: readonly (ListPageFilter &
+        Readonly<{ kind: ListPageFilterKind; contains?: string }>)[];
       /**
        * How the routes read what is typed into a control and what they say
        * of what they cannot read, which is the caller's to hand over: nothing
@@ -542,7 +543,11 @@ export const listPageFrom = (
           filter: {
             type: source.filter.type,
             from: source.filter.from,
-            fields: source.filter.fields.map(({ name, kind }) => ({ name, kind })),
+            fields: source.filter.fields.map(({ name, kind, contains }) => ({
+              name,
+              kind,
+              ...(contains === undefined ? {} : { contains }),
+            })),
             rules: source.filter.rules,
             ...(source.filter.ranges === undefined
               ? {}

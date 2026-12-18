@@ -420,6 +420,23 @@ const faults = [
     from: "      filter,\n      // Only where one was asked for",
     to: "      filter: csv ? {} : filter,\n      // Only where one was asked for",
   },
+  // A list narrowed to what a field's text contains. The project's tests ask
+  // each text a record holds with A to Z the other way round, which has to
+  // find it, and with a letter more, which has to find nothing.
+  {
+    name: "a search in memory that folds the record's text and not the asked, so MILK does not find milk",
+    file: MEMORY,
+    from: "folded(held).includes(folded(asked))",
+    // `folded` is still called, so that the fault compiles: a function
+    // nothing calls does not.
+    to: "folded(held).includes(asked)",
+  },
+  {
+    name: "a search in the database that is never asked what text to look for",
+    file: POSTGRES,
+    from: 'filter["title.contains"] ?? null',
+    to: "null",
+  },
   // A file of records taken in is the way out read back. The project's tests
   // send every list's file back to a service that holds nothing, with a row
   // spoiled and then whole, and hold what is stored to what was listed.

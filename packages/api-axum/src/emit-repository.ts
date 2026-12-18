@@ -10,6 +10,7 @@ import type {
 import {
   defaultedFields,
   fieldName,
+  containsFields,
   filterFields,
   inputFields,
   managedWith,
@@ -368,6 +369,37 @@ const rangeTypes = (resource: Resource, plan: ModelPlan, names: RustNames): read
 };
 
 /**
+ * What a list is asked to find in each field's text, beside the list query
+ * that carries it. Nothing for a resource whose list has no `.contains`.
+ *
+ * A member of the list query of its own, as the ranges are and for their
+ * reason: the parameter is `name.contains`, which no Rust field can be called,
+ * and `name_contains` beside the schema's own `nameContains` is two fields of
+ * one name. Each is under the name its field has in the input.
+ */
+const containsType = (resource: Resource, plan: ModelPlan, names: RustNames): readonly string[] => {
+  const searched = containsFields(resource);
+
+  return searched.length === 0
+    ? []
+    : [
+        "/// The text a list is narrowed to the records that contain it, one for each",
+        "/// field that can be asked. The letters A to Z match in either case and nothing",
+        "/// else is folded; a record that holds nothing in the field contains nothing,",
+        "/// and empty text is in every record that holds some. A field that is `None`",
+        "/// narrows nothing.",
+        "#[derive(Debug, Clone, Default, PartialEq, Eq)]",
+        `pub struct ${names.contains} {`,
+        ...searched.map(
+          ({ name }) =>
+            `pub ${plan.input.find((field) => field.name === name)?.ident ?? name}: Option<String>,`,
+        ),
+        "}",
+        "",
+      ];
+};
+
+/**
  * Whether a record is in one range, as an expression over `held`, the JSON a
  * record is sent as, and `ranges`. Each kind by the rule `RangeKind` states,
  * which a database's `>=` and the TypeScript repository's `within` restate.
@@ -617,6 +649,27 @@ const sortFunctions = (resource: Resource, names: RustNames): readonly string[] 
 };
 
 /**
+ * What a list query's parts are said to be when they narrow nothing, for the
+ * parts this list has: one sentence for each set of them, written out whole.
+ * A list with a `.contains` always has a filter, which is of the same text.
+ */
+const defaults = (resource: Resource): string => {
+  const exact = filterFields(resource).length > 0;
+  const ranged = rangeFields(resource).length > 0;
+  const searched = containsFields(resource).length > 0;
+
+  return exact && ranged && searched
+    ? "the filter, the ranges and `contains` are their defaults"
+    : exact && searched
+      ? "the filter and `contains` are their defaults"
+      : exact && ranged
+        ? "the filter and the ranges are their defaults"
+        : exact
+          ? "the filter is its default"
+          : "the ranges are their default";
+};
+
+/**
  * The question the in-memory list asks of each record. A record is compared
  * as the JSON it is sent as, by the name each field has there: whatever type
  * holds a field (text, a choice among words, one that may be left out), "equal"
@@ -629,10 +682,13 @@ const holdsFunction = (
 ): readonly string[] => {
   const filters = filterFields(resource);
   const ranges = rangeFields(resource);
-  // What the question is asked with: the filter, the ranges, or both.
+  const searched = containsFields(resource);
+  // What the question is asked with: the filter, the ranges, what is to be
+  // contained, each where the list has any.
   const parts = [
     ...(filters.length > 0 ? [{ local: "filter", type: names.filter }] : []),
     ...(ranges.length > 0 ? [{ local: "ranges", type: names.ranges }] : []),
+    ...(searched.length > 0 ? [{ local: "contains", type: names.contains }] : []),
   ];
 
   return !narrowsList(resource)
@@ -655,6 +711,24 @@ const holdsFunction = (
               "}",
               "",
             ]),
+        ...(searched.length === 0
+          ? []
+          : [
+              "/// Whether what a record holds contains the text asked, the letters A to Z in",
+              "/// either case and nothing else folded: a run of the same code points, anywhere",
+              "/// in it. A record that holds nothing there contains nothing, and empty text is",
+              "/// in every text. Nothing in the asked text is a pattern.",
+              "///",
+              "/// `to_ascii_lowercase` and not `to_lowercase`, which folds far more than A to",
+              "/// Z, and not as the TypeScript repository or a database would fold either:",
+              "/// A to Z is the part all of them agree on.",
+              "fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {",
+              "asked.is_none_or(|asked| {",
+              "held.is_some_and(|held| held.to_ascii_lowercase().contains(&asked.to_ascii_lowercase()))",
+              "})",
+              "}",
+              "",
+            ]),
         ...(filters.length === 0
           ? [
               "/// Whether a record is in every range a list was narrowed to. Read off the JSON",
@@ -671,6 +745,13 @@ const holdsFunction = (
                 : [
                     "///",
                     "/// And whether it is in every range the list was narrowed to, read off the",
+                    "/// same JSON.",
+                  ]),
+              ...(searched.length === 0
+                ? []
+                : [
+                    "///",
+                    "/// And whether its text contains what each `.contains` asks, read off the",
                     "/// same JSON.",
                   ]),
             ]),
@@ -692,6 +773,11 @@ const holdsFunction = (
             return `filter.${ident}.as_ref().is_none_or(|value| held.get(${rustString(name)}) == Some(&${FILTER_VALUES[kind]}))`;
           }),
           ...ranges.map((range) => inRange(range, recordIdent(plan, range.name))),
+          ...searched.map(({ name }) => {
+            const ident = plan.input.find((field) => field.name === name)?.ident ?? name;
+
+            return `found_in(held.get(${rustString(name)}).and_then(Value::as_str), contains.${ident}.as_deref())`;
+          }),
         ].join("\n&& "),
         "}",
         "",
@@ -714,10 +800,12 @@ const listMethod = (resource: Resource, plan: ModelPlan, names: RustNames): read
     plan.record.filter((field) => field.name === entry.name),
   );
   const narrows = narrowsList(resource);
-  // What `holds` is asked with: the filter, the ranges, or both.
+  // What `holds` is asked with: the filter, the ranges, what is to be
+  // contained, each where the list has any.
   const narrowedBy = [
     ...(filterFields(resource).length > 0 ? ["&query.filter"] : []),
     ...(rangeFields(resource).length > 0 ? ["&query.ranges"] : []),
+    ...(containsFields(resource).length > 0 ? ["&query.contains"] : []),
   ];
   // Each stamp in turn, where a record has more than one, every one after the
   // first inside the `then_with` of the one before it.
@@ -1156,6 +1244,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
       ? [
           ...filterType(resource, plan, names),
           ...rangeTypes(resource, plan, names),
+          ...containsType(resource, plan, names),
           ...sortTypes(resource, names),
           ...(!narrowsList(resource)
             ? [
@@ -1171,13 +1260,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
               ]
             : [
                 "/// Which slice a list returns, of which records and in what order: all of them",
-                `/// when ${
-                  filterFields(resource).length === 0
-                    ? "the ranges are their default"
-                    : rangeFields(resource).length === 0
-                      ? "the filter is its default"
-                      : "the filter and the ranges are their defaults"
-                }, and in the list's own order when \`sort\` is`,
+                `/// when ${defaults(resource)}, and in the list's own order when \`sort\` is`,
                 "/// `None`.",
                 // Not `Copy`: a filter holds text, and so may a range. Not `Eq`
                 // where a range is of fractions, which are not.
@@ -1187,6 +1270,9 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
                 "pub offset: usize,",
                 ...(filterFields(resource).length === 0 ? [] : [`pub filter: ${names.filter},`]),
                 ...(rangeFields(resource).length === 0 ? [] : [`pub ranges: ${names.ranges},`]),
+                ...(containsFields(resource).length === 0
+                  ? []
+                  : [`pub contains: ${names.contains},`]),
                 `pub sort: Option<${names.sort}>,`,
                 "}",
               ]),

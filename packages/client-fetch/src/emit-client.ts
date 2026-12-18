@@ -151,11 +151,11 @@ const asksCollection = (resource: Resource): boolean =>
 
 /**
  * Whether a list can be narrowed, and so can be told a value is not one its
- * field holds. By a value a field holds or by a range of one: both are members
- * of the one filter type the repository module declares, an end of a range
- * under its parameter's own name (`"total.from"`). So the list writes every
- * member into the query under its own name, and has no rule of its own for
- * which is which.
+ * field holds. By a value a field holds, by a range of one or by text one
+ * contains: all are members of the one filter type the repository module
+ * declares, an end of a range and a `.contains` under its parameter's own name
+ * (`"total.from"`, `"name.contains"`). So the list writes every member into the
+ * query under its own name, and has no rule of its own for which is which.
  */
 const narrows = ({ resource, routes }: ClientAdapterInput): boolean =>
   // Somebody else's list has parameters of its own, and which of them compares

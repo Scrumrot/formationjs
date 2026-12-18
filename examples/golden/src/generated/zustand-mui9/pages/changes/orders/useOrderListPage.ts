@@ -191,7 +191,7 @@ const instantOf = (day: string, end: "from" | "to"): string | undefined => {
 const READ: Readonly<Record<Narrowed, (held: string) => OrderFilter>> = {
   currency: (held) => ({ currency: held }),
   express: (held) => ({ express: held === "true" }),
-  reference: (held) => ({ reference: held }),
+  reference: (held) => ({ "reference.contains": held }),
   "placedAt.from": (held) => {
     const at = instantOf(held, "from");
 

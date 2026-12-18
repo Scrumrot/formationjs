@@ -1,6 +1,7 @@
 import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
 import type {
   Audited,
+  ContainsField,
   FilterField,
   Operation,
   RangeField,
@@ -8,6 +9,8 @@ import type {
   Resource,
 } from "@formationjs/resource";
 import {
+  CONTAINS,
+  CONTAINS_MAX,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
   RANGE_FROM,
@@ -16,6 +19,7 @@ import {
   SORT_MESSAGES,
   SORT_PARAMETER,
   fieldName,
+  containsFields,
   filterFields,
   holdsNull,
   inputFields,
@@ -674,6 +678,22 @@ const BOUND_READERS: Readonly<Record<RangeKind, Readonly<{ reader: string; messa
   instant: { reader: "instant", message: FILTER_MESSAGES.instant },
 };
 
+/**
+ * The statements that read the text a field is asked to contain. It is the
+ * text as it was sent, held to nothing a filter's text is not held to past
+ * its length, which is counted in code points as the TypeScript handlers
+ * count it.
+ */
+const searching = ({ parameter }: ContainsField, ident: string): readonly string[] => [
+  `${rustString(parameter)} => {`,
+  `if value.chars().count() > ${CONTAINS_MAX} {`,
+  `return Some(${rustString(FILTER_MESSAGES.long)});`,
+  "}",
+  "",
+  `contains.${ident} = Some(value.to_string());`,
+  "}",
+];
+
 /** The statements that read the two ends of one range, each from its own parameter. */
 const bounding = ({ kind, from, to }: RangeField, ident: string): readonly string[] =>
   [
@@ -892,6 +912,7 @@ const sorting = (names: RustNames): readonly string[] => [
 const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readonly string[] => {
   const filters = filterFields(resource);
   const ranges = rangeFields(resource);
+  const searched = containsFields(resource);
   const identOf = (name: string): string =>
     plan.input.find((field) => field.name === name)?.ident ?? name;
   // A range may be of a field the server owns, which the input does not have.
@@ -900,9 +921,11 @@ const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readon
   const parameters = [
     ...filters.map(({ name }) => name),
     ...ranges.flatMap(({ from, to }) => [from, to]),
+    ...searched.map(({ parameter }) => parameter),
   ];
-  // What a query is read into: the filter, the ranges, or both, each where
-  // the list has any. Named in that order wherever they are named together.
+  // What a query is read into: the filter, the ranges, what is to be
+  // contained, each where the list has any. Named in that order wherever they
+  // are named together.
   const read = narrowedParts(resource, names);
 
   return [
@@ -945,6 +968,13 @@ const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readon
                 "/// that has no range has no such parameter here, and one sent is refused like",
                 "/// any other name this list does not have.",
               ]),
+          ...(searched.length === 0
+            ? []
+            : [
+                "///",
+                `/// One that ends \`${CONTAINS}\` is text the field named before it contains, A to`,
+                `/// Z in either case and nothing else folded, up to ${CONTAINS_MAX} characters of it.`,
+              ]),
           `const FILTERS: [&str; ${parameters.length}] = [${parameters.map((name) => rustString(name)).join(", ")}];`,
           "",
           ...(filters.some(({ kind }) => kind === "integer") ||
@@ -972,6 +1002,7 @@ const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readon
           "match name {",
           ...filters.flatMap((filter) => narrowing(filter, identOf(filter.name))),
           ...ranges.flatMap((range) => bounding(range, rangeIdentOf(range.name))),
+          ...searched.flatMap((search) => searching(search, identOf(search.name))),
           "_ => return Some(UNKNOWN),",
           "}",
           "",
@@ -1039,28 +1070,41 @@ const narrowedParts = (
 }> => {
   const exact = filterFields(resource).length > 0;
   const ranged = rangeFields(resource).length > 0;
+  const searched = containsFields(resource).length > 0;
 
   return {
     parts: [
       ...(exact ? [{ local: "filter", type: names.filter }] : []),
       ...(ranged ? [{ local: "ranges", type: names.ranges }] : []),
+      ...(searched ? [{ local: "contains", type: names.contains }] : []),
     ],
-    // Each written out whole, so that each is laid out as a comment is.
+    // Each written out whole, so that each is laid out as a comment is. A
+    // list with a `.contains` always has a filter, which is of the same text.
     reads:
-      exact && ranged
+      exact && ranged && searched
         ? [
-            "/// Reads one parameter into the filter or the ranges, or says why its value is",
-            "/// not one its field could hold.",
+            "/// Reads one parameter into the filter, the ranges or `contains`, or says why",
+            "/// its value is not one its field could hold.",
           ]
-        : exact
+        : exact && searched
           ? [
-              "/// Reads one parameter into the filter, or says why its value is not one its",
-              "/// field could hold.",
+              "/// Reads one parameter into the filter or `contains`, or says why its value is",
+              "/// not one its field could hold.",
             ]
-          : [
-              "/// Reads one parameter into the ranges, or says why its value is not one its",
-              "/// field could hold.",
-            ],
+          : exact && ranged
+            ? [
+                "/// Reads one parameter into the filter or the ranges, or says why its value is",
+                "/// not one its field could hold.",
+              ]
+            : exact
+              ? [
+                  "/// Reads one parameter into the filter, or says why its value is not one its",
+                  "/// field could hold.",
+                ]
+              : [
+                  "/// Reads one parameter into the ranges, or says why its value is not one its",
+                  "/// field could hold.",
+                ],
   };
 };
 
@@ -1751,33 +1795,52 @@ const operations = (
 const narrowedBy = (resource: Resource): readonly string[] => {
   const exact = filterFields(resource).length > 0;
   const ranged = rangeFields(resource).length > 0;
+  const searched = containsFields(resource).length > 0;
   const ends = `\`${RANGE_FROM}\` or \`${RANGE_TO}\``;
+  const contained = `\`${CONTAINS}\``;
 
-  // Each of the four written out whole: a sentence put together from halves
-  // reads like one in none of them.
-  return exact && ranged
+  // Each written out whole: a sentence put together from halves reads like
+  // one in none of them. A list with a `.contains` always has a filter, which
+  // is of the same text.
+  return exact && ranged && searched
     ? [
         "/// A parameter in `FILTERS` named for a field narrows the list to the records",
         `/// that hold exactly the value given. One that ends ${ends} narrows it to`,
         "/// the records that hold at least, or at most, the value given in the field",
-        "/// named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+        `/// named before it, and one that ends ${contained} to the records whose text`,
+        "/// there contains the text given. Any other, `limit`, `offset` and `sort`",
+        "/// apart, is a 422.",
       ]
-    : exact
+    : exact && searched
       ? [
-          "/// Each parameter in `FILTERS` narrows the list to the records that hold exactly",
-          "/// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+          "/// A parameter in `FILTERS` named for a field narrows the list to the records",
+          `/// that hold exactly the value given. One that ends ${contained} narrows it to`,
+          "/// the records whose text in the field named before it contains the text given.",
+          "/// Any other, `limit`, `offset` and `sort` apart, is a 422.",
         ]
-      : ranged
+      : exact && ranged
         ? [
-            `/// Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
-            "/// narrows the list to the records that hold at least, or at most, the value",
-            "/// given in the field named before it. Any other, `limit`, `offset` and `sort`",
-            "/// apart, is a 422.",
+            "/// A parameter in `FILTERS` named for a field narrows the list to the records",
+            `/// that hold exactly the value given. One that ends ${ends} narrows it to`,
+            "/// the records that hold at least, or at most, the value given in the field",
+            "/// named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
           ]
-        : [
-            "/// The list is narrowed by nothing, so any parameter but `limit`, `offset` and",
-            "/// `sort` is a 422.",
-          ];
+        : exact
+          ? [
+              "/// Each parameter in `FILTERS` narrows the list to the records that hold exactly",
+              "/// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+            ]
+          : ranged
+            ? [
+                `/// Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
+                "/// narrows the list to the records that hold at least, or at most, the value",
+                "/// given in the field named before it. Any other, `limit`, `offset` and `sort`",
+                "/// apart, is a 422.",
+              ]
+            : [
+                "/// The list is narrowed by nothing, so any parameter but `limit`, `offset` and",
+                "/// `sort` is a 422.",
+              ];
 };
 
 const summary = (resource: Resource): Readonly<Record<Operation, string>> => ({
@@ -2154,6 +2217,7 @@ export const emitHandlers = (
     ...(filterFields(resource).length > 0 ? [names.filter] : []),
     ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
     ...(rangeFields(resource).length > 0 ? [names.ranges] : []),
+    ...(containsFields(resource).length > 0 ? [names.contains] : []),
     ...(supports(resource, "delete") ? [names.removed] : []),
     names.repository,
     ...(supports(resource, "update") ? [names.revised] : []),

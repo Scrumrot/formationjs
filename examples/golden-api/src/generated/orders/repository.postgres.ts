@@ -36,17 +36,21 @@ const json = (value: unknown): string | null =>
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", "customer", "currency", "priority", to_char("placed_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "placed_at", to_char("deliver_by", 'YYYY-MM-DD') as "deliver_by", "express", "discount", "notes", "reference", "lines", "metadata"`;
 
-const LIST = `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) order by "id" limit $11 offset $12`;
-const COUNT = `select count(*) as "total" from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision)`;
+// What a field contains is asked with `strpos` over text with A to Z folded
+// (`translate`), which no index serves: it reads every row the other tests
+// leave, and no index is written for it. One that would, a trigram index on
+// the folded column, needs an extension this database may not have.
+const LIST = `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $13 offset $14`;
+const COUNT = `select count(*) as "total" from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
 // follows `order by`. Joined and not interpolated, so that nothing in an order
 // is read as part of this module's code.
 const sorted = (order: string): string =>
   [
-    `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) order by`,
+    `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
     order,
-    `limit $11 offset $12`,
+    `limit $13 offset $14`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -138,7 +142,7 @@ export const createPostgresOrderRepository = (client: SqlClient): OrderRepositor
 
   return {
     list: async ({ limit, offset, filter = {}, sort }) => {
-      // One value for each filter and each end of a range, and null where the list is not narrowed by it:
+      // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.currency ?? null,
@@ -151,6 +155,8 @@ export const createPostgresOrderRepository = (client: SqlClient): OrderRepositor
         filter["deliverBy.to"] ?? null,
         filter["discount.from"] ?? null,
         filter["discount.to"] ?? null,
+        filter["notes.contains"] ?? null,
+        filter["reference.contains"] ?? null,
       ];
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [

@@ -2528,6 +2528,254 @@ describe("the Rust service answers as the TypeScript one does", () => {
   });
 });
 
+describe.each(STORAGES)("a list narrowed to the text a field contains, $name", (storage) => {
+  const products = RESOURCES.find((resource) => resource.slug === "products");
+  const orders = RESOURCES.find((resource) => resource.slug === "orders");
+
+  if (products === undefined || orders === undefined) throw new Error("the fixtures are missing");
+
+  afterAll(() => (DATABASE_URL === undefined ? undefined : dropSchemas(DATABASE_URL)));
+
+  // Text a naive way of looking for text gets wrong, each as a product's name:
+  // a pattern's characters, a quote, an emoji, an accent composed and an
+  // accent combining, and letters that one library or another folds to ASCII
+  // and that must not be folded here: a dotted capital I, a sharp s, a long s,
+  // the Kelvin sign.
+  const NAMES: readonly string[] = [
+    "milk chocolate",
+    "Oat MILK drink",
+    "Buttermilk",
+    "Silk",
+    "Caf\u00e9 au lait",
+    "CAF\u00c9 NOIR",
+    "cafe\u0301 cre\u0300me",
+    "100% pure_tea \\ 'leaf' \"x\"",
+    `smile ${EMOJI} ${HALFWIDTH}`,
+    "\u0130stanbul",
+    "Stra\u00dfe",
+    "STRASSE",
+    "\u017filk",
+    "\u212aelvin",
+    "kelvin",
+    "  spaced  +  out  ",
+  ];
+  // Each asked as `name.contains`, and the same asked of `sku`, which every
+  // record has and none of these is in.
+  const ASKED: readonly string[] = [
+    "",
+    "milk",
+    "MILK",
+    "mIlK",
+    "ilk",
+    "k d",
+    "chocolate",
+    "Buttermilks",
+    "%",
+    "_",
+    "\\",
+    "'",
+    '"',
+    "0%_",
+    "%_",
+    "m%k",
+    "m_lk",
+    "caf",
+    "CAF",
+    "caf\u00e9",
+    "CAF\u00c9",
+    "caf\u00c9",
+    "cafe\u0301",
+    "\u0301",
+    "e\u0301",
+    "\u00e9",
+    EMOJI,
+    `${EMOJI} ${HALFWIDTH}`,
+    HALFWIDTH,
+    "\u0130",
+    "i",
+    "I",
+    "istanbul",
+    "\u0130STANBUL",
+    "i\u0307",
+    "\u00df",
+    "ss",
+    "SS",
+    "stra\u00dfe",
+    "strasse",
+    "\u017f",
+    "s",
+    "silk",
+    "\u212a",
+    "k",
+    "K",
+    "kelvin",
+    "\u212aelvin",
+    " ",
+    "  +  ",
+    "+",
+    "\t",
+    "m".repeat(200),
+    EMOJI.repeat(200),
+    "m".repeat(201),
+    EMOJI.repeat(201),
+    "a\u0000b",
+  ];
+  const pair = (name: string, value: string): string =>
+    `${encodeURIComponent(name)}=${encodeURIComponent(value)}`;
+
+  /** A list's answer as what there is to agree on: its status, and which keys, or what it refused. */
+  const listedBy = async (ask: Ask, slug: string, key: string, query: string): Promise<unknown> => {
+    const answer = await send(ask, "GET", `/${slug}?${query}`);
+
+    return answer.status === 200
+      ? {
+          keys: recordsIn(answer)
+            .map((record) => spelled(record[key]))
+            .sort(),
+          total: (answer.body as Readonly<{ total: unknown }>).total,
+        }
+      : saidOf(answer);
+  };
+
+  it("finds the same products by name, byte for byte, for every text a naive way gets wrong", async () => {
+    const rust = await storage.service();
+    const ts = products.typescript();
+    const first = products.example.create as Readonly<Record<string, Json>>;
+    const bodies = NAMES.map((name, index) =>
+      putIn(first, {
+        sku: `C-${String(index).padStart(2, "0")}`,
+        name,
+        status: index % 2 === 0 ? "live" : "draft",
+        price: index,
+      }),
+    );
+
+    await bodies.reduce<Promise<void>>(async (previous, body) => {
+      await previous;
+      expect((await send(ts, "POST", "/products", sentAs(body))).status).toBe(201);
+      expect((await send(rust, "POST", "/products", sentAs(body))).status).toBe(201);
+    }, Promise.resolve());
+
+    const queries = [
+      ...ASKED.flatMap((asked) => [pair("name.contains", asked), pair("sku.contains", asked)]),
+      // Beside a filter, a range and the field's own value.
+      ...ASKED.slice(0, 8).map((asked) => `${pair("name.contains", asked)}&status=live&price.to=9`),
+      `${pair("name.contains", "milk")}&${pair("name", "Buttermilk")}`,
+      `${pair("name.contains", "milk")}&sort=-price&limit=2`,
+      // Asked twice, alike and not, and of what has no text to look in.
+      `${pair("name.contains", "a")}&${pair("name.contains", "a")}`,
+      `${pair("name.contains", "a")}&${pair("name.contains", "b")}`,
+      "status.contains=l",
+      "price.contains=1",
+      "releasedOn.contains=2",
+      "createdAt.contains=2",
+      "name.Contains=a",
+      "name.contains.contains=a",
+      ".contains=a",
+      "nope.contains=a",
+      `${pair("name.contains", "m".repeat(201))}&price.from=x&sort=nothing`,
+    ];
+    const answers = await queries.reduce<
+      Promise<readonly Readonly<{ query: string; typescript: unknown; rust: unknown }>[]>
+    >(
+      async (previous, query) => [
+        ...(await previous),
+        {
+          query,
+          typescript: await listedBy(ts, "products", "sku", query),
+          rust: await listedBy(rust, "products", "sku", query),
+        },
+      ],
+      Promise.resolve([]),
+    );
+    const saidTo = (query: string): unknown =>
+      answers.find((answer) => answer.query === query)?.typescript;
+    const skus = (...indexes: readonly number[]): unknown => ({
+      keys: indexes.map((index) => spelled(`C-${String(index).padStart(2, "0")}`)).sort(),
+      total: indexes.length,
+    });
+
+    expect(answers.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+      answers.map(({ query, typescript: answer }) => ({ query, answer })),
+    );
+
+    // And the right way round: two services that found nothing, or
+    // everything, every time would agree too.
+    expect(saidTo(pair("name.contains", "MILK"))).toEqual(skus(0, 1, 2));
+    expect(saidTo(pair("name.contains", "caf\u00e9"))).toEqual(skus(4));
+    expect(saidTo(pair("name.contains", "%"))).toEqual(skus(7));
+    expect(saidTo(pair("name.contains", "\u212a"))).toEqual(skus(13));
+    expect(saidTo(pair("name.contains", "k"))).toEqual(skus(0, 1, 2, 3, 12, 14));
+    expect(saidTo(pair("name.contains", "ss"))).toEqual(skus(11));
+    expect(saidTo(pair("name.contains", "i"))).toEqual(skus(0, 1, 2, 3, 4, 5, 8, 12, 13, 14));
+    expect(saidTo(pair("name.contains", ""))).toEqual(skus(...NAMES.map((_, index) => index)));
+    expect(saidTo(pair("name.contains", "m".repeat(201)))).toBe(
+      '422 {"error":"invalid","issues":[{"path":"name.contains","message":"Must be at most 200 characters"}]}',
+    );
+    expect(saidTo("status.contains=l")).toBe(
+      '422 {"error":"invalid","issues":[{"path":"status.contains","message":"Not something this list can be narrowed by"}]}',
+    );
+  });
+
+  it("finds a record that holds nothing in the field by no text, not even empty text", async () => {
+    const rust = await storage.service();
+    const ts = orders.typescript();
+    const first = orders.example.create as Readonly<Record<string, Json>>;
+    const bodies = [
+      putIn(first, { notes: "Leave at the door", reference: "PO-1" }),
+      putIn(first, { notes: ABSENT, reference: ABSENT }),
+      putIn(first, { notes: ABSENT, reference: "po-2" }),
+      putIn(first, { notes: "", reference: "" }),
+    ];
+
+    await bodies.reduce<Promise<void>>(async (previous, body) => {
+      await previous;
+      expect((await send(ts, "POST", "/orders", sentAs(body))).status).toBe(201);
+      expect((await send(rust, "POST", "/orders", sentAs(body))).status).toBe(201);
+    }, Promise.resolve());
+
+    const queries = [
+      "notes.contains=",
+      "notes.contains=door",
+      "notes.contains=null",
+      "reference.contains=",
+      "reference.contains=PO",
+      "reference.contains=po-",
+      "notes=&notes.contains=",
+    ];
+    // A key the server mints is that server's own, so a record is told by
+    // what it holds in the fields asked about.
+    const heldBy = async (ask: Ask, query: string): Promise<unknown> => {
+      const answer = await send(ask, "GET", `/orders?${query}`);
+
+      return answer.status === 200
+        ? recordsIn(answer)
+            .map((record) => spelled([record["notes"], record["reference"]]))
+            .sort()
+        : saidOf(answer);
+    };
+    const answers = await queries.reduce<
+      Promise<readonly Readonly<{ query: string; typescript: unknown; rust: unknown }>[]>
+    >(
+      async (previous, query) => [
+        ...(await previous),
+        { query, typescript: await heldBy(ts, query), rust: await heldBy(rust, query) },
+      ],
+      Promise.resolve([]),
+    );
+
+    expect(answers.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+      answers.map(({ query, typescript: answer }) => ({ query, answer })),
+    );
+    // Left out is nothing (notes may not be sent as null), and nothing
+    // contains "": the two with some text, the empty one among them.
+    expect(answers.find(({ query }) => query === "notes.contains=")?.typescript).toHaveLength(2);
+    expect(answers.find(({ query }) => query === "reference.contains=PO")?.typescript).toHaveLength(
+      2,
+    );
+  });
+});
+
 describe.each(STORAGES)("revises of one record at the same moment, $name", (storage) => {
   const products = RESOURCES.find((resource) => resource.slug === "products");
 

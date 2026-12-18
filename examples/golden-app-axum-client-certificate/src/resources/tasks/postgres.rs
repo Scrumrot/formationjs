@@ -31,11 +31,11 @@ macro_rules! listed {
   'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "tasks"
-where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz))
+where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
 order by "#,
             $order,
             r#"
-limit $11 offset $12"#
+limit $13 offset $14"#
         )
     };
 }
@@ -43,7 +43,7 @@ limit $11 offset $12"#
 // The list in its own order, which is the one it is in when none is asked for.
 const LIST: &str = listed!(r#"date_trunc('milliseconds', "created_at"), "id""#);
 
-const COUNT: &str = r#"select count(*) from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz))"#;
+const COUNT: &str = r#"select count(*) from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -181,9 +181,13 @@ impl PostgresTaskRepository {
 
 impl TaskRepository for PostgresTaskRepository {
     async fn list(&self, query: TaskListQuery) -> Result<TaskPage, TaskStorageError> {
-        // One value for each filter and each end of a range, and none where the list
-        // is not narrowed by it:
+        // One value for each filter, each end of a range and each `.contains`, and
+        // none where the list is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // What a field contains is asked with `strpos` over text with A to Z folded
+        // (`translate`), which no index serves: it reads every row the other tests
+        // leave, and no index is written for it. One that would, a trigram index on
+        // the folded column, needs an extension this database may not have.
         let items: Vec<Json<Task>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.title.as_deref())
             .bind(query.filter.notes.as_deref())
@@ -195,6 +199,8 @@ impl TaskRepository for PostgresTaskRepository {
             .bind(query.ranges.created_at.to.as_deref())
             .bind(query.ranges.updated_at.from.as_deref())
             .bind(query.ranges.updated_at.to.as_deref())
+            .bind(query.contains.title.as_deref())
+            .bind(query.contains.notes.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
             .fetch_all(&self.pool)
@@ -210,6 +216,8 @@ impl TaskRepository for PostgresTaskRepository {
             .bind(query.ranges.created_at.to.as_deref())
             .bind(query.ranges.updated_at.from.as_deref())
             .bind(query.ranges.updated_at.to.as_deref())
+            .bind(query.contains.title.as_deref())
+            .bind(query.contains.notes.as_deref())
             .fetch_one(&self.pool)
             .await?;
 
