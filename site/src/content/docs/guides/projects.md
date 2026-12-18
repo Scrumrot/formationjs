@@ -44,6 +44,8 @@ in any shell, which is why this page uses it. With the CLI already at hand,
 - **`--force`** writes into a directory that already has files, replacing files of the same
   name, and lists the ones it replaced that formation had not written.
 - **`--dry-run`** says what it would write and writes nothing.
+- **`--diff`** (from 0.5.0) is a dry run that also shows the lines each file would lose
+  and gain. `add`, `sync`, `adopt`, `upgrade`, `generate` and `resource` take it too.
 
 Every project starts with one resource, `tasks`, from `schemas/task.json`.
 

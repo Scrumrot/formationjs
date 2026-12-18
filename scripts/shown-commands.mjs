@@ -84,6 +84,8 @@ const NOT_OURS = [
   /^npm (install|test)\b/,
   /^npm run (dev|migrate)$/,
   /^(docker|kubectl|terraform|aws) /,
+  // The dump a page then reads is the block the page shows under it.
+  /^pg_dump /,
   /^cd deploy\//,
   /^cp terraform\.tfvars/,
   // `upgrade` wants a project under git, made by an older release than the

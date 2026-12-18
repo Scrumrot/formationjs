@@ -4,7 +4,7 @@ description: Every command of the formation command-line tool, as the tool itsel
 ---
 
 What follows is what `npx formation --help` and each command's own `--help` print, for
-version 0.4.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
+version 0.5.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
 tool, and the site's checks fail when the two differ.
 
 ## `formation`
@@ -53,6 +53,19 @@ Commands:
                                        cannot be told from them is asked for
                                        with a flag, and who may call the routes
                                        always is (--auth)
+  schemas [options] <dump>             write a JSON Schema for each table of a
+                                       database that exists, from a dump of its
+                                       schema, ready for formation add. Each
+                                       holds only what the dump states (types,
+                                       NOT NULL, defaults, checks, the key,
+                                       foreign keys, comments), and every run
+                                       says what the dump did not say or what
+                                       could not be carried over, with what to
+                                       write if the answer is yes. Reads the
+                                       file and nothing else: no database is
+                                       connected to. A schema it writes is yours
+                                       from then on, and is not replaced without
+                                       --force
   upgrade [options]                    carry what has changed in the template a
                                        project was created from into the
                                        project, then sync. A file nobody edited
@@ -115,6 +128,9 @@ Options:
   --force                    overwrite files that were edited after formation
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write
+                             nothing (default: false)
+  --diff                     a dry run that also shows the lines each file would
+                             lose and gain, new SQL whole and first; writes
                              nothing (default: false)
   --json                     print one JSON document describing the run (files
                              included) and nothing else (default: false)
@@ -201,6 +217,9 @@ Options:
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write
                              nothing (default: false)
+  --diff                     a dry run that also shows the lines each file would
+                             lose and gain, new SQL whole and first; writes
+                             nothing (default: false)
   --json                     print one JSON document describing the run (files
                              included) and nothing else (default: false)
   -h, --help                 display help for command
@@ -276,6 +295,8 @@ Options:
               (default: false)
   --dry-run   run the whole pipeline and report, but write nothing (default:
               false)
+  --diff      a dry run that also shows the lines each file would lose and gain,
+              new SQL whole and first; writes nothing (default: false)
   --json      print one JSON document describing the run (files included) and
               nothing else (default: false)
   -h, --help  display help for command
@@ -305,9 +326,43 @@ Options:
   --out <directory>  the folder to generate into, default src/formation
   --dry-run          run the whole pipeline and report, but write nothing
                      (default: false)
+  --diff             a dry run that also shows the lines each file would lose
+                     and gain, new SQL whole and first; writes nothing (default:
+                     false)
   --json             print one JSON document describing the run (files included)
                      and nothing else (default: false)
   -h, --help         display help for command
+```
+
+## `formation schemas`
+
+```text
+Usage: formation schemas [options] <dump>
+
+write a JSON Schema for each table of a database that exists, from a dump of its
+schema, ready for formation add. Each holds only what the dump states (types,
+NOT NULL, defaults, checks, the key, foreign keys, comments), and every run says
+what the dump did not say or what could not be carried over, with what to write
+if the answer is yes. Reads the file and nothing else: no database is connected
+to. A schema it writes is yours from then on, and is not replaced without
+--force
+
+Arguments:
+  dump            what pg_dump --schema-only printed, as plain SQL: a dump of a
+                  database's tables, never a connection to it
+
+Options:
+  --out <dir>     the directory the schemas are written in (default: "schemas")
+  --table <list>  comma-separated tables to write a schema for, each by its name
+                  or schema.name. Default every table (default: [])
+  --force         replace schemas that are there already (default: false)
+  --dry-run       run the whole pipeline and report, but write nothing (default:
+                  false)
+  --diff          a dry run that also shows the lines each file would lose and
+                  gain, new SQL whole and first; writes nothing (default: false)
+  --json          print one JSON document describing the run (files included)
+                  and nothing else (default: false)
+  -h, --help      display help for command
 ```
 
 ## `formation upgrade`
@@ -332,6 +387,9 @@ Options:
   --force             overwrite generated files that were edited, as sync does.
                       Never a file of the template's (default: false)
   --dry-run           run the whole pipeline and report, but write nothing
+                      (default: false)
+  --diff              a dry run that also shows the lines each file would lose
+                      and gain, new SQL whole and first; writes nothing
                       (default: false)
   --json              print one JSON document describing the run (files
                       included) and nothing else (default: false)
@@ -371,6 +429,9 @@ Options:
   --force                    overwrite files that were edited after formation
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write
+                             nothing (default: false)
+  --diff                     a dry run that also shows the lines each file would
+                             lose and gain, new SQL whole and first; writes
                              nothing (default: false)
   --json                     print one JSON document describing the run (files
                              included) and nothing else (default: false)
