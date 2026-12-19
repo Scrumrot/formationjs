@@ -527,9 +527,12 @@ const asksForCsv = (accept: string | undefined): boolean => {
 
   // Each entry as the type it names and its weight, in thousandths.
   const entries = (accept.match(/(?:[^",]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((entry) => {
-    const [type = "", ...parameters] = (entry.match(/(?:[^";]|"(?:[^"\\]|\\.)*")+/g) ?? []).map(
-      (part) => part.replace(/^[ \t]+|[ \t]+$/g, ""),
-    );
+    // Every piece between its semicolons, an empty one too: what is before the
+    // first is the type, and `;text/csv` names none. Left out, the empty piece
+    // made the parameter after it the type.
+    const [type = "", ...parameters] = (
+      `;${entry}`.match(/;(?:[^";]|"(?:[^"\\]|\\.)*")*/g) ?? []
+    ).map((part) => part.slice(1).replace(/^[ \t]+|[ \t]+$/g, ""));
     // The least of the weights an entry states, and 1 where it states none. One
     // weight is all HTTP gives an entry: of two, a weight of nothing is the one
     // that is believed, as it was when only that weight was looked for.
@@ -670,9 +673,15 @@ const versionOf = (record: Ticket): string =>
  * The record's version is worked out once, and only for a header that is a
  * list of tags: it is the record written out and hashed, and asked of every
  * tag in turn it was that as many times as the header had tags.
+ *
+ * A header that holds anything but printable ASCII, spaces and tabs names
+ * nothing, and the blanks about a `*` are those two alone. The Rust output
+ * cannot read such a header as text at all, and `trim` took \xa0 for a
+ * blank: `\xa0*` wrote over any record here and was refused there.
  */
 const matches = (ifMatch: string, record: Ticket): boolean => {
-  if (ifMatch.trim() === "*") return true;
+  if (!/^[\t\x20-\x7e]*$/.test(ifMatch)) return false;
+  if (ifMatch.replace(/^[ \t]+|[ \t]+$/g, "") === "*") return true;
   if (!/^[ \t]*(?:W\/)?"[^"]*"[ \t]*(?:,[ \t]*(?:W\/)?"[^"]*"[ \t]*)*$/.test(ifMatch)) return false;
 
   const version = versionOf(record);

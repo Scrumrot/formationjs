@@ -491,6 +491,58 @@ describe("what a statement only half says", () => {
     ]);
   });
 
+  it("reads an escape string's escapes in a default and a check, and takes nothing from one it cannot read", () => {
+    const run = fromDump(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  sep text NOT NULL DEFAULT E'\\x09',",
+        "  code text CHECK (code ~ E'^\\x41+$'),",
+        "  name text NOT NULL DEFAULT E'caf\\xe9',",
+        "  tag text CHECK (tag ~ E'^\\xe9')",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(properties(run)).toMatchObject({
+      sep: { type: "string", default: "\t" },
+      code: { type: ["string", "null"], pattern: "^A+$" },
+      name: { type: "string" },
+      tag: { type: ["string", "null"] },
+    });
+    expect(properties(run)["name"]).not.toHaveProperty("default");
+    expect(properties(run)["tag"]).not.toHaveProperty("pattern");
+    expect(said(run)).toEqual(
+      expect.arrayContaining(["dump/default-dropped t.name", "dump/check-dropped t"]),
+    );
+  });
+
+  it("leaves out a bound on whole numbers that a JavaScript number cannot hold exactly", () => {
+    // 9007199254740993 is read as 9007199254740992, and a schema whose
+    // maximum is that refuses the very value the table holds.
+    const run = fromDump(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  balance bigint NOT NULL CHECK (balance <= '9007199254740993'::bigint),",
+        "  debt bigint NOT NULL CHECK ((-9007199254740993)::bigint < debt),",
+        "  fine bigint NOT NULL CHECK (fine <= '9007199254740991'::bigint)",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(properties(run)).toMatchObject({
+      balance: { type: "integer" },
+      debt: { type: "integer" },
+      fine: { type: "integer", maximum: 9007199254740991 },
+    });
+    expect(properties(run)["balance"]).not.toHaveProperty("maximum");
+    expect(JSON.stringify(properties(run)["debt"])).not.toMatch(/inimum/);
+    expect(said(run)).toEqual(
+      expect.arrayContaining(["dump/check-dropped t.balance", "dump/check-dropped t.debt"]),
+    );
+  });
+
   it("writes no default from an expression that begins with a value, and says it is filled", () => {
     const run = fromDump(
       "CREATE TABLE t (id integer PRIMARY KEY, code text DEFAULT ('v1-'::text || (gen_random_uuid())::text));",
@@ -593,6 +645,26 @@ describe("what a statement only half says", () => {
 // ---- Hostile names ------------------------------------------------------------------
 
 describe("a dump written to do harm", () => {
+  it("reads a type named for what every object inherits as a type it does not know", () => {
+    // The types are looked up by name in a plain object, and "valueOf" found
+    // the function every object has: called, it threw, and "constructor"
+    // wrote `"type": [null, "null"]`.
+    const run = fromDump(
+      [
+        'CREATE TABLE public.items (id integer PRIMARY KEY, a "valueOf", b constructor, c "toString", d "__proto__", e "hasOwnProperty");',
+      ].join("\n"),
+    );
+
+    expect(run.schemas.map((each) => Object.keys(each.document["properties"] ?? {}))).toEqual([
+      ["id"],
+    ]);
+    expect(said(run)).toEqual(
+      expect.arrayContaining(
+        ["a", "b", "c", "d", "e"].map((name) => `dump/column-left-out items.${name}`),
+      ),
+    );
+  });
+
   it("never makes a table's or a column's name a path, or keeps a character a terminal obeys", () => {
     const run = fromDump(
       [

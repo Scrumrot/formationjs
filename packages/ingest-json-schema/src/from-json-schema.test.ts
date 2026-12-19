@@ -198,6 +198,37 @@ describe("nullable, in every dialect's spelling", () => {
     });
   });
 
+  it("does not read a list of no values as null", () => {
+    // `enum: []` allows nothing, null included: every one of no values is
+    // null only vacuously. Read as null, it made the field beside it nullable.
+    const empty = ingest(
+      object({
+        a: { anyOf: [{ type: "string" }, { enum: [] }] },
+        b: { oneOf: [{ type: "string" }, { type: "null" }, { enum: [] }] },
+      }),
+    );
+
+    expect(fieldAt(empty, "a").nullable).toBe(false);
+    expect(fieldAt(empty, "b").nullable).toBe(true);
+  });
+
+  it("follows a JSON Pointer to an empty name, and no fragment that is not a pointer", () => {
+    // `#/$defs/` is the schema named "" under `$defs`, not `$defs` itself;
+    // `#foo` is a plain-name fragment (an `$anchor`), which formation does not
+    // follow, not the property `foo` of the document.
+    const pointed = ingest({
+      ...object({
+        empty: { $ref: "#/$defs/" },
+        anchor: { $ref: "#foo" },
+      }),
+      $defs: { "": { type: "string" }, A: { $anchor: "foo", type: "string" } },
+      foo: { type: "integer" },
+    });
+
+    expect(fieldAt(pointed, "empty").shape.kind).toBe("string");
+    expect(fieldAt(pointed, "anchor").shape.kind).toBe("unsupported");
+  });
+
   it("degrades a reference that points at nothing instead of dropping the field", () => {
     expect(fieldAt(form, "d").shape.kind).toBe("unsupported");
     expect(form.diagnostics.some((entry) => entry.code === "schema/ref-unresolved")).toBe(true);
@@ -840,6 +871,29 @@ describe("a type derived from another, and a use of one", () => {
     expect(shapeOf("pay")).toMatchObject({ kind: "unsupported" });
     expect(shapeOf("named")).toMatchObject({ kind: "unsupported" });
     expect(shapeOf("sound")).toMatchObject({ kind: "union", discriminator: "via" });
+  });
+
+  it("does not choose between branches by a property whose rules are not kept", () => {
+    // "toString" and "__proto__" are names a field can have, but no rule of
+    // the schema's is kept for either (see `fieldOf`): each branch reads as
+    // a field of any value, so nothing pins it and a validator told to
+    // choose by it threw at the first value it was given.
+    const branch = (name: string, tag: string) => object({ [name]: { const: tag } }, [name]);
+    const form = ingest(
+      object({
+        inherited: { oneOf: [branch("toString", "card"), branch("toString", "cash")] },
+        prototype: { oneOf: [branch("__proto__", "card"), branch("__proto__", "cash")] },
+        named: {
+          oneOf: [branch("constructor", "card"), branch("constructor", "cash")],
+          discriminator: { propertyName: "constructor" },
+        },
+      }),
+    );
+    const shapeOf = (name: string) => form.fields.find((field) => field.path[0] === name)?.shape;
+
+    expect(shapeOf("inherited")).not.toHaveProperty("discriminator");
+    expect(shapeOf("prototype")).not.toHaveProperty("discriminator");
+    expect(shapeOf("named")).not.toHaveProperty("discriminator");
   });
 
   it("leaves a base's list of the types derived from it with the base", () => {

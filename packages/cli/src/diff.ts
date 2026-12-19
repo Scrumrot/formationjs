@@ -193,8 +193,10 @@ const span = (first: number, count: number): string =>
  * nothing would be false, and no pair of lines would show how.
  *
  * Where lines differ too, they are shown as ever, and that the line ends
- * differ is said once, after them: the last line and not the first, so that
- * what begins the list is still its first `@@`.
+ * or how the file ends differ is said once, after them: the last line and
+ * not the first, so that what begins the list is still its first `@@`. How
+ * the file ends is said of two texts that both have lines: a text with none
+ * has no end, and every line of the other is shown.
  */
 export const unified = (before: string, after: string): readonly string[] => {
   const old = linesOf(before);
@@ -227,9 +229,11 @@ export const unified = (before: string, after: string): readonly string[] => {
     return line.kind === "same" && one !== other && one !== "none" && other !== "none";
   });
 
-  if (changed.length === 0) {
-    const last = before.endsWith("\n") !== after.endsWith("\n");
+  const last = before.endsWith("\n") !== after.endsWith("\n");
+  // Said beside lines shown only where both texts have one to end.
+  const ending = last && old.length > 0 && now.length > 0;
 
+  if (changed.length === 0) {
     return before === after
       ? []
       : ends && last
@@ -262,7 +266,15 @@ export const unified = (before: string, after: string): readonly string[] => {
         ...lines.slice(start, end).map((line) => `${MARK[line.kind]}${line.text}`),
       ];
     }),
-    ...(ends ? ["The line ends differ too: CRLF, or LF."] : []),
+    ...(ends && ending
+      ? [
+          "The line ends differ too (CRLF, or LF), and how the file ends (with a line break, or without).",
+        ]
+      : ends
+        ? ["The line ends differ too: CRLF, or LF."]
+        : ending
+          ? ["How the file ends differs too: with a line break, or without."]
+          : []),
   ];
 };
 

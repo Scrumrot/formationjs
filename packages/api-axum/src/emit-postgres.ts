@@ -155,9 +155,14 @@ const recordJson = (columns: readonly MappedColumn[]): string =>
  * JSON it is, and its blank is SQL's: null in a column that may be empty is
  * the column left empty, except where the schema gives the value no type and
  * requires it, so that null is a value like any other.
+ *
+ * `sent` is the JSON as SQL: a parameter (`$1`), or the column of a step
+ * that holds each row of a list. Given, and not replaced into the text
+ * afterwards: a property's name is a literal in that text, and the `$1` of
+ * `price$1` was replaced with the rest, so every row was read by a name no
+ * row has.
  */
-const sentValue = (mapped: MappedColumn, position: number): string => {
-  const sent = `$${position}`;
+const sentValue = (mapped: MappedColumn, sent: string): string => {
   const property = literal(mapped.column.field);
 
   // No `default` arm: a new way of storing a value has to say here how it is
@@ -214,7 +219,7 @@ const statementsFor = (resource: Resource): Statements => {
   const written = columns.filter((mapped) => writable.includes(mapped.column.field));
   const replaced = written.filter((mapped) => !isKey(resource, mapped));
   const assignments = [
-    ...replaced.map((mapped) => `${ident(mapped.column.name)} = ${sentValue(mapped, 2)}`),
+    ...replaced.map((mapped) => `${ident(mapped.column.name)} = ${sentValue(mapped, "$2")}`),
     ...columns
       .filter((mapped) => mapped.role === "updated-at")
       .map((mapped) => `${ident(mapped.column.name)} = ${stampExpression(mapped)}`),
@@ -247,7 +252,7 @@ const statementsFor = (resource: Resource): Statements => {
             "values (",
             ...written.map(
               (mapped, index) =>
-                `  ${sentValue(mapped, 1)}${index === written.length - 1 ? "" : ","}`,
+                `  ${sentValue(mapped, "$1")}${index === written.length - 1 ? "" : ","}`,
             ),
             ")",
           ]),
@@ -303,10 +308,7 @@ const createAllStatement = (resource: Resource): string => {
   const writable = inputFields(resource).map(fieldName);
   const written = columns.filter((mapped) => writable.includes(mapped.column.field));
   const { sent, refused, stored } = createAllNames(resource);
-  // A function, and not the text, as what replaces: in the text `$` would
-  // mean something, and a name is not held to having none.
-  const from = (mapped: MappedColumn): string =>
-    sentValue(mapped, 1).replace(/\$1(?!\d)/g, () => `${sent}."value"`);
+  const from = (mapped: MappedColumn): string => sentValue(mapped, `${sent}."value"`);
   const refusal = (kind: keyof typeof IMPORT_REFUSALS, field?: string): string =>
     `array[${literal(IMPORT_REFUSALS[kind])}, ${field === undefined ? "null" : literal(field)}]`;
   const client = resource.key.mintedBy === "client" && keyMapped !== undefined;

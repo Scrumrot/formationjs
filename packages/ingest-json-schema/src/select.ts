@@ -28,7 +28,11 @@ export const isNullSchema = (schema: unknown): boolean =>
   isRecord(schema) &&
   (own(schema, "type") === "null" ||
     own(schema, "const") === null ||
+    // Not `enum: []`: every one of no values is null only vacuously. It
+    // allows nothing, null included, and read as null it made whatever it
+    // stood beside nullable.
     (Array.isArray(own(schema, "enum")) &&
+      (own(schema, "enum") as readonly unknown[]).length > 0 &&
       (own(schema, "enum") as readonly unknown[]).every((value) => value === null)));
 
 // JSON Pointer (RFC 6901) inside a URI fragment: percent-decoding comes first,
@@ -46,16 +50,24 @@ const decodeSegment = (segment: string): string => {
   }
 };
 
-export const pointerSegments = (pointer: string): readonly string[] =>
-  pointer
-    .replace(/^#\/?/, "")
-    .split("/")
-    .filter((segment) => segment.length > 0)
-    .map(decodeSegment);
+/**
+ * The steps of a fragment that is a JSON Pointer: `#` is the document, and
+ * `#/…` is one step for each `/`, an empty one included, since `""` is a
+ * name an object may hold (`#/$defs/` is the schema named `""`, not
+ * `$defs`). Any other fragment is a plain name (an `$anchor`'s), which is
+ * no pointer, and has no steps to follow: read as one, `#foo` found the
+ * document's own `foo`.
+ */
+export const pointerSegments = (pointer: string): readonly string[] | undefined =>
+  pointer === "#" || pointer === ""
+    ? []
+    : pointer.startsWith("#/")
+      ? pointer.slice(2).split("/").map(decodeSegment)
+      : undefined;
 
-/** Resolves a local `#/…` pointer, or `undefined` when any step is missing. */
+/** Resolves a local `#/…` pointer, or `undefined` when any step is missing, or it is no pointer. */
 export const resolvePointer = (root: unknown, pointer: string): unknown =>
-  pointerSegments(pointer).reduce<unknown>(
+  pointerSegments(pointer)?.reduce<unknown>(
     (node, segment) =>
       Array.isArray(node)
         ? /^\d+$/.test(segment)
@@ -212,7 +224,7 @@ export const selectSchema = (document: unknown, select: string | undefined): Sel
 
   if (select !== undefined && select.startsWith("#")) {
     const schema = resolvePointer(document, select);
-    const segments = pointerSegments(select);
+    const segments = pointerSegments(select) ?? [];
 
     return schema === undefined
       ? { kind: "missing", message: `Nothing at pointer "${legible(select)}".` }

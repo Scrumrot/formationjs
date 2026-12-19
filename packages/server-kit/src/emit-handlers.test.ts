@@ -1647,4 +1647,22 @@ describe("whether If-Match names the record as it is held", () => {
     expect(matches('"a,*,b"', {})).toBe(false);
     expect(matches("", {})).toBe(false);
   });
+
+  it("reads a header that is not printable ASCII as naming nothing, as the Rust output does", () => {
+    // Node hands a byte past ASCII over as the character of that number, and
+    // \xa0 is a blank to `trim`: `\xa0*` was the `*` that names any
+    // record, where the Rust output cannot read the header as text at all
+    // and holds the write to a version no record is.
+    const { matches } = matching();
+
+    expect(matches("\xa0*", {})).toBe(false);
+    expect(matches("*\xa0", {})).toBe(false);
+    expect(matches("\u2003*", {})).toBe(false);
+    expect(matches('"held"\xa0', {})).toBe(false);
+    expect(matches('"held", "\xe9"', {})).toBe(false);
+    expect(matches("*\x7f", {})).toBe(false);
+    // Spaces and tabs about it are still the blanks HTTP allows.
+    expect(matches(" \t* \t", {})).toBe(true);
+    expect(matches('\t"held" ', {})).toBe(true);
+  });
 });

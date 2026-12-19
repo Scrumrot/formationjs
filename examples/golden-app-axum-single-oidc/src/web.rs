@@ -493,9 +493,11 @@ fn said(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-/// Whether a request said it reads gzip: it names `gzip`, and does not give
-/// it a weight of nothing (`gzip;q=0`), which is how a request says that it
-/// does not.
+/// Whether a request said it reads gzip: it names `gzip`, in any case, and
+/// does not give it a weight of nothing (`gzip;q=0`), which is how a request
+/// says that it does not. Read as the TypeScript server reads it, to the
+/// letter: a line that is not text says nothing, and the blanks about a part
+/// are spaces and tabs alone.
 fn reads_gzip(headers: &HeaderMap) -> bool {
     headers
         .get_all(ACCEPT_ENCODING)
@@ -503,19 +505,30 @@ fn reads_gzip(headers: &HeaderMap) -> bool {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .any(|coding| {
-            let mut parts = coding.split(';').map(str::trim);
+            let mut parts = coding.split(';').map(|part| part.trim_matches([' ', '\t']));
 
-            parts.next() == Some("gzip")
-                && parts
-                    .filter_map(|part| part.strip_prefix("q=").or_else(|| part.strip_prefix("Q=")))
-                    // A weight that is not a number is not a refusal.
-                    .all(|weight| {
-                        weight
-                            .trim()
-                            .parse::<f32>()
-                            .ok()
-                            .is_none_or(|weight| weight > 0.0)
-                    })
+            parts
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                && !parts.any(weighs_nothing)
+        })
+}
+
+/// Whether a coding's parameter is a weight of nothing as HTTP writes one: `q=`
+/// (or `Q=`) and `0`, with a point and up to three zeros after it. Anything
+/// else is no refusal, a weight HTTP does not write among it (`q= 0`,
+/// `q=0.0000`, `q=NaN`): parsed as a number, those three were refusals here
+/// and not in the TypeScript server.
+fn weighs_nothing(parameter: &str) -> bool {
+    parameter
+        .strip_prefix("q=")
+        .or_else(|| parameter.strip_prefix("Q="))
+        .and_then(|weight| weight.strip_prefix('0'))
+        .is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix('.')
+                    .is_some_and(|zeros| zeros.len() <= 3 && zeros.bytes().all(|byte| byte == b'0'))
         })
 }
 
@@ -1226,7 +1239,9 @@ mod tests {
                 .map(|value| {
                     (
                         ACCEPT_ENCODING,
-                        HeaderValue::from_str(value).expect("a header's value"),
+                        // From bytes: `from_str` refuses a byte past ASCII,
+                        // which a request may hold all the same.
+                        HeaderValue::from_bytes(value.as_bytes()).expect("a header's value"),
                     )
                 })
                 .collect::<HeaderMap>()
@@ -1239,8 +1254,15 @@ mod tests {
             &["gzip; q=0.001"],
             &["gzip;q=1"],
             &["br", "gzip"],
-            // A weight that is no number is not a refusal.
+            // A weight that is no number is not a refusal, nor one HTTP does
+            // not write: the TypeScript server reads all of these alike.
             &["gzip;q=high"],
+            &["gzip;q=0.0000"],
+            &["gzip;q= 0"],
+            &["gzip;q=NaN"],
+            // In any case, as HTTP names a coding.
+            &["GZIP"],
+            &["Gzip;q=1"],
         ] {
             assert!(reads_gzip(&asking(reads)), "{reads:?}");
         }
@@ -1260,6 +1282,9 @@ mod tests {
             // Something else that only begins or ends as it does.
             &["x-gzip"],
             &["gzipped"],
+            // A line that is not ASCII is no text, and says nothing.
+            &["\u{a0}gzip"],
+            &["gzip, caf\u{e9}"],
         ] {
             assert!(!reads_gzip(&asking(reads)), "{reads:?}");
         }

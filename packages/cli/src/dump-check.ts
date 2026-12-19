@@ -132,7 +132,10 @@ export const heldToFormation = (
     const columns: readonly Diagnostic[] =
       resource?.kind === "ok"
         ? mappedColumns(resource.value).flatMap((mapped) => {
-            const column = schema.columns[mapped.column.field];
+            // Own keys only, as every lookup by a name a file chose.
+            const column = Object.hasOwn(schema.columns, mapped.column.field)
+              ? schema.columns[mapped.column.field]
+              : undefined;
 
             return column === undefined || column === mapped.column.name
               ? []
