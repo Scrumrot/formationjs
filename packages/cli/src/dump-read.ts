@@ -530,9 +530,20 @@ const CLAUSES: ReadonlyMap<string, number> = new Map([
 /**
  * The words inside a clause that the token after belongs to: `SET NULL` and
  * `SET DEFAULT`, which are what a foreign key does and neither a `NULL` nor
- * a default of the column, and `NULLS NOT DISTINCT`.
+ * a default of the column, and `NULLS NOT DISTINCT`. And `IS` and `FROM`
+ * in a default's value (`1 IS NOT DISTINCT FROM NULL`), which goes on after
+ * them: its `NOT` and `NULL` are the value's, and read as a `NOT NULL`
+ * they made a column that allows null refuse it.
  */
-const HOLDS = new Set(["set", "nulls"]);
+const HOLDS = new Set(["set", "nulls", "is", "from"]);
+
+/**
+ * An operator, which a default's value goes on after (`1 + NULL`), and not
+ * a bracket: `text[] NOT NULL` is a type and then a clause.
+ */
+const OPERATOR = /^[-+*/<>=~!@#%^&|`?]+$/;
+
+const operates = (token: Token): boolean => token.kind === "symbol" && OPERATOR.test(token.text);
 
 /** Whether the token after this one is a name by where it stands: a name's next part, or a cast's type. */
 const namesNext = (token: Token): boolean => isSymbol(token, ".") || isSymbol(token, "::");
@@ -567,13 +578,17 @@ const typeEnd = (tokens: readonly Token[], start: number, depth: number): number
  * still holds is carried along rather than looked back for, which on a
  * column of a hundred thousand tokens would be a hundred thousand looks
  * back; a token that is held starts nothing and holds nothing itself.
+ *
+ * Nor does anything between a `CASE` and its `END`, which a default's value
+ * may be and which holds a whole expression at one depth: `CASE WHEN x IS
+ * NOT NULL THEN 1 ELSE NULL END`. `cases` is how many are open.
  */
 const clausesOf = (tokens: readonly Token[], depth: number): readonly (readonly Token[])[] =>
-  tokens.reduce<Readonly<{ clauses: Token[][]; held: number }>>(
+  tokens.reduce<Readonly<{ clauses: Token[][]; held: number; cases: number }>>(
     (split, token) => {
       const own = token.depth === depth;
       const word = folded(token);
-      const starts = own && split.held === 0 && CLAUSES.has(word);
+      const starts = own && split.held === 0 && split.cases === 0 && CLAUSES.has(word);
 
       if (starts || split.clauses.length === 0) {
         split.clauses.push([token]);
@@ -590,12 +605,18 @@ const clausesOf = (tokens: readonly Token[], depth: number): readonly (readonly 
               ? (CLAUSES.get(word) ?? 0)
               : split.held > 0
                 ? split.held - 1
-                : HOLDS.has(word) || namesNext(token)
+                : HOLDS.has(word) || namesNext(token) || operates(token)
                   ? 1
                   : 0,
+            cases:
+              word === "case"
+                ? split.cases + 1
+                : word === "end" && split.cases > 0
+                  ? split.cases - 1
+                  : split.cases,
           };
     },
-    { clauses: [], held: 0 },
+    { clauses: [], held: 0, cases: 0 },
   ).clauses;
 
 /**

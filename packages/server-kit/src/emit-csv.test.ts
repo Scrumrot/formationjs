@@ -270,6 +270,10 @@ describe("whether a list is asked for as CSV", () => {
       'text/csv; ext="a\\"b;q=0"',
       "text/csv;q=1.000;q=1",
       "text/csv;q=0.5000, application/json;q=0.9",
+      "text/csv;",
+      "text/csv;;q=0.5",
+      "text/csv;q=0.5,;application/json",
+      "text/csv;q=0.5, ;application/json",
     ].forEach((accept) => {
       expect(asksForCsv(accept), accept).toBe(true);
     });
@@ -289,6 +293,14 @@ describe("whether a list is asked for as CSV", () => {
       'text/csv; ext="a',
       "text/csv;q=1;q=0",
       "text/csv;q=0., text/csv;q=0.000",
+      // What is before an entry's first semicolon is its type, and nothing
+      // there is no type: `;text/csv` is a parameter, and its type is none.
+      // Two lines of the header are one list, whether joined with `,` or `, `.
+      ";text/csv",
+      " ;text/csv",
+      ";;text/csv",
+      "text/html,;text/csv",
+      "text/html, ;text/csv",
     ].forEach((accept) => {
       expect(asksForCsv(accept), accept).toBe(false);
     });

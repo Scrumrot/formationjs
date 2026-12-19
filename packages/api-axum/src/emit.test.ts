@@ -2994,6 +2994,10 @@ describe("a record's version", () => {
 
   it("holds a replace, a revise and a delete to the version they name, and answers 412", () => {
     expect(handlers).toContain("fn matches(if_match: &str, record: &Order) -> bool {");
+    // Printable ASCII, spaces and tabs or nothing, as the TypeScript output reads it.
+    expect(handlers).toContain(
+      "if !if_match.bytes().all(|byte| byte == b'\\t' || (b' '..=b'~').contains(&byte)) {",
+    );
     // Read as a list of tags in their quotes, or a `*` that stands alone, and
     // never cut at commas: one inside a tag's quotes is part of the tag.
     expect(handlers).toContain("fn tags(listed: &str) -> Option<Vec<&str>> {");

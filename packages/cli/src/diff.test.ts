@@ -144,12 +144,49 @@ describe("two texts, a line at a time", () => {
     // It is said of the lines the two share. A line whose text changed is
     // shown as changed, which it is, and without its end like the rest.
     expect(unified("a\r\n", "b\n")).toEqual(["@@ -1 +1 @@", "-a", "+b"]);
-    // A last line with no break has no end to differ by.
-    expect(unified("a\r\nb", "A\r\nb\n")).toEqual(["@@ -1,2 +1,2 @@", "-a", "+A", " b"]);
+    // A last line with no break has no end to differ by, and how the file
+    // ends is said of it instead.
+    expect(unified("a\r\nb", "A\r\nb\n")).toEqual([
+      "@@ -1,2 +1,2 @@",
+      "-a",
+      "+A",
+      " b",
+      "How the file ends differs too: with a line break, or without.",
+    ]);
     // Two texts that end their lines alike are shown as ever, CRLF or not,
     // and no line shown holds a carriage return.
     expect(unified("a\r\nb\r\n", "a\r\nB\r\n")).toEqual(["@@ -1,2 +1,2 @@", " a", "-b", "+B"]);
     expect(unified("", "a\r\n")).toEqual(["@@ -0,0 +1 @@", "+a"]);
+  });
+
+  it("says once, after the lines, that how the file ends differs too, where more differs", () => {
+    // No line shows a last line break gone: set beside the same change with
+    // the break kept, the two lists were the same.
+    expect(unified("a\nb\n", "x\nb")).toEqual([
+      "@@ -1,2 +1,2 @@",
+      "-a",
+      "+x",
+      " b",
+      "How the file ends differs too: with a line break, or without.",
+    ]);
+    expect(unified("a\nb\n", "x\nb\n")).toEqual(["@@ -1,2 +1,2 @@", "-a", "+x", " b"]);
+    expect(unified("a", "b\n")).toEqual([
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "How the file ends differs too: with a line break, or without.",
+    ]);
+    expect(unified("a\r\nb\r\nc\r\n", "a\nB\nc")).toEqual([
+      "@@ -1,3 +1,3 @@",
+      " a",
+      "-b",
+      "+B",
+      " c",
+      "The line ends differ too (CRLF, or LF), and how the file ends (with a line break, or without).",
+    ]);
+    // A text with no lines has no end, and every line of the other is shown.
+    expect(unified("", "a")).toEqual(["@@ -0,0 +1 @@", "+a"]);
+    expect(unified("a\n", "")).toEqual(["@@ -1 +0,0 @@", "-a"]);
   });
 
   it("reads a file rewritten from top to bottom at once, as all of one gone and all of the other come", () => {

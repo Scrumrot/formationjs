@@ -31,6 +31,14 @@ export type TokenKind =
   | "quoted"
   /** A string constant's value, with its quotes and escapes taken away. */
   | "string"
+  /**
+   * An escape string (`E'...'`) holding an escape that is no character this
+   * can say, as it is written, quotes and all: a byte past ASCII (`\xe9`),
+   * which is part of a character only with the bytes around it in the
+   * database's encoding, and a NUL or half a surrogate pair, which Postgres
+   * refuses. Nothing is guessed at: no rule, default or comment is read from it.
+   */
+  | "unread"
   | "number"
   /** A dollar-quoted body, `$$...$$` or `$tag$...$tag$`, as its text: a function's, nearly always. */
   | "dollar"
@@ -150,21 +158,41 @@ type Mode =
    * `/*` (`2*` then `/* note *\/`).
    *
    * `star`: the atom before ended in a `*`, so a `/` at the front of the
-   * next closes the comment. `half`: the comment was opened by the `/` that
-   * ended the atom before, so the first character of the next is the `*` of
-   * that opening and nothing else.
+   * next closes the comment. `slash`: the atom before ended in a `/` that
+   * closed nothing, so a `*` at the front of the next opens a comment inside
+   * this one (`1*\/*\/* *\/`: the inner opening's `/` is what is left of the
+   * outer one's atom). `half`: the comment was opened by the `/` that ended
+   * the atom before, so the first character of the next is the `*` of that
+   * opening and nothing else.
    */
-  | Readonly<{ kind: "block"; depth: number; star: boolean; half: boolean }>
+  | Readonly<{ kind: "block"; depth: number; star: boolean; slash: boolean; half: boolean }>
   /**
    * A string. `escapes` for an escape string (`E'...'`), where a backslash
    * makes the next character itself; `escaping` once one has been seen.
    */
-  | Readonly<{ kind: "string"; escapes: boolean; escaping: boolean; text: string }>
+  | Readonly<{
+      kind: "string";
+      escapes: boolean;
+      escaping: boolean;
+      text: string;
+      /** Where it was opened, its `E` included: what an `unread` token is written as starts here. */
+      start: number;
+      /** An escape in it was no character: see `unread`. */
+      unread: boolean;
+    }>
   /**
    * A string that a quote may have closed: it has, unless the next atom is
    * a quote too, which makes the two one quote inside the string.
    */
-  | Readonly<{ kind: "string-closing"; escapes: boolean; text: string }>
+  | Readonly<{
+      kind: "string-closing";
+      escapes: boolean;
+      text: string;
+      start: number;
+      unread: boolean;
+      /** Just past the quote that may have closed it. */
+      end: number;
+    }>
   | Readonly<{ kind: "quoted"; text: string }>
   | Readonly<{ kind: "quoted-closing"; text: string }>
   /**
@@ -200,6 +228,7 @@ const blockAt = (depth: number, half: boolean): Mode => ({
   kind: "block",
   depth,
   star: false,
+  slash: false,
   half,
 });
 
@@ -251,6 +280,52 @@ const ESCAPED: Readonly<Record<string, string>> = {
   t: "\t",
 };
 
+/** A byte an escape makes, as a character where it is one by itself: ASCII, and not a NUL. */
+const byteOf = (value: number): string | undefined =>
+  value >= 1 && value <= 0x7f ? String.fromCharCode(value) : undefined;
+
+/** A code point an escape names, where Postgres takes it as one: not a NUL, nor half a pair. */
+const pointOf = (value: number): string | undefined =>
+  value >= 1 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
+    ? String.fromCodePoint(value)
+    : undefined;
+
+/**
+ * What a backslash in an escape string makes of what follows it, read off
+ * the front of the atom after it, and how much of that atom it took. As
+ * Postgres's own lexer reads one: one to three octal digits and `x` with one
+ * or two hex digits are a byte (an octal past 255 kept to its low byte), `u`
+ * with four hex digits and `U` with eight are a code point, five letters are
+ * the controls in `ESCAPED`, and anything else is itself, `x` with no digit
+ * after it included. `value` is `undefined` where what is made is no
+ * character this can say: see the `unread` token.
+ *
+ * The digits are always the one atom's: a word holds every letter and digit
+ * after the `x`, `u` or `U`, and a number every digit after the backslash.
+ */
+const escapeOf = (text: string): Readonly<{ value: string | undefined; used: number }> => {
+  const first = text.charAt(0);
+  const octal = /^[0-7]{1,3}/.exec(text)?.[0];
+  const hex = first === "x" ? /^[0-9A-Fa-f]{1,2}/.exec(text.slice(1))?.[0] : undefined;
+  const wide = first === "u" ? 4 : first === "U" ? 8 : undefined;
+  const point = wide === undefined ? undefined : text.slice(1, 1 + wide);
+
+  return octal !== undefined
+    ? { value: byteOf(Number.parseInt(octal, 8) % 256), used: octal.length }
+    : hex !== undefined
+      ? { value: byteOf(Number.parseInt(hex, 16)), used: 1 + hex.length }
+      : point !== undefined
+        ? // Fewer digits than the escape takes is an error to Postgres, so a
+          // dump it wrote holds none: such a string is read as unread.
+          new RegExp(`^[0-9A-Fa-f]{${wide}}$`).test(point)
+          ? { value: pointOf(Number.parseInt(point, 16)), used: 1 + point.length }
+          : { value: undefined, used: 1 }
+        : {
+            value: Object.hasOwn(ESCAPED, first) ? ESCAPED[first] : first,
+            used: 1,
+          };
+};
+
 /** An atom where the reader is in plain SQL. */
 const inCode = (reading: Reading, atom: Atom): Reading => {
   const text = atom.text;
@@ -279,7 +354,14 @@ const inCode = (reading: Reading, atom: Atom): Reading => {
 
     return {
       ...reading,
-      mode: { kind: "string", escapes: escaped, escaping: false, text: "" },
+      mode: {
+        kind: "string",
+        escapes: escaped,
+        escaping: false,
+        text: "",
+        start: escaped ? prefix.end - 1 : atom.at,
+        unread: false,
+      },
       prefix: undefined,
     };
   }
@@ -332,17 +414,32 @@ const inString = (
   atom: Atom,
 ): Reading => {
   if (mode.escaping) {
-    const first = atom.text.charAt(0);
-    const rest = atom.text.slice(1);
+    const escape = escapeOf(atom.text);
+    const rest = atom.text.slice(escape.used);
     const taken: Reading = {
       ...reading,
-      mode: { ...mode, escaping: false, text: mode.text + (ESCAPED[first] ?? first) },
+      mode: {
+        ...mode,
+        escaping: false,
+        text: mode.text + (escape.value ?? ""),
+        unread: mode.unread || escape.value === undefined,
+      },
     };
 
-    return rest === "" ? taken : step(taken, { text: rest, at: atom.at + 1 });
+    return rest === "" ? taken : step(taken, { text: rest, at: atom.at + escape.used });
   }
   if (atom.text === "'") {
-    return { ...reading, mode: { kind: "string-closing", escapes: mode.escapes, text: mode.text } };
+    return {
+      ...reading,
+      mode: {
+        kind: "string-closing",
+        escapes: mode.escapes,
+        text: mode.text,
+        start: mode.start,
+        unread: mode.unread,
+        end: atom.at + 1,
+      },
+    };
   }
   if (atom.text === "\\" && mode.escapes) return { ...reading, mode: { ...mode, escaping: true } };
 
@@ -350,8 +447,16 @@ const inString = (
 };
 
 /** A string's value, made a token, and the reader back in plain SQL. */
-const closeString = (reading: Reading, text: string): Reading => ({
-  ...emit(reading, { kind: "string", text, depth: reading.depth }),
+const closeString = (
+  reading: Reading,
+  mode: Extract<Mode, { kind: "string-closing" }>,
+): Reading => ({
+  ...emit(
+    reading,
+    mode.unread
+      ? { kind: "unread", text: reading.source.slice(mode.start, mode.end), depth: reading.depth }
+      : { kind: "string", text: mode.text, depth: reading.depth },
+  ),
   mode: CODE,
 });
 
@@ -381,14 +486,21 @@ const inBlock = (reading: Reading, mode: Extract<Mode, { kind: "block" }>, atom:
   // (`/*/` is a comment still open), so it is passed over and not looked at.
   if (mode.half) return after({ ...reading, mode: { ...mode, half: false } });
   if (mode.star && text.startsWith("/")) return after({ ...reading, mode: out });
+  // The `*` of this opening cannot also close it, as above: it is passed over.
+  if (mode.slash && text.startsWith("*")) {
+    return after({ ...reading, mode: blockAt(mode.depth + 1, false) });
+  }
   if (text === "/*") return { ...reading, mode: blockAt(mode.depth + 1, false) };
   if (text === "*/") return { ...reading, mode: out };
 
   const star = text.endsWith("*");
+  const slash = text.endsWith("/");
 
   // Most atoms of a comment change nothing, and a comment may be most of a
-  // file: the reading is only made again where `star` turns.
-  return star === mode.star ? reading : { ...reading, mode: { ...mode, star } };
+  // file: the reading is only made again where `star` or `slash` turns.
+  return star === mode.star && slash === mode.slash
+    ? reading
+    : { ...reading, mode: { ...mode, star, slash } };
 };
 
 /** One atom, wherever the reader is. */
@@ -411,9 +523,16 @@ const step = (reading: Reading, atom: Atom): Reading => {
       return atom.text === "'"
         ? {
             ...reading,
-            mode: { kind: "string", escapes: mode.escapes, escaping: false, text: `${mode.text}'` },
+            mode: {
+              kind: "string",
+              escapes: mode.escapes,
+              escaping: false,
+              text: `${mode.text}'`,
+              start: mode.start,
+              unread: mode.unread,
+            },
           }
-        : step(closeString(reading, mode.text), atom);
+        : step(closeString(reading, mode), atom);
     case "quoted":
       return atom.text === '"'
         ? { ...reading, mode: { kind: "quoted-closing", text: mode.text } }
@@ -445,7 +564,7 @@ const finish = (reading: Reading): readonly Statement[] => {
   const mode = reading.mode;
   const closed =
     mode.kind === "string-closing"
-      ? closeString(reading, mode.text)
+      ? closeString(reading, mode)
       : mode.kind === "quoted-closing"
         ? closeQuoted(reading, mode.text)
         : reading;

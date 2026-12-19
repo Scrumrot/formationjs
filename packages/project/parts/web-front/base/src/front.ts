@@ -333,15 +333,23 @@ const sendJson = (
  * Whether the request said it reads gzip: named, in either case, and not with
  * a weight of nothing. `gzip;q=0` is how a caller says it does not read it,
  * and sent a compressed file it would have nothing it could show. The weight
- * is asked only whether it is nothing. Which coding a caller would rather
- * have is no question here, where there are two answers and one of them
- * (the file as it is) every caller reads.
+ * is asked only whether it is nothing, as HTTP writes one (`q=0`, and a point
+ * with up to three zeros): `q= 0` or `q=0.0000` is no weight, and no refusal.
+ * Which coding a caller would rather have is no question here, where there are
+ * two answers and one of them (the file as it is) every caller reads.
+ *
+ * Read line by line, as the Rust server reads it: a line that is not printable
+ * ASCII is no text to it, and says nothing, where `trim` here took \xa0 for a
+ * blank and read gzip. The blanks about a part are spaces and tabs alone.
  */
 const readsGzip = (request: IncomingMessage): boolean =>
-  String(request.headers["accept-encoding"] ?? "")
-    .split(",")
+  (request.headersDistinct["accept-encoding"] ?? [])
+    .filter((line) => /^[\t\x20-\x7e]*$/.test(line))
+    .flatMap((line) => line.split(","))
     .some((coding) => {
-      const [name, ...said] = coding.split(";").map((part) => part.trim().toLowerCase());
+      const [name, ...said] = coding
+        .split(";")
+        .map((part) => part.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase());
 
       return name === "gzip" && !said.some((part) => /^q=0(?:\.0{0,3})?$/.test(part));
     });

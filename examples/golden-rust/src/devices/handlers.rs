@@ -1084,6 +1084,7 @@ fn asks_for_csv(accept: Option<&str>) -> bool {
     // Each entry as the type it names and its weight, in thousandths.
     let weighed: Vec<(String, u16)> = entries
         .iter()
+        .filter(|entry| !entry.is_empty())
         .map(|entry| {
             let mut parts = outside_quotes(entry, b';')
                 .unwrap_or_default()
@@ -1112,12 +1113,14 @@ fn asks_for_csv(accept: Option<&str>) -> bool {
 }
 
 /// The pieces of a text between each `at` that is outside quotes, the empty ones
-/// left out, or `None` where a quote is never closed: there is no telling where
+/// too, or `None` where a quote is never closed: there is no telling where
 /// such a text's pieces end. In quotes a backslash takes the character after it
 /// with it, so a quote written after one does not close them. A parameter may
 /// hold a comma or a semicolon in quotes (`ext="a,b"`), and cut at every one the
 /// entry ended there, with a weight of nothing after it read as some other
-/// entry's.
+/// entry's. An empty piece is an entry of nothing, which the list leaves out,
+/// and the type of an entry that starts with a semicolon, which is none: left
+/// out, `;text/csv` was taken for CSV.
 fn outside_quotes(text: &str, at: u8) -> Option<Vec<&str>> {
     let mut pieces = Vec::new();
     let mut quoted = false;
@@ -1139,12 +1142,7 @@ fn outside_quotes(text: &str, at: u8) -> Option<Vec<&str>> {
     }
     pieces.push(&text[start..]);
 
-    (!quoted).then(|| {
-        pieces
-            .into_iter()
-            .filter(|piece| !piece.is_empty())
-            .collect()
-    })
+    (!quoted).then_some(pieces)
 }
 
 /// The weight a parameter of an entry in `Accept` states, in thousandths, so
@@ -1619,8 +1617,17 @@ fn tags(listed: &str) -> Option<Vec<&str>> {
 /// at every comma, the one tag `"a,*,b"` held a `*` and wrote over a record
 /// it did not name. A tag marked weak (`W/`) is read as the tag it marks:
 /// something between a client and here may mark one, and it is still the
-/// version that was read.
+/// version that was read. A header of anything but printable ASCII, spaces
+/// and tabs names nothing, as the TypeScript output reads one: `to_str` makes
+/// such a header "" before it is here, and this holds to that on its own.
 fn matches(if_match: &str, record: &Device) -> bool {
+    if !if_match
+        .bytes()
+        .all(|byte| byte == b'\t' || (b' '..=b'~').contains(&byte))
+    {
+        return false;
+    }
+
     let version = version_of(record);
 
     if_match.trim_matches([' ', '\t']) == "*"
@@ -2314,6 +2321,10 @@ mod csv_tests {
             "text/csv; ext=\"a\\\"b;q=0\"",
             "text/csv;q=1.000;q=1",
             "text/csv;q=0.5000, application/json;q=0.9",
+            "text/csv;",
+            "text/csv;;q=0.5",
+            "text/csv;q=0.5,;application/json",
+            "text/csv;q=0.5, ;application/json",
         ] {
             assert!(asks_for_csv(Some(accept)), "{accept}");
         }
@@ -2344,6 +2355,11 @@ mod csv_tests {
             "text/csv;q=0.5, application/*;q=0.6",
             "text/csv;q=0.8, */*;q=0.1, application/json",
             "text/csv;q=0., text/csv;q=0.000",
+            ";text/csv",
+            " ;text/csv",
+            ";;text/csv",
+            "text/html,;text/csv",
+            "text/html, ;text/csv",
         ] {
             assert!(!asks_for_csv(Some(accept)), "{accept}");
         }
