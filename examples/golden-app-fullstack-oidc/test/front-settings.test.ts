@@ -110,6 +110,32 @@ describe("what stops it before it serves anything", () => {
     expect(unusable({ OIDC_ISSUER: "https://jane@sso.example.mil" })).toHaveLength(1);
   });
 
+  // What cannot be read cannot be asked whether it holds a password, and this
+  // one does: the port is past what an address has.
+  it("does not repeat a setting that is no address and has an @ in it", () => {
+    const refused = unusable({
+      OIDC_ISSUER: "https://admin:hunter2@sso.example.mil:99999/realms/app",
+    });
+
+    expect(refused).toEqual([expect.stringContaining("a name or a password in it, before an @")]);
+    expect(refused.join(" ")).not.toContain("hunter2");
+    expect(refused.join(" ")).not.toContain("sso.example.mil");
+    // No @, nothing to keep back: it is shown, so that it can be put right.
+    expect(unusable({ OIDC_ISSUER: "https://sso.example.mil:99999/realms/app" })).toEqual([
+      expect.stringContaining("sso.example.mil:99999"),
+    ]);
+  });
+
+  // A listed origin may begin `*.`; a provider is one place.
+  it("is a provider at every host under a name, which the policy would then let the page speak to", () => {
+    const settings = { OIDC_ISSUER: "https://*.example.mil/realms/app", OIDC_CLIENT_ID: "web" };
+
+    expect(unusable(settings)).toEqual([
+      expect.stringContaining("https://*.example.mil/realms/app"),
+    ]);
+    expect(speaksTo(settings)).toEqual([]);
+  });
+
   it("is also what WEB_CONNECT lists that is not an origin, each said beside the provider's", () => {
     expect(
       unusable({

@@ -792,6 +792,35 @@ describe("the settings a server is started with", () => {
     );
   });
 
+  // The value with no header turned nothing on: a header's name misspelt, and
+  // every request was let in unasked.
+  it("stops when it is told what a certificate that held is said to be, and not the header that says it", () => {
+    expect(() =>
+      identifyFrom({
+        CLIENT_CERT_SUBJECT_HEADER: "ssl-client-subject-dn",
+        CLIENT_CERT_VERIFIED_VALUE: "SUCCESS",
+      }),
+    ).toThrow(
+      "CLIENT_CERT_VERIFIED_VALUE is set and CLIENT_CERT_VERIFIED_HEADER is not. The two go together: CLIENT_CERT_VERIFIED_HEADER says where the proxy writes whether a certificate held, and CLIENT_CERT_VERIFIED_VALUE what it writes when one did. With no header named nothing is asked of a request, and whoever a subject is named for is let in as if the proxy had checked. Set CLIENT_CERT_VERIFIED_HEADER, or take CLIENT_CERT_VERIFIED_VALUE out.",
+    );
+    // Empty is not set, and the header alone takes the word nginx writes.
+    expect(
+      identifyFrom(
+        { CLIENT_CERT_SUBJECT_HEADER: "ssl-client-subject-dn", CLIENT_CERT_VERIFIED_VALUE: " " },
+        () => undefined,
+      ),
+    ).toBeDefined();
+    expect(
+      identifyFrom(
+        {
+          CLIENT_CERT_SUBJECT_HEADER: "ssl-client-subject-dn",
+          CLIENT_CERT_VERIFIED_HEADER: "ssl-client-verify",
+        },
+        () => undefined,
+      ),
+    ).toBeDefined();
+  });
+
   it("stops when the issuers it is told are not a list of names, or are none", () => {
     const told = (issuers: string) => () =>
       identifyFrom({

@@ -917,12 +917,15 @@ Two things come with it, and both are yours to weigh before it is turned on:
 Neither is decided here. How long entries are kept, and who may read them, is decided
 where the server's output is collected.
 
-Two limits, of this record with reads in it as without:
+Two things to read it by, with reads in it as without:
 
-- **A request whose caller could not be worked out leaves no entry.** Where a resource
-  asks who is calling and finding that out fails outright (the identity provider's keys
-  cannot be fetched, say), the request is answered `500` before any handler runs, and
-  nothing is put on record of it. The server's own output says what failed.
+- **A request whose caller could not be worked out is on record by nobody named.** Where
+  a resource asks who is calling and finding that out fails outright (the identity
+  provider's keys cannot be fetched, say), the request is answered `500` before any
+  handler runs. Its entry says what was asked for and of which record, with `500` and no
+  `"caller"`. Not `anonymous`, who is somebody with no proof and is refused: this caller
+  may have had every right, and nobody found out. The server's own output says what
+  failed.
 - **A request the time limit gave up on may be on record as answered.** Its caller was
   told `408`, and the work went on to its end and was put on record as what it came to:
   `200`, for a read. So the record can say a read was answered that nobody received. It

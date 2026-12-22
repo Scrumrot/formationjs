@@ -603,7 +603,8 @@ told the service's own answer, whatever proof the request carried.
 Every attempt to change a record is put on record before it is answered: what was tried,
 on which record of which resource, what it was answered with, and by whom, where the
 resource asks who is calling. The refused are in it as much as the ones that changed
-something. Reading leaves no entry unless the project asks for one: with
+something, and so is an attempt the service failed before it could tell who was calling:
+a `500`, with no caller. Reading leaves no entry unless the project asks for one: with
 `"audit": "reads-and-writes"` under `"server"` in its config (`--audit reads-and-writes`
 to `formation resource`), every request to read a record or list them is put on record the
 same way, the refused among them. That makes the record much larger, and its entries name

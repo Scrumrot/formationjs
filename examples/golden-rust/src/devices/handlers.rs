@@ -1769,8 +1769,14 @@ fn undatable(input: &DeviceInput) -> Vec<DeviceIssue> {
             let message = if value.starts_with("0000-") {
                 "Must not be in the year 0000"
             } else if value
-                .strip_prefix("9999-12-31T23:59:59.999999")
-                .is_some_and(|rest| rest.starts_with(['5', '6', '7', '8', '9']))
+                .strip_prefix("9999-12-31T23:59:59.")
+                .map(|rest| {
+                    rest.chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>()
+                })
+                .and_then(|digits| format!("0.{digits}").parse::<f64>().ok())
+                .is_some_and(|fraction| fraction * 1e6 >= 999_999.5)
             {
                 "Must not round up into the year 10000"
             } else {

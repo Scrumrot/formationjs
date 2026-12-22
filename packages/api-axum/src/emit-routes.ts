@@ -500,6 +500,37 @@ const who = (resource: Resource, logs: AxumLogs): readonly string[] => [
   "",
 ];
 
+/**
+ * What a request whose sender could not be found out is answered with, in a
+ * resource that puts requests on record: the 500 it always was, once the
+ * request is on record, and naming it.
+ *
+ * Without it such a request was neither. `who` failed before any handler was
+ * asked, so nothing was put on record and the answer named no request: with
+ * the provider's keys out of reach, every attempt to change a record went by
+ * unrecorded, which is when somebody most wants to know what was tried.
+ */
+const unidentified = (resource: Resource, logs: AxumLogs): readonly string[] => [
+  "/// What a request whose sender could not be found out is answered with: a 500,",
+  "/// once the request is on record, that names it as any other answer does. The",
+  "/// entry says what was asked for and of which record, by nobody named.",
+  "async fn unidentified<A: Audit>(",
+  "audit: &A,",
+  "operation: AuditOperation,",
+  "key: Option<&str>,",
+  "arrived: &Arrived,",
+  ") -> Response {",
+  "// An entry that could not be kept is said, as a failure of storage is. The",
+  "// answer is the same 500 either way.",
+  "if let Err(error) = handlers::unidentified(audit, operation, key, arrived).await {",
+  sayFailed(logs, `${resource.slug}: {error}`),
+  "}",
+  "",
+  "naming(arrived, StatusCode::INTERNAL_SERVER_ERROR.into_response())",
+  "}",
+  "",
+];
+
 const handlersFor = (
   names: RustNames,
   holding: Holding,
@@ -532,6 +563,18 @@ const handlersFor = (
         "};",
       ]
     : [];
+  // The same, in a route that is put on record: a caller that could not be
+  // found out is then on record too, as what was tried and of which record,
+  // and its answer names the request (`unidentified`). `key` is the record
+  // the address names, as the route reads it, or `None`.
+  const asking = (operation: string, key: string): readonly string[] =>
+    guarded
+      ? [
+          "let Some(caller) = who(&identify, &headers).await else {",
+          `return unidentified(&audit, AuditOperation::${operation}, ${key}, &arrived_of(&headers, peer)).await;`,
+          "};",
+        ]
+      : [];
   const caller = guarded ? "&caller, " : "";
 
   return {
@@ -542,7 +585,7 @@ const handlersFor = (
       ...(reads ? arriving : ["headers: HeaderMap,"]),
       "query: Result<Query<Vec<(String, String)>>, QueryRejection>,",
       ") -> Response {",
-      ...identifying,
+      ...(reads ? asking("List", "None") : identifying),
       ...(reads ? [arrived] : []),
       "// A query that cannot be read at all is read as none: a list has a default",
       "// for both of the parameters that page it. What was sent is handed over whole,",
@@ -570,7 +613,7 @@ const handlersFor = (
     read: reads
       ? [
           `async fn read${generic}(${[state, ...arriving, "uri: Uri"].join(" ")}) -> Response {`,
-          ...identifying,
+          ...asking("Read", "Some(&key_in(&uri))"),
           arrived,
           "let key = key_in(&uri);",
           `let answer = handlers::read(${caller}&*repository, &key).await;`,
@@ -595,7 +638,7 @@ const handlersFor = (
       "OriginalUri(uri): OriginalUri,",
       "request: Request,",
       ") -> Response {",
-      ...identifying,
+      ...asking("Create", "None"),
       arrived,
       // The body is handed over unread: a future the handler waits for once it
       // knows the caller may go on, and never where it refuses first.
@@ -631,7 +674,7 @@ const handlersFor = (
       ...arriving,
       "request: Request,",
       ") -> Response {",
-      ...identifying,
+      ...asking("Update", "Some(&key_in(request.uri()))"),
       arrived,
       "let key = key_in(request.uri());",
       "let if_match = if_match_of(&headers);",
@@ -647,7 +690,7 @@ const handlersFor = (
       ...arriving,
       "request: Request,",
       ") -> Response {",
-      ...identifying,
+      ...asking("Revise", "Some(&key_in(request.uri()))"),
       arrived,
       "let key = key_in(request.uri());",
       "let if_match = if_match_of(&headers);",
@@ -661,7 +704,7 @@ const handlersFor = (
     ],
     delete: [
       `async fn remove${generic}(${[recordingState, ...arriving, "uri: Uri"].join(" ")}) -> Response {`,
-      ...identifying,
+      ...asking("Remove", "Some(&key_in(&uri))"),
       arrived,
       "let key = key_in(&uri);",
       "let if_match = if_match_of(&headers);",
@@ -807,6 +850,7 @@ export const emitRoutes = (
     ...(guarded || records ? sentOnce : []),
     ...(guarded ? who(resource, logs) : []),
     ...(records ? arriving : []),
+    ...(guarded && records ? unidentified(resource, logs) : []),
     ...(reads ? bodyOf(names) : []),
     ...(supports(resource, "create") ? fileOf(names) : []),
     ...(lists ? listing : []),

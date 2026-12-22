@@ -591,7 +591,13 @@ const datesCheck = (resource: Resource, names: ServerNames): readonly string[] =
               // The validator takes it, being in 9999 as written; stored, it is
               // the year 10000, which the same validator then refuses on every
               // revise of the record, and which each repository spelled its own way.
-              'typeof value === "string" && /^9999-12-31T23:59:59\\.9{6}[5-9]/.test(value)',
+              //
+              // Asked as Postgres asks it: the fraction read as a number, and
+              // that number kept to a millionth. Its digits cannot be asked
+              // instead. `.99999949999999999` has a 4 where a rounding digit
+              // would be, and is `.9999995` once it is read as a number, the
+              // two being closer than two numbers can be told apart.
+              'typeof value === "string" && Number(`0${/^9999-12-31T23:59:59(\\.\\d+)/.exec(value)?.[1] ?? ""}`) * 1e6 >= 999_999.5',
               `? [{ path, message: "Must not round up into the year 10000" }]`,
               ":",
             ]),
@@ -1105,7 +1111,11 @@ const revising = (resource: Resource, names: ServerNames): readonly string[] => 
  * save, which a row's version would refuse.
  *
  * FNV-1a, because it is a dozen characters of arithmetic in any language and
- * needs no library: the Rust output makes the same tag from the same bytes. It
+ * needs no library: the Rust output makes the same tag from the same bytes.
+ * Not the same tag for the same record, though, and nothing says it does: the
+ * bytes are the record's JSON as each service writes it, fields in the order
+ * its repository hands them over, and a tag is only ever compared by the
+ * service that made it with one it makes of the record it holds now. It
  * tells a record from what it was. It is not a secret, and a caller who wants
  * to write over a record regardless only has to leave the header out.
  */
@@ -1116,9 +1126,12 @@ const versioning = (resource: Resource, names: ServerNames): readonly string[] =
         " * A record's version: a tag made from the record as it is answered, which goes",
         " * out as its `ETag`. Two answers carry one tag exactly when they carry one",
         " * record, so a client that sends a tag back is saying which record it read.",
-        " * It is made from the record and held nowhere, so it is the same whichever",
-        " * repository the record came from. (FNV-1a over the record's JSON, 64 bits:",
-        " * enough to tell a record from what it was, and not a secret.)",
+        " * It is made from the record and held nowhere, so no repository has to keep",
+        " * one. It is a tag of the record as this service writes it out, and is good",
+        " * for this service over the repository it runs on: another may write the",
+        " * same fields in another order, and tag them otherwise. (FNV-1a over the",
+        " * record's JSON, 64 bits: enough to tell a record from what it was, and not",
+        " * a secret.)",
         " */",
         `const versionOf = (record: ${names.recordType}): string =>`,
         '  `"${new TextEncoder()',
@@ -1708,6 +1721,73 @@ const countsListed = (resource: Resource, audited: Audited | undefined): boolean
   keepsReads(audited) && supports(resource, "list");
 
 /**
+ * The name of what makes the entry of a request whose sender could not be
+ * found out, in a guarded resource's handlers module. One name in every
+ * module, as `sendsCsv` has: every binding's routes import it.
+ */
+export const UNIDENTIFIED = "unidentified";
+
+/** The caller as a handler's first argument, with its comma: see `askedFor`. */
+export type CallerArgument = (operation: Operation, attempt: string, one?: string) => string;
+
+/**
+ * How a binding's route writes the caller it hands a handler first, for each
+ * route it has: nothing where the resource does not ask who is calling,
+ * `caller` where it does and the operation is not put on record, and `asked`
+ * (`askedLines`) where it is, which is told what was tried and of which
+ * record so that it can say so should the caller not be found out.
+ *
+ * `request` is what the binding's `caller` takes and `both` what its
+ * `arrival` does, as each is written in a route. Here and not in each
+ * binding, so that all three ask the same thing of the same routes.
+ */
+export const askedFor =
+  (
+    guarded: boolean,
+    audited: Audited | undefined,
+    said: Readonly<{ request: string; both: string }>,
+  ): CallerArgument =>
+  (operation, attempt, one) =>
+    !guarded
+      ? ""
+      : onRecord(operation, audited)
+        ? `await asked(${[said.both, tsString(attempt), ...(one === undefined ? [] : [one])].join(", ")}), `
+        : `await caller(${said.request}), `;
+
+/**
+ * `asked`, as a binding's routes declare it beside `caller`: who sent a
+ * request that is put on record, and the entry of one whose sender could not
+ * be found out.
+ *
+ * Without it such a request was answered by the framework alone. `identify`
+ * rejected before any handler was asked, so nothing was put on record and
+ * the answer named no request: with the provider's keys out of reach, every
+ * attempt to change a record went by unrecorded, which is when somebody most
+ * wants to know what was tried.
+ *
+ * `parameters` is what the binding's `arrival` takes, as it declares them,
+ * and `request` and `both` what `caller` and `arrival` are called with.
+ */
+export const askedLines = (
+  said: Readonly<{ parameters: string; request: string; both: string }>,
+): readonly string[] => [
+  "// Who sent a request that is put on record. Where that could not be found out",
+  "// (the keys a token is checked against could not be fetched, say), the request",
+  "// goes on record before the failure goes on its way: as the 500 it is answered",
+  "// with, by nobody named, under the id the answer carries. A route asks this",
+  "// before it asks how the request arrived, so a request that fails here is",
+  "// given its id here, and any other where it is handed on: one id either way.",
+  `const asked = (${said.parameters}, operation: ${AUDIT_ENTRY_TYPE}["operation"], key?: string) =>`,
+  `caller(${said.request}).catch(async (failure: unknown) => {`,
+  `const arrived = arrival(${said.both});`,
+  "",
+  `await audit?.(${UNIDENTIFIED}(operation, key, arrived));`,
+  "",
+  "throw failure;",
+  "});",
+];
+
+/**
  * What a binding's routes module says of the `audit` it takes, in the comment
  * over its factory. Here, and not in each binding, so that every framework's
  * routes say the same thing of it. Nothing for a resource with nothing to put
@@ -1803,12 +1883,20 @@ const auditTypes = (
     ],
     caller: guarded
       ? {
+          // Optional for the one entry that has none: the request whose
+          // sender could not be found out (`unidentified`). Written as
+          // `anonymous` it would say that somebody with no proof was let as
+          // far as a failure, which is another thing and did not happen.
           doc: [
+            "  /**",
             keepsReads(audited)
-              ? "  /** Who asked, as the app identified them. */"
-              : "  /** Who tried, as the app identified them. */",
+              ? "   * Who asked, as the app identified them. Absent where it could not find out"
+              : "   * Who tried, as the app identified them. Absent where it could not find out",
+            `   * (\`${IDENTIFY_TYPE}\` rejected), which is this service's failure: the request is`,
+            "   * answered 500, and is on record by nobody named.",
+            "   */",
           ],
-          optional: false,
+          optional: true,
         }
       : undefined,
     status: [
@@ -1948,12 +2036,15 @@ const auditing = (
     // and of one that was answered are the same entry but for what they say,
     // and so that it is the order the Rust output writes: a line is then the
     // same line whichever service wrote it.
+    // An entry may leave its caller out, for the one that has none
+    // (`unidentified`). Not one made here: its type says so, and a guarded
+    // resource's request put on record with nobody named does not compile.
     "// An entry, with its parts in the one order every entry has them in: what",
     guarded
       ? "// was asked for, of which record, by whom, what it was answered with, and"
       : "// was asked for, of which record, what it was answered with, and",
     "// how the request arrived.",
-    `const entry = (${["which: string | undefined", "status: number", ...(counts ? ["returned?: number"] : []), ...(imports ? ["created?: number"] : [])].join(", ")}): ${AUDIT_ENTRY_TYPE} => ({`,
+    `const entry = (${["which: string | undefined", "status: number", ...(counts ? ["returned?: number"] : []), ...(imports ? ["created?: number"] : [])].join(", ")}): ${AUDIT_ENTRY_TYPE}${guarded ? ` & Readonly<{ caller: ${CALLER_TYPE} }>` : ""} => ({`,
     `resource: ${tsString(resource.slug)},`,
     "operation,",
     "...(which === undefined ? {} : { key: which }),",
@@ -2034,6 +2125,37 @@ const auditing = (
     "};",
   ];
 };
+
+/**
+ * The entry of a request whose sender could not be found out, for a resource
+ * that asks who is calling. A function of its own and exported, because no
+ * handler is asked such a request: a handler is handed a caller, and there
+ * is none. The binding makes the entry and puts it on record itself
+ * (`askedLines`). Made here all the same, beside `recorded`, so that its
+ * parts are in the order every other entry has them in.
+ */
+const unidentified = (resource: Resource, audited: Audited | undefined): readonly string[] => [
+  "/**",
+  keepsReads(audited)
+    ? " * What goes on record of a request whose sender could not be found out"
+    : " * What goes on record of an attempt whose sender could not be found out",
+  ` * (\`${IDENTIFY_TYPE}\` rejected): what was asked for, of which record, and the 500 it is`,
+  " * answered with, by nobody named. Not by `anonymous`, which is a caller with",
+  " * no proof of who they are, and is refused as one: this caller may have had",
+  " * every right, and nobody found out.",
+  " *",
+  " * No handler is asked such a request, there being no caller to hand it. So",
+  " * whatever binds the handlers to a web framework puts this on record itself,",
+  " * before it lets the failure go on its way.",
+  " */",
+  `export const ${UNIDENTIFIED} = (operation: ${AUDIT_ENTRY_TYPE}["operation"], key: string | undefined, arrived: ${ARRIVED_TYPE}): ${AUDIT_ENTRY_TYPE} => ({`,
+  `resource: ${tsString(resource.slug)},`,
+  "operation,",
+  "...(key === undefined ? {} : { key }),",
+  "status: 500,",
+  "...arrived,",
+  "});",
+];
 
 /** Binds `id` from the text in the URL, answering 404 first when it cannot be a key. */
 const readKey: readonly string[] = [
@@ -2740,6 +2862,7 @@ export const emitHandlers = (
           "});",
           "",
           ...auditing(resource, names, guarded, audited),
+          ...(guarded ? ["", ...unidentified(resource, audited)] : []),
         ]
       : [
           `export const ${names.handlersFactory} = (repository: ${names.repositoryType}): ${names.handlersType} => ({`,

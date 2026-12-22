@@ -1089,9 +1089,37 @@ describe("who may", () => {
       guardedKit({ access: everyOperation(signedIn), challenge: "Bearer" }),
     );
 
-    // Required in the entry, and not optional: a guarded resource's write
-    // with nobody named against it does not compile.
-    expect(emitted).toContain("  caller: Caller;\n  /**\n   * What the attempt was answered with.");
+    // Required in every entry made of an answer, and not optional: a guarded
+    // resource's write with nobody named against it does not compile.
+    expect(emitted).toContain(
+      "const entry = (which: string | undefined, status: number, created?: number): AuditEntry & Readonly<{ caller: Caller }> => ({",
+    );
+    // Optional in the type, for the one entry that has none: of an attempt
+    // whose sender could not be found out, which no handler is asked.
+    expect(emitted).toContain(
+      [
+        "  /**",
+        "   * Who tried, as the app identified them. Absent where it could not find out",
+        "   * (`Identify` rejected), which is this service's failure: the request is",
+        "   * answered 500, and is on record by nobody named.",
+        "   */",
+        "  caller?: Caller;",
+      ].join("\n"),
+    );
+    expect(emitted).toContain(
+      [
+        'export const unidentified = (operation: AuditEntry["operation"], key: string | undefined, arrived: Arrived): AuditEntry => ({',
+        'resource: "orders",',
+        "operation,",
+        "...(key === undefined ? {} : { key }),",
+        "status: 500,",
+        "...arrived,",
+        "});",
+      ].join("\n"),
+    );
+    // And none for a resource that asks nobody who they are: every request
+    // of its is one a handler answers.
+    expect(handlers([field("total", text)])).not.toContain("unidentified");
     expect(emitted).toContain(
       'recorded("create", caller, undefined, arrived, handlers.create(caller, sent, arrived))',
     );
@@ -1260,7 +1288,13 @@ describe("what is put on record where the project keeps reads too", () => {
     expect(all).toContain(
       'read: (caller, raw, arrived) => recorded("read", caller, raw, arrived, handlers.read(caller, raw, arrived)),',
     );
-    expect(all).toContain("  /** Who asked, as the app identified them. */\n  caller: Caller;");
+    expect(all).toContain(
+      "   * Who asked, as the app identified them. Absent where it could not find out",
+    );
+    expect(all).toContain("  caller?: Caller;");
+    expect(all).toContain(
+      " * What goes on record of a request whose sender could not be found out",
+    );
   });
 
   it("is on record for a resource that changes nothing, which then takes somewhere to put it", () => {

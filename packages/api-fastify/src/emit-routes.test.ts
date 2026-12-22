@@ -478,8 +478,37 @@ describe("how a request arrived, as the routes find it out", () => {
 
   it("comes after the caller and everything else a handler takes", () => {
     expect(written({}, SIGNED_IN)).toContain(
-      'send(request, reply, await handlers.remove(await caller(request), request.params.orderKey, request.headers["if-match"], arrival(request, reply))),',
+      'send(request, reply, await handlers.remove(await asked(request, reply, "remove", request.params.orderKey), request.params.orderKey, request.headers["if-match"], arrival(request, reply))),',
     );
+  });
+
+  // `identify` rejected before any handler was asked, so nothing was put on
+  // record and the answer named no request.
+  it("is found out for a request whose sender could not be, which is then on record and named", () => {
+    const source = written({}, SIGNED_IN);
+
+    expect(source).toContain(
+      [
+        'const asked = (request: FastifyRequest, reply: FastifyReply, operation: AuditEntry["operation"], key?: string) =>',
+        "caller(request).catch(async (failure: unknown) => {",
+        "const arrived = arrival(request, reply);",
+        "",
+        "await audit?.(unidentified(operation, key, arrived));",
+        "",
+        "throw failure;",
+        "});",
+      ].join("\n"),
+    );
+    expect(source).toContain("const caller = async (request: FastifyRequest) =>");
+    expect(source).toContain('await handlers.create(await asked(request, reply, "create"), ');
+    expect(source).toContain(
+      'await handlers.revise(await asked(request, reply, "revise", request.params.orderKey),',
+    );
+    // A read is not on record here, and asks as it did.
+    expect(source).toContain("handlers.read(await caller(request), request.params.orderKey)");
+    expect(source).toMatch(/import \{[^}]*\bunidentified\b[^}]*\} from ".\/handlers";/);
+    expect(written()).not.toContain("const asked");
+    expect(written()).not.toContain("unidentified");
   });
 
   it("is nothing at all in the routes of a resource with nothing to put on record", () => {

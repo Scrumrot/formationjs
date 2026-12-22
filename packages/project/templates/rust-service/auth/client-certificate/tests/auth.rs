@@ -677,6 +677,41 @@ fn it_stops_when_it_is_told_the_issuers_and_not_their_header_or_the_header_and_n
     );
 }
 
+/// The value with no header turned nothing on: a header's name misspelt, and
+/// every request was let in unasked.
+#[test]
+fn it_stops_when_it_is_told_what_a_certificate_that_held_is_said_to_be_and_not_the_header_that_says_it()
+ {
+    let no_header = identify_from(&|name| {
+        among(
+            &[
+                ("CLIENT_CERT_SUBJECT_HEADER", "x-subject"),
+                ("CLIENT_CERT_VERIFIED_VALUE", "SUCCESS"),
+            ],
+            name,
+        )
+    })
+    .expect_err("a server that does not start");
+
+    assert_eq!(
+        no_header,
+        "CLIENT_CERT_VERIFIED_VALUE is set and CLIENT_CERT_VERIFIED_HEADER is not. The two go together: CLIENT_CERT_VERIFIED_HEADER says where the proxy writes whether a certificate held, and CLIENT_CERT_VERIFIED_VALUE what it writes when one did. With no header named nothing is asked of a request, and whoever a subject is named for is let in as if the proxy had checked. Set CLIENT_CERT_VERIFIED_HEADER, or take CLIENT_CERT_VERIFIED_VALUE out."
+    );
+    // Empty is not set.
+    assert!(
+        identify_from(&|name| {
+            among(
+                &[
+                    ("CLIENT_CERT_SUBJECT_HEADER", "x-subject"),
+                    ("CLIENT_CERT_VERIFIED_VALUE", " "),
+                ],
+                name,
+            )
+        })
+        .is_ok()
+    );
+}
+
 #[test]
 fn it_stops_when_the_issuers_it_is_told_are_not_a_list_of_names_or_are_none() {
     let told = |issuers: &str| {

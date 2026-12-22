@@ -416,7 +416,9 @@ describe("how a route says why it answered 500", () => {
   it("prints a line on standard error where nobody chose, which asks nothing of the crate", () => {
     const routes = fileOf(emitted(), "routes.rs");
 
-    expect(said(routes, "eprintln!")).toBe(2);
+    // Storage, finding out who is calling, and the entry of a request whose
+    // sender could not be found out, where that could not be kept.
+    expect(said(routes, "eprintln!")).toBe(3);
     // No file names the crate: a module generated on its own compiles in a
     // crate that has never heard of it.
     expect(emitted().files.some((file) => file.content.includes("tracing"))).toBe(false);
@@ -427,7 +429,7 @@ describe("how a route says why it answered 500", () => {
     const events = emitted("tracing");
     const routes = fileOf(events, "routes.rs");
 
-    expect(said(routes, "tracing::error!")).toBe(2);
+    expect(said(routes, "tracing::error!")).toBe(3);
     expect(routes).not.toContain("eprintln!");
     // The macro is the whole of the difference, in the one file that says it.
     expect({
@@ -2814,8 +2816,52 @@ describe("how a request arrived, in what is put on record", () => {
       /pub async fn recorded<A: Audit>\(\naudit: &A,\noperation: AuditOperation,\ncaller: &Caller,\nkey: Option<&str>,\narrived: &Arrived,\nattempt: /,
     );
     expect(handlers).toContain("arrived: arrived.clone(),");
-    // Named by `recorded` and by nothing else in the module.
-    expect(handlers.split("&Arrived").length).toBe(2);
+    // Named by `recorded`, by what records a request whose sender could not
+    // be found out, and by nothing else in the module.
+    expect(handlers.split("&Arrived").length).toBe(3);
+  });
+
+  // `who` failed before any handler was asked, so nothing was put on record
+  // and the answer named no request.
+  it("is found out for a request whose sender could not be, which is then on record and named", () => {
+    const made = emitted(undefined, {}, asking);
+    const handlers = fileOf(made, "handlers.rs");
+    const routes = fileOf(made, "routes.rs");
+
+    expect(handlers).toContain(
+      [
+        "pub async fn unidentified<A: Audit>(",
+        "audit: &A,",
+        "operation: AuditOperation,",
+        "key: Option<&str>,",
+        "arrived: &Arrived,",
+        ") -> Result<(), OrderStorageError> {",
+        "audit",
+        ".record(AuditEntry {",
+        'resource: "orders",',
+        "operation,",
+        "key: key.map(str::to_string),",
+        "caller: None,",
+        "status: 500,",
+      ].join("\n"),
+    );
+    expect(routes).toContain(
+      [
+        "let Some(caller) = who(&identify, &headers).await else {",
+        "return unidentified(&audit, AuditOperation::Create, None, &arrived_of(&headers, peer)).await;",
+        "};",
+      ].join("\n"),
+    );
+    expect(routes).toContain(
+      "return unidentified(&audit, AuditOperation::Revise, Some(&key_in(request.uri())), &arrived_of(&headers, peer)).await;",
+    );
+    expect(routes).toContain(
+      "return unidentified(&audit, AuditOperation::Remove, Some(&key_in(&uri)), &arrived_of(&headers, peer)).await;",
+    );
+    expect(routes).toContain("naming(arrived, StatusCode::INTERNAL_SERVER_ERROR.into_response())");
+    // Nobody to find out, nothing to say of them.
+    expect(fileOf(emitted(undefined), "routes.rs")).not.toContain("unidentified");
+    expect(fileOf(emitted(undefined), "handlers.rs")).not.toContain("unidentified");
   });
 
   it("is found out by each route that is put on record, and by no other", () => {

@@ -203,7 +203,9 @@ describe("the routes of a resource that asks who is calling, as written", () => 
   it("hand `identify` a reader of the request's header lines as they arrived", () => {
     const source = routes([field("total", text)], {}, SIGNED_IN);
 
-    expect(source).toContain("const caller = (c: Context) => identify(headerOf(c));");
+    // `async`, so that an `identify` that throws where it stands is one that
+    // rejected, and what follows is one path.
+    expect(source).toContain("const caller = async (c: Context) => identify(headerOf(c));");
     expect(source).toContain(
       "const sentOnce = (raw: readonly string[], name: string): string | undefined => {",
     );
@@ -417,8 +419,42 @@ describe("how a request arrived, as the routes find it out", () => {
 
   it("comes after the caller and everything else a handler takes", () => {
     expect(written({}, SIGNED_IN)).toContain(
-      'send(c, await handlers.remove(await caller(c), c.req.param("orderKey"), c.req.header("If-Match"), arrival(c))),',
+      'send(c, await handlers.remove(await asked(c, "remove", c.req.param("orderKey")), c.req.param("orderKey"), c.req.header("If-Match"), arrival(c))),',
     );
+  });
+
+  // `identify` rejected before any handler was asked, so nothing was put on
+  // record and the answer named no request.
+  it("is found out for a request whose sender could not be, which is then on record and named", () => {
+    const source = written({}, SIGNED_IN);
+
+    expect(source).toContain(
+      [
+        'const asked = (c: Context, operation: AuditEntry["operation"], key?: string) =>',
+        "caller(c).catch(async (failure: unknown) => {",
+        "const arrived = arrival(c);",
+        "",
+        "await audit?.(unidentified(operation, key, arrived));",
+        "",
+        "throw failure;",
+        "});",
+      ].join("\n"),
+    );
+    // Each route that is put on record says what it is, and names the record
+    // where the address does. A PATCH is a revise, as its entry has it.
+    expect(source).toContain(
+      'await handlers.create(await asked(c, "create"), () => bodyOf(c), arrival(c))',
+    );
+    expect(source).toContain(
+      'await handlers.revise(await asked(c, "revise", c.req.param("orderKey")),',
+    );
+    // A read is not on record here, and asks as it did.
+    expect(source).toContain('handlers.read(await caller(c), c.req.param("orderKey"))');
+    expect(source).toMatch(/import \{[^}]*\bunidentified\b[^}]*\} from ".\/handlers";/);
+    expect(source).toMatch(/import type \{[^}]*\bAuditEntry\b[^}]*\} from ".\/handlers";/);
+    // Nobody to find out, nothing to say of them.
+    expect(written()).not.toContain("const asked");
+    expect(written()).not.toContain("unidentified");
   });
 
   it("is nothing at all in the routes of a resource with nothing to put on record", () => {

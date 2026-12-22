@@ -14,7 +14,9 @@ whether to put reads on record too.
 Every attempt to change a record is put on record before it is answered: what was tried,
 on which record of which resource, what it was answered with, and by whom, where the
 resource asks who is calling. The attempts that were refused are in it as much as the ones
-that changed something: a `401`, a `403` and a `422` each leave an entry.
+that changed something: a `401`, a `403` and a `422` each leave an entry. So does an
+attempt the service failed before it could tell who was calling (its identity provider
+out of reach, say): a `500`, with no `caller`.
 
 Reading leaves no entry, unless you ask for it (below). `/health`, `/whoami` and
 `/openapi.json` never do.

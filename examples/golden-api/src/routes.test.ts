@@ -815,7 +815,13 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         const refused = [
           await at("9999-12-31T23:59:59.9999995Z"),
           await at("9999-12-31T23:59:59.9999999999Z"),
+          // A 4 where a rounding digit would be, and the same number as the
+          // first once it is read as one: a database keeps it as the year
+          // 10000 too, and a check of the digits let it by.
+          await at("9999-12-31T23:59:59.99999949999999999Z"),
         ];
+        // One digit shorter, it is a number below the half, and is kept.
+        const below = await at("9999-12-31T23:59:59.9999994999999999Z");
         const last = await at("9999-12-31T23:59:59.9999994Z");
 
         expect(refused.map((answer) => [answer.status, answer.body])).toEqual(
@@ -827,6 +833,10 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
             },
           ]),
         );
+        expect([below.status, (below.body as Order).placedAt]).toEqual([
+          201,
+          "9999-12-31T23:59:59.999Z",
+        ]);
         // The last moment that is still 9999 is kept, and can be written to again.
         expect(last.status).toBe(201);
         expect((last.body as Order).placedAt).toBe("9999-12-31T23:59:59.999Z");
@@ -3173,6 +3183,9 @@ describe.each(FRAMEWORKS)("what is put on record, through $name", (framework) =>
     // names it: a 500 is the answer somebody is likeliest to report.
     expect(audit.mock.calls[0]?.[0].request).toMatch(MADE_HERE);
     expect(answer.headers.get("x-request-id")).toBe(audit.mock.calls[0]?.[0].request);
+    // What the answer says beside is not asked here: these routes are
+    // mounted by hand, and how a failure is worded is the app's to say. A
+    // created project's app says it, and its own tests hold it to that.
   });
 
   // How a request arrived: which request it was and where it came from. What

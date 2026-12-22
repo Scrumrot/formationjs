@@ -338,6 +338,12 @@ export const createApp = (
 
   // Express names itself in a header on every response unless told not to.
   app.disable("x-powered-by");
+  // What a caller is told of a failure here: that there was one. Left to
+  // `NODE_ENV`, Express answers a 500 anywhere but in production with the
+  // failure's own words and where in the code it was thrown, which can be what
+  // a database said of a statement. Why it failed is the operator's to read,
+  // and is written to this process's output as it was.
+  app.set("env", "production");
 
   app.get("/health", (_request, response) => {
     response.json({ ok: true });

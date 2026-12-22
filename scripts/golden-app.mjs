@@ -573,8 +573,22 @@ const accessFaults = [
     // The delete's, by what follows it: every route that names one record
     // asks who is calling in these words, and only a delete reads its key and
     // then `If-Match` with no body between.
-    from: '        await caller(c),\n        c.req.param("taskKey"),\n        c.req.header("If-Match"),\n',
+    from: '        await asked(c, "remove", c.req.param("taskKey")),\n        c.req.param("taskKey"),\n        c.req.header("If-Match"),\n',
     to: `        ${SOMEBODY},\n        c.req.param("taskKey"),\n        c.req.header("If-Match"),\n`,
+  },
+  {
+    // The service's own failure, on record as a refusal of nobody: an entry
+    // that says a caller with no proof was let as far as a 500.
+    name: "a request whose sender could not be found out, put on record as sent by nobody",
+    file: ROUTES,
+    from: "      await audit?.(unidentified(operation, key, arrived));\n",
+    to: '      await audit?.({ ...unidentified(operation, key, arrived), caller: { kind: "anonymous" } });\n',
+  },
+  {
+    name: "a request whose sender could not be found out, on record under an id its answer does not carry",
+    file: ROUTES,
+    from: "      await audit?.(unidentified(operation, key, arrived));\n",
+    to: '      await audit?.(unidentified(operation, key, { ...arrived, request: "00000000-0000-4000-8000-000000000000" }));\n',
   },
   {
     name: "a refusal that does not say what to come back with",

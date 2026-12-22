@@ -43,7 +43,13 @@ export type SeatListQuery = Readonly<{
   sort?: SeatSort;
 }>;
 
-/** One slice, with the count of the records it was taken from, so a caller can page. */
+/**
+ * One slice, with the count of the records it was taken from, so a caller can
+ * page. A repository may read the two apart, and the Postgres one does, in two
+ * statements: a record stored or deleted between them is counted and not
+ * listed, or listed and not counted. The total says how far a list goes, and
+ * is not a number to settle anything by.
+ */
 export type SeatPage = Readonly<{ items: readonly Seat[]; total: number }>;
 
 /**

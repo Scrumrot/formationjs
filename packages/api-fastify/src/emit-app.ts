@@ -30,6 +30,13 @@ import { composeAppWith } from "@formationjs/server-kit";
  * its handlers gave. With the limit lifted the key reaches the handlers like
  * any other. It goes under `routerOptions`: the same option beside the
  * others is deprecated in fastify 5 and warns when the instance is made.
+ *
+ * And the instance is told how to answer a failure. Left to itself Fastify
+ * answers a 500 with the failure's own message, in every environment, and
+ * with no logger (which is how an instance is made here) writes it nowhere:
+ * what a database said of a statement went to whoever sent the request, and
+ * the operator was told nothing. That is the wrong way round, and it is an
+ * instance's to say, as the two options are.
  */
 export const composeApp = composeAppWith({
   imports: [
@@ -78,6 +85,22 @@ export const composeApp = composeAppWith({
     "// unless it is started with another figure).",
     "routerOptions: { maxParamLength: Number.MAX_SAFE_INTEGER },",
     "});",
+    "",
+    "// What a caller is told of a failure here: that there was one. Left to itself",
+    "// Fastify answers a 500 with the failure's own message, which can be what a",
+    "// database said of a statement, and writes it nowhere. Why it failed is the",
+    "// operator's to read, so it is written to this process's output, and the",
+    "// answer is Fastify's own without it. A refusal of Fastify's own (a 4xx: a",
+    "// body in a type it does not read, say) is answered as Fastify words it.",
+    "app.setErrorHandler((error: unknown, _request, reply) => {",
+    `const status = typeof error === "object" && error !== null && "statusCode" in error ? error.statusCode : undefined;`,
+    "",
+    `if (typeof status === "number" && status >= 400 && status < 500) return reply.send(error);`,
+    "",
+    "console.error(error);",
+    "",
+    `return reply.status(500).send({ statusCode: 500, error: "Internal Server Error", message: "Internal Server Error" });`,
+    "});",
   ],
   json: (path, expression) => [`app.get(${JSON.stringify(path)}, async () => (${expression}));`],
   caller: (path) => [
@@ -105,9 +128,11 @@ export const composeApp = composeAppWith({
       "under whatever path it likes (`app.register(appRoutes(repositories), { prefix:",
       '"/api" })`). `createApp` registers it on an instance made for it.',
       "",
-      "Two things are an instance's to decide and no plugin's. Made without the options",
+      "Three things are an instance's to decide and no plugin's. Made without the options",
       "`createApp` gives, yours answers a key that cannot be decoded, and one longer than",
-      "its `maxParamLength`, before any of these routes is asked.",
+      "its `maxParamLength`, before any of these routes is asked. And it answers a failure",
+      "as it was made to: left to itself, Fastify tells the caller the failure's own",
+      "message. Give it an error handler like `createApp`'s.",
     ],
   },
 });

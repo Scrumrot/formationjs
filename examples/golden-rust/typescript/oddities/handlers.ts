@@ -848,9 +848,12 @@ const NOT_FOUND: OddityAnswer = { status: 404, body: { error: "not_found" } };
  * A record's version: a tag made from the record as it is answered, which goes
  * out as its `ETag`. Two answers carry one tag exactly when they carry one
  * record, so a client that sends a tag back is saying which record it read.
- * It is made from the record and held nowhere, so it is the same whichever
- * repository the record came from. (FNV-1a over the record's JSON, 64 bits:
- * enough to tell a record from what it was, and not a secret.)
+ * It is made from the record and held nowhere, so no repository has to keep
+ * one. It is a tag of the record as this service writes it out, and is good
+ * for this service over the repository it runs on: another may write the
+ * same fields in another order, and tag them otherwise. (FNV-1a over the
+ * record's JSON, 64 bits: enough to tell a record from what it was, and not
+ * a secret.)
  */
 const versionOf = (record: Oddity): string =>
   `"${new TextEncoder()

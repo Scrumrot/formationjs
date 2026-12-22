@@ -637,7 +637,17 @@ export const sortType = (resource: Resource, names: ServerNames): readonly strin
 
 /** A page's declaration: what a list answers with. */
 export const pageType = (names: ServerNames): readonly string[] => [
-  "/** One slice, with the count of the records it was taken from, so a caller can page. */",
+  // Said, and not mended: one statement that reads both would hand a
+  // record's columns over as JSON, which is not how any other statement of
+  // the Postgres repository reads them, and a page asked for again a moment
+  // later differs by the same writes whatever is done here.
+  "/**",
+  " * One slice, with the count of the records it was taken from, so a caller can",
+  " * page. A repository may read the two apart, and the Postgres one does, in two",
+  " * statements: a record stored or deleted between them is counted and not",
+  " * listed, or listed and not counted. The total says how far a list goes, and",
+  " * is not a number to settle anything by.",
+  " */",
   `export type ${names.pageType} = Readonly<{ items: readonly ${names.recordType}[]; total: number }>;`,
   "",
 ];

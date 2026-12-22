@@ -588,6 +588,38 @@ async fn it_reads_the_keys_it_can_out_of_what_a_provider_publishes() {
     assert!(keys_in("{\"keys\": 3}").is_err());
 }
 
+// A key may say what it is for by the operations it lists and not by `use`.
+// One that does not list `verify` checks no signature, whatever signed the
+// token: the TypeScript output refuses it too.
+#[tokio::test]
+async fn it_checks_no_token_against_a_key_that_lists_what_it_may_do_and_not_verifying() {
+    let provider = provider();
+    let published = serde_json::to_value(&provider.published).expect("a key as JSON");
+    let with = |operations: serde_json::Value| {
+        let mut key = published.clone();
+
+        key["key_ops"] = operations;
+        keys_in(&json!({ "keys": [key] }).to_string()).expect("the keys that can be read")
+    };
+
+    assert_eq!(
+        caller_of(Keys::held(with(json!(["encrypt"]))), &provider.token()).await,
+        Caller::Anonymous
+    );
+    assert_eq!(
+        caller_of(Keys::held(with(json!(["wrapKey", "encrypt"]))), &provider.token()).await,
+        Caller::Anonymous
+    );
+    assert_eq!(
+        caller_of(Keys::held(with(json!(["verify"]))), &provider.token()).await,
+        identified("alice", &[])
+    );
+    assert_eq!(
+        caller_of(Keys::held(with(json!(["sign", "verify"]))), &provider.token()).await,
+        identified("alice", &[])
+    );
+}
+
 // ---- A token for something else ------------------------------------------------
 //
 // The provider signs more than one kind of token with the same keys. The one

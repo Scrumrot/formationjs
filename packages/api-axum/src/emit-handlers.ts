@@ -1359,9 +1359,15 @@ const undatable = (resource: Resource, names: RustNames, plan: ModelPlan): reado
         "let value = value?;",
         'let message = if value.starts_with("0000-") {',
         '"Must not be in the year 0000"',
+        // Asked as Postgres asks it: the fraction read as a number, and that
+        // number kept to a millionth. Its digits cannot be asked instead:
+        // `.99999949999999999` has a 4 where a rounding digit would be, and is
+        // `.9999995` once it is read as a number.
         "} else if value",
-        '.strip_prefix("9999-12-31T23:59:59.999999")',
-        ".is_some_and(|rest| rest.starts_with(['5', '6', '7', '8', '9']))",
+        '.strip_prefix("9999-12-31T23:59:59.")',
+        ".map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>())",
+        '.and_then(|digits| format!("0.{digits}").parse::<f64>().ok())',
+        ".is_some_and(|fraction| fraction * 1e6 >= 999_999.5)",
         "{",
         '"Must not round up into the year 10000"',
         "} else {",
@@ -2105,6 +2111,45 @@ const recording = (
     "attempt",
     "}",
     "",
+    // The entry of a request no operation above is asked: it has no caller
+    // to hand one. Made here all the same, beside `recorded`, so that the
+    // one place that knows what this resource's entry holds makes every one.
+    ...(guarded
+      ? [
+          keepsReads(audited)
+            ? "/// Puts on record a request whose sender could not be found out (`identify`"
+            : "/// Puts on record an attempt whose sender could not be found out (`identify`",
+          "/// failed): what was asked for, of which record, and the 500 it is answered",
+          "/// with, by nobody named. Not by `Caller::Anonymous`, which is a caller with no",
+          "/// proof of who they are, and is refused as one: this caller may have had",
+          "/// every right, and nobody found out.",
+          "///",
+          "/// No operation above is asked such a request, there being no caller to hand",
+          "/// it. So the routes call this themselves, before they answer.",
+          "pub async fn unidentified<A: Audit>(",
+          "audit: &A,",
+          "operation: AuditOperation,",
+          "key: Option<&str>,",
+          "arrived: &Arrived,",
+          `) -> Result<(), ${names.storageError}> {`,
+          "audit",
+          ".record(AuditEntry {",
+          `resource: ${rustString(resource.slug)},`,
+          "operation,",
+          "key: key.map(str::to_string),",
+          "caller: None,",
+          "status: 500,",
+          "returned: None,",
+          "created: None,",
+          "arrived: arrived.clone(),",
+          "})",
+          ".await?;",
+          "",
+          "Ok(())",
+          "}",
+          "",
+        ]
+      : []),
   ];
 };
 

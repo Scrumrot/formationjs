@@ -133,7 +133,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use jsonwebtoken::errors::ErrorKind;
-use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, PublicKeyUse};
+use jsonwebtoken::jwk::{AlgorithmParameters, EllipticCurve, Jwk, KeyOperations, PublicKeyUse};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, RwLock};
@@ -238,11 +238,20 @@ impl Fetched {
     /// Both waits are counted from the last ask and not the last answer.
     /// Counted from the last answer, neither would hold while the provider
     /// is down, which is when asking costs every request the most.
+    ///
+    /// An ask that failed is tried again after the wait for a failure,
+    /// whether or not the keys in hand are stale. The longer wait is for a
+    /// provider that answered and did not have the key, where asking again
+    /// soon is what a made-up key would cost. Held to it after a failure, a
+    /// provider that was out of reach for a second left every token signed
+    /// with its new key answered as a failure for half a minute.
     fn wanting(&self, found: bool) -> bool {
         let since = |wait: Duration| self.asked.is_none_or(|asked| asked.elapsed() >= wait);
 
         if self.stale() {
             since(FAILED_FOR)
+        } else if self.failed.is_some() {
+            !found && since(FAILED_FOR)
         } else {
             !found && since(ASKED_AGAIN_AFTER)
         }
@@ -272,6 +281,12 @@ impl Fetched {
 /// Whether a key is one a token signed this way could have been signed with:
 /// the right kind of key, not marked as being for something else, and not
 /// marked as being for another signature.
+///
+/// A key says what it is for in two ways, and either may be the only one it
+/// uses: `use`, and `key_ops`, the operations it may do. One that lists its
+/// operations and not `verify` among them checks no signature, as the
+/// TypeScript output's library reads it: a key published for encryption alone
+/// was otherwise one a token could be checked against here and not there.
 ///
 /// The token says which signature it carries, and the token is the caller's.
 /// So what the key is decides, and a token that claims a signature its key is
@@ -303,11 +318,16 @@ fn signs(key: &Jwk, algorithm: Algorithm) -> bool {
         .public_key_use
         .as_ref()
         .is_none_or(|meant| *meant == PublicKeyUse::Signature);
+    let allowed = key
+        .common
+        .key_operations
+        .as_ref()
+        .is_none_or(|allowed| allowed.contains(&KeyOperations::Verify));
     let named = key.common.key_algorithm.is_none_or(|named| {
         Algorithm::from_str(&named.to_string()).is_ok_and(|named| named == algorithm)
     });
 
-    kind && meant && named
+    kind && meant && allowed && named
 }
 
 /// The keys a token could have been signed with: the one it names, if it
@@ -1199,4 +1219,39 @@ pub fn identify_from(setting: &dyn Fn(&str) -> Option<String>) -> Result<Option<
         token_type,
         authorized_parties,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keys fetched a minute ago, so not stale, with the provider last asked
+    /// so many seconds ago, and that ask failed or answered.
+    fn fetched(asked: u64, failed: bool) -> Fetched {
+        let ago = |seconds: u64| {
+            Instant::now()
+                .checked_sub(Duration::from_secs(seconds))
+                .expect("a time this machine was running at")
+        };
+
+        Fetched {
+            keys: Arc::new(Vec::new()),
+            at: Some(ago(60)),
+            asked: Some(ago(asked)),
+            failed: failed.then(|| "The provider could not be reached.".to_string()),
+        }
+    }
+
+    // A token naming a key that is not among those in hand.
+    #[test]
+    fn an_ask_that_failed_is_made_again_after_the_wait_for_a_failure() {
+        assert!(fetched(6, true).wanting(false));
+        assert!(!fetched(4, true).wanting(false));
+        // One that was answered waits the longer time: a made-up key is
+        // not a request to the provider each time it is sent.
+        assert!(!fetched(6, false).wanting(false));
+        assert!(fetched(31, false).wanting(false));
+        // And a token whose key is held asks for nothing, whatever failed.
+        assert!(!fetched(31, true).wanting(true));
+    }
 }

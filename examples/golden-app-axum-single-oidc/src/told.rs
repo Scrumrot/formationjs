@@ -65,20 +65,30 @@ pub fn told_from(setting: &dyn Fn(&str) -> Option<String>) -> Vec<(String, Strin
 /// (`is_origin`): what comes back is written into a header between other
 /// rules of the policy, and an address may hold what would end one rule and
 /// begin another. `https://sso.example.com;script-src/` is an address.
+///
+/// Not one with a `*` in its host, which `is_origin` lets a listed origin
+/// begin with. A provider is one place, and an address reads `*.example.com`
+/// as a host like any other: named in the policy, it let the page send
+/// requests to every host under that name.
 fn origin_of(issuer: &str) -> Option<String> {
     let address = Url::parse(issuer).ok()?;
     let origin = address.origin();
 
     (matches!(address.scheme(), "https" | "http") && origin.is_tuple())
         .then(|| origin.ascii_serialization())
-        .filter(|origin| is_origin(origin))
+        .filter(|origin| is_origin(origin) && !origin.contains('*'))
 }
 
 /// Whether an address has a name or a password in it: what stands before an
-/// `@`, as in `https://name:password@sso.example.com`.
+/// `@`, as in `https://name:password@sso.example.com`. One that is no
+/// address at all is taken to, where it has an `@` in it: what cannot be
+/// read cannot be asked, and `https://name:password@host:99999` is one that
+/// does, which was shown in the refusal with its password.
 fn holds_credentials(issuer: &str) -> bool {
-    Url::parse(issuer)
-        .is_ok_and(|address| !address.username().is_empty() || address.password().is_some())
+    Url::parse(issuer).map_or_else(
+        |_| issuer.contains('@'),
+        |address| !address.username().is_empty() || address.password().is_some(),
+    )
 }
 
 /// Whether a provider is asked over plain http somewhere other than this
@@ -310,6 +320,9 @@ mod tests {
             "https://admin@sso.example.com/realms/app",
             "https://:hunter2@sso.example.com/realms/app",
             "http://admin:hunter2@127.0.0.1:9090",
+            // No address at all, the port being past what one has: it cannot
+            // be asked what it holds, and is not shown.
+            "https://admin:hunter2@sso.example.com:99999/realms/app",
         ] {
             let refused =
                 also_speaks_to(&move |name| (name == "OIDC_ISSUER").then(|| issuer.to_string()))
@@ -337,6 +350,19 @@ mod tests {
             }),
             Ok(vec!["https://sso.example.com".to_string()])
         );
+    }
+
+    // A listed origin may begin `*.`; a provider is one place, and named in
+    // the policy this one let the page speak to every host under the name.
+    #[test]
+    fn a_provider_at_every_host_under_a_name_is_refused() {
+        let refused = also_speaks_to(&|name| {
+            (name == "OIDC_ISSUER").then(|| "https://*.example.com/realms/app".to_string())
+        })
+        .expect_err("a provider no policy should name");
+
+        assert!(refused.starts_with("OIDC_ISSUER is "), "{refused}");
+        assert!(refused.contains("*.example.com"), "{refused}");
     }
 
     // The app refuses such a provider before it has asked it anything, and
