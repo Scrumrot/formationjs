@@ -196,12 +196,18 @@ export const speaksTo = (settings: Settings): readonly string[] => [
  * Read as a browser will read it, and then held to the same letters as an
  * origin somebody listed (`isOrigin`): what comes back is written into a
  * header between other rules of the policy.
+ *
+ * Not one with a `*` in its host, which `isOrigin` lets a listed origin
+ * begin with. A provider is one place, and an address reads `*.example.com`
+ * as a host like any other: named in the policy, it let the page send
+ * requests to every host under that name.
  */
 const originOf = (issuer: string): string | undefined => {
   const address = URL.parse(issuer);
 
   return address !== null &&
     (address.protocol === "https:" || address.protocol === "http:") &&
+    !address.hostname.includes("*") &&
     isOrigin(address.origin)
     ? address.origin
     : undefined;
@@ -216,6 +222,9 @@ const originOf = (issuer: string): string | undefined => {
  * told the setting as it stands (`told`), in a page sent to anyone who asks.
  * That line does not show the setting, as every other does. It is written
  * where this process's lines go, and what it would show is the password.
+ * One that is no address at all and has an `@` in it is not shown either:
+ * what cannot be read cannot be asked whether it holds a password, and
+ * `https://name:password@host:99999` is one that does.
  *
  * And one at an address no policy can name. Refused, and not left out: with
  * the provider missing from the policy the browser refuses every request the
@@ -230,7 +239,9 @@ const misplaced = (settings: Settings): readonly string[] => {
 
   const address = URL.parse(issuer);
 
-  if (address !== null && (address.username !== "" || address.password !== "")) {
+  if (
+    address === null ? issuer.includes("@") : address.username !== "" || address.password !== ""
+  ) {
     return [
       "OIDC_ISSUER has a name or a password in it, before an @, and is not shown here for that reason. The app is told where to sign in by the page it is served with, and that page is sent to anyone who asks for it: what the setting holds would be written into it. A provider is named by the address its tokens carry as iss, which has neither.",
     ];

@@ -473,7 +473,9 @@ const settingIn = (environment: NodeJS.ProcessEnv, name: string): string =>
  * And when it is told half of whose certificates count: the header an issuer
  * is in with no issuers, or issuers with no header to find one in. Either
  * reads as a check that is on, to whoever set it, and would be a check of
- * nothing.
+ * nothing. The same goes for what the proxy says of a certificate that held
+ * with no header to find it in: the value alone turned nothing on, and a
+ * header's name misspelt left every request unasked.
  *
  * A setting that is there and empty is one nobody set: a compose file or a
  * ConfigMap hands on a name with nothing in it.
@@ -491,6 +493,7 @@ export const identifyFrom = (
   const issuerHeader = settingIn(environment, "CLIENT_CERT_ISSUER_HEADER");
   const issuers = settingIn(environment, "CLIENT_CERT_ISSUERS");
   const verifiedHeader = settingIn(environment, "CLIENT_CERT_VERIFIED_HEADER");
+  const verifiedValue = settingIn(environment, "CLIENT_CERT_VERIFIED_VALUE");
   const roles = settingIn(environment, "CLIENT_CERT_ROLES");
 
   if (subjectHeader === "") {
@@ -507,6 +510,12 @@ export const identifyFrom = (
 
     throw new Error(
       `${set} is set and ${unset} is not. The two go together: CLIENT_CERT_ISSUER_HEADER says where the proxy names a certificate's issuer, and CLIENT_CERT_ISSUERS which issuers sign people in. Set both, or neither. See src/auth.ts.`,
+    );
+  }
+
+  if (verifiedValue !== "" && verifiedHeader === "") {
+    throw new Error(
+      "CLIENT_CERT_VERIFIED_VALUE is set and CLIENT_CERT_VERIFIED_HEADER is not. The two go together: CLIENT_CERT_VERIFIED_HEADER says where the proxy writes whether a certificate held, and CLIENT_CERT_VERIFIED_VALUE what it writes when one did. With no header named nothing is asked of a request, and whoever a subject is named for is let in as if the proxy had checked. Set CLIENT_CERT_VERIFIED_HEADER, or take CLIENT_CERT_VERIFIED_VALUE out.",
     );
   }
 
@@ -530,7 +539,7 @@ export const identifyFrom = (
             // it let go. As it was written, a line end after the word (a
             // secret kept in a file has one) was part of what the header had
             // to say, no proxy says it, and every caller was nobody.
-            value: settingIn(environment, "CLIENT_CERT_VERIFIED_VALUE") || VERIFIED,
+            value: verifiedValue || VERIFIED,
           },
         }),
     roles: roles === "" ? {} : rolesIn(roles),

@@ -44,14 +44,14 @@
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "df1144ff2275dae5",
+    "README.md#Who may call it": "4b10bbc8518e7c74",
     "packages/project/templates/fullstack/base/README.md#Signing in": "6e25f8591350e8a0",
-    "packages/project/templates/fullstack/base/README.md#Who is calling": "0512d2fd5edec197"
+    "packages/project/templates/fullstack/base/README.md#Who is calling": "d4b8ed94faf14cba"
   },
   "guides/who-changed-what.md": {
-    "packages/project/templates/fullstack/base/README.md#Who changed what": "88ccfbb8a712a6cd",
+    "packages/project/templates/fullstack/base/README.md#Who changed what": "4faf75b5216619ce",
     "packages/project/templates/fullstack/base/README.md#Which request, and from where": "bc930d6068a3761c",
-    "packages/project/templates/fullstack/base/README.md#Reads, too": "4e10e0de7dbf0aca",
+    "packages/project/templates/fullstack/base/README.md#Reads, too": "de7f2c7eb378bbfb",
     "packages/project/templates/fullstack/base/README.md#What holds it": "8a35769495e25ae4"
   },
   "index.mdx": {},

@@ -1320,6 +1320,81 @@ describe("one table held to another", () => {
     ]);
   });
 
+  // A field that points, under a new name. The recipe renamed the column
+  // and left the key and the index it had, which stay on a renamed column
+  // under their old names: the end of the file then added the new column's
+  // beside them, and the column was held twice, once by a key no later
+  // migration knew to drop.
+  it("is let go of by the recipe for a rename, so the column is held once, under its new name", async () => {
+    const renamed: Version = {
+      fields: [
+        field("title", text),
+        field("accountId", uuid, { references: { resource: "Customer" } }),
+      ],
+      options: { others },
+    };
+    const [create, change] = plan([
+      [customer, pointing],
+      [customer, renamed],
+    ]);
+    const recipe = sqlOf(change)
+      .split("\n")
+      .filter((line) => line.startsWith("--   alter table ") || line.startsWith("--   drop index "))
+      .map((line) => line.slice("--   ".length));
+
+    expect(recipe).toEqual([
+      'alter table "orders" rename column "customer_id" to "account_id";',
+      'alter table "orders" drop constraint "orders_customer_id_fkey";',
+      'drop index "orders_customer_id_idx";',
+    ]);
+    expect(sqlOf(change)).toContain(
+      [
+        "-- A key to another table and its index are named after the column as well. They are",
+        "-- dropped, and the end of this file makes the new column's under its name.",
+      ].join("\n"),
+    );
+
+    // The file as its author leaves it: the recipe in place of the add and
+    // the drop, and everything else as written.
+    const rest = liveSql(change)
+      .split("\n")
+      .filter((line) => !line.includes(" add column ") && !line.includes(" drop column "));
+    const migrated = new PGlite();
+    const fresh = new PGlite();
+
+    try {
+      await migrated.exec(sqlOf(create));
+      await migrated.exec(rows(A_CUSTOMER));
+      await migrated.exec([...recipe, ...rest].join("\n"));
+      await fresh.exec(emitTable(resourceOf(customer)).content);
+      await fresh.exec(emitTable(resourceOf(renamed)).content);
+
+      expect(await catalogOf(migrated)).toEqual(await catalogOf(fresh));
+      expect((await migrated.query(`select "account_id" from "orders"`)).rows).toEqual([
+        { account_id: A_CUSTOMER },
+      ]);
+    } finally {
+      await migrated.close();
+      await fresh.close();
+    }
+  });
+
+  it("says nothing of keys in the recipe for a column that had none", () => {
+    const [, change] = plan([
+      [v1],
+      [
+        {
+          fields: v1.fields.map((entry) =>
+            entry.path[0] === "notes" ? field("remarks", text, { optional: true }) : entry,
+          ),
+        },
+      ],
+    ]);
+
+    expect(sqlOf(change)).toContain('rename column "notes" to "remarks"');
+    expect(sqlOf(change)).not.toContain("A key to another table");
+  });
+
   it("goes with its column, before the table it pointed at is dropped", async () => {
     const steps = [[customer, pointing], [{ fields: [field("title", text)] }]];
     const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
@@ -1547,6 +1622,76 @@ describe("one table held to another", () => {
       );
 
       expect(migrated).toEqual(fresh);
+    });
+
+    // The field that points is dropped in the file that changes the key. Its
+    // foreign key was left to the drop of its column, which comes after the
+    // change of type: Postgres stopped at `alter column "id" type uuid`, on a
+    // table with no rows as much as any.
+    it("lets go first of a key whose own column is dropped in the same file", async () => {
+      const without = keyed(uuid).map((version) => ({
+        ...version,
+        fields: version.fields.filter((entry) => entry.path[0] !== "customerId"),
+      }));
+      const steps = [keyed(text), without];
+      const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
+
+      expect(migrated).toEqual(fresh);
+      expect(
+        liveSql(plan(steps)[1])
+          .split("\n")
+          .filter((line) => line !== ""),
+      ).toEqual([
+        'alter table "orders" drop constraint "orders_customer_id_fkey";',
+        'alter table "customers" alter column "id" type uuid using "id"::uuid;',
+        'alter table "orders" drop column "customer_id";',
+      ]);
+      expect(sqlOf(plan(steps)[1])).toContain(
+        [
+          "-- orders.customer_id is dropped below. Its key goes first: customers.id changes type before",
+          "-- that, and Postgres does not change it while this key points at it.",
+          'alter table "orders" drop constraint "orders_customer_id_fkey";',
+        ].join("\n"),
+      );
+    });
+
+    it("does the same for a table that drops the field of its own that pointed at its key", async () => {
+      const person = (shape: FieldShape, pointing: boolean): readonly Version[] => [
+        {
+          name: "Person",
+          fields: [
+            field("id", shape),
+            ...(pointing
+              ? [field("parentId", shape, { nullable: true, references: { resource: "Person" } })]
+              : []),
+          ],
+          options: { plural: "people" },
+        },
+      ];
+      const { migrated, fresh } = await evolve(
+        [person(text, true), person(uuid, false)],
+        [`insert into "people" ("id") values ('${A_CUSTOMER}');`],
+      );
+
+      expect(migrated).toEqual(fresh);
+    });
+
+    // And the whole table that points is dropped in it: tables go last.
+    it("lets go first of a key whose table is dropped in the same file", async () => {
+      const [customers] = keyed(uuid);
+      const steps = [keyed(text), customers === undefined ? [] : [customers]];
+      const { migrated, fresh } = await evolve(steps, [rows(A_CUSTOMER)]);
+
+      expect(migrated).toEqual(fresh);
+      expect(
+        liveSql(plan(steps)[1])
+          .split("\n")
+          .filter((line) => line !== ""),
+      ).toEqual([
+        'alter table "orders" drop constraint "orders_customer_id_fkey";',
+        'alter table "customers" alter column "id" type uuid using "id"::uuid;',
+        'drop table "orders";',
+      ]);
     });
 
     it("leaves a key alone where neither column it is between changes type", () => {

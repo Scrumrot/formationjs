@@ -1931,6 +1931,61 @@ describe("the record of who changed what", () => {
     },
   );
 
+  // The service's own failure, and no refusal: it could not find out who was
+  // calling (the keys a token is checked against could not be fetched, say).
+  // No handler is asked such a request, there being no caller to hand it, and
+  // it used to go by unrecorded, answered by the framework alone with nothing
+  // that named it: with a provider out of reach, every attempt to change a
+  // record left no trace. It is on record as the 500 it is answered with, by
+  // nobody named, and not by `anonymous`, which is a caller with no proof and
+  // is refused as one.
+  it.each(
+    ruled.filter(
+      ({ resource, operation }) => RECORDED_AS[operation] !== undefined && asksWho(resource),
+    ),
+  )(
+    "says that somebody tried to $operation $resource when it could not find out who, and names the request in its answer",
+    async ({ resource, operation }) => {
+      // A framework says what it could not handle on its way to answering 500.
+      const complained = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      onTestFinished(() => complained.mockRestore());
+
+      const audit = vi.fn<Audit>();
+      const ask = await serving(
+        memoryRepositories(),
+        () => Promise.reject(new Error("The provider's keys could not be had.")),
+        audit,
+      );
+      const answer = await ask(
+        ASKED[operation].one ? `/${resource}/${NO_SUCH_RECORD}` : `/${resource}`,
+        {
+          method: ASKED[operation].method,
+          ...(operation === "create" || operation === "update"
+            ? { headers: { "content-type": "application/json" }, body: "{}" }
+            : {}),
+        },
+      );
+      const said = await answer.text();
+
+      expect(answer.status).toBe(500);
+      expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toEqual([
+        {
+          resource,
+          operation: RECORDED_AS[operation],
+          ...(ASKED[operation].one ? { key: NO_SUCH_RECORD } : {}),
+          status: 500,
+        },
+      ]);
+      // Which request failed is on record like any other's, and the answer
+      // names it: a 500 is the answer somebody is likeliest to report.
+      expect(audit.mock.calls[0]?.[0].request).toMatch(MADE_HERE);
+      expect(answer.headers.get("x-request-id")).toBe(audit.mock.calls[0]?.[0].request);
+      // Why it failed is the operator's to read, and not the caller's.
+      expect(said).not.toContain("keys");
+    },
+  );
+
   // The group above is made of the rules the app publishes, and passes when
   // it is given none. So it is counted against the config: as many refusals
   // were held to their entry as the config has operations it asks a role for,
@@ -2145,9 +2200,26 @@ describe("the record of who changed what", () => {
         Promise.reject(new Error("There is nowhere to put this.")),
       );
 
-      expect((await send(ask, "POST", `/${example.resource}`, example.bodies.create)).status).toBe(
-        500,
-      );
+      const answer = await send(ask, "POST", `/${example.resource}`, example.bodies.create);
+
+      expect(answer.status).toBe(500);
+      // Why it failed is the operator's to read, and not the caller's: what
+      // failed can be a database, and what it says can name a host, a table,
+      // or a value somebody stored. Left to themselves two of the three
+      // frameworks put it in the answer, and one of them wrote it nowhere.
+      expect(JSON.stringify(answer.body)).not.toContain("nowhere");
+      // Waited for: Express writes it once the answer has gone.
+      await vi.waitFor(() => {
+        expect(
+          complained.mock.calls.some((said) =>
+            said.some((part) =>
+              (part instanceof Error ? `${part.message} ${part.stack}` : String(part)).includes(
+                "There is nowhere to put this.",
+              ),
+            ),
+          ),
+        ).toBe(true);
+      });
     },
   );
 

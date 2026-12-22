@@ -151,7 +151,9 @@ describe("the entry the app declares", () => {
     expect(missing).toEqual([]);
     // There for a resource that asks, and left out for one that does not: so
     // the app's, which stands for both, has it as something that may be there.
-    expect(partsOf(handlersOf(OPERATIONS, true, undefined))["caller"]).toBe(": Caller");
+    // And a resource that asks has one entry without: of the request whose
+    // sender it could not find out.
+    expect(partsOf(handlersOf(OPERATIONS, true, undefined))["caller"]).toBe("?: Caller");
     expect(partsOf(handlersOf(OPERATIONS, false, undefined))["caller"]).toBeUndefined();
     expect(partsOf(appOf(undefined))["caller"]).toBe("?: Caller");
   });

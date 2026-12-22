@@ -175,6 +175,24 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
     response
 }
 
+/// What a request whose sender could not be found out is answered with: a 500,
+/// once the request is on record, that names it as any other answer does. The
+/// entry says what was asked for and of which record, by nobody named.
+async fn unidentified<A: Audit>(
+    audit: &A,
+    operation: AuditOperation,
+    key: Option<&str>,
+    arrived: &Arrived,
+) -> Response {
+    // An entry that could not be kept is said, as a failure of storage is. The
+    // answer is the same 500 either way.
+    if let Err(error) = handlers::unidentified(audit, operation, key, arrived).await {
+        tracing::error!("tasks: {error}");
+    }
+
+    naming(arrived, StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 /// A request body as the handlers take one: read up to the limit they declare
 /// and no further, as UTF-8 whatever a header claims, and parsed as JSON.
 /// Whatever is wrong with it is a value, and theirs to answer.
@@ -373,7 +391,13 @@ async fn create<R: TaskRepository, A: Audit, I: Identify>(
     request: Request,
 ) -> Response {
     let Some(caller) = who(&identify, &headers).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return unidentified(
+            &audit,
+            AuditOperation::Create,
+            None,
+            &arrived_of(&headers, peer),
+        )
+        .await;
     };
     let arrived = arrived_of(&headers, peer);
     let answer = if handlers::sends_csv(
@@ -418,7 +442,13 @@ async fn update<R: TaskRepository, A: Audit, I: Identify>(
     request: Request,
 ) -> Response {
     let Some(caller) = who(&identify, &headers).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return unidentified(
+            &audit,
+            AuditOperation::Update,
+            Some(&key_in(request.uri())),
+            &arrived_of(&headers, peer),
+        )
+        .await;
     };
     let arrived = arrived_of(&headers, peer);
     let key = key_in(request.uri());
@@ -445,7 +475,13 @@ async fn revise<R: TaskRepository, A: Audit, I: Identify>(
     request: Request,
 ) -> Response {
     let Some(caller) = who(&identify, &headers).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return unidentified(
+            &audit,
+            AuditOperation::Revise,
+            Some(&key_in(request.uri())),
+            &arrived_of(&headers, peer),
+        )
+        .await;
     };
     let arrived = arrived_of(&headers, peer);
     let key = key_in(request.uri());
@@ -472,7 +508,13 @@ async fn remove<R: TaskRepository, A: Audit, I: Identify>(
     uri: Uri,
 ) -> Response {
     let Some(caller) = who(&identify, &headers).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return unidentified(
+            &audit,
+            AuditOperation::Remove,
+            Some(&key_in(&uri)),
+            &arrived_of(&headers, peer),
+        )
+        .await;
     };
     let arrived = arrived_of(&headers, peer);
     let key = key_in(&uri);

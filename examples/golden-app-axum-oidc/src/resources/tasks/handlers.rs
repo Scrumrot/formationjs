@@ -1444,8 +1444,14 @@ fn undatable(input: &TaskInput) -> Vec<TaskIssue> {
             let message = if value.starts_with("0000-") {
                 "Must not be in the year 0000"
             } else if value
-                .strip_prefix("9999-12-31T23:59:59.999999")
-                .is_some_and(|rest| rest.starts_with(['5', '6', '7', '8', '9']))
+                .strip_prefix("9999-12-31T23:59:59.")
+                .map(|rest| {
+                    rest.chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>()
+                })
+                .and_then(|digits| format!("0.{digits}").parse::<f64>().ok())
+                .is_some_and(|fraction| fraction * 1e6 >= 999_999.5)
             {
                 "Must not round up into the year 10000"
             } else {
@@ -1924,6 +1930,36 @@ pub async fn recorded<A: Audit>(
         .await?;
 
     attempt
+}
+
+/// Puts on record a request whose sender could not be found out (`identify`
+/// failed): what was asked for, of which record, and the 500 it is answered
+/// with, by nobody named. Not by `Caller::Anonymous`, which is a caller with no
+/// proof of who they are, and is refused as one: this caller may have had
+/// every right, and nobody found out.
+///
+/// No operation above is asked such a request, there being no caller to hand
+/// it. So the routes call this themselves, before they answer.
+pub async fn unidentified<A: Audit>(
+    audit: &A,
+    operation: AuditOperation,
+    key: Option<&str>,
+    arrived: &Arrived,
+) -> Result<(), TaskStorageError> {
+    audit
+        .record(AuditEntry {
+            resource: "tasks",
+            operation,
+            key: key.map(str::to_string),
+            caller: None,
+            status: 500,
+            returned: None,
+            created: None,
+            arrived: arrived.clone(),
+        })
+        .await?;
+
+    Ok(())
 }
 
 #[cfg(test)]

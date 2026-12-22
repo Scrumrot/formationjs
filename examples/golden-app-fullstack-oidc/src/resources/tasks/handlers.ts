@@ -185,8 +185,12 @@ export type AuditEntry = Readonly<{
    * a create that made none.
    */
   key?: string;
-  /** Who tried, as the app identified them. */
-  caller: Caller;
+  /**
+   * Who tried, as the app identified them. Absent where it could not find out
+   * (`Identify` rejected), which is this service's failure: the request is
+   * answered 500, and is on record by nobody named.
+   */
+  caller?: Caller;
   /**
    * What the attempt was answered with. Something was changed for 200, 201 and
    * 204, and for nothing else.
@@ -752,9 +756,12 @@ const NOT_FOUND: TaskAnswer = { status: 404, body: { error: "not_found" } };
  * A record's version: a tag made from the record as it is answered, which goes
  * out as its `ETag`. Two answers carry one tag exactly when they carry one
  * record, so a client that sends a tag back is saying which record it read.
- * It is made from the record and held nowhere, so it is the same whichever
- * repository the record came from. (FNV-1a over the record's JSON, 64 bits:
- * enough to tell a record from what it was, and not a secret.)
+ * It is made from the record and held nowhere, so no repository has to keep
+ * one. It is a tag of the record as this service writes it out, and is good
+ * for this service over the repository it runs on: another may write the
+ * same fields in another order, and tag them otherwise. (FNV-1a over the
+ * record's JSON, 64 bits: enough to tell a record from what it was, and not
+ * a secret.)
  */
 const versionOf = (record: Task): string =>
   `"${new TextEncoder()
@@ -923,7 +930,8 @@ const undatable = (input: TaskInput): readonly TaskIssue[] =>
   [{ path: "dueOn", value: input.dueOn }].flatMap(({ path, value }) =>
     typeof value === "string" && value.startsWith("0000-")
       ? [{ path, message: "Must not be in the year 0000" }]
-      : typeof value === "string" && /^9999-12-31T23:59:59\.9{6}[5-9]/.test(value)
+      : typeof value === "string" &&
+          Number(`0${/^9999-12-31T23:59:59(\.\d+)/.exec(value)?.[1] ?? ""}`) * 1e6 >= 999_999.5
         ? [{ path, message: "Must not round up into the year 10000" }]
         : [],
   );
@@ -1808,7 +1816,11 @@ export const createTaskHandlers = (repository: TaskRepository, audit?: Audit): T
     // An entry, with its parts in the one order every entry has them in: what
     // was asked for, of which record, by whom, what it was answered with, and
     // how the request arrived.
-    const entry = (which: string | undefined, status: number, created?: number): AuditEntry => ({
+    const entry = (
+      which: string | undefined,
+      status: number,
+      created?: number,
+    ): AuditEntry & Readonly<{ caller: Caller }> => ({
       resource: "tasks",
       operation,
       ...(which === undefined ? {} : { key: which }),
@@ -1867,3 +1879,26 @@ export const createTaskHandlers = (repository: TaskRepository, audit?: Audit): T
       recorded("create", caller, undefined, arrived, handlers.createFromCsv(caller, sent, arrived)),
   };
 };
+
+/**
+ * What goes on record of an attempt whose sender could not be found out
+ * (`Identify` rejected): what was asked for, of which record, and the 500 it is
+ * answered with, by nobody named. Not by `anonymous`, which is a caller with
+ * no proof of who they are, and is refused as one: this caller may have had
+ * every right, and nobody found out.
+ *
+ * No handler is asked such a request, there being no caller to hand it. So
+ * whatever binds the handlers to a web framework puts this on record itself,
+ * before it lets the failure go on its way.
+ */
+export const unidentified = (
+  operation: AuditEntry["operation"],
+  key: string | undefined,
+  arrived: Arrived,
+): AuditEntry => ({
+  resource: "tasks",
+  operation,
+  ...(key === undefined ? {} : { key }),
+  status: 500,
+  ...arrived,
+});

@@ -75,6 +75,9 @@ export {
   WHOLE_PATTERN,
   emitHandlers,
   forbids,
+  UNIDENTIFIED,
+  askedFor,
+  askedLines,
   auditNote,
   onRecord,
   readsBody,
@@ -87,6 +90,7 @@ export {
   csvFilename,
   csvSpelled,
 } from "./emit-handlers.js";
+export type { CallerArgument } from "./emit-handlers.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";
 export {
   SECURITY_SCHEME,

@@ -338,9 +338,11 @@ const decodable = (path: string): string =>
  * under whatever path it likes (`app.register(appRoutes(repositories), { prefix:
  * "/api" })`). `createApp` registers it on an instance made for it.
  *
- * Two things are an instance's to decide and no plugin's. Made without the options
+ * Three things are an instance's to decide and no plugin's. Made without the options
  * `createApp` gives, yours answers a key that cannot be decoded, and one longer than
- * its `maxParamLength`, before any of these routes is asked.
+ * its `maxParamLength`, before any of these routes is asked. And it answers a failure
+ * as it was made to: left to itself, Fastify tells the caller the failure's own
+ * message. Give it an error handler like `createApp`'s.
  */
 export const appRoutes =
   (
@@ -394,6 +396,27 @@ export const createApp = (
     // a request, which is Node's to say (16 KiB of request line and headers,
     // unless it is started with another figure).
     routerOptions: { maxParamLength: Number.MAX_SAFE_INTEGER },
+  });
+
+  // What a caller is told of a failure here: that there was one. Left to itself
+  // Fastify answers a 500 with the failure's own message, which can be what a
+  // database said of a statement, and writes it nowhere. Why it failed is the
+  // operator's to read, so it is written to this process's output, and the
+  // answer is Fastify's own without it. A refusal of Fastify's own (a 4xx: a
+  // body in a type it does not read, say) is answered as Fastify words it.
+  app.setErrorHandler((error: unknown, _request, reply) => {
+    const status =
+      typeof error === "object" && error !== null && "statusCode" in error
+        ? error.statusCode
+        : undefined;
+
+    if (typeof status === "number" && status >= 400 && status < 500) return reply.send(error);
+
+    console.error(error);
+
+    return reply
+      .status(500)
+      .send({ statusCode: 500, error: "Internal Server Error", message: "Internal Server Error" });
   });
 
   void app.register(appRoutes(repositories, info, identify, audit));

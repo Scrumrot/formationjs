@@ -3410,6 +3410,11 @@ describe("where the Rust service differs, by name", () => {
       "9999-12-31T23:59:59.9999995Z",
       "9999-12-31T23:59:59.9999996Z",
       "9999-12-31T23:59:59.99999999999Z",
+      // A 4 where a rounding digit would be, and the same number as the first
+      // once it is read as one, which is how a database reads it.
+      "9999-12-31T23:59:59.99999949999999999Z",
+      // One digit shorter, it is a number below the half.
+      "9999-12-31T23:59:59.9999994999999999Z",
       "9999-12-31T23:59:59.9999994Z",
       "9999-12-31T23:59:59.999Z",
     ];
@@ -3431,6 +3436,8 @@ describe("where the Rust service differs, by name", () => {
       refused,
       refused,
       refused,
+      refused,
+      [201, "9999-12-31T23:59:59.999Z"],
       [201, "9999-12-31T23:59:59.999Z"],
       [201, "9999-12-31T23:59:59.999Z"],
     ]);

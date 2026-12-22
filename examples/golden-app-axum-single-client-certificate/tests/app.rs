@@ -118,6 +118,21 @@ impl Identify for NamedBy {
     }
 }
 
+/// Whoever is calling cannot be found out: what a way of identifying callers
+/// answers when it could not do its work (the keys a token is checked against
+/// could not be fetched, say). The service's own failure, and no refusal.
+#[derive(Clone)]
+struct Unknown;
+
+impl Identify for Unknown {
+    async fn identify(
+        &self,
+        _header: &(dyn Fn(&str) -> Option<String> + Sync),
+    ) -> Result<Caller, IdentifyError> {
+        Err("The provider's keys could not be had.".into())
+    }
+}
+
 /// A caller the app could not identify: a request that says nothing of who sent it.
 fn nobody() -> As {
     As(Caller::Anonymous)
@@ -3282,6 +3297,70 @@ async fn what_a_caller_with_none_of_the_roles_asked_for_tried_is_on_record_as_re
         asked.len() - if keeps_reads() { 0 } else { of_a_read },
         "refusals held to their entry, of {asked:?}"
     );
+}
+
+// The service's own failure, and no refusal: it could not find out who was
+// calling. No operation is asked such a request, there being no caller to
+// hand it, and it used to go by unrecorded, answered 500 with nothing that
+// named it: with a provider out of reach, every attempt to change a record
+// left no trace. It is on record as the 500 it is answered with, by nobody
+// named, and not by `Caller::Anonymous`, who is refused and not failed.
+#[tokio::test]
+async fn what_was_tried_when_the_caller_could_not_be_found_out_is_on_record_and_named() {
+    for (resource, operation, _) in ruled() {
+        let Some(tried) = recorded_as(operation) else {
+            continue;
+        };
+
+        if !asks(resource) {
+            continue;
+        }
+
+        let kept = Kept::default();
+        let answer = attempt(
+            &app::memory_app_with(kept.clone(), Unknown),
+            resource,
+            operation,
+        )
+        .await;
+
+        assert_eq!(
+            answer.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{operation} {resource}"
+        );
+        assert_eq!(
+            on_record(&kept),
+            [written(
+                tried,
+                &AuditEntry {
+                    resource,
+                    // Named above, as it is written out.
+                    operation: AuditOperation::Create,
+                    key: (operation != "create" && operation != "list")
+                        .then(|| "nothing".to_string()),
+                    caller: None,
+                    status: 500,
+                    returned: None,
+                    created: None,
+                    arrived: unsaid(),
+                }
+            )],
+            "{operation} {resource}: what was put on record"
+        );
+        // Which request failed is on record like any other's, and the answer
+        // names it: a 500 is the answer somebody is likeliest to report.
+        assert_eq!(
+            answer
+                .headers
+                .get("x-request-id")
+                .and_then(|id| id.to_str().ok()),
+            whole(&kept)
+                .first()
+                .map(|entry| entry.arrived.request.as_str()),
+            "{operation} {resource}: the request the answer names"
+        );
+    }
 }
 
 #[tokio::test]

@@ -2,15 +2,20 @@ import type { Operation, Resource } from "@formationjs/resource";
 import { supports } from "@formationjs/resource";
 import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
 import { answersRecord } from "@formationjs/server-kit";
+import type { CallerArgument } from "@formationjs/server-kit";
 import {
   ARRIVAL_OF,
   ARRIVED_TYPE,
+  AUDIT_ENTRY_TYPE,
   AUDIT_TYPE,
   IDENTIFY_TYPE,
   REQUEST_ID_HEADER,
   ROUTES_MODULE,
   access,
+  UNIDENTIFIED,
   arrivalImport,
+  askedFor,
+  askedLines,
   arrivalOf,
   auditNote,
   keyText,
@@ -383,7 +388,10 @@ const ownParser: readonly string[] = [
 
 /**
  * `who` is the caller as a handler's first argument, with its comma, where the
- * resource asks who is calling, and nothing where it does not.
+ * resource asks who is calling, and nothing where it does not. It is told
+ * which route it is in, and the record the route names where it names one:
+ * a route that is put on record asks in a way that can say what was tried
+ * should the caller not be found out (`askedFor`, in the kit).
  *
  * `how` is how the request arrived as a handler's last argument, with its
  * comma, for an operation that is put on record, and nothing for one that is
@@ -391,7 +399,7 @@ const ownParser: readonly string[] = [
  */
 const routes = (
   key: string,
-  who: string,
+  who: CallerArgument,
   how: (operation: Operation) => string,
 ): Readonly<Record<Operation, readonly string[]>> => {
   const params = `{ Params: Readonly<{ ${keyText(key)}: string }> }`;
@@ -413,13 +421,13 @@ const routes = (
       "reply,",
       // The URL as it was sent, and not `request.query`: the handlers read the
       // query themselves, so that every binding's list was asked the same thing.
-      `await handlers.list(${who}request.url, request.headers.accept${how("list")}),`,
+      `await handlers.list(${who("list", "list")}request.url, request.headers.accept${how("list")}),`,
       ");",
       "});",
     ],
     read: [
       `app.get<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.read(${who}${own}${how("read")})),`,
+      `send(request, reply, await handlers.read(${who("read", "read", own)}${own}${how("read")})),`,
       ");",
     ],
     create: [
@@ -432,22 +440,22 @@ const routes = (
       "request,",
       "reply,",
       `sendsCsv(request.headers["content-type"])`,
-      `? await handlers.createFromCsv(${who}() => fileOf(request.raw)${how("create")})`,
-      `: await handlers.create(${who}() => bodyOf(request.raw)${how("create")}),`,
+      `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request.raw)${how("create")})`,
+      `: await handlers.create(${who("create", "create")}() => bodyOf(request.raw)${how("create")}),`,
       "),",
       ");",
     ],
     update: [
       `app.put<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.update(${who}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
+      `send(request, reply, await handlers.update(${who("update", "update", own)}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
       ");",
       `app.patch<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.revise(${who}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
+      `send(request, reply, await handlers.revise(${who("update", "revise", own)}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
       ");",
     ],
     delete: [
       `app.delete<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.remove(${who}${own}, request.headers["if-match"]${how("delete")})),`,
+      `send(request, reply, await handlers.remove(${who("delete", "remove", own)}${own}, request.headers["if-match"]${how("delete")})),`,
       ");",
     ],
   };
@@ -489,8 +497,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
   // record: its writes, and its reads too in a project that keeps those. The
   // kit's answer, which is the one the handlers were written by.
   const recorded = putsOnRecord(resource, server.audited);
-  const route = routes(key, guarded ? "await caller(request), " : "", (operation) =>
-    onRecord(operation, server.audited) ? ", arrival(request, reply)" : "",
+  const route = routes(
+    key,
+    askedFor(guarded, server.audited, { request: "request", both: "request, reply" }),
+    (operation) => (onRecord(operation, server.audited) ? ", arrival(request, reply)" : ""),
   );
 
   return [
@@ -500,8 +510,8 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(recorded || readsBody(resource) ? [""] : []),
     `import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : [])].join(", ")} } from "./${server.handlersModule}";`,
-    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
@@ -555,8 +565,17 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
           "// in which one sent twice is one not sent. Read from the request as Node took",
           "// it in (`request.raw`): `request.headers` has already joined the two, or kept",
           "// the first. `inject` fills the same list in, one entry for each value given.",
-          "const caller = (request: FastifyRequest) =>",
+          "// `async`, so that an `identify` that throws where it stands has failed as",
+          "// one that rejects has.",
+          "const caller = async (request: FastifyRequest) =>",
           "identify((name) => sentOnce(request.raw.rawHeaders, name));",
+          ...(recorded
+            ? askedLines({
+                parameters: "request: FastifyRequest, reply: FastifyReply",
+                request: "request",
+                both: "request, reply",
+              })
+            : []),
         ]
       : []),
     "",

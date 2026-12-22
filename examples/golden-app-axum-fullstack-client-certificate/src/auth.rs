@@ -508,6 +508,7 @@ pub fn identify_from(
     let issuer_header = read("CLIENT_CERT_ISSUER_HEADER");
     let issuers = read("CLIENT_CERT_ISSUERS");
     let verified_header = read("CLIENT_CERT_VERIFIED_HEADER");
+    let verified_value = read("CLIENT_CERT_VERIFIED_VALUE");
     let roles = read("CLIENT_CERT_ROLES");
 
     if subject_header.is_empty() {
@@ -529,6 +530,16 @@ pub fn identify_from(
         ));
     }
 
+    // The value with no header to find it in turned nothing on, and read, to
+    // whoever set it, as a check that is on: a header's name misspelt left
+    // every request unasked.
+    if !verified_value.is_empty() && verified_header.is_empty() {
+        return Err(
+            "CLIENT_CERT_VERIFIED_VALUE is set and CLIENT_CERT_VERIFIED_HEADER is not. The two go together: CLIENT_CERT_VERIFIED_HEADER says where the proxy writes whether a certificate held, and CLIENT_CERT_VERIFIED_VALUE what it writes when one did. With no header named nothing is asked of a request, and whoever a subject is named for is let in as if the proxy had checked. Set CLIENT_CERT_VERIFIED_HEADER, or take CLIENT_CERT_VERIFIED_VALUE out."
+                .to_string(),
+        );
+    }
+
     let settings = Settings {
         subject_header,
         issuers: if issuers.is_empty() {
@@ -545,7 +556,7 @@ pub fn identify_from(
             // around it let go. As it was written, a line end after the word
             // (a secret kept in a file has one) was part of what the header
             // had to say, no proxy says it, and every caller was nobody.
-            value: Some(read("CLIENT_CERT_VERIFIED_VALUE"))
+            value: Some(verified_value)
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| VERIFIED.to_string()),
         }),

@@ -2,14 +2,19 @@ import type { Operation, Resource } from "@formationjs/resource";
 import { supports } from "@formationjs/resource";
 import type { ApiAdapter, ApiAdapterInput } from "@formationjs/server-kit";
 import { answersRecord } from "@formationjs/server-kit";
+import type { CallerArgument } from "@formationjs/server-kit";
 import {
   ARRIVAL_OF,
   ARRIVED_TYPE,
+  AUDIT_ENTRY_TYPE,
   AUDIT_TYPE,
   IDENTIFY_TYPE,
   REQUEST_ID_HEADER,
   ROUTES_MODULE,
+  UNIDENTIFIED,
   arrivalImport,
+  askedFor,
+  askedLines,
   arrivalOf,
   auditNote,
   nounOf,
@@ -409,7 +414,10 @@ const fileOf: readonly string[] = [
 
 /**
  * `who` is the caller as a handler's first argument, with its comma, where the
- * resource asks who is calling, and nothing where it does not.
+ * resource asks who is calling, and nothing where it does not. It is told
+ * which route it is in, and the record the route names where it names one:
+ * a route that is put on record asks in a way that can say what was tried
+ * should the caller not be found out (`askedFor`, in the kit).
  *
  * `how` is how the request arrived as a handler's last argument, with its
  * comma, for an operation that is put on record, and nothing for one that is
@@ -417,7 +425,7 @@ const fileOf: readonly string[] = [
  */
 const routes = (
   key: string,
-  who: string,
+  who: CallerArgument,
   how: (operation: Operation) => string,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
@@ -430,11 +438,11 @@ const routes = (
     "",
     // The URL and not Hono's reading of its query: the handlers read the query
     // themselves, so that every binding's list was asked the same thing.
-    `return send(c, await handlers.list(${who}c.req.url, c.req.header("Accept")${how("list")}));`,
+    `return send(c, await handlers.list(${who("list", "list")}c.req.url, c.req.header("Accept")${how("list")}));`,
     "});",
   ],
   read: [
-    `app.get("/:${key}", async (c) => send(c, await handlers.read(${who}c.req.param("${key}")${how("read")})));`,
+    `app.get("/:${key}", async (c) => send(c, await handlers.read(${who("read", "read", `c.req.param("${key}")`)}c.req.param("${key}")${how("read")})));`,
   ],
   // A body is handed over as a way of reading it. The handlers call it once
   // they know the caller may, so one who may not is refused with it unread.
@@ -445,22 +453,22 @@ const routes = (
     "send(",
     "c,",
     `sendsCsv(c.req.header("Content-Type"))`,
-    `? await handlers.createFromCsv(${who}() => fileOf(c)${how("create")})`,
-    `: await handlers.create(${who}() => bodyOf(c)${how("create")}),`,
+    `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(c)${how("create")})`,
+    `: await handlers.create(${who("create", "create")}() => bodyOf(c)${how("create")}),`,
     "),",
     ");",
   ],
   update: [
     `app.put("/:${key}", async (c) =>`,
-    `send(c, await handlers.update(${who}c.req.param("${key}"), () => bodyOf(c), c.req.header("If-Match")${how("update")})),`,
+    `send(c, await handlers.update(${who("update", "update", `c.req.param("${key}")`)}c.req.param("${key}"), () => bodyOf(c), c.req.header("If-Match")${how("update")})),`,
     ");",
     `app.patch("/:${key}", async (c) =>`,
-    `send(c, await handlers.revise(${who}c.req.param("${key}"), () => bodyOf(c), c.req.header("If-Match")${how("update")})),`,
+    `send(c, await handlers.revise(${who("update", "revise", `c.req.param("${key}")`)}c.req.param("${key}"), () => bodyOf(c), c.req.header("If-Match")${how("update")})),`,
     ");",
   ],
   delete: [
     `app.delete("/:${key}", async (c) =>`,
-    `send(c, await handlers.remove(${who}c.req.param("${key}"), c.req.header("If-Match")${how("delete")})),`,
+    `send(c, await handlers.remove(${who("delete", "remove", `c.req.param("${key}")`)}c.req.param("${key}"), c.req.header("If-Match")${how("delete")})),`,
     ");",
   ],
 });
@@ -501,8 +509,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
   // record: its writes, and its reads too in a project that keeps those. The
   // kit's answer, which is the one the handlers were written by.
   const recorded = putsOnRecord(resource, server.audited);
-  const route = routes(key, guarded ? "await caller(c), " : "", (operation) =>
-    onRecord(operation, server.audited) ? ", arrival(c)" : "",
+  const route = routes(
+    key,
+    askedFor(guarded, server.audited, { request: "c", both: "c" }),
+    (operation) => (onRecord(operation, server.audited) ? ", arrival(c)" : ""),
   );
 
   return [
@@ -512,8 +522,8 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     `import { Hono } from "hono";`,
     `import type { Context } from "hono";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : [])].join(", ")} } from "./${server.handlersModule}";`,
-    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
@@ -549,8 +559,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(guarded
       ? [
           "// Who sent a request: the app's `identify`, handed a way of reading a header",
-          "// in which one sent twice is one not sent.",
-          "const caller = (c: Context) => identify(headerOf(c));",
+          "// in which one sent twice is one not sent. `async`, so that an `identify`",
+          "// that throws where it stands has failed as one that rejects has.",
+          "const caller = async (c: Context) => identify(headerOf(c));",
+          ...(recorded ? askedLines({ parameters: "c: Context", request: "c", both: "c" }) : []),
         ]
       : []),
     "",

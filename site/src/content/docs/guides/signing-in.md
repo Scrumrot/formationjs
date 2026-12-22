@@ -159,7 +159,7 @@ caller is, and gives them the roles written for that subject. It adds no depende
 | `CLIENT_CERT_ISSUER_HEADER`   | with the next, or not at all: the header the proxy writes the issuer in                                                                    |
 | `CLIENT_CERT_ISSUERS`         | with the one before, or not at all: the issuers whose certificates count, as a JSON list                                                   |
 | `CLIENT_CERT_VERIFIED_HEADER` | optional: where the proxy says whether the certificate held                                                                                |
-| `CLIENT_CERT_VERIFIED_VALUE`  | optional: what that header says of one that held. Default `SUCCESS`                                                                        |
+| `CLIENT_CERT_VERIFIED_VALUE`  | optional: what that header says of one that held. Default `SUCCESS`. Set without that header, the server does not start                    |
 | `CLIENT_CERT_ROLES`           | optional: who has which roles, as JSON: `{ "<subject>": ["maintainer"] }`                                                                  |
 
 **Say whose certificates count.** Any authority the proxy trusts can write any subject.

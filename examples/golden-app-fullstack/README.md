@@ -680,7 +680,7 @@ It reads these when the server starts, and the server does not start without the
 | `CLIENT_CERT_ISSUER_HEADER`   | with the next, or not at all. The header the proxy writes the certificate's issuer in. For an AWS Application Load Balancer that verifies, `X-Amzn-Mtls-Clientcert-Issuer` |
 | `CLIENT_CERT_ISSUERS`         | with the one before, or not at all. The issuers whose certificates sign people in, as a JSON list of names: `["<issuer>"]`                                                 |
 | `CLIENT_CERT_VERIFIED_HEADER` | optional. The header in which the proxy says whether the certificate held, for a proxy that can pass a request on either way                                               |
-| `CLIENT_CERT_VERIFIED_VALUE`  | optional. What that header says of a certificate that held. Default `SUCCESS`, which is nginx's word                                                                       |
+| `CLIENT_CERT_VERIFIED_VALUE`  | optional. What that header says of a certificate that held. Default `SUCCESS`, which is nginx's word. Set without that header, the server does not start                   |
 | `CLIENT_CERT_ROLES`           | optional. Who has which roles, as JSON: `{ "<subject>": ["maintainer"] }`                                                                                                  |
 
 The caller is the certificate's subject, whole, exactly as the proxy wrote it, such as
@@ -1075,12 +1075,15 @@ Two things come with it, and both are yours to weigh before it is turned on:
 Neither is decided here. How long entries are kept, and who may read them, is decided
 where the server's output is collected.
 
-Two limits, of this record with reads in it as without:
+Two things to read it by, with reads in it as without:
 
-- **A request whose caller could not be worked out leaves no entry.** Where a resource
-  asks who is calling and finding that out fails outright (the identity provider's keys
-  cannot be fetched, say), the request is answered `500` before any handler runs, and
-  nothing is put on record of it. The server's own output says what failed.
+- **A request whose caller could not be worked out is on record by nobody named.** Where
+  a resource asks who is calling and finding that out fails outright (the identity
+  provider's keys cannot be fetched, say), the request is answered `500` before any
+  handler runs. Its entry says what was asked for and of which record, with `500` and no
+  `"caller"`. Not `anonymous`, who is somebody with no proof and is refused: this caller
+  may have had every right, and nobody found out. The server's own output says what
+  failed.
 - **A request the time limit gave up on may be on record as answered.** Its caller was
   told `408`, and the work went on to its end and was put on record as what it came to:
   `200`, for a read. So the record can say a read was answered that nobody received. It

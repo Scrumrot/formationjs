@@ -12,8 +12,9 @@ import {
   TOO_LARGE,
   createTaskHandlers,
   sendsCsv,
+  unidentified,
 } from "./handlers";
-import type { Arrived, Audit, Identify, TaskAnswer } from "./handlers";
+import type { Arrived, Audit, AuditEntry, Identify, TaskAnswer } from "./handlers";
 import type { TaskRepository } from "./repository";
 
 /** Hono's response for an answer. Everything it says was decided in `./handlers`. */
@@ -512,8 +513,23 @@ export const createTaskRoutes = (
   const app = new Hono();
   const handlers = createTaskHandlers(repository, audit);
   // Who sent a request: the app's `identify`, handed a way of reading a header
-  // in which one sent twice is one not sent.
-  const caller = (c: Context) => identify(headerOf(c));
+  // in which one sent twice is one not sent. `async`, so that an `identify`
+  // that throws where it stands has failed as one that rejects has.
+  const caller = async (c: Context) => identify(headerOf(c));
+  // Who sent a request that is put on record. Where that could not be found out
+  // (the keys a token is checked against could not be fetched, say), the request
+  // goes on record before the failure goes on its way: as the 500 it is answered
+  // with, by nobody named, under the id the answer carries. A route asks this
+  // before it asks how the request arrived, so a request that fails here is
+  // given its id here, and any other where it is handed on: one id either way.
+  const asked = (c: Context, operation: AuditEntry["operation"], key?: string) =>
+    caller(c).catch(async (failure: unknown) => {
+      const arrived = arrival(c);
+
+      await audit?.(unidentified(operation, key, arrived));
+
+      throw failure;
+    });
 
   app.get("/", async (c) => {
     // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
@@ -531,15 +547,15 @@ export const createTaskRoutes = (
     send(
       c,
       sendsCsv(c.req.header("Content-Type"))
-        ? await handlers.createFromCsv(await caller(c), () => fileOf(c), arrival(c))
-        : await handlers.create(await caller(c), () => bodyOf(c), arrival(c)),
+        ? await handlers.createFromCsv(await asked(c, "create"), () => fileOf(c), arrival(c))
+        : await handlers.create(await asked(c, "create"), () => bodyOf(c), arrival(c)),
     ),
   );
   app.put("/:taskKey", async (c) =>
     send(
       c,
       await handlers.update(
-        await caller(c),
+        await asked(c, "update", c.req.param("taskKey")),
         c.req.param("taskKey"),
         () => bodyOf(c),
         c.req.header("If-Match"),
@@ -551,7 +567,7 @@ export const createTaskRoutes = (
     send(
       c,
       await handlers.revise(
-        await caller(c),
+        await asked(c, "revise", c.req.param("taskKey")),
         c.req.param("taskKey"),
         () => bodyOf(c),
         c.req.header("If-Match"),
@@ -563,7 +579,7 @@ export const createTaskRoutes = (
     send(
       c,
       await handlers.remove(
-        await caller(c),
+        await asked(c, "remove", c.req.param("taskKey")),
         c.req.param("taskKey"),
         c.req.header("If-Match"),
         arrival(c),
