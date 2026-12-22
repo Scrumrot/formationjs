@@ -288,8 +288,11 @@ const typedAs = (
   const parts = typeParts(type);
   // A built-in type by its own name, whatever schema a dump puts in front of
   // it: `pg_catalog.int4`, or `public.citext`, which is an extension's.
-  const built = BUILT_IN[parts.name];
-  const changed = CHANGED[parts.name];
+  // Own keys only: a type is any text a file holds, and "valueOf" or
+  // "constructor" found the function every object inherits, which threw
+  // when called or wrote `"type": [null, "null"]`.
+  const built = Object.hasOwn(BUILT_IN, parts.name) ? BUILT_IN[parts.name] : undefined;
+  const changed = Object.hasOwn(CHANGED, parts.name) ? CHANGED[parts.name] : undefined;
 
   return built === undefined
     ? {
@@ -375,6 +378,11 @@ const withRule = (keywords: Keywords, rule: Rule, mapped: Mapped): Keywords | un
       if (!numeric) return undefined;
 
       const value = rule.value;
+
+      // Past 2^53 a number is not the one written: `'9007199254740993'::bigint`
+      // reads as 9007199254740992, and a maximum of that refuses the value the
+      // table holds. Left out, as `one-of` leaves out such a value.
+      if (mapped.kind !== "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER) return undefined;
 
       return {
         ...keywords,

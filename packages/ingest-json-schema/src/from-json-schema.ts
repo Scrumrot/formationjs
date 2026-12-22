@@ -31,7 +31,14 @@ import {
 
 import type { JsonRecord } from "./select.js";
 import { OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
-import { isNullSchema, isRecord, own, resolvePointer, selectSchema } from "./select.js";
+import {
+  isNullSchema,
+  isRecord,
+  own,
+  pointerSegments,
+  resolvePointer,
+  selectSchema,
+} from "./select.js";
 
 /**
  * JSON Schema (2020-12, with the draft-04/07 and OpenAPI 3.0 spellings people
@@ -149,6 +156,17 @@ const compiles = (pattern: string): boolean => patternRegExp(pattern) !== undefi
  * would be validated by nothing and carried by nothing, in silence.
  */
 const PROTOTYPE_KEY = "__proto__";
+
+/**
+ * A property name whose rules a field keeps: one a dotted path can hold, and
+ * not one JavaScript gives every object already. `fieldOf` reads any other as
+ * a field of any value, unchecked, so whatever must be told apart by the
+ * value under a name (a union's discriminator) asks this, not
+ * `isAddressable` alone: a validator told to choose by "toString" threw at
+ * the first value it was given.
+ */
+const keepsRules = (name: string): boolean =>
+  isAddressable(name) && name !== PROTOTYPE_KEY && !INHERITED_NAMES.includes(name);
 
 const constraint = <T>(value: T | undefined): Constraint<T> | undefined =>
   value === undefined ? undefined : { value };
@@ -1614,7 +1632,10 @@ const referred = (
   if (target === undefined) {
     return {
       kind: "unsupported",
-      reason: `$ref "${cited(reference)}" points at nothing`,
+      reason:
+        pointerSegments(reference) === undefined
+          ? `$ref "${cited(reference)}" names an anchor, which is not followed (only a "#/…" pointer inside the document resolves)`
+          : `$ref "${cited(reference)}" points at nothing`,
       code: "schema/ref-unresolved",
     };
   }
@@ -2404,7 +2425,7 @@ const mediaTypesOf = (alternatives: readonly unknown[]): readonly string[] | und
  * validator told to choose by it throws at the first value it is given: such
  * a union is checked against each branch in turn, as one that names nothing.
  *
- * Nor is it a property whose name no field can have (`isAddressable`). Such
+ * Nor is it a property whose rules no field keeps (`keepsRules`). Such
  * a property is read as a field nothing is generated for, of any value, in
  * every branch: no branch pins it once it is read, and a validator told to
  * choose by `"a.b"` threw as the module that holds it was loaded.
@@ -2422,7 +2443,7 @@ const discriminatorOf = (
   return first === undefined
     ? undefined
     : [...(named === undefined ? [] : [named]), ...Object.keys(propertiesOf(first.record))]
-        .filter(isAddressable)
+        .filter(keepsRules)
         .find((name) => {
           const pins = branches.map((branch) =>
             // `own` finds nothing for a branch without the property, and

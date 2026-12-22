@@ -1763,6 +1763,9 @@ describe("the Rust service answers as the TypeScript one does", () => {
           "text/*",
           "application/json",
           "text/csvx",
+          // Nothing before the semicolon is no type, `text/csv` a parameter.
+          ";text/csv",
+          "text/html,;text/csv",
         ];
 
         const asked = async (): Promise<readonly Readonly<Record<string, unknown>>[]> => {
@@ -2005,6 +2008,9 @@ describe("the Rust service answers as the TypeScript one does", () => {
           "text/*",
           "application/json",
           "text/csvx",
+          // Nothing before the semicolon is no type, `text/csv` a parameter.
+          ";text/csv",
+          "text/html,;text/csv",
         ];
 
         const asked = async (): Promise<readonly Readonly<Record<string, unknown>>[]> => {
@@ -2880,7 +2886,9 @@ describe.each(STORAGES)("a write that names the version it may go over, $name", 
     // No spelling here names what is there. Cut at its commas, the first is
     // three pieces and the middle one a `*`; the second is no tag; and a
     // `*` in a list is not the `*` that stands alone. Nor is a tag with no
-    // quotes round it, or with something before them.
+    // quotes round it, or with something before them. Nor a `*` or a tag
+    // beside a byte past ASCII, which axum cannot read as text, and which
+    // Node read as a blank about the `*`.
     const tag = several.etag ?? "";
     const astray = await [
       '"foo,*,bar"',
@@ -2889,6 +2897,9 @@ describe.each(STORAGES)("a write that names the version it may go over, $name", 
       tag.slice(1, -1),
       `x${tag}`,
       `${tag} ${tag}`,
+      "\xa0*",
+      "*\xa0",
+      `${tag}\xa0`,
     ].reduce<Promise<readonly unknown[]>>(
       async (before, ifMatch) => [
         ...(await before),
@@ -2942,7 +2953,7 @@ describe.each(STORAGES)("a write that names the version it may go over, $name", 
     expect(fromRust).toEqual({
       statuses: [201, 200, 200, 412, 412, 412, 200, 200, 200, 200, 200, 404, 404, 204, 404],
       refusals: [{ error: "changed" }, { error: "changed" }, { error: "changed" }],
-      astray: Array.from({ length: 6 }, () => [412, { error: "changed" }]),
+      astray: Array.from({ length: 9 }, () => [412, { error: "changed" }]),
       spaced: 200,
       tagged: [true, true, true, true, true, true, true],
       sameWhereRead: true,

@@ -103,6 +103,21 @@ describe("reading statements", () => {
     ]);
   });
 
+  it("opens a comment inside a comment where its `/` and `*` came in two atoms", () => {
+    // `1*/*/* */`: a `*`, a comment, and one inside that. The `/` of the
+    // inner opening was left over from the outer one's atom: read alone, it
+    // opened nothing, the inner `*/` closed the outer comment, and a table
+    // written inside the comment was read as one.
+    const statements = statementsOf(
+      "SELECT 1*/*/* */; CREATE TABLE public.ghost (id integer PRIMARY KEY); */ 2; CREATE TABLE b (y int);",
+    );
+
+    expect(statements.map((statement) => texts(statement).slice(0, 3))).toEqual([
+      ["word:SELECT"],
+      ["word:CREATE", "word:TABLE", "word:b"],
+    ]);
+  });
+
   it("passes over psql's backslash lines, which pg_dump 17.6 and later writes", () => {
     const statements = statementsOf(
       "\\restrict AbC123\nCREATE TABLE a (x int);\n\\unrestrict AbC123\n",
@@ -121,6 +136,37 @@ describe("reading statements", () => {
     // The `E` is the string's, not a word before it.
     expect(texts(escaped)).not.toContain("word:E");
     expect(texts(plain)).toContain("string:C:\\");
+  });
+
+  it("reads an escape string's octal, hex and Unicode escapes as Postgres does", () => {
+    const [read] = statementsOf(
+      "COMMENT ON TABLE a IS E'\\x09|^\\x41+$|\\101\\1014|\\u00e9\\U0001F600|\\x|\\xg|\\501|\\q';",
+    );
+
+    // `\501` is kept to a byte as Postgres keeps it, which is `A`; `\x`
+    // with no digit after it is an `x`, as any other letter is itself.
+    expect(texts(read)).toContain("string:\t|^A+$|AA4|é😀|x|xg|A|q");
+  });
+
+  it("reads an escape string whose escape is no character as unread, written as it is", () => {
+    // A byte past ASCII is part of a character only with the bytes around it,
+    // and Postgres refuses a NUL and a half of a surrogate pair: none is a
+    // character this can say, and none is guessed at.
+    const statements = statementsOf(
+      [
+        "COMMENT ON TABLE a IS E'caf\\xe9';",
+        "COMMENT ON TABLE b IS E'\\0';",
+        "COMMENT ON TABLE c IS E'\\uD83D\\uDE00';",
+        "COMMENT ON TABLE d IS E'\\u12';",
+      ].join("\n"),
+    );
+
+    expect(statements.map((statement) => texts(statement).at(-1))).toEqual([
+      "unread:E'caf\\xe9'",
+      "unread:E'\\0'",
+      "unread:E'\\uD83D\\uDE00'",
+      "unread:E'\\u12'",
+    ]);
   });
 
   it("closes a dollar body at its own tag and at no other", () => {

@@ -303,6 +303,43 @@ describe("a word read by where it stands", () => {
     expect(column(dump, "ratio")?.default).toMatchObject({ kind: "literal", value: "0.5" });
   });
 
+  it("reads the words of a default's value as the value's, where the value still runs on", () => {
+    // A default runs on through an operator, `IS`, `FROM` and a `CASE` to its
+    // `END`: the `NOT NULL` and `NULL` there are the value's, and read as
+    // the column's they made a column that allows null refuse it.
+    const dump = read(
+      [
+        "CREATE TABLE t (",
+        "  id integer PRIMARY KEY,",
+        "  has_user boolean DEFAULT CASE WHEN current_user IS NOT NULL THEN true ELSE NULL END,",
+        "  same boolean DEFAULT 1 IS NOT DISTINCT FROM NULL,",
+        "  sum integer DEFAULT 1 + NULL,",
+        "  flag boolean DEFAULT CASE WHEN true THEN NULL END NOT NULL",
+        ");",
+      ].join("\n"),
+    );
+
+    expect(column(dump, "has_user")).toMatchObject({
+      notNull: false,
+      default: {
+        kind: "expression",
+        text: "CASE WHEN current_user IS NOT NULL THEN true ELSE NULL END",
+      },
+    });
+    expect(column(dump, "same")).toMatchObject({
+      notNull: false,
+      default: { kind: "expression", text: "1 IS NOT DISTINCT FROM NULL" },
+    });
+    expect(column(dump, "sum")).toMatchObject({
+      notNull: false,
+      default: { kind: "expression", text: "1 + NULL" },
+    });
+    expect(column(dump, "flag")).toMatchObject({
+      notNull: true,
+      default: { kind: "expression", text: "CASE WHEN true THEN NULL END" },
+    });
+  });
+
   it("reads NOT NULL written apart from its column, as Postgres 18 lets it be", () => {
     const dump = read(
       [

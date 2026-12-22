@@ -728,6 +728,24 @@ describe("the front, asked over HTTP", () => {
     expect(await coded("identity, GZIP ; Q=0.000")).toBeNull();
   });
 
+  it("reads Accept-Encoding as the Rust server does: a weight as HTTP writes one, and a line of ASCII", async () => {
+    const { at } = await staged();
+    const coded = async (reads: string): Promise<string | null> =>
+      (
+        await fetch(`${at}/assets/index-abc123.js`, { headers: { "accept-encoding": reads } })
+      ).headers.get("content-encoding");
+
+    // No weight HTTP writes, and so no refusal: a weight is `q=` straight
+    // before at most three decimals.
+    expect(await coded("gzip;q=0.0000")).toBe("gzip");
+    expect(await coded("gzip;q= 0")).toBe("gzip");
+    expect(await coded("gzip;q=NaN")).toBe("gzip");
+    // A byte past ASCII makes the line no text to the Rust server, which
+    // reads it as nothing: `trim` took \xa0 for a blank, and read gzip.
+    expect(await coded("\xa0gzip")).toBeNull();
+    expect(await coded("gzip, caf\xe9")).toBeNull();
+  });
+
   it("answers a question about a file without sending the file", async () => {
     const { at } = await staged();
     const head = await fetch(`${at}/assets/index-abc123.js`, {

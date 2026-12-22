@@ -370,9 +370,12 @@ const asksForCsv = (accept: string | undefined): boolean => {
 
   // Each entry as the type it names and its weight, in thousandths.
   const entries = (accept.match(/(?:[^",]|"(?:[^"\\]|\\.)*")+/g) ?? []).map((entry) => {
-    const [type = "", ...parameters] = (entry.match(/(?:[^";]|"(?:[^"\\]|\\.)*")+/g) ?? []).map(
-      (part) => part.replace(/^[ \t]+|[ \t]+$/g, ""),
-    );
+    // Every piece between its semicolons, an empty one too: what is before the
+    // first is the type, and `;text/csv` names none. Left out, the empty piece
+    // made the parameter after it the type.
+    const [type = "", ...parameters] = (
+      `;${entry}`.match(/;(?:[^";]|"(?:[^"\\]|\\.)*")*/g) ?? []
+    ).map((part) => part.slice(1).replace(/^[ \t]+|[ \t]+$/g, ""));
     // The least of the weights an entry states, and 1 where it states none. One
     // weight is all HTTP gives an entry: of two, a weight of nothing is the one
     // that is believed, as it was when only that weight was looked for.

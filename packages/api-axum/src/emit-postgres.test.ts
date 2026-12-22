@@ -524,6 +524,19 @@ describe("the statement that stores a file of records", () => {
   const steps = (statement: string): readonly string[] =>
     [...statement.matchAll(/(?:^with |^)("[a-z_]+") as \(/gm)].map((match) => match[1] ?? "");
 
+  it("takes each value out of the row it was sent in by its own name, a `$1` in it and all", () => {
+    // The statement's parameter was written and then replaced by the row
+    // each value is read from, and a `$1` in a property's name, which is
+    // the name's text, was replaced with it.
+    const statement = createAll(
+      postgres([field("price$1", text), field("cost$12", whole)], { key: "price$1" }),
+    );
+
+    expect(statement).toContain(`("sent"."value"->>'price$1')::text`);
+    expect(statement).toContain(`("sent"."value"->>'cost$12')::bigint`);
+    expect(statement).not.toContain(`'price"sent"`);
+  });
+
   it("names its steps sent, refused and stored where no table it reads is called that", () => {
     const statement = createAll(postgres([field("code", text)], { key: "code" }));
 
