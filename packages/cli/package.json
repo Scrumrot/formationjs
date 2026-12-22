@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/cli",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "The formation command line: generate a form, a resource's server side, or a whole project, from a schema.",
   "keywords": [
     "cli",

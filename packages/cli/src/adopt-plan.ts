@@ -102,7 +102,7 @@ export const VALIDATOR: Need = { name: "zod", range: "^4.6.7" };
 
 /** Exhaustive, as `AUTH_SAID` is: a framework added to the registry has to say what it needs. */
 export const API_NEEDS: Readonly<Record<ApiFrameworkId, readonly Need[]>> = {
-  hono: [{ name: "hono", range: "^4.13.23" }],
+  hono: [{ name: "hono", range: "^4.13.26" }],
   express: [
     { name: "express", range: "^5.3.0" },
     { name: "@types/express", range: "^5.0.6", dev: true },

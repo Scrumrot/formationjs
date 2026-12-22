@@ -1,5 +1,48 @@
 # @formationjs/api-axum
 
+## 0.4.2
+
+### Patch Changes
+
+- 2f7e774: Faults in generated servers, the TypeScript and the Rust one answering a request alike.
+
+  - Rust and Postgres: a file of records (`POST` with `text/csv`) into a resource with a field
+    whose name holds `$1` (`price$1`) read that field by a name no row has, and stored nothing
+    or failed.
+  - TypeScript: `If-Match` with a byte past ASCII beside a `*` (`\xa0*`) let the write go over
+    any record. It names nothing, as in Rust, and the write is answered 412.
+  - Both: `Accept: ;text/csv` was answered as CSV, the parameter taken for the type. An entry
+    with nothing before its first semicolon names no type.
+
+- 7ee5ab5: A request whose caller could not be found out is put on record, in every framework and in
+  Rust.
+
+  Where a resource asks who is calling and finding that out failed outright (the identity
+  provider's keys could not be fetched, say), the request was answered `500` before any
+  handler ran. Nothing was put on record, and the answer carried no `X-Request-Id`: with a
+  provider out of reach, every attempt to change a record left no trace. It now leaves an
+  entry that says what was asked for and of which record, with `500` and no `caller`, and the
+  answer names the request as any other does. Not `anonymous`, who is a caller with no proof
+  and is refused.
+
+  In TypeScript the `caller` of a guarded resource's `AuditEntry` is optional for that one
+  entry (`caller?: Caller`). Code of your own that reads `entry.caller` from an `Audit` typed
+  by a resource's handlers has to allow for its absence, and the compiler says where. The
+  app's own `AuditEntry` already had it so.
+
+  Also: a date-time of `9999-12-31T23:59:59.99999949999999999Z` was taken, and Postgres keeps
+  it as the year 10000, which the validator then refuses on every revise of the record. The
+  check read the digits, and this one has a 4 where a rounding digit would be. It reads the
+  fraction as the number Postgres reads, in both languages. And two comments are put right:
+  a record's `ETag` is good for the service that made it, not the same from every repository,
+  and a list's `total` may be read apart from its page.
+
+- Updated dependencies [7ee5ab5]
+- Updated dependencies [2f7e774]
+- Updated dependencies [7ee5ab5]
+  - @formationjs/db-postgres@0.3.2
+  - @formationjs/server-kit@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes
