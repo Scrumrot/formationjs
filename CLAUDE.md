@@ -131,7 +131,7 @@ in every brief.
 - A new template or example is also listed in `scripts/verify.mjs`, in
   `.github/workflows/ci.yml` and `scripts/ci-jobs.mjs`, in the template lists
   of the `project` and `cli` tests, and in `README.md`, `docs/product.md`,
-  `packages/project/TEMPLATES.md` and `skills/formation/SKILL.md`.
+  `packages/project/TEMPLATES.md` and `skills/formation/reference/projects.md`.
   `git show f1443e2 --stat` is a whole one
 - The plan, with what is built and what is not, is `docs/product.md`
 

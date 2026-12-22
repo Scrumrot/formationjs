@@ -2108,9 +2108,10 @@ Three things make the generators usable without a person in the loop:
 }
 ```
 
-[`skills/formation/SKILL.md`](./skills/formation/SKILL.md) is a skill that teaches an agent
-when to reach for the generators, how to shape a schema to get the output it wants, and what
-to do with what a run reports.
+[`skills/formation`](./skills/formation) is a skill that teaches an agent when to reach for
+the generators, how to shape a schema to get the output it wants, and what to do with what a
+run reports. Its `SKILL.md` is short and is what an agent reads first. It names the file in
+`reference/` to read for each task, so give an agent the whole folder.
 
 The packages are on npm, under `@formationjs`, with `create-formation` beside them:
 `npx @formationjs/cli`, `npx @formationjs/mcp` and `npm create formation`.
