@@ -1,5 +1,13 @@
 # @formationjs/client-fetch
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [2f7e774]
+- Updated dependencies [7ee5ab5]
+  - @formationjs/server-kit@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes

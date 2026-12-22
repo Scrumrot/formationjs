@@ -1,5 +1,55 @@
 # @formationjs/cli
 
+## 0.6.2
+
+### Patch Changes
+
+- 2f7e774: `--diff` said nothing of a file's last line break gone or added where a line changed as
+  well. It now says so after the lines, as it already did for line ends.
+- 1ab7536: `formation adopt` asks an app that keeps its forms in formstand for `^0.26.6`, where it asked
+  for `^0.26.4`. 0.26.6 writes null, and not undefined, when a number input is emptied over a
+  schema read through `z.preprocess`. That is how formation writes a field whose name every
+  object already has (`toString`, `constructor`), so the fix reaches a number field of such a
+  name that may be null. 0.26.5 had that fix and broke the same thing for text, so it is
+  passed over.
+- 2f7e774: Faults in `formation schemas`, which writes schemas from a database dump.
+
+  - A column whose type is named for something every JavaScript object has (`"valueOf"`,
+    `constructor`) stopped the run, or wrote `"type": [null, "null"]`. It is left out and said,
+    as any type the command does not know.
+  - A default that goes on past an operator, `IS` or `FROM`, or is a `CASE ... END`
+    (`DEFAULT CASE WHEN x IS NOT NULL THEN 1 END`), had its `NOT NULL` read as the column's,
+    and the column was written as refusing null.
+  - A check on a `bigint` past 2^53 (`balance <= '9007199254740993'::bigint`) was written as a
+    bound one smaller than the table's. It is left out and said.
+  - A comment opened inside another straight after a `*` (`1*/*/* */`) closed too early, and a
+    table written inside the comment was read as a table.
+  - An escape string's octal, hex and Unicode escapes (`E'\x09'`, `E'^\x41+$'`) were read as
+    letters: `x09`. They are read as Postgres reads them. One that is no character by itself
+    (a byte past ASCII, a NUL, half a surrogate pair) is not guessed at: no default, check or
+    comment is taken from that string.
+
+- `formation adopt` asks an app on Hono for `hono` `^4.13.26`, where it asked for `^4.13.23`.
+  Versions before 4.13.26 have a known fault in Hono's AWS Lambda adapters
+  (GHSA-fchq-xxfc-3c5m, low), which nothing formation writes uses.
+- Updated dependencies [7ee5ab5]
+- Updated dependencies [2f7e774]
+- Updated dependencies [7ee5ab5]
+- Updated dependencies [2f7e774]
+- Updated dependencies [7ee5ab5]
+- Updated dependencies [7ee5ab5]
+- Updated dependencies [2f7e774]
+  - @formationjs/api-express@0.3.2
+  - @formationjs/api-fastify@0.4.2
+  - @formationjs/project@0.5.2
+  - @formationjs/ingest-json-schema@0.4.3
+  - @formationjs/db-postgres@0.3.2
+  - @formationjs/server-kit@0.4.2
+  - @formationjs/api-axum@0.4.2
+  - @formationjs/api-hono@0.3.2
+  - @formationjs/ingest-zod@0.1.6
+  - @formationjs/client-fetch@0.4.2
+
 ## 0.6.1
 
 ### Patch Changes

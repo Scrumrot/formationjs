@@ -1,5 +1,51 @@
 # @formationjs/api-fastify
 
+## 0.4.2
+
+### Patch Changes
+
+- 7ee5ab5: A created project on Fastify or Express no longer tells a caller why a request failed.
+
+  A `500` on Fastify carried the failure's own message, in every environment, and the server
+  wrote it nowhere: what a database said of a statement went to whoever sent the request, and
+  the operator was told nothing. On Express the same answer was a page with the message and
+  where in the code it was thrown, anywhere `NODE_ENV` was not `production`, which the
+  Dockerfile sets and `node dist/server.js` on a host does not. Hono and the Rust output
+  never said why.
+
+  `createApp` now makes a Fastify instance with an error handler that writes the failure to
+  the process's output and answers Fastify's own `500` without it, and an Express app that
+  answers as Express does in production wherever it runs. Refusals of the framework's own (a
+  `4xx`) are worded as they were. Routes registered on an app of your own are answered as
+  that app is made to answer: give a Fastify instance an error handler like `createApp`'s.
+
+- 7ee5ab5: A request whose caller could not be found out is put on record, in every framework and in
+  Rust.
+
+  Where a resource asks who is calling and finding that out failed outright (the identity
+  provider's keys could not be fetched, say), the request was answered `500` before any
+  handler ran. Nothing was put on record, and the answer carried no `X-Request-Id`: with a
+  provider out of reach, every attempt to change a record left no trace. It now leaves an
+  entry that says what was asked for and of which record, with `500` and no `caller`, and the
+  answer names the request as any other does. Not `anonymous`, who is a caller with no proof
+  and is refused.
+
+  In TypeScript the `caller` of a guarded resource's `AuditEntry` is optional for that one
+  entry (`caller?: Caller`). Code of your own that reads `entry.caller` from an `Audit` typed
+  by a resource's handlers has to allow for its absence, and the compiler says where. The
+  app's own `AuditEntry` already had it so.
+
+  Also: a date-time of `9999-12-31T23:59:59.99999949999999999Z` was taken, and Postgres keeps
+  it as the year 10000, which the validator then refuses on every revise of the record. The
+  check read the digits, and this one has a 4 where a rounding digit would be. It reads the
+  fraction as the number Postgres reads, in both languages. And two comments are put right:
+  a record's `ETag` is good for the service that made it, not the same from every repository,
+  and a list's `total` may be read apart from its page.
+
+- Updated dependencies [2f7e774]
+- Updated dependencies [7ee5ab5]
+  - @formationjs/server-kit@0.4.2
+
 ## 0.4.1
 
 ### Patch Changes

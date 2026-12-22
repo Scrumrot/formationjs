@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/mcp",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "An MCP server that exposes formation's generators as tools for coding agents.",
   "keywords": [
     "agent",

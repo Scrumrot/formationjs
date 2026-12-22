@@ -1,5 +1,79 @@
 # @formationjs/project
 
+## 0.5.2
+
+### Patch Changes
+
+- 7ee5ab5: A created project on Fastify or Express no longer tells a caller why a request failed.
+
+  A `500` on Fastify carried the failure's own message, in every environment, and the server
+  wrote it nowhere: what a database said of a statement went to whoever sent the request, and
+  the operator was told nothing. On Express the same answer was a page with the message and
+  where in the code it was thrown, anywhere `NODE_ENV` was not `production`, which the
+  Dockerfile sets and `node dist/server.js` on a host does not. Hono and the Rust output
+  never said why.
+
+  `createApp` now makes a Fastify instance with an error handler that writes the failure to
+  the process's output and answers Fastify's own `500` without it, and an Express app that
+  answers as Express does in production wherever it runs. Refusals of the framework's own (a
+  `4xx`) are worded as they were. Routes registered on an app of your own are answered as
+  that app is made to answer: give a Fastify instance an error handler like `createApp`'s.
+
+- 7ee5ab5: Faults in how a created project finds out who is calling, and in what it is told about it.
+
+  - Client certificates, TypeScript and Rust: `CLIENT_CERT_VERIFIED_VALUE` with no
+    `CLIENT_CERT_VERIFIED_HEADER` was ignored, and no request was asked whether its
+    certificate held. A header's name misspelt did that. The server now stops as it starts,
+    and says the two go together.
+  - The app served with OIDC, TypeScript and Rust: an `OIDC_ISSUER` of
+    `https://*.example.com` was taken, and the page's policy then let it send requests to
+    every host under that name. A provider is one place, and the address is refused.
+  - The same: an `OIDC_ISSUER` that could not be read as an address was shown in the refusal,
+    its password with it where it had one (`https://name:password@host:99999`). One with an
+    `@` in it is not shown.
+  - Rust, OIDC: a key that lists what it may do (`key_ops`) and not `verify` checked a token's
+    signature. It checks none, as in TypeScript.
+  - Rust, OIDC: after a failed fetch of the provider's keys, a token signed with a new key
+    was answered as a failure for 30 seconds. The fetch is tried again after 5, as it was
+    where no keys were held at all.
+
+- 7ee5ab5: A request whose caller could not be found out is put on record, in every framework and in
+  Rust.
+
+  Where a resource asks who is calling and finding that out failed outright (the identity
+  provider's keys could not be fetched, say), the request was answered `500` before any
+  handler ran. Nothing was put on record, and the answer carried no `X-Request-Id`: with a
+  provider out of reach, every attempt to change a record left no trace. It now leaves an
+  entry that says what was asked for and of which record, with `500` and no `caller`, and the
+  answer names the request as any other does. Not `anonymous`, who is a caller with no proof
+  and is refused.
+
+  In TypeScript the `caller` of a guarded resource's `AuditEntry` is optional for that one
+  entry (`caller?: Caller`). Code of your own that reads `entry.caller` from an `Audit` typed
+  by a resource's handlers has to allow for its absence, and the compiler says where. The
+  app's own `AuditEntry` already had it so.
+
+  Also: a date-time of `9999-12-31T23:59:59.99999949999999999Z` was taken, and Postgres keeps
+  it as the year 10000, which the validator then refuses on every revise of the record. The
+  check read the digits, and this one has a 4 where a rounding digit would be. It reads the
+  fraction as the number Postgres reads, in both languages. And two comments are put right:
+  a record's `ETag` is good for the service that made it, not the same from every repository,
+  and a list's `total` may be read apart from its page.
+
+- 2f7e774: Full-stack apps: the web server reads `Accept-Encoding` alike in TypeScript and Rust. Rust now
+  reads `GZIP` in capitals, and takes `q= 0`, `q=0.0000` and `q=NaN` for no weight rather
+  than a refusal, as TypeScript did. TypeScript now reads a line holding a byte past ASCII as
+  nothing, as Rust did.
+
+- The Dockerfiles of every template pin `node:26-slim`, `rust:1-slim` and
+  `debian:stable-slim` to the images those tags name on 22 December 2026
+  (`sha256:a74d6378…`, `sha256:bdf548b9…` and `sha256:09afc608…`). The pins 0.5.1 shipped
+  had been superseded.
+- A project created on Hono asks for `hono` `^4.13.26`, where it asked for `^4.13.23`.
+  Versions before 4.13.26 have a known fault in Hono's AWS Lambda adapters
+  (GHSA-fchq-xxfc-3c5m, low). A created project listens through `@hono/node-server` and
+  uses none of them, and the floor moves all the same.
+
 ## 0.5.1
 
 ### Patch Changes

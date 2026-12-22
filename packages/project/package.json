@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/project",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A project's config file, and the templates a new project starts from.",
   "keywords": [
     "code-generation",

@@ -1,5 +1,14 @@
 # create-formation
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [2f7e774]
+- Updated dependencies [1ab7536]
+- Updated dependencies [2f7e774]
+  - @formationjs/cli@0.6.2
+
 ## 0.1.6
 
 ### Patch Changes
