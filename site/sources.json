@@ -8,7 +8,7 @@
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "e7236315c1f251c8"
   },
   "guides/agents.md": {
-    "README.md#For coding agents": "cb8732dc4ad6a6dd",
+    "README.md#For coding agents": "0eef3ff5a2c5201a",
     "skills/formation/SKILL.md#Read the result": "dc8b56c650067268",
     "skills/formation/SKILL.md#MCP tools": "c942febd5b717cc7"
   },
@@ -36,11 +36,11 @@
   },
   "guides/resources.md": {
     "README.md#The server side": "df7cd9979496ce35",
-    "skills/formation/SKILL.md#Generate an entity's server side": "6745fd41ea2a976f"
+    "skills/formation/reference/server.md#Generate an entity's server side": "ae368c44d1ac4724"
   },
   "guides/schemas.md": {
-    "skills/formation/SKILL.md#Shape the schema, not the output": "aff542d9b6fa8a1c",
-    "skills/formation/SKILL.md#Diagnostics": "e1fab1f8ae8274fc",
+    "skills/formation/reference/schema.md#Shape the schema, not the output": "bb25a0c5e6b9e589",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "35dc1d2575b3d42e",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
@@ -57,7 +57,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/SKILL.md#The config file": "c27da985c99bb46b"
+    "skills/formation/reference/config.md#The config file": "0adee553e12a0edb"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

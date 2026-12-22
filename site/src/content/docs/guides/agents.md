@@ -48,10 +48,15 @@ A failure is always a result with a `problem` (below), never a bare error.
 
 ## The skill file
 
-[skills/formation/SKILL.md](https://github.com/Scrumrot/formationjs/blob/main/skills/formation/SKILL.md)
+[skills/formation](https://github.com/Scrumrot/formationjs/tree/main/skills/formation)
 teaches an agent when to reach for formation instead of writing the code by hand, how to
 shape a schema to get the output it wants, and what to do with each thing a run reports.
-Give it to an agent that supports skills, or put it where the agent reads its instructions.
+
+It is a folder. `SKILL.md` is what the agent reads first: about an eighth of the skill, and
+the part every run needs. It names the file in `reference/` to read for each task (a
+project, the config file, migrations, one form, a server side, shaping a schema,
+diagnostics), so an agent reads what the task needs and not the rest. Give the whole folder
+to an agent that supports skills, or put it where the agent reads its instructions.
 
 ## `formation describe`
 
