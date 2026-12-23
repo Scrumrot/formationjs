@@ -300,7 +300,8 @@ What was different from the seventh:
   has its shebang, no test file is shipped, a template folder that is listed is not empty,
   and a sibling is depended on as `workspace:*`. CI runs it on every pull request.
 - `pnpm check:advisories` asks [OSV](https://osv.dev) about every version a created
-  project is told to install and every version this repository's lock files hold, and
+  project is told to install and every version this repository's lock files hold (the docs
+  site's among them), and
   fails on any with a known vulnerability. A template names its packages by range, and
   what it asks about is the lowest version each range lets in: a range typed a year ago
   goes on admitting whatever has been found wrong with that version since. It is asked

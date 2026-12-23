@@ -7,7 +7,10 @@ thing a page of text cannot show, which is a form formation generated, running i
 It is a project of its own and not a package of the workspace. It installs the released
 formation from npm, as a reader of the site would, so the site says what the release does
 and not what `main` does. `pnpm install` at the root does not install it, and the root's
-tests, type check and `check:advisories` do not read it. The root's format check does.
+tests and type check do not read it. The root's format check does, and so does
+`check:advisories`: it asks about every package `package-lock.json` here holds, every day,
+so an advisory on one of them is met the day after it is published and not when somebody
+next touches the site.
 
 ## Run it
 

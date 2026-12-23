@@ -11,3 +11,7 @@ coverage/
 # Scratch output from running the generator against fixtures locally.
 .formation/
 /tmp/
+
+# Worktrees an agent works in: whole checkouts, which the format check would
+# otherwise read as part of this one.
+.claude/worktrees/
