@@ -23,7 +23,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### No Classes
 
-- No `class`, `new`, or `this`
+- No `class` and no `this`, so nothing of ours is made with `new`. What the language
+  and Node give is: `new Set`, `new Map`, `new URL`, `new RegExp`
 - Use modules of pure functions and plain data
 - Model variants with **discriminated unions** and handle via `switch` on `kind`
 
@@ -45,12 +46,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Comment the **why**, not the what: the constraint, the rejected alternative, the failure it prevents
 - Comment density here is high on purpose; a bare `// increment counter` is worse than no comment
+- Prose a person reads (comments, messages, docs) is plain and exact: short sentences, no
+  hype, no em dashes (`docs/brand.md`). A character nobody can see is written as an
+  escape: `laws/characters.test.ts` refuses a literal one in a template's file
 
 ### Component Naming
 
 Naming rules for components you **create**. This is prescriptive, not a
 description of the repo: most of these shapes don't exist here yet, because
-formstand is a library rather than an app. Their absence is expected and is
+formation is a generator rather than an app. Their absence is expected and is
 **not** a reason to treat the rules as stale or to delete them. Follow the
 pattern whenever one of these is added.
 
@@ -98,7 +102,8 @@ in every brief.
 - After a push, read every workflow of the head commit (`gh pr checks <n>`): CI, Site
   and Advisories. Green CI alone is not a green pull request
 - Rust in an example or a created project needs Rust 1.94 or newer (sqlx).
-  Where the default toolchain is older, set `RUSTUP_TOOLCHAIN`
+  Where the default toolchain is older, set `RUSTUP_TOOLCHAIN`, also when recreating
+  examples: an older `rustfmt` lays every Rust example out differently
 - A project created outside the repository needs a copy of `.prettierrc.json`
   in a folder above it
 
@@ -114,7 +119,10 @@ in every brief.
 - Touch no container, volume or process you did not start, and remove what you
   create
 - Examples are generated. Change the generator or the template, regenerate, and
-  commit the regenerated example with the change; never edit one by hand
+  commit the regenerated example with the change; never edit one by hand. Written by
+  hand, and edited directly: the tests in `examples/golden-api/src` and
+  `examples/golden-rust/spec`, and the `package.json` of `golden`, `golden-api` and
+  `golden-rust`
 - Do not search the whole tree recursively (`node_modules` is huge): search
   named folders
 - A change to what a UI emitter or an app template draws is looked at in a browser
