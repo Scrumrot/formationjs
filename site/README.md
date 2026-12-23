@@ -88,9 +88,12 @@ publishes it when one is merged.
 
 ## What `overrides` is for
 
-`css-what` reaches the site by way of Astro's SVG optimiser, at a version with known
-advisories (a selector parser that can be made to overflow the stack). It parses nothing a
-reader sends: it runs at build time on the site's own files. The fixed version is a major
-version on, which what depends on it does not ask for yet, so `package.json` asks for it
-by name. With it `npm audit` finds nothing, and the site builds the same. Take the entry
-out when `npm audit` is clean without it.
+Two packages reach the site by way of Astro's SVG optimiser, each at a version with known
+advisories: `css-what` (a selector parser that can be made to overflow the stack) and
+`domutils` (a deeply nested document can take it very long to walk, or overflow the stack).
+Neither reads anything a reader sends: they run at build time on the site's own files. Each
+fixed version is a major version on, which what depends on it does not ask for yet, so
+`package.json` asks for both by name. With them `npm audit` finds nothing, and the site
+builds the same. `domutils` went a major version past what the optimiser's selector engine
+was written for, so the optimiser was tried on a picture whose styles go through it, and
+gave what it should. Take an entry out when `npm audit` is clean without it.
