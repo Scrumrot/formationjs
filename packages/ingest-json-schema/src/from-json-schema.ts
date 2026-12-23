@@ -1747,6 +1747,14 @@ const itself = (schema: JsonRecord, root: unknown, trail: readonly unknown[]): N
     alternativesKey === undefined ? [] : (own(typed, alternativesKey) as readonly unknown[]);
   const nonNull = alternatives.filter((branch) => !isNullSchema(branch));
   const branchNullable = nonNull.length < alternatives.length;
+  // A null branch counts beside a `type` that leaves null out (`type:
+  // "string", anyOf: [{ minLength: 1 }, { type: "null" }]`), as a null among
+  // an `enum`'s values does below. Read to the letter, that schema takes no
+  // null: the `type` refuses what the branch allows. Nobody writes a null
+  // branch to have it refused, so it is read as it was meant. Reading this one
+  // strictly was weighed and left: the null in `type: "string", enum: ["x",
+  // null]` is the same habit, and a field written that way would stop taking
+  // the null its API sends.
   const nullable = typeNullable || flagNullable || branchNullable;
 
   // A list of one that names the type being read is a base listing its only

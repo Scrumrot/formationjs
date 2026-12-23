@@ -165,6 +165,19 @@ describe("nullable, in every dialect's spelling", () => {
     }),
   );
 
+  it("takes a null branch beside a type that leaves null out as it was meant", () => {
+    // To the letter this takes no null: the `type` refuses what the branch
+    // allows. It is read as the null in `e`'s options is, and for the same
+    // reason. Being strict here and not there would be two readings of one
+    // habit.
+    const beside = ingest(
+      object({ a: { type: "string", anyOf: [{ minLength: 1 }, { type: "null" }] } }),
+    );
+
+    expect(fieldAt(beside, "a")).toMatchObject({ nullable: true, shape: { kind: "string" } });
+    expect(beside.diagnostics).toEqual([]);
+  });
+
   it("recognises all five", () => {
     const withDefs = ingest({
       ...object({

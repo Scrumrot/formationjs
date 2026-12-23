@@ -498,20 +498,28 @@ fn said(status: StatusCode, message: &str) -> Response {
 /// says that it does not. Read as the TypeScript server reads it, to the
 /// letter: a line that is not text says nothing, and the blanks about a part
 /// are spaces and tabs alone.
+///
+/// Every naming of gzip is asked, and one refusal among them is a refusal:
+/// `gzip, gzip;q=0` does not say which of the two was meant, and the file as
+/// it is can be read by a caller that meant either.
 fn reads_gzip(headers: &HeaderMap) -> bool {
-    headers
+    // One entry for each time gzip is named: whether that naming refuses it.
+    let refusals: Vec<bool> = headers
         .get_all(ACCEPT_ENCODING)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .any(|coding| {
+        .filter_map(|coding| {
             let mut parts = coding.split(';').map(|part| part.trim_matches([' ', '\t']));
 
             parts
                 .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
-                && !parts.any(weighs_nothing)
+                .filter(|name| name.eq_ignore_ascii_case("gzip"))
+                .map(|_| parts.any(weighs_nothing))
         })
+        .collect();
+
+    !refusals.is_empty() && !refusals.contains(&true)
 }
 
 /// Whether a coding's parameter is a weight of nothing as HTTP writes one: `q=`

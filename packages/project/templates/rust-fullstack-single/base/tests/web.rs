@@ -797,8 +797,15 @@ async fn a_file_is_sent_as_what_it_is_and_kept_for_as_long_as_its_name_allows() 
     }
 
     // A caller that reads something else is sent the file as it is, and so
-    // is one that names gzip to say it does not read it.
-    for reads in ["br, zstd", "gzip;q=0", "br, gzip; q=0.0"] {
+    // is one that names gzip to say it does not read it, whatever else it
+    // says of gzip beside that.
+    for reads in [
+        "br, zstd",
+        "gzip;q=0",
+        "br, gzip; q=0.0",
+        "gzip, gzip;q=0",
+        "gzip;q=0, gzip;q=1",
+    ] {
         let plain = get_from(site(), "/assets/app-1a2b.js", &[("accept-encoding", reads)]).await;
 
         assert_eq!(plain.body, SCRIPT.as_bytes(), "{reads}");
