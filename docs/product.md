@@ -1291,6 +1291,21 @@ question the registry already asks, and is listed there as `planned` before it i
   whether a kept edit would have been the better answer for any of it, and what a refused
   `sync` should say in the meantime (the lines that stand in the way, and where such a
   change belongs). Not begun.
+- **A data layer for the pages: TanStack Query, then Redux Toolkit** (asked for
+  2026-12-23). The `state` choice is about a form's own state, and Redux is not offered
+  there: a form's keystrokes in a store shared by the whole app is what its own
+  maintainers advise against. Where Redux Toolkit fits is the part formation does not
+  generate at all today. A generated page asks the client by hand in a hook and keeps
+  what came back for itself, so two pages that show the same record ask twice and one
+  does not learn of the other's write. A data layer is a second choice beside `state`:
+  each resource's reads as cached queries by key, each write as a mutation that says
+  which queries it makes stale, the list's filters, sort and cursor as part of the key,
+  and a followed list feeding the same cache. TanStack Query comes first, as TanStack
+  does elsewhere in this plan. Redux Toolkit comes second, as RTK Query endpoints in one
+  API slice the project adds to its own store, because teams that already hold a Redux
+  store are common where the contracts are. Each is a dependency named to the owner
+  before it is added. Until then a project can run RTK Query's own generator over the
+  `/openapi.json` every service publishes, and the README should say so. Not begun.
 
 MongoDB and DynamoDB were raised and set aside for now. What would decide them is the
 list: narrowing by a value or a range and ordering by a column are one `WHERE` and one
