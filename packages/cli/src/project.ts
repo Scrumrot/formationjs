@@ -106,6 +106,7 @@ import {
 import type { RunProblem, RunResult } from "./run.js";
 import { deliveredRun, failedRun } from "./run.js";
 import { toSelection } from "./stack-command.js";
+import { themeFile, themeProblems } from "./theme.js";
 import type { PruneScope } from "./write.js";
 
 /**
@@ -1128,6 +1129,8 @@ type Web = Readonly<{
   out?: string;
   /** The module that lists every page, as the config spells its path. */
   app?: string;
+  /** The app's theme, as a module beside `app`, where the project asks for one: not yet formatted. */
+  theme?: GeneratedFile;
   /** The library that draws, resolved, and where a copy-in kit's components are. */
   view: ViewTarget;
 }>;
@@ -1338,12 +1341,16 @@ const webOf = async (
           ),
         ]
       : []),
+    ...themeProblems(web, ui.kind === "invalid" ? undefined : ui.ui.uiLibrary),
   ];
 
   if (problems.length > 0 || ui.kind === "invalid") return failed(problems);
 
+  const theme = themeFile(web, ui.ui.uiLibrary);
+
   return ok({
     ...(web.app === undefined ? {} : { app: web.app }),
+    ...(theme === undefined ? {} : { theme }),
     ...(web.out === undefined ? {} : { out: web.out }),
     ...(web.state === undefined ? {} : { state: web.state }),
     ui: web.ui,
@@ -1606,6 +1613,9 @@ const settleProject = async (
       ...(entry.key === undefined ? {} : { key: entry.key }),
       ...(entry.plural === undefined ? {} : { plural: entry.plural }),
       ...(entry.label === undefined ? {} : { label: entry.label }),
+      ...(entry.layout === undefined
+        ? {}
+        : { layout: { ...entry.layout, at: [...path, "layout"] } }),
       ...(operations.value === undefined ? {} : { operations: operations.value }),
       ...(config.server.openapi === undefined ? {} : { openapi: true }),
       ...(logs.value === undefined ? {} : { logs: logs.value }),
@@ -1883,6 +1893,16 @@ export const generateProject = async (
             what: "the module that lists every resource's page",
             key: ["web", "app"],
             named: true,
+          },
+        ]),
+    ...(web?.theme === undefined
+      ? []
+      : [
+          {
+            file: withHeader(web.theme),
+            what: "the app's theme",
+            key: ["web", "theme"],
+            named: false,
           },
         ]),
     ...(language === "rust" ? rustModules(config, resources, auth, logs, audited) : []),

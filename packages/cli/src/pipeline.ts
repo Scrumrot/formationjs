@@ -4,6 +4,7 @@ import type {
   DetailsInput,
   Diagnostic,
   FormIR,
+  FormLayout,
   GeneratedFile,
   ListPageFilter,
   ListPageInput,
@@ -196,6 +197,12 @@ export type GeneratedListTable = Readonly<{
    * `sort` and no `onSort`, and a page drawn round it must hold no order.
    */
   sorts: readonly string[];
+  /**
+   * Whether the table takes `related`, which it does only where one of its
+   * columns is a field that points at another record. A page drawn round it
+   * hands it `related` where this holds and not otherwise.
+   */
+  related: boolean;
   /** As `GeneratedForm.copyIn`: what a copy-in UI kit still has to add. */
   copyIn?: Readonly<{ components: readonly string[] }>;
 }>;
@@ -292,7 +299,7 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      * What one record is drawn from. Given, a component that draws one is
      * written beside the page, and the page opens a row in it.
      */
-    details?: Pick<DetailsInput, "fields" | "record">;
+    details?: Pick<DetailsInput, "fields" | "record" | "sections">;
     /**
      * What a page for one record asks with: how the record's key is typed,
      * and what the client's `read` can answer. Given, and with `details` to
@@ -438,6 +445,7 @@ export const listTableFrom = (
       componentName: assembled.componentName,
       file,
       sorts: assembled.sorts,
+      related: assembled.related,
       ...(copyIn === undefined ? {} : { copyIn }),
     },
     assembled.omitted.map((entry): Diagnostic => ({
@@ -713,11 +721,16 @@ export const generateForm = async (request: GenerateRequest): Promise<Outcome<Ge
  *
  * `before` is what was said on the way to the fields, and is carried into the
  * outcome either way.
+ *
+ * `layout`, where given, is the sections the form's fields are drawn in. It
+ * is the caller's to have held against the fields: a name in it that is no
+ * field's places nothing.
  */
 export const formFrom = (
   source: FormSource,
   target: FormTarget,
   before: readonly Diagnostic[] = [],
+  layout?: FormLayout,
 ): Outcome<GeneratedForm> => {
   const { form, schemaExport, schemaFile } = source;
   const state = stateAdapters[target.stack.stateLibrary];
@@ -735,7 +748,7 @@ export const formFrom = (
   }
 
   const stateOutput = state({ form, schemaModule: SCHEMA_MODULE, schemaExport });
-  const assembled = assembleForm(form, stateOutput.binding, ui);
+  const assembled = assembleForm(form, stateOutput.binding, ui, layout);
   const diagnostics = [...before, ...stateOutput.diagnostics, ...assembled.diagnostics];
 
   if (hasErrors(diagnostics)) return failed(diagnostics);

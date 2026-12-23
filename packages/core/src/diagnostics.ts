@@ -95,6 +95,9 @@ export type DiagnosticCode =
   | "project/upgrade-left"
   | "project/resource-unguarded"
   | "project/resource-unrecorded"
+  // A note, beside a form that was written: the fields its layout names in no
+  // section, which are drawn after the sections and never dropped.
+  | "project/layout-unplaced"
   // Migration: from the tables a database has to the ones the schemas describe
   | "migration/destructive"
   | "migration/not-attempted"

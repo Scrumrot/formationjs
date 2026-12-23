@@ -238,7 +238,15 @@ export const Frame = ({ session, url = API_URL, unanswered }: FrameProps) => {
   const path = usePath();
 
   return (
-    <Box sx={{ minHeight: "100vh", bgcolor: "grey.50" }}>
+    // A shade off white under the bars, and under a dark theme the theme's own
+    // background: a grey named outright stays light when everything drawn on
+    // it has turned light too, and the page cannot be read.
+    <Box
+      sx={(theme) => ({
+        minHeight: "100vh",
+        bgcolor: theme.palette.mode === "dark" ? "background.default" : "grey.50",
+      })}
+    >
       <AppBar position="static">
         <Container>
           <Toolbar disableGutters>

@@ -404,6 +404,9 @@ for every resource, into the resource's own folder:
   resource's rules: `shownTo(viewer)` says whether a page is in the navigation, and the
   page is handed which of its buttons that viewer may be offered. The `fullstack`
   template is an app written against it.
+- `theme` is what the app looks like, as a few tokens (from 0.7.0). It is described
+  under [What it looks like](#what-it-looks-like), with `layout`, which says where a
+  resource's fields go.
 
 These are the files `formation resource` writes for `--state`, `--ui` and `--list`,
 described under [The server side](#the-server-side), with one thing a project knows that a single run does not:
@@ -424,6 +427,105 @@ somebody else's) and, for `list`, a `client`. And the project
 has to be able to compile what is written: React and the UI library installed, and JSX
 turned on. The `service` template is a server and has neither, so adding `web` to a
 project made from it means adding those by hand.
+
+#### What it looks like
+
+Two keys say what the app looks like, as data in the config (from 0.7.0). Change either
+and run `formation sync`: no generated file is edited by hand for it, so nothing is in
+the way of the next run.
+
+```json
+{
+  "server": { "api": "hono", "db": "postgres", "client": "fetch", "app": "src/app.ts" },
+  "web": {
+    "state": "zustand",
+    "ui": "mui",
+    "list": "page",
+    "app": "src/web/pages.tsx",
+    "theme": {
+      "mode": "system",
+      "primary": "#0b6e4f",
+      "secondary": "#c2410c",
+      "radius": 10,
+      "density": "compact",
+      "font": "Inter, system-ui, sans-serif"
+    }
+  },
+  "resources": [
+    {
+      "schema": "schemas/supplier.json",
+      "layout": {
+        "form": [
+          {
+            "title": "Company",
+            "columns": 2,
+            "fields": ["name", "taxId", "status", "notes"],
+            "wide": ["notes"]
+          },
+          { "title": "Contact", "columns": 2, "fields": ["email", "phone"] }
+        ],
+        "list": ["name", "status", "email"]
+      }
+    }
+  ]
+}
+```
+
+**`theme`**, under `web`, is a closed set of tokens. Each may be left out, and one left
+out is the UI library's own.
+
+- `mode` is `light`, `dark`, or `system` for whichever the reader's system asks for.
+- `primary` and `secondary` are colours, as `#rgb` or `#rrggbb`. On a dark page a colour
+  too dark for text to be read in is written as the nearest lighter one that can be (4.5
+  to 1). On a light page it is the colour you gave.
+- `radius` is how round a corner is, in pixels: a whole number from 0 to 32.
+- `density` is `comfortable` or `compact`. Compact is smaller controls and less room
+  between them.
+- `font` is a font family as CSS writes one. No font is fetched or bundled for it, so
+  name one the reader's machine has and end with a generic family.
+
+It needs `app`, and `ui` to be `mui`, `mui@7` or `mui@9`. A module that makes MUI's
+theme from the tokens is written beside the module of pages, as `theme.ts`, and written
+again on every run. The app's entry hands it to MUI's `ThemeProvider`. For what the tokens
+do not reach, make a theme of your own over that one (`createTheme(theme, { ... })`) in a
+file of yours. With `shadcn` the key is refused: that kit's colours and corners are the
+CSS variables of a stylesheet the app owns, which formation does not write.
+
+A project created from `fullstack`, `rust-fullstack` or `rust-fullstack-single` has
+`"theme": { "mode": "light" }` and an entry that uses it. A project created before 0.7.0
+takes it up in two steps, because the entry (`src/web/main.tsx`) is written once, at
+create, and is the project's from then on. Add `theme` under `web` and run
+`formation sync`. Then in `main.tsx` import `ThemeProvider` from `@mui/material` and
+`theme` from `./theme`, and put `<ThemeProvider theme={theme}>` round `<CssBaseline />`
+and `<App />`. Take the key out again and the module is removed with it, so take the
+import out as well. `formation upgrade` carries the template's new entry into such a
+project and does not change its config: where the entry it wrote imports `./theme` and the
+key is not there, the run says so (`project/upgrade-left`), with the line to add.
+
+**`layout`**, on a resource, says where its fields go. It is structure and never
+position: sections, columns and order, and no coordinates.
+
+- `form` is the sections of the form, in order. A section has `fields` (the names of
+  top-level fields, in the order they are drawn) and may have a `title`, `columns` (1, 2
+  or 3; left out, 1) and `wide` (those of its fields that take a whole row). Columns
+  become one on a narrow screen.
+- `list` is the fields that are the columns of the table, in order. A field not named
+  has no column.
+
+A field the form's layout does not name is never dropped. It is drawn after the sections,
+in the schema's order, and the run says which fields those are (`project/layout-unplaced`,
+an `info`). So a field added to the schema later shows up in the form with nothing done.
+A record's own page is read in the same sections, and the dialog the form opens in is as
+wide as its widest section needs.
+
+Only a record's top-level fields are placed. A group or a list is one unit: it is placed
+by its name and laid out inside as it always is. A name that is not a field the form has
+(one the server fills in, say), or not one a table can show, is refused with
+`project/config-invalid` at its place in the config, with the fields that can be named.
+So is a field named twice, and an unknown key under either. A `layout` for a form or a
+table that is not written is said with a warning and does nothing. With no `layout` a
+resource is written exactly as it was before there was one. It is drawn under `mui`,
+`mui@7`, `mui@9` and `shadcn`.
 
 **Beside a service in Rust** the section takes one key more, `out`, because a resource's
 folder there is a module of the crate and TypeScript does not go in it:

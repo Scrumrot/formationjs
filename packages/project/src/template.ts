@@ -181,7 +181,17 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
         migrations: "migrations",
         openapi: "/openapi.json",
       },
-      web: { state: "zustand", ui: "mui", list: "page", app: "src/web/pages.tsx" },
+      // A theme of one token that says what MUI is without it. It is there
+      // for the module it has written (`src/web/theme.ts`), which the app's
+      // entry imports, and for the key to be in the file where somebody
+      // looks for it.
+      web: {
+        state: "zustand",
+        ui: "mui",
+        list: "page",
+        app: "src/web/pages.tsx",
+        theme: { mode: "light" },
+      },
       resources: [{ schema: "schemas/task.json" }],
     },
     // The web app only ever speaks HTTP to the service, so it goes in front of
@@ -233,6 +243,7 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
         list: "page",
         out: "web/src/resources",
         app: "web/src/web/pages.tsx",
+        theme: { mode: "light" },
       },
       resources: [{ schema: "schemas/task.json" }],
     },
@@ -282,6 +293,7 @@ export const templates: Readonly<Record<TemplateId, Template>> = {
         list: "page",
         out: "web/src/resources",
         app: "web/src/web/pages.tsx",
+        theme: { mode: "light" },
       },
       resources: [{ schema: "schemas/task.json" }],
     },

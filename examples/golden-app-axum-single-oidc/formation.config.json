@@ -15,7 +15,10 @@
     "ui": "mui",
     "list": "page",
     "out": "web/src/resources",
-    "app": "web/src/web/pages.tsx"
+    "app": "web/src/web/pages.tsx",
+    "theme": {
+      "mode": "light"
+    }
   },
   "resources": [
     {

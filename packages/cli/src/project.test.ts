@@ -355,6 +355,7 @@ describe("creating a project", () => {
         list: "page",
         out: "web/src/resources",
         app: "web/src/web/pages.tsx",
+        theme: { mode: "light" },
       });
       // Named for the project, and not by the crate's own name: the two are
       // told apart wherever both are listed.

@@ -41,6 +41,16 @@ export type DetailsInput = Readonly<{
    * a prop it then takes). Absent or empty, it takes no such prop.
    */
   related?: readonly string[];
+  /**
+   * The sections the record's form is laid out in, where it was given a
+   * layout: a title, where one has it, and the top-level fields in it, by
+   * name. The record is then read in the same sections, each under its
+   * title, so that somebody who filled the form in finds a value where they
+   * typed it. A field no section names comes after them, in the schema's
+   * order, and those are more here than in the form: what the server fills
+   * in is in no form. Absent, every field is in the schema's order.
+   */
+  sections?: readonly Readonly<{ title?: string; fields: readonly string[] }>[];
 }>;
 
 export type AssembledDetails = Readonly<{
@@ -257,6 +267,39 @@ const walk = (
   return { ...walked, parts: merged(walked.parts) };
 };
 
+/**
+ * The record's fields in the sections its form has. A titled section is a
+ * group, which is what a kit already draws a name over some fields as, and
+ * one with no title is its fields where they stand. Then the fields no
+ * section names.
+ */
+const walkSections = (
+  input: DetailsInput,
+  sections: NonNullable<DetailsInput["sections"]>,
+  pointing: Pointing,
+): Walked => {
+  const named = sections.flatMap((section) => section.fields);
+  const walkOf = (fields: readonly FieldNode[]): Walked =>
+    walk(fields, ref(RECORD), input.record.wire, 0, pointing);
+  const walked = together([
+    ...sections.map((section): Walked => {
+      const inside = walkOf(
+        section.fields.flatMap((name) =>
+          input.fields.filter((field) => lastSegment(field) === name),
+        ),
+      );
+
+      return section.title === undefined || inside.parts.length === 0
+        ? inside
+        : { ...inside, parts: [{ kind: "group", heading: section.title, parts: inside.parts }] };
+    }),
+    walkOf(input.fields.filter((field) => !named.includes(lastSegment(field)))),
+  ]);
+
+  // Two sections with no title, one after the other, are one run of values.
+  return { ...walked, parts: merged(walked.parts) };
+};
+
 const docOf = (noun: string, omitted: readonly Omitted[]): string =>
   [
     `One ${noun}, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide.`,
@@ -277,10 +320,11 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
     (field) =>
       cellOf(field, member(ref(RECORD), lastSegment(field)), input.record.wire) !== undefined,
   );
-  const walked = walk(input.fields, ref(RECORD), input.record.wire, 0, {
-    fields: pointing,
-    component: pointed,
-  });
+  const shownAs: Pointing = { fields: pointing, component: pointed };
+  const walked =
+    input.sections === undefined
+      ? walk(input.fields, ref(RECORD), input.record.wire, 0, shownAs)
+      : walkSections(input, input.sections, shownAs);
   const record = input.record.type;
   const related = pointing.length > 0;
 

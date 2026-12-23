@@ -1,0 +1,166 @@
+import type { Diagnostic, FieldNode, FormLayout, Outcome } from "@formationjs/core";
+import { columnFields, failed, laidOut, ok } from "@formationjs/core";
+import type { FormSectionConfig, ResourceLayout } from "@formationjs/project";
+
+/**
+ * A resource's layout, held against the resource: the one part of reading a
+ * layout that needs its schema.
+ *
+ * The file's reader (`parseLayout` in `@formationjs/project`) has already held
+ * a layout to everything it can be held to without one: its keys, how many
+ * columns a section has, that a field is named once. What is left is whether
+ * each name is a field, and one this part of the app can show. That is asked
+ * here, once the schema is read and the resource is known, and answered at
+ * the place in the config the name was written.
+ */
+
+/**
+ * A layout as a resource is asked for it: what the config says, and where in
+ * the config it says it (`resources.2.layout`), for what is said of it.
+ */
+export type AskedLayout = ResourceLayout & Readonly<{ at: readonly string[] }>;
+
+const nameOf = (field: FieldNode): string => field.path[field.path.length - 1] ?? "";
+
+const invalid = (message: string, path: readonly string[]): Diagnostic => ({
+  severity: "error",
+  code: "project/config-invalid",
+  message,
+  path,
+});
+
+const listed = (names: readonly string[]): string =>
+  names.length === 0 ? "none" : names.map((name) => `"${name}"`).join(", ");
+
+/**
+ * Why a name is not one of `shown`, as far as can be told from the fields
+ * there are: a field that is not shown here, a field inside a group, or no
+ * field at all. `apart` is what to say of the first.
+ */
+const whyNot = (name: string, all: readonly FieldNode[], apart: string, of: string): string =>
+  all.some((field) => nameOf(field) === name)
+    ? apart
+    : name.includes(".")
+      ? `Only a top-level field is placed, by its own name: a group is one unit, laid out inside as it always is.`
+      : `${of} has no field of that name.`;
+
+/**
+ * The form's layout, or what is wrong with it.
+ *
+ * `fields` are the form's: what a client may send. `all` are the resource's,
+ * the server's own among them, so that a name the form does not have can be
+ * told from one nothing has: `createdAt` is a field, and has no control
+ * because nobody types it.
+ *
+ * Said with it, where it is sound: the fields of the form that no section
+ * names. They are drawn after the sections (`laidOut`), so nothing is lost,
+ * and the run says which so that nobody finds out by looking for a field
+ * where they did not put it.
+ */
+export const formLayoutOf = (
+  sections: readonly FormSectionConfig[],
+  fields: readonly FieldNode[],
+  all: readonly FieldNode[],
+  resource: string,
+  at: readonly string[],
+): Outcome<FormLayout> => {
+  const shown = fields.map(nameOf);
+  const problems = sections.flatMap((section, index) =>
+    section.fields.flatMap((name, place) =>
+      shown.includes(name)
+        ? []
+        : [
+            invalid(
+              `"${name}" is not a field of ${resource}'s form. ${whyNot(
+                name,
+                all,
+                "It is one the server fills in, so the form has no control for it.",
+                resource,
+              )} The form's fields: ${listed(shown)}.`,
+              [...at, "form", String(index), "fields", String(place)],
+            ),
+          ],
+    ),
+  );
+
+  if (problems.length > 0) return failed(problems);
+
+  const layout: FormLayout = {
+    sections: sections.map((section) => ({
+      ...(section.title === undefined ? {} : { title: section.title }),
+      columns: section.columns ?? 1,
+      fields: section.fields,
+      wide: section.wide ?? [],
+    })),
+  };
+  const unplaced = laidOut(fields, layout).unplaced.map(nameOf);
+
+  return ok(
+    layout,
+    unplaced.length === 0
+      ? []
+      : [
+          {
+            severity: "info",
+            code: "project/layout-unplaced",
+            message: `${resource}'s form has ${unplaced.length === 1 ? "a field" : "fields"} that no section of its layout names: ${listed(unplaced)}. ${unplaced.length === 1 ? "It is" : "They are"} drawn after the sections, in the schema's order. Name ${unplaced.length === 1 ? "it" : "each"} in a section to place ${unplaced.length === 1 ? "it" : "them"}.`,
+            path: [...at, "form"],
+          },
+        ],
+  );
+};
+
+/**
+ * The table's columns, or what is wrong with the choice of them.
+ *
+ * A column is a field with a line of text to show, or a group that is always
+ * there and has one (`columnFields`). A list, or a group that may be absent,
+ * has none, and naming it would be asking for a column nothing could fill.
+ */
+export const listColumnsOf = (
+  columns: readonly string[],
+  all: readonly FieldNode[],
+  resource: string,
+  at: readonly string[],
+): Outcome<readonly string[]> => {
+  // On the wire, as a table's rows are: every table here is typed by a client.
+  const shown = columnFields(all, true);
+  const problems = columns.flatMap((name, place) =>
+    shown.includes(name)
+      ? []
+      : [
+          invalid(
+            `"${name}" cannot be a column of ${resource}'s table. ${whyNot(
+              name,
+              all,
+              "A cell shows one line of text, and it has none to show.",
+              resource,
+            )} The fields that can be: ${listed(shown)}.`,
+            [...at, "list", String(place)],
+          ),
+        ],
+  );
+
+  return problems.length > 0 ? failed(problems) : ok(columns);
+};
+
+/**
+ * What is said of a layout for something that was not written: a form's
+ * sections where the resource got no form, a table's columns where it got no
+ * table. Said and not refused, as a rule that covers no operation is: it is
+ * what a layout looks like that was kept after `web` changed, and nothing is
+ * wrong with what was generated.
+ */
+export const layoutUnused = (
+  part: "form" | "list",
+  resource: string,
+  at: readonly string[],
+): Diagnostic => ({
+  severity: "warning",
+  code: "project/config-invalid",
+  message:
+    part === "form"
+      ? `"layout" lays out ${resource}'s form, and no form was written for it: that takes "state" under "web", and a resource that can be created or updated. The layout does nothing.`
+      : `"layout" names the columns of ${resource}'s table, and no table was written for it: that takes "list" under "web", and a resource that can be listed. The layout does nothing.`,
+  path: [...at, part],
+});

@@ -79,6 +79,15 @@ export type ListTableInput = Readonly<{
    * prop, and is the file it is without.
    */
   related?: readonly string[];
+  /**
+   * The top-level fields that are the table's columns, by name, in the order
+   * of the columns: a layout's choice. A field not named has no column, and
+   * is not said to have been left out, since leaving it out is what naming
+   * the columns means. Each named has to be one `columnFields` lists.
+   * Absent, every field that has a line of text has a column, in the
+   * schema's order.
+   */
+  columns?: readonly string[];
 }>;
 
 export type AssembledListTable = Readonly<{
@@ -99,6 +108,13 @@ export type AssembledListTable = Readonly<{
    * read as a record that lacked it.
    */
   omitted: readonly Readonly<{ field: FieldNode; reason: string }>[];
+  /**
+   * Whether the component takes `related`: only where a column draws a
+   * record another points at. Whatever draws the table hands it `related`
+   * where this holds and not otherwise, since a prop it does not declare is
+   * a file that does not compile.
+   */
+  related: boolean;
 }>;
 
 const ROW = "row";
@@ -184,6 +200,27 @@ const place = (
         )
       : [{ kind: "omitted", field, reason: reasonFor(field) }];
   });
+
+/**
+ * The top-level fields a table can have a column for, by name, in the
+ * schema's order: one with a line of text of its own, or a group that is
+ * always there and has a field that does. For whoever reads a choice of
+ * columns from a file, to refuse a name that is none of these and say which
+ * there are.
+ */
+export const columnFields = (fields: readonly FieldNode[], wire: boolean): readonly string[] =>
+  fields
+    .filter((field) => place([field], wire, [], "").some((entry) => entry.kind === "column"))
+    .map(lastSegment);
+
+/** `fields` as a choice of columns has them: those named, in the order named. */
+const chosen = (
+  fields: readonly FieldNode[],
+  columns: readonly string[] | undefined,
+): readonly FieldNode[] =>
+  columns === undefined
+    ? fields
+    : columns.flatMap((name) => fields.filter((field) => lastSegment(field) === name));
 
 /** The two props a table with a heading that sorts is handed, and the `const`s read out of them. */
 const SORT = "sort";
@@ -283,8 +320,11 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
   // The one component beside the table, for a cell that shows a record
   // another points at. Named after the table, as a form's lists are after it.
   const pointed = `${componentName}Related`;
-  const pointing = relatedFields(input.fields, input.related);
-  const placed = place(input.fields, input.record.wire, pointing, pointed);
+  // Only the fields that are columns: a field a layout left out is not
+  // drawn, so it is not asked about either.
+  const fields = chosen(input.fields, input.columns);
+  const pointing = relatedFields(fields, input.related);
+  const placed = place(fields, input.record.wire, pointing, pointed);
   const columns = placed.flatMap((entry) => (entry.kind === "column" ? [entry] : []));
   const omitted = placed.flatMap((entry) =>
     entry.kind === "omitted" ? [{ field: entry.field, reason: entry.reason }] : [],
@@ -389,5 +429,6 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
     },
     sorts,
     omitted,
+    related,
   };
 };

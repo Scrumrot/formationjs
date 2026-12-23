@@ -1,5 +1,21 @@
 import { AXUM_LOGS } from "@formationjs/api-axum";
-import type { RESOURCE_KEYS, ROOT_KEYS, SERVER_KEYS, WEB_KEYS } from "@formationjs/project";
+import {
+  LAYOUT_COLUMNS,
+  THEME_COLOR,
+  THEME_DENSITIES,
+  THEME_FONT,
+  THEME_MODES,
+  THEME_RADIUS_MAX,
+} from "@formationjs/core";
+import type { THEME_KEYS } from "@formationjs/core";
+import type {
+  FORM_SECTION_KEYS,
+  LAYOUT_KEYS,
+  RESOURCE_KEYS,
+  ROOT_KEYS,
+  SERVER_KEYS,
+  WEB_KEYS,
+} from "@formationjs/project";
 import { CONFIG_FILE, DEFAULT_OUT, NO_AUTH } from "@formationjs/project";
 import {
   apiClientIds,
@@ -62,7 +78,7 @@ export type ConfigSchema = Readonly<{
   $schema?: string;
   title?: string;
   description?: string;
-  type?: "object" | "array" | "string";
+  type?: "object" | "array" | "string" | "integer";
   properties?: Readonly<Record<string, ConfigSchema>>;
   required?: readonly string[];
   additionalProperties?: false;
@@ -72,6 +88,8 @@ export type ConfigSchema = Readonly<{
   pattern?: string;
   minItems?: number;
   uniqueItems?: true;
+  minimum?: number;
+  maximum?: number;
   anyOf?: readonly ConfigSchema[];
   not?: ConfigSchema;
   default?: string;
@@ -168,6 +186,39 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   ),
 };
 
+/** A colour, as `parseTheme` reads one: its own pattern, as a schema writes a pattern. */
+const colour = (description: string): ConfigSchema =>
+  text(description, { pattern: THEME_COLOR.source, examples: ["#0b5fff"] });
+
+/**
+ * The theme's tokens, each held to the rule `parseTheme` holds it to: the
+ * lists and the patterns are the ones it reads by (`theme.ts` in core), so
+ * neither can come to allow what the other refuses. A record over the
+ * tokens, so that one added there with no entry here does not compile.
+ */
+const THEME: Readonly<Record<(typeof THEME_KEYS)[number], ConfigSchema>> = {
+  mode: oneOf(
+    "Light, dark, or whichever of the two the reader's system asks for. Left out, it is the UI library's own, which is light.",
+    THEME_MODES,
+  ),
+  primary: colour("The colour of what is pressed and what is on, as #rgb or #rrggbb."),
+  secondary: colour("The colour that stands beside the primary one, as #rgb or #rrggbb."),
+  radius: {
+    description: "How round a corner is, in pixels.",
+    type: "integer",
+    minimum: 0,
+    maximum: THEME_RADIUS_MAX,
+  },
+  density: oneOf(
+    'How much room controls take. Left out, it is "comfortable", the UI library as it comes.',
+    THEME_DENSITIES,
+  ),
+  font: text(
+    "A font family as CSS writes one. No font is fetched or bundled for it: it names what the reader's machine has.",
+    { pattern: THEME_FONT.source, examples: ["Inter, system-ui, sans-serif"] },
+  ),
+};
+
 const WEB: Readonly<Record<(typeof WEB_KEYS)[number], ConfigSchema>> = {
   state: oneOf(
     'What holds a form\'s values. Given, each resource that takes writes gets its form. It needs "api" under "server".',
@@ -187,6 +238,14 @@ const WEB: Readonly<Record<(typeof WEB_KEYS)[number], ConfigSchema>> = {
   app: text(
     'A .tsx module that lists every resource\'s page, for an app to mount. It needs "list" to be "page".',
   ),
+  theme: {
+    description:
+      'What the app looks like, as a few tokens, each of which may be left out. Given, a module that makes the UI library\'s theme from them is written beside "app", as theme.ts. It needs "app", and "ui" to be mui.',
+    type: "object",
+    additionalProperties: false,
+    properties: THEME,
+    examples: [{ mode: "system", primary: "#0b5fff", radius: 8 }],
+  },
 };
 
 /**
@@ -212,6 +271,51 @@ const grant = (rule: string): ConfigSchema => ({
     },
   ],
 });
+
+/** A field of the resource, by its name. Which names there are is the schema's to say, when the project is generated. */
+const fieldNames = (description: string, more: ConfigSchema = {}): ConfigSchema => ({
+  description,
+  type: "array",
+  uniqueItems: true,
+  items: { type: "string", minLength: 1 },
+  ...more,
+});
+
+const [FEWEST_COLUMNS = 1] = LAYOUT_COLUMNS;
+const MOST_COLUMNS = LAYOUT_COLUMNS[LAYOUT_COLUMNS.length - 1] ?? FEWEST_COLUMNS;
+
+const FORM_SECTION: Readonly<Record<(typeof FORM_SECTION_KEYS)[number], ConfigSchema>> = {
+  title: text("What stands over the section. Left out, nothing does."),
+  columns: {
+    description:
+      "How many columns the section's fields are drawn in, where the screen has room. Left out, it is 1.",
+    type: "integer",
+    minimum: FEWEST_COLUMNS,
+    maximum: MOST_COLUMNS,
+  },
+  fields: fieldNames("The top-level fields in the section, in the order they are drawn.", {
+    minItems: 1,
+  }),
+  wide: fieldNames("Those of the section's fields that take a whole row of it."),
+};
+
+const LAYOUT: Readonly<Record<(typeof LAYOUT_KEYS)[number], ConfigSchema>> = {
+  form: {
+    description:
+      "The sections of the resource's form, in order. A field of the form that no section names is not dropped: it comes after them, and the run says which. A field is named once.",
+    type: "array",
+    items: {
+      type: "object",
+      additionalProperties: false,
+      properties: FORM_SECTION,
+      required: ["fields"],
+    },
+  },
+  list: fieldNames(
+    "The top-level fields that are the columns of the resource's table, in order. One not named has no column.",
+    { minItems: 1 },
+  ),
+};
 
 const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> = {
   schema: text("The schema file, relative to this file.", { examples: ["schemas/task.json"] }),
@@ -239,6 +343,21 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
     additionalProperties: false,
     properties: Object.fromEntries(accessRules.map((rule) => [rule, grant(rule)])),
     examples: [{ read: "signed-in", write: ["maintainer"], delete: ["admin"] }],
+  },
+  layout: {
+    description:
+      'Where the resource\'s fields go: the sections of its form, and the columns of its table. Top-level fields only, by name. It needs a "web" section that writes the form or the table it lays out.',
+    type: "object",
+    additionalProperties: false,
+    properties: LAYOUT,
+    examples: [
+      {
+        form: [
+          { title: "Task", columns: 2, fields: ["title", "status", "notes"], wide: ["notes"] },
+        ],
+        list: ["title", "status"],
+      },
+    ],
   },
 };
 

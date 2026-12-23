@@ -107,6 +107,13 @@ const config = (value: unknown): ProjectConfig => {
   return outcome.value;
 };
 
+/**
+ * The files of an app that its README names and no template holds, because
+ * a sync writes them: the module of pages, and the theme beside it.
+ */
+const generatedForApp = (app: string | undefined): readonly string[] =>
+  app === undefined ? [] : [app, app.replace(/[^/]+$/, "theme.ts")];
+
 const problems = (value: unknown): readonly (readonly [string, string])[] =>
   parse(value).diagnostics.map((diagnostic) => [
     (diagnostic.path ?? []).join("."),
@@ -2594,6 +2601,9 @@ describe("the whole-app template", () => {
       ui: "mui",
       list: "page",
       app: "src/web/pages.tsx",
+      // One token, which says what the library is without it: there for the
+      // module the app's entry imports, and changes nothing drawn.
+      theme: { mode: "light" },
     });
   });
 
@@ -2866,6 +2876,7 @@ describe("the whole-app template over the Rust service", () => {
       list: "page",
       out: "web/src/resources",
       app: "web/src/web/pages.tsx",
+      theme: { mode: "light" },
     });
     // The service's half of the config is the Rust template's, with the
     // client the app's pages call it through.
@@ -3445,7 +3456,7 @@ describe("the whole-app template over the Rust service", () => {
           (path) =>
             !path.endsWith("/") &&
             !/^web\/(dist|package-lock\.json)/.test(path) &&
-            path !== templates["rust-fullstack"].config.web?.app,
+            !generatedForApp(templates["rust-fullstack"].config.web?.app).includes(path),
         );
 
       expect(linked.length).toBeGreaterThan(5);
@@ -4360,7 +4371,7 @@ describe("the whole-app template over the Rust service, as one container", () =>
           !path.endsWith("/") &&
           !/^web\/(dist|package-lock\.json)/.test(path) &&
           !/^(web\/)?src\/(resources\/|app\.rs$)/.test(path) &&
-          path !== templates[ID].config.web?.app,
+          !generatedForApp(templates[ID].config.web?.app).includes(path),
       );
 
     expect(linked.length).toBeGreaterThan(5);
@@ -4420,7 +4431,7 @@ describe("what is written for a browser, in the config", () => {
   it("refuses a section that is not one, a key it does not know and a value that is not text", () => {
     expect(problems({ web: "mui" }).map(([path]) => path)).toEqual(["web"]);
     expect(problems({ web: { ui: "mui", cards: true, list: 3 } })).toEqual([
-      ["web.cards", 'Unknown key "cards". Known here: state, ui, list, out, app.'],
+      ["web.cards", 'Unknown key "cards". Known here: state, ui, list, out, app, theme.'],
       ["web.list", '"list" must be a non-empty string.'],
     ]);
   });
@@ -4825,7 +4836,7 @@ describe("the whole-app template of one container, checking tokens", () => {
           !path.endsWith("/") &&
           !/^web\/(dist|package-lock\.json)/.test(path) &&
           !/^(web\/)?src\/(resources\/|app\.rs$)/.test(path) &&
-          path !== templates[ID].config.web?.app,
+          !generatedForApp(templates[ID].config.web?.app).includes(path),
       );
 
     expect(linked.length).toBeGreaterThan(5);
@@ -5550,7 +5561,7 @@ describe("the whole-app template of one container, going by a certificate", () =
           !path.endsWith("/") &&
           !/^web\/(dist|package-lock\.json)/.test(path) &&
           !/^(web\/)?src\/(resources\/|app\.rs$)/.test(path) &&
-          path !== templates[ID].config.web?.app,
+          !generatedForApp(templates[ID].config.web?.app).includes(path),
       );
 
     expect(linked.length).toBeGreaterThan(5);

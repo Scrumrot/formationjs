@@ -11,11 +11,20 @@ import type {
   Diagnostic,
   FieldNode,
   FormIR,
+  FormLayout,
   GeneratedFile,
   Outcome,
   RemoteRoutes,
 } from "@formationjs/core";
-import { camelCase, failed, hasErrors, legible, listFilterControl, ok } from "@formationjs/core";
+import {
+  camelCase,
+  failed,
+  hasErrors,
+  legible,
+  listFilterControl,
+  ok,
+  widestOf,
+} from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
 import type { ListPageFilterRules, ListPageRelated } from "@formationjs/framework-react";
 import type {
@@ -105,6 +114,8 @@ import {
 } from "./generate.js";
 import type { IngestedSchema } from "./ingest.js";
 import { SCHEMA_MODULE, ingestSchema } from "./ingest.js";
+import type { AskedLayout } from "./layout.js";
+import { formLayoutOf, layoutUnused, listColumnsOf } from "./layout.js";
 import { exclusively } from "./lock.js";
 import type {
   FormTarget,
@@ -252,6 +263,14 @@ export type ResourceRequest = Readonly<{
    * one, and where none was asked for it is a page that lists and removes.
    */
   listPage?: ViewTarget;
+  /**
+   * Where its fields go in its form and in its table, as a project's config
+   * says, and where in the config that is said. Held against the resource's
+   * fields here, where those are first known: a name that is no field's
+   * stops the run, at the place it was written. Left out, a form's fields
+   * and a table's columns are in the schema's order, as they always were.
+   */
+  layout?: AskedLayout;
   /**
    * Who may do what to it, in a project that identifies its callers: the rules
    * as its config states them, already read, and the scheme a 401 names. The
@@ -703,6 +722,7 @@ const formOf = (
   described: FormIR,
   input: Emitted["input"],
   target: FormTarget,
+  layout: FormLayout | undefined,
 ): Outcome<GeneratedForm> =>
   input === undefined
     ? failed([
@@ -728,6 +748,8 @@ const formOf = (
           },
         },
         target,
+        [],
+        layout,
       );
 
 /** `PurchaseOrders` as a person reads it: "Purchase orders". */
@@ -765,6 +787,8 @@ const listTableOf = (
   client: Emitted["client"],
   target: ViewTarget,
   related: readonly ListPageRelated[],
+  // The columns a layout chose, already held to being ones the table can have.
+  columns: readonly string[] | undefined,
 ): Outcome<GeneratedListTable> =>
   !resource.operations.includes("list")
     ? unlisted(
@@ -782,6 +806,7 @@ const listTableOf = (
             key: resource.key.name,
             record: { type: client.recordType, from: `./${client.module}`, wire: true },
             ...(related.length === 0 ? {} : { related: related.map(({ field }) => field) }),
+            ...(columns === undefined ? {} : { columns }),
             ...(client.calls?.sort === undefined
               ? {}
               : {
@@ -907,6 +932,10 @@ const listPageOf = (
   // project's config. The warning below ends by saying which.
   inProject: boolean,
   related: readonly ListPageRelated[],
+  // The form's layout, where it was given one: the record is then read in
+  // the same sections, and the dialog the form opens in is as wide as its
+  // columns need.
+  layout: FormLayout | undefined,
 ): Outcome<GeneratedListPage> => {
   const calls = client?.calls;
   const list = calls?.methods.list;
@@ -925,6 +954,7 @@ const listPageOf = (
   }
 
   const noun = spoken(resource.name).toLowerCase();
+  const widest = layout === undefined ? 1 : widestOf(layout);
   // Two controls for each field the routes narrow a list to a range of: the
   // least a record may hold, and the most. The routes decide which fields
   // those are and what the two ends are called (`rangeFields`), and the names
@@ -960,7 +990,13 @@ const listPageOf = (
           ...(calls.methods.delete === undefined ? {} : { delete: calls.methods.delete }),
         },
       },
-      table: { component: listTable.componentName, from: `./${listTable.componentName}` },
+      table: {
+        component: listTable.componentName,
+        from: `./${listTable.componentName}`,
+        // Only a table whose columns were chosen can lack one for a field
+        // that points at another record, and so take nothing for it.
+        ...(related.length === 0 || listTable.related ? {} : { related: false as const }),
+      },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
       ...(related.length === 0 ? {} : { related: { fields: related, limit: MAX_LIMIT } }),
       // An Export button, where the client can ask for the list as a file: the
@@ -1038,6 +1074,14 @@ const listPageOf = (
       details: {
         fields: resource.fields,
         record: { type: client.recordType, from: `./${client.module}`, wire: true },
+        ...(layout === undefined
+          ? {}
+          : {
+              sections: layout.sections.map((section) => ({
+                ...(section.title === undefined ? {} : { title: section.title }),
+                fields: section.fields,
+              })),
+            }),
       },
       // A page for one record, where the client can ask for one.
       ...(calls.methods.read === undefined
@@ -1050,6 +1094,7 @@ const listPageOf = (
               component: form.componentName,
               from: `./${form.folder}`,
               ...form.names,
+              ...(widest === 1 ? {} : { columns: widest }),
             },
           }),
     },
@@ -1104,31 +1149,58 @@ type Views = Readonly<{
  * them, and puts these after it whichever way this comes out.
  */
 const viewsOf = (
-  request: Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project">,
+  request: Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project" | "layout">,
   resource: Resource,
   described: FormIR,
   emitted: Emitted,
 ): Outcome<Views> => {
+  // A page draws the table, so asking for the page is asking for both.
+  const tableTarget = request.listTable ?? request.listPage;
+  // The layout, held against the resource before anything is drawn by it:
+  // each half only where the thing it lays out is written. Both are asked
+  // before either stops the run, so a layout wrong in its form and in its
+  // list is told both.
+  const asked = request.layout;
+  const sections =
+    asked?.form === undefined || request.form === undefined
+      ? undefined
+      : formLayoutOf(asked.form, inputFields(resource), resource.fields, resource.name, asked.at);
+  const chosen =
+    asked?.list === undefined || tableTarget === undefined
+      ? undefined
+      : listColumnsOf(asked.list, resource.fields, resource.name, asked.at);
+  const laid: readonly Diagnostic[] = [
+    ...(sections?.diagnostics ?? []),
+    ...(chosen?.diagnostics ?? []),
+    ...(asked?.form !== undefined && request.form === undefined
+      ? [layoutUnused("form", resource.name, asked.at)]
+      : []),
+    ...(asked?.list !== undefined && tableTarget === undefined
+      ? [layoutUnused("list", resource.name, asked.at)]
+      : []),
+  ];
+
+  if (sections?.kind === "failed" || chosen?.kind === "failed") return failed(laid);
+
+  const layout = sections?.value;
   const formed =
     request.form === undefined
       ? undefined
-      : formOf(resource, described, emitted.input, request.form);
+      : formOf(resource, described, emitted.input, request.form, layout);
 
-  if (formed?.kind === "failed") return failed(formed.diagnostics);
+  if (formed?.kind === "failed") return failed([...laid, ...formed.diagnostics]);
 
   const form = formed?.value;
   // Only in a project with a page: see `relatedOf`.
   const related =
     request.project === true && request.listPage !== undefined ? relatedOf(resource) : [];
-  // A page draws the table, so asking for the page is asking for both.
-  const tableTarget = request.listTable ?? request.listPage;
   const tabled =
     tableTarget === undefined
       ? undefined
-      : listTableOf(resource, emitted.client, tableTarget, related);
+      : listTableOf(resource, emitted.client, tableTarget, related, chosen?.value);
 
   if (tabled?.kind === "failed") {
-    return failed([...(formed?.diagnostics ?? []), ...tabled.diagnostics]);
+    return failed([...laid, ...(formed?.diagnostics ?? []), ...tabled.diagnostics]);
   }
 
   const listTable = tabled?.value;
@@ -1143,10 +1215,12 @@ const viewsOf = (
           request.listPage,
           request.project === true,
           related,
+          layout,
         );
 
   if (paged?.kind === "failed") {
     return failed([
+      ...laid,
       ...(formed?.diagnostics ?? []),
       ...(tabled?.diagnostics ?? []),
       ...paged.diagnostics,
@@ -1221,7 +1295,12 @@ const viewsOf = (
             }),
       },
     },
-    [...(formed?.diagnostics ?? []), ...(tabled?.diagnostics ?? []), ...(paged?.diagnostics ?? [])],
+    [
+      ...laid,
+      ...(formed?.diagnostics ?? []),
+      ...(tabled?.diagnostics ?? []),
+      ...(paged?.diagnostics ?? []),
+    ],
   );
 };
 
@@ -1344,8 +1423,9 @@ const generateCalled = (
 const usable = (
   request: ResourceRequest,
   resource: Resource,
-): Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project"> => ({
+): Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project" | "layout"> => ({
   project: true,
+  ...(request.layout === undefined ? {} : { layout: request.layout }),
   ...(request.form === undefined || !(supports(resource, "create") || supports(resource, "update"))
     ? {}
     : { form: request.form }),

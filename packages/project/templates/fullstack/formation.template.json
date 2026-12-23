@@ -18,7 +18,10 @@
       "state": "zustand",
       "ui": "mui",
       "list": "page",
-      "app": "src/web/pages.tsx"
+      "app": "src/web/pages.tsx",
+      "theme": {
+        "mode": "light"
+      }
     },
     "resources": [
       {
