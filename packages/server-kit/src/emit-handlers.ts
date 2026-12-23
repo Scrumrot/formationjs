@@ -4,14 +4,20 @@ import type {
   Audited,
   ContainsField,
   FilterField,
+  KeyType,
+  NewRecordPlace,
   Operation,
   RangeField,
   RangeKind,
   Resource,
+  SortKind,
 } from "@formationjs/resource";
 import {
+  AFTER_PARAMETER,
   CONTAINS,
   CONTAINS_MAX,
+  CURSOR_MESSAGES,
+  CURSOR_TEXT_MAX,
   DEFAULT_AUDITED,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
@@ -20,13 +26,17 @@ import {
   SORT_DESCENDING,
   SORT_MESSAGES,
   SORT_PARAMETER,
+  newRecordPlace,
   containsFields,
+  cursorOrders,
   fieldName,
   filterFields,
   holdsNull,
   inputFields,
   isRead,
   narrowsList,
+  ownOrderFields,
+  placeHeldFields,
   rangeFields,
   requiredInRecord,
   sortFields,
@@ -429,8 +439,9 @@ const keyHelper = (resource: Resource, names: ServerNames): readonly string[] =>
   switch (resource.key.type) {
     case "uuid":
       return [
-        "const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
-        "",
+        // Declared once in a module: a list reads a uuid out of its query
+        // before this is reached, and has declared the pattern by then.
+        ...(listReads(resource, "uuid") ? [] : UUID_PATTERN),
         "// Lower case, whatever case the URL spelled it in. A uuid is a number, and a",
         "// database compares the number and returns it in lower case, so that is the",
         "// one spelling every repository is asked by.",
@@ -658,8 +669,50 @@ const keyCheck = (resource: Resource, names: ServerNames): readonly string[] => 
   }
 };
 
+/** The pattern a uuid is read by, wherever a module reads one: once, by whichever reads first. */
+const UUID_PATTERN: readonly string[] = [
+  "const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+  "",
+];
+
+// Exhaustive on purpose: a new key type has to say what a place holds its key as.
+const KEY_PLACED: Readonly<Record<KeyType, SortKind>> = {
+  uuid: "uuid",
+  integer: "number",
+  string: "text",
+};
+
+/**
+ * Every field a place in this resource's list can hold, the key first, each
+ * with the kind of value an order compares it as: what a cursor is read into.
+ */
+const placed = (resource: Resource): readonly Readonly<{ name: string; kind: SortKind }>[] => [
+  { name: resource.key.name, kind: KEY_PLACED[resource.key.type] },
+  ...placeHeldFields(resource),
+];
+
+/**
+ * Whether these handlers write a cursor and read one back: whether the list
+ * has an order that is read on from one (`cursorOrders`). Where it has none,
+ * nothing that makes or takes apart a cursor is written, and what is left is
+ * the few lines that refuse `after`.
+ */
+const cursored = (resource: Resource): boolean =>
+  supports(resource, "list") && cursorOrders(resource).kind !== "none";
+
+/**
+ * Whether the reading of a list's query reads a value of this kind out of
+ * text: a cursor's, for a field a place holds, or for a uuid a filter's.
+ * Asked by what else in the module reads one, so that the pattern both read
+ * by is declared once. A list with no cursor reads no place.
+ */
+const listReads = (resource: Resource, kind: SortKind): boolean =>
+  supports(resource, "list") &&
+  ((cursored(resource) && placed(resource).some((field) => field.kind === kind)) ||
+    (kind === "uuid" && filterFields(resource).some((filter) => filter.kind === "uuid")));
+
 // The parameters a list reads for itself, which are not asked of its filters:
-// the two that page, and the one that says what order it is in.
+// the three that page, and the one that says what order it is in.
 const paging = LIST_PARAMETERS.map((name) => `name !== ${tsString(name)}`).join(" && ");
 
 /**
@@ -742,6 +795,12 @@ const reader = ({ name, kind }: FilterField): string => {
       return `(raw) => raw === "true" || raw === "false" ? ${held(`raw === "true"`)} : { message: ${tsString(FILTER_MESSAGES.boolean)} }`;
     case "integer":
       return `(raw) => WHOLE.test(raw) && Number.isSafeInteger(Number(raw)) ? ${held("Number(raw)")} : { message: ${tsString(FILTER_MESSAGES.integer)} }`;
+    case "uuid":
+      // Refused here where it is no uuid, which is before any repository is
+      // asked: a database handed other text for a `uuid` column answers with
+      // an error where it should find nothing. In lower case, the one
+      // spelling a record holds one in.
+      return `(raw) => UUID.test(raw) ? ${held("raw.toLowerCase()")} : { message: ${tsString(FILTER_MESSAGES.uuid)} }`;
   }
 };
 
@@ -807,15 +866,25 @@ const rangeReaders = ({ kind, from, to }: RangeField): readonly string[] =>
  * What the readers of a list's query are written with, for the kinds of value
  * this list reads and no others: a pattern nothing tests is a constant nothing
  * reads, which does not compile where this code lands.
+ *
+ * A value is read out of a filter, an end of a range, or a cursor, and a
+ * cursor holds what a place does (`placed`): so a list nothing narrows still
+ * reads a date where its order goes by one.
  */
 const readingHelpers = (
+  resource: Resource,
   filters: readonly FilterField[],
   ranges: readonly RangeField[],
 ): readonly string[] => {
-  const reads = (kind: RangeKind): boolean => ranges.some((range) => range.kind === kind);
+  const places = (kind: SortKind): boolean => listReads(resource, kind);
+  const reads = (kind: RangeKind): boolean =>
+    ranges.some((range) => range.kind === kind) ||
+    ((kind === "date" || kind === "instant") && places(kind));
 
   return [
-    ...(filters.some((filter) => filter.kind === "integer") || reads("integer")
+    ...(places("uuid") ? UUID_PATTERN : []),
+    ...(filters.some((filter) => filter.kind === "integer") ||
+    ranges.some((range) => range.kind === "integer")
       ? [
           "/** A whole number as a query spells one: digits, with a minus sign or without. */",
           `const WHOLE = /${WHOLE_PATTERN}/;`,
@@ -902,7 +971,329 @@ const readingHelpers = (
 };
 
 /**
- * Reading a list's query. Every parameter is accounted for, the two that page
+ * How what a cursor holds for one field is read as the record's own value, as
+ * the body of an arrow function whose parameter is what the cursor held: the
+ * value, or `undefined` for anything no record holds there.
+ *
+ * Held to what a record could hold and no less, because a cursor is whatever
+ * a client sends: text with a character no column takes, or a date no
+ * calendar has, handed to a database is an error where it should be a place
+ * with nothing after it. A uuid goes in lower case and a point in time in the
+ * one spelling a record holds, which are the spellings a place is compared in.
+ *
+ * Text is held to having no U+0000 and to nothing else here: half a surrogate
+ * pair, which no column takes either, is refused of the whole cursor before
+ * any of this is asked (`cursorIn`, in what is written).
+ */
+const placedReader = (resource: Resource, name: string, kind: SortKind): string => {
+  const field = resource.fields.find((candidate) => fieldName(candidate) === name);
+  // A point in time the record holds as a `Date` is one in the place too.
+  const asDate = field?.shape.kind === "date" && field.shape.encoding === "date-object";
+  const read = (test: string, value: string): string =>
+    `(value) => (${test} ? ${value} : undefined)`;
+
+  // A key that is a whole number is one a record can hold exactly, where any
+  // other number a place holds is whatever a record's field of numbers may.
+  if (name === resource.key.name && resource.key.type === "integer") {
+    return read(`typeof value === "number" && Number.isSafeInteger(value)`, "value");
+  }
+
+  // No `default` arm: a new kind of sort has to say how a place's value is read.
+  switch (kind) {
+    case "text":
+      return read(`typeof value === "string" && !value.includes("\\u0000")`, "value");
+    case "uuid":
+      return read(`typeof value === "string" && UUID.test(value)`, "value.toLowerCase()");
+    case "number":
+      return read(`typeof value === "number" && Number.isFinite(value)`, "value");
+    case "boolean":
+      return read(`typeof value === "boolean"`, "value");
+    case "date":
+      return read(`typeof value === "string" && dated(ISO_DAY, value)`, "value");
+    case "instant":
+      return read(
+        `typeof value === "string" && dated(ISO_INSTANT, value)`,
+        asDate ? "new Date(toTheMillisecond(value))" : "toTheMillisecond(value)",
+      );
+  }
+};
+
+/**
+ * Writing a cursor and reading one back: where a list is read on from.
+ *
+ * A cursor is a place written down. What a place holds is `placeFields`'s to
+ * say (`@formationjs/resource`): the key of the record a page ended at, and
+ * what that record holds in each field the order reads before the key. The
+ * cursor is that, with the order it was made under in front, as a JSON list,
+ * in hexadecimal: `[order, key, ...held]`. The order is `sort` as a query
+ * spells it and null for the list's own, and a field the record holds nothing
+ * in is null.
+ *
+ * Hexadecimal because it needs nothing a runtime may lack and nothing a URL
+ * has to escape, and is the same few lines in any language: every generator
+ * writes and reads this one layout. It is not meant to be read by whoever is
+ * handed one, and nothing is lost if it is.
+ *
+ * The handlers make it, and not a repository. A place is the repository's
+ * word, typed; what a client is handed is text, and whether text is a place is
+ * a question about a request, which is answered here like every other.
+ */
+const cursorHelpers = (resource: Resource, names: ServerNames): readonly string[] => {
+  const key = resource.key.name;
+  const fields = placed(resource);
+  const own = ownOrderFields(resource).map(({ name }) => name);
+  // Where the key is one of the fields a list can be sorted by, a sort by it
+  // reads nothing before the key.
+  const byKey = sortFields(resource).some(({ name }) => name === key);
+  // Which orders a cursor is made for, which is the model's to say
+  // (`cursorOrders`). Most resources have one in every order, and then
+  // nothing below asks.
+  const orders = cursorOrders(resource);
+  const byOffset = orders.kind === "some" ? orders.byOffset.map(({ name }) => name) : [];
+  const refused = (message: string): string =>
+    `{ issues: [{ path: ${tsString(AFTER_PARAMETER)}, message: ${tsString(message)} }] }`;
+
+  // No order has a cursor: the key is text the schema holds to no length a
+  // cursor has room for, and every cursor holds the key. So none is written,
+  // none is read, and all that is left of reading on is saying so.
+  if (orders.kind === "none") {
+    return [
+      "/**",
+      ` * What is wrong with a query that asks to be read on from a cursor (\`${AFTER_PARAMETER}\`),`,
+      " * which is that it asks: this list has no cursor, in any order. A cursor holds",
+      " * the key of the record a page ended at, all of it, and comes back in a URL.",
+      ` * The key here is text with no maximum length, or one over ${CURSOR_TEXT_MAX} characters,`,
+      " * so a `next` could be longer than a request's head may be, which a server",
+      " * refuses before any route runs. So no page says a `next`, whether or not a",
+      " * record follows it, and the list is read on by `offset`, as far as `total`.",
+      " *",
+      " * Refused, and not passed over: a list from the start looks exactly like the",
+      " * page that was asked for. And in the words every order with no cursor is",
+      " * refused in, by every generator's routes: given twice, given with an",
+      " * `offset`, and then that this list is read on by `offset`.",
+      " */",
+      `const afterOf = (query: URLSearchParams): readonly ${names.issueType}[] => {`,
+      `const values = query.getAll(${tsString(AFTER_PARAMETER)});`,
+      "",
+      "return values.length === 0",
+      "  ? []",
+      "  : values.length > 1",
+      `    ? [{ path: ${tsString(AFTER_PARAMETER)}, message: ${tsString(FILTER_MESSAGES.repeated)} }]`,
+      `    : query.has("offset")`,
+      `      ? [{ path: ${tsString(AFTER_PARAMETER)}, message: ${tsString(CURSOR_MESSAGES.offset)} }]`,
+      `      : [{ path: ${tsString(AFTER_PARAMETER)}, message: ${tsString(CURSOR_MESSAGES.byOffset)} }];`,
+      "};",
+      "",
+    ];
+  }
+
+  return [
+    ...(byOffset.length === 0
+      ? []
+      : [
+          "/**",
+          " * Whether a list in this order is read on by `offset` alone, and never from a",
+          " * cursor. A cursor holds what the last record of a page holds in the sort",
+          " * field, all of it, and comes back in a URL. Text with no maximum length, or",
+          ` * one over ${CURSOR_TEXT_MAX} characters, would make a \`next\` longer than a request's head`,
+          " * may be, which a server refuses before any route runs. So a page in such an",
+          " * order says no `next`, whether or not a record follows it, and `after` is",
+          " * refused there.",
+          " */",
+          `const offsetOnly = (sort: ${names.sortType} | undefined): boolean =>`,
+          `  sort !== undefined && (${byOffset.map((name) => `sort.by === ${tsString(name)}`).join(" || ")});`,
+          "",
+        ]),
+    "/**",
+    " * What a cursor may hold for each field a place has, each read as the record's",
+    " * own value, or as `undefined` where it is nothing a record holds there. Held",
+    " * to that because a cursor is whatever a client sends: a database handed text",
+    " * with a character no column takes, or a date no calendar has, answers with an",
+    " * error where it should find a place with nothing after it.",
+    " */",
+    `const PLACED: Readonly<Record<keyof ${names.placeType}, (value: unknown) => unknown>> = {`,
+    ...fields.map(({ name, kind }) => `${keyText(name)}: ${placedReader(resource, name, kind)},`),
+    "};",
+    "",
+    "/**",
+    " * What the list's own order reads of a record before its key: the repository's",
+    own.length === 0
+      ? " * `inOrder`, which goes by the key alone."
+      : " * `inOrder`, which goes by when a record was made.",
+    " */",
+    `const OWN_ORDER: readonly (keyof ${names.placeType})[] = [${own.map((name) => tsString(name)).join(", ")}];`,
+    "",
+    "/**",
+    " * The fields a place in an order holds beside the key, in the order a cursor",
+    " * has them: the list's own, or the one field a sort is by. A sort by the key",
+    " * reads nothing before it.",
+    " */",
+    `const heldIn = (sort: ${names.sortType} | undefined): readonly (keyof ${names.placeType})[] =>`,
+    byKey
+      ? `  sort === undefined ? OWN_ORDER : sort.by === ${tsString(key)} ? [] : [sort.by];`
+      : "  sort === undefined ? OWN_ORDER : [sort.by];",
+    "",
+    "/**",
+    ` * An order as \`${SORT_PARAMETER}\` spells it, and null for the list's own: what a cursor says it`,
+    " * was made under.",
+    " */",
+    `const orderOf = (sort: ${names.sortType} | undefined): string | null =>`,
+    `  sort === undefined ? null : \`\${sort.descending === true ? ${tsString(SORT_DESCENDING)} : ""}\${sort.by}\`;`,
+    "",
+    "/**",
+    " * A cursor for the place of a record in an order: the order, the record's key",
+    " * and what it holds in each field the order reads, as a JSON list in",
+    " * hexadecimal. Nothing a URL has to escape, and nothing whoever is handed it",
+    " * is meant to read: it is handed back as it came.",
+    ...(byOffset.length === 0
+      ? []
+      : [
+          " *",
+          " * Not asked for in an order `offsetOnly` names: what it would hold there has",
+          " * no length a URL is sure to take.",
+        ]),
+    " */",
+    `const cursorOf = (sort: ${names.sortType} | undefined, record: ${names.recordType}): string =>`,
+    "  Array.from(",
+    "    new TextEncoder().encode(",
+    "      JSON.stringify([",
+    "        orderOf(sort),",
+    `        ${access("record", key)},`,
+    "        ...heldIn(sort).map((name) => record[name] ?? null),",
+    "      ]),",
+    "    ),",
+    `    (byte) => byte.toString(16).padStart(2, "0"),`,
+    `  ).join("");`,
+    "",
+    "/**",
+    " * The list a cursor spells, or `undefined` for text that is no cursor: anything",
+    " * but hexadecimal, bytes that are not UTF-8, text that is not JSON, and JSON",
+    " * that is not a list of plain values with an order in front.",
+    " *",
+    " * A plain value is null, true or false, a number there is, or text that is",
+    " * text. Half a surrogate pair is not, and JSON can spell both that and a number",
+    " * past what a number is (`1e999`). A reader of JSON in another language",
+    " * refuses the two outright, so they are refused here, of the whole cursor and",
+    " * before anything is made of it: every generator's routes then say the same",
+    " * of the same text.",
+    " */",
+    "const cursorIn = (text: string): readonly unknown[] | undefined => {",
+    "if (!/^(?:[0-9a-f]{2})+$/.test(text)) return undefined;",
+    "",
+    "// Both of these throw for what they cannot read, and nothing a client sends is",
+    "// thrown out of a handler: so this is where it is caught.",
+    "try {",
+    "const read: unknown = JSON.parse(",
+    `new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(`,
+    "Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16)),",
+    "),",
+    ");",
+    "",
+    "const plain = (value: unknown): boolean =>",
+    "  value === null ||",
+    `  typeof value === "boolean" ||`,
+    `  (typeof value === "number" && Number.isFinite(value)) ||`,
+    `  (typeof value === "string" && !/\\p{Cs}/u.test(value));`,
+    "",
+    "return Array.isArray(read) &&",
+    "  read.every(plain) &&",
+    `  (read[0] === null || typeof read[0] === "string")`,
+    "  ? read",
+    "  : undefined;",
+    "} catch {",
+    "return undefined;",
+    "}",
+    "};",
+    "",
+    "/**",
+    " * The place a cursor's list names in an order, or `undefined` where it is none:",
+    " * more or fewer values than the order reads, or one no record could hold. A",
+    " * null is a record that holds nothing in the field, which a place leaves out.",
+    " */",
+    "const placeIn = (",
+    `  sort: ${names.sortType} | undefined,`,
+    "  read: readonly unknown[],",
+    `): ${names.placeType} | undefined => {`,
+    "const names = heldIn(sort);",
+    `const key = PLACED${isIdentifierKey(key) ? `.${key}` : `[${tsString(key)}]`}(read[1]);`,
+    "const held = names.flatMap((name, at) => {",
+    "const value = read[at + 2];",
+    "",
+    "return value === null ? [] : [[name, PLACED[name](value)] as const];",
+    "});",
+    "",
+    "return read.length !== names.length + 2 ||",
+    "  key === undefined ||",
+    "  held.some(([, value]) => value === undefined)",
+    "  ? undefined",
+    "  : // Each value was read by its own field's reader, just above, which is what",
+    "    // makes this a place: the one cast the reading of a cursor needs.",
+    `    (Object.fromEntries([[${tsString(key)}, key], ...held]) as ${names.placeType});`,
+    "};",
+    "",
+    "/**",
+    " * Where a list's query asks to be read on from: nowhere, a place in the order",
+    ` * asked for, or what is wrong with the asking. \`${AFTER_PARAMETER}\` is a cursor, which is what a`,
+    " * page answered as its `next`. One that cannot be read is refused and not passed",
+    " * over, and so is one made under another order than the one now asked for: a",
+    " * list from a place nobody named looks exactly like an answer.",
+    " *",
+    " * A cursor is not signed, and that is deliberate. It names a place in a list",
+    " * and grants nothing: whoever writes one of their own has asked for the records",
+    " * after some place, which a filter could have asked for as well, and is",
+    " * answered with what this list would show them anyway. So it is read as",
+    " * anything else a client sends is, held to what a record could hold before a",
+    " * repository sees it, and nothing is trusted for having been in one.",
+    " *",
+    " * What reading on promises is this much. A list read from `next` to `next`",
+    " * shows once every record that was there when the reading began and is still",
+    " * there. A record written meanwhile may be shown or not: under a `sort` by a",
+    " * field the write changes it takes its new place, and in the list's own order",
+    ...NEW_RECORD_NOTES[newRecordPlace(resource)],
+    ...(byOffset.length === 0
+      ? []
+      : [
+          " *",
+          " * Under an order with no cursor (`offsetOnly`) any `after` is refused, and in",
+          " * words that say how such a list is read on: no page there gave one.",
+        ]),
+    " */",
+    "const afterOf = (",
+    "  query: URLSearchParams,",
+    `  sort: ${names.sortType} | undefined,`,
+    `): Readonly<{ after?: ${names.placeType}; issues: readonly ${names.issueType}[] }> => {`,
+    `const values = query.getAll(${tsString(AFTER_PARAMETER)});`,
+    `const read = cursorIn(values[0] ?? "");`,
+    "const made = read !== undefined && read[0] === orderOf(sort);",
+    "const after = read !== undefined && made ? placeIn(sort, read) : undefined;",
+    "",
+    "return values.length === 0",
+    "  ? { issues: [] }",
+    "  : values.length > 1",
+    `    ? ${refused(FILTER_MESSAGES.repeated)}`,
+    "    : // Two ways to say where a page starts, and neither is taken over the other.",
+    `      query.has("offset")`,
+    `      ? ${refused(CURSOR_MESSAGES.offset)}`,
+    ...(byOffset.length === 0
+      ? []
+      : ["      : offsetOnly(sort)", `      ? ${refused(CURSOR_MESSAGES.byOffset)}`]),
+    "      : read === undefined",
+    `        ? ${refused(CURSOR_MESSAGES.unreadable)}`,
+    "        : !made",
+    `          ? ${refused(CURSOR_MESSAGES.order)}`,
+    "          : after === undefined",
+    `            ? ${refused(CURSOR_MESSAGES.unreadable)}`,
+    "            : { after, issues: [] };",
+    "};",
+    "",
+  ];
+};
+
+/** Whether a name can be read off an object with a dot. */
+const isIdentifierKey = (name: string): boolean => keyText(name) === name;
+
+/**
+ * Reading a list's query. Every parameter is accounted for, the ones that page
  * apart: a filter that was misspelled and passed over would be answered with
  * every record, which looks exactly like an answer.
  *
@@ -923,6 +1314,8 @@ const queryHelpers = (resource: Resource, names: ServerNames): readonly string[]
     `  url.includes("?") ? url.slice(url.indexOf("?") + 1) : "";`,
     "",
     ...sortHelpers(resource, names),
+    ...readingHelpers(resource, filters, ranges),
+    ...cursorHelpers(resource, names),
     ...(!narrowsList(resource)
       ? [
           "/**",
@@ -936,7 +1329,6 @@ const queryHelpers = (resource: Resource, names: ServerNames): readonly string[]
           "",
         ]
       : [
-          ...readingHelpers(filters, ranges),
           "/** What one parameter was read as: part of a filter, or why it is none. */",
           `type Narrowing = Readonly<{ filter: ${names.filterType} }> | Readonly<{ message: string }>;`,
           "",
@@ -2409,6 +2801,93 @@ const importing = (resource: Resource, names: ServerNames, guarded: boolean): re
   "},",
 ];
 
+/**
+ * How many records a list with a cursor asks its repository for: one more
+ * than the page wherever the page can say a `next`, and the page alone
+ * wherever it cannot. The record more was once asked for in every order, and
+ * under a sort with no cursor it was read and dropped.
+ */
+const limitAsked = (resource: Resource): readonly string[] =>
+  cursorOrders(resource).kind === "some"
+    ? [
+        "// One more than the page, where the page is JSON and in an order that has a",
+        "// cursor: asked for and not shown. That it came back is how a page knows a",
+        "// record follows it, and so that it has a `next` to answer. A file has",
+        "// nowhere to say one, and a page in an order with no cursor says none, so",
+        "// each asks for itself and no more.",
+        "limit: csv || offsetOnly(sort) ? limit : limit + 1,",
+      ]
+    : [
+        "// One more than the page, where the page is JSON: asked for and not shown.",
+        "// That it came back is how a page knows a record follows it, and so that it",
+        "// has a `next` to answer. A file has nowhere to say one, and asks for itself.",
+        "limit: csv ? limit : limit + 1,",
+      ];
+
+/**
+ * How the comment on `afterOf` ends its sentence about a record made while
+ * a list is read, in the list's own order. By where such a record lands
+ * (`newRecordPlace`), because the sentence was once the same for every list and
+ * was untrue of most: where no record is stamped with the moment it was made
+ * a new one is as likely before a place as after it, and a client that read
+ * on from a place it kept was never shown those.
+ */
+const NEW_RECORD_NOTES: Readonly<Record<NewRecordPlace, readonly string[]>> = {
+  last: [
+    " * a new record is usually after the place reached and not always, since two",
+    " * made in one millisecond are in the order of their keys and a database stamps",
+    " * a record when its transaction began.",
+  ],
+  inItsDay: [
+    " * a new record is anywhere among those of its day. That order goes by the day",
+    " * a record was made and then by its key, and nothing makes a new record's key",
+    " * the largest. So this list is watched for new records by reading it again,",
+    " * and not by reading on from a place that was kept.",
+  ],
+  anywhere: [
+    " * a new record lands anywhere. That order is the key alone, since no record",
+    " * here is stamped with when it was made, and nothing makes a new record's key",
+    " * the largest. So this list is watched for new records by reading it again,",
+    " * and not by reading on from a place that was kept.",
+  ],
+};
+
+/**
+ * The body a list answers as JSON: the page, and where the one after it
+ * starts, in an order that has a cursor and where a record follows.
+ */
+const listedBody = (resource: Resource): readonly string[] => {
+  const orders = cursorOrders(resource);
+
+  // No `default` arm: a new case of which orders have a cursor has to say
+  // what a page answers.
+  switch (orders.kind) {
+    case "none":
+      return [
+        "// The page as the repository answered it. No `next`: this list has no cursor",
+        "// (`afterOf` says why), and `total` says how far it goes.",
+        "body: { items: page.items, total: page.total },",
+      ];
+    case "every":
+    case "some":
+      return [
+        "body: {",
+        "items: page.items.slice(0, limit),",
+        "total: page.total,",
+        ...(orders.kind === "every"
+          ? ["...(page.items.length > limit && last !== undefined"]
+          : [
+              "// And none in an order no cursor is made for: there a page says nothing of",
+              "// what follows it, and `total` says how far the list goes.",
+              "...(page.items.length > limit && last !== undefined && !offsetOnly(sort)",
+            ]),
+        "  ? { next: cursorOf(sort, last) }",
+        "  : {}),",
+        "},",
+      ];
+  }
+};
+
 const bodies = (
   resource: Resource,
   names: ServerNames,
@@ -2417,13 +2896,23 @@ const bodies = (
   list: [
     `list: async (${taking(guarded, ["url", "accept"])}) => {`,
     ...mayOrRefuse(guarded, "list"),
-    "const query = new URLSearchParams(queryOf(url));",
+    "// Behind an `&`, which is an empty pair and read as nothing. Handed the query",
+    "// bare, the reader drops a `?` it starts with: a URL that ends `??limit=1`",
+    "// would be read as `limit`, where its first parameter is named `?limit` and is",
+    "// one this list does not have. Every generator's routes say that of it.",
+    "const query = new URLSearchParams(`&${queryOf(url)}`);",
     ...(!narrowsList(resource)
       ? ["const unread = unanswerable(query);"]
       : ["const { filter, issues: unread } = narrowed(query);"]),
     "const { sort, issues: unsorted } = sortOf(query);",
-    "// What is wrong with what narrows the list, then what is wrong with its order.",
-    "const issues = [...unread, ...unsorted];",
+    ...(cursored(resource)
+      ? ["const { after, issues: unplaced } = afterOf(query, sort);"]
+      : ["const unplaced = afterOf(query);"]),
+    "// What is wrong with what narrows the list, then what is wrong with its order,",
+    "// then with where it is read on from. A place is a place in an order, so where",
+    "// the order asked for was refused there is none to read it in, and what is",
+    "// wrong with the order is said alone.",
+    "const issues = [...unread, ...unsorted, ...(unsorted.length > 0 ? [] : unplaced)];",
     "",
     "if (issues.length > 0) return rejected(issues);",
     "",
@@ -2433,14 +2922,31 @@ const bodies = (
     "// The same list either way, narrowed and sorted by the same lines. Only how",
     "// long it may be differs: see `CSV_LIMIT`.",
     "const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];",
+    `const limit = Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most);`,
     "const page = await repository.list({",
-    `limit: Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most),`,
-    `offset: wholeNumber(query.get("offset"), 0),`,
+    ...(cursored(resource)
+      ? [
+          ...limitAsked(resource),
+          `offset: wholeNumber(query.get("offset"), 0),`,
+          "...(after === undefined ? {} : { after }),",
+        ]
+      : [
+          // No record more than the page: a list with no cursor has no `next`
+          // to find out about.
+          "limit,",
+          `offset: wholeNumber(query.get("offset"), 0),`,
+        ]),
     ...(narrowsList(resource) ? ["filter,"] : []),
     "// Only where one was asked for: a list with no `sort` is in the repository's",
     "// own order, and is told nothing about order at all.",
     "...(sort === undefined ? {} : { sort }),",
     "});",
+    ...(cursored(resource)
+      ? [
+          "// The last record the page shows, which is where the page after it starts.",
+          "const last = page.items[limit - 1];",
+        ]
+      : []),
     "",
     "return csv",
     "? {",
@@ -2450,7 +2956,10 @@ const bodies = (
     "rows: page.items.length,",
     "total: page.total,",
     "}",
-    ": { status: 200, body: page };",
+    ": {",
+    "status: 200,",
+    ...listedBody(resource),
+    "};",
     "},",
   ],
   read: [
@@ -2631,43 +3140,88 @@ const narrowedBy = (resource: Resource): readonly string[] => {
         ` * hold exactly the value given. One that ends ${ends} narrows it to`,
         " * the records that hold at least, or at most, the value given in the field",
         ` * named before it, and one that ends ${contained} to the records whose text`,
-        " * there contains the text given. Any other, `limit`, `offset` and `sort`",
-        " * apart, is a 422.",
+        " * there contains the text given. Any other, `limit`, `offset`, `after` and",
+        " * `sort` apart, is a 422.",
       ]
     : exact && searched
       ? [
           " * A parameter in `FILTERS` named for a field narrows it to the records that",
           ` * hold exactly the value given. One that ends ${contained} narrows it to the`,
           " * records whose text in the field named before it contains the text given.",
-          " * Any other, `limit`, `offset` and `sort` apart, is a 422.",
+          " * Any other, `limit`, `offset`, `after` and `sort` apart, is a 422.",
         ]
       : exact && ranged
         ? [
             " * A parameter in `FILTERS` named for a field narrows it to the records that",
             ` * hold exactly the value given. One that ends ${ends} narrows it to`,
             " * the records that hold at least, or at most, the value given in the field",
-            " * named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+            " * named before it. Any other, `limit`, `offset`, `after` and `sort` apart,",
+            " * is a 422.",
           ]
         : exact
           ? [
               " * Each parameter in `FILTERS` narrows it to the records that hold exactly the",
-              " * value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+              " * value given. Any other, `limit`, `offset`, `after` and `sort` apart, is a",
+              " * 422.",
             ]
           : ranged
             ? [
                 ` * Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
                 " * narrows it to the records that hold at least, or at most, the value given",
-                " * in the field named before it. Any other, `limit`, `offset` and `sort`",
-                " * apart, is a 422.",
+                " * in the field named before it. Any other, `limit`, `offset`, `after` and",
+                " * `sort` apart, is a 422.",
               ]
             : [
-                " * It is narrowed by nothing, so any parameter but `limit`, `offset` and",
-                " * `sort` is a 422.",
+                " * It is narrowed by nothing, so any parameter but `limit`, `offset`, `after`",
+                " * and `sort` is a 422.",
               ];
 };
 
+/**
+ * What the handlers' own comment says of reading a list on: by a cursor, by
+ * a cursor in some orders, or by `offset` alone.
+ */
+const readOnBy = (resource: Resource): readonly string[] => {
+  const byCursor = [
+    " * A page says where the one after it starts, as `next`, where a record follows",
+    " * it: a cursor, which `after` takes back. The records after a cursor are the",
+    " * ones that follow its place in the order the list is in. Read from `next` to",
+    " * `next`, a list shows once every record that was there when the reading began",
+    " * and is still there, and one written meanwhile may be shown or not (`afterOf`",
+    " * says why). An `offset` counts from the start again, and repeats a record or",
+    " * skips one when another is made or removed. `after` is a 422 with an",
+    " * `offset`, where it is no cursor, and where it was made under another order",
+    " * than the one asked for.",
+  ];
+
+  // No `default` arm: a new case of which orders have a cursor has to say
+  // how such a list is read on.
+  switch (cursorOrders(resource).kind) {
+    case "every":
+      return byCursor;
+    case "some":
+      return [
+        ...byCursor,
+        " *",
+        " * Not every order has a cursor. Sorted by a field of long text (`offsetOnly`)",
+        " * a page says no `next`, `after` is a 422, and the list is read on by",
+        " * `offset`, as far as `total`.",
+      ];
+    case "none":
+      return [
+        " * A list is read on by `offset`, as far as `total`, and that only: it counts",
+        " * from the start again, and repeats a record or skips one when another is made",
+        " * or removed. This list has no cursor, since a cursor holds the key and the",
+        " * key is text of no length a cursor has room for (`afterOf`). So a page says",
+        " * no `next`, and `after` is a 422 in every order.",
+      ];
+  }
+};
+
 const summaries = (resource: Resource): Readonly<Record<Operation, string>> => ({
-  list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}) and offset${
+  list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}), from an offset${
+    cursored(resource) ? " or after a cursor" : ""
+  }${
     narrowsList(resource) ? ", narrowed by its filters" : ""
   }, in the order \`${SORT_PARAMETER}\` asks for, or as CSV where \`Accept\` asks (limit up to ${CSV_LIMIT}, the default); 422 for a parameter it does not have`,
   read: "read     200 with the record and its version, or 404",
@@ -2718,6 +3272,8 @@ export const emitHandlers = (
   const repositoryTypes = [
     ...(narrowsList(resource) ? [names.filterType] : []),
     ...(supports(resource, "list") ? [names.pageType] : []),
+    // A place is named only by what reads a cursor into one.
+    ...(cursored(resource) ? [names.placeType] : []),
     ...(supports(resource, "list") ? [names.sortType] : []),
     names.repositoryType,
     ...(supports(resource, "update") ? [names.revisionType] : []),
@@ -2814,6 +3370,8 @@ export const emitHandlers = (
           ...narrowedBy(resource),
           " * `sort` names one of `SORTS`, with a `-` before it for the largest first, and",
           " * is a 422 where it names anything else.",
+          " *",
+          ...readOnBy(resource),
           " *",
           " * A list also takes what the request's `Accept` header held, or nothing where",
           ` * none was sent. One that asks for \`${CSV_MEDIA_TYPE}\` (\`asksForCsv\`) is answered with the`,

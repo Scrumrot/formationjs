@@ -423,7 +423,7 @@ async fn remove<R: TeamRepository, A: Audit>(
 /// ```text
 /// Router::new().nest("/teams", team_routes(repository, audit))
 ///
-/// GET    /            a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
+/// GET    /            a page of records: ?limit (1 to 200, default 50), ?offset or ?after, ?sort, and its filters; as CSV for an Accept of text/csv
 /// GET    /{team_key}  one record, with its version as its ETag, or 404
 /// POST   /            create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none
 /// PUT    /{team_key}  replace from a JSON body: 200, 422 with issues, 404, or 412

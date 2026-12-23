@@ -47,12 +47,44 @@ export type ProductSort = Readonly<{
 }>;
 
 /**
+ * A place in a list: the record a page ended at, cut down to what the list's
+ * order reads of it. Its key, always, and what it holds in the field the list
+ * is sorted by, or for the list's own order, in each stamp of when it was
+ * made. A field left out is one the record holds nothing in, or one
+ * the order does not read.
+ *
+ * The records that follow a place are the ones the order puts after it, and
+ * the record it was cut from need not still be there: a place is compared as
+ * a record is. So a list read from one place to the next shows once every
+ * record that was there throughout. One written meanwhile is shown where the
+ * order puts it after the place reached, and not where it puts it before.
+ */
+export type ProductPlace = Readonly<
+  Pick<Product, "sku"> &
+    Partial<
+      Pick<
+        Product,
+        "createdAt" | "name" | "price" | "stock" | "status" | "releasedOn" | "updatedAt"
+      >
+    >
+>;
+
+/**
  * Which slice a list returns, of which records and in what order: all of them
  * when `filter` is left out, and in the list's own order when `sort` is.
+ *
+ * `after` is a place in that order, and the slice is then of the records that
+ * follow it: `offset` counts from there, and the page's `total` is still of
+ * every record the filter leaves.
+ *
+ * `limit` is how many records to return, which is not always the page a caller
+ * asked for: formation's own routes ask for one more than a page shows, and
+ * that it came back is how they know a page follows.
  */
 export type ProductListQuery = Readonly<{
   limit: number;
   offset: number;
+  after?: ProductPlace;
   filter?: ProductFilter;
   sort?: ProductSort;
 }>;
@@ -63,8 +95,14 @@ export type ProductListQuery = Readonly<{
  * statements: a record stored or deleted between them is counted and not
  * listed, or listed and not counted. The total says how far a list goes, and
  * is not a number to settle anything by.
+ *
+ * `next`, where there is one, is a cursor: where the page after this one
+ * starts, to be handed back as `after`. Formation's own routes answer one
+ * exactly when a record follows this page in the order the list is in. They
+ * make it, from the last record of the page, and a repository answers a page
+ * without one.
  */
-export type ProductPage = Readonly<{ items: readonly Product[]; total: number }>;
+export type ProductPage = Readonly<{ items: readonly Product[]; total: number; next?: string }>;
 
 /**
  * A key that is already taken is an ordinary answer to a create, not an
@@ -191,7 +229,7 @@ const byCodePoint = (left: string, right: string): number => {
  * apart by key and not by which came first. A test that needs them in the
  * order it made them should let a millisecond pass between two.
  */
-const inOrder = (left: Product, right: Product): number =>
+const inOrder = (left: ProductPlace, right: ProductPlace): number =>
   stampedAt(left.createdAt) - stampedAt(right.createdAt) || byCodePoint(left.sku, right.sku);
 
 /**
@@ -209,10 +247,11 @@ const momentOf = (value: string | Date | null | undefined): number | undefined =
 /**
  * What a record holds in each field a list can be sorted by, as what two
  * records are compared by: text or a number. Nothing, for a record that holds
- * nothing there.
+ * nothing there. Read off a place, which a record is one of, so that a place
+ * and a record are compared as two records are.
  */
 const SORT_KEYS: Readonly<
-  Record<ProductSort["by"], (record: Product) => string | number | undefined>
+  Record<ProductSort["by"], (record: ProductPlace) => string | number | undefined>
 > = {
   sku: (record) => record.sku,
   name: (record) => record.name,
@@ -243,7 +282,7 @@ const compared = (left: string | number, right: string | number): number =>
  */
 const sortedBy =
   ({ by, descending = false }: ProductSort) =>
-  (left: Product, right: Product): number => {
+  (left: ProductPlace, right: ProductPlace): number => {
     const a = SORT_KEYS[by](left);
     const b = SORT_KEYS[by](right);
 
@@ -390,12 +429,15 @@ export const createMemoryProductRepository = (
   // Named, where it would otherwise be returned as it is written, because a
   // revise ends in a replace and asks this repository for it.
   const repository: ProductRepository = {
-    list: async ({ limit, offset, filter = {}, sort }) => {
-      const all = [...records.values()]
-        .filter(holds(filter))
-        .sort(sort === undefined ? inOrder : sortedBy(sort));
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
+      const order = sort === undefined ? inOrder : sortedBy(sort);
+      const all = [...records.values()].filter(holds(filter)).sort(order);
+      // What follows a place is what the list's own comparison puts after it, the
+      // place standing where a record would: where a page starts cannot then
+      // disagree with the order the pages are in.
+      const rest = after === undefined ? all : all.filter((record) => order(after, record) < 0);
 
-      return { items: all.slice(offset, offset + limit), total: all.length };
+      return { items: rest.slice(offset, offset + limit), total: all.length };
     },
     read: async (id) => records.get(id),
     create: async (input) => {

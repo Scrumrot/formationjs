@@ -82,6 +82,9 @@ type Page = Readonly<{ items: readonly unknown[]; total: number }>;
 /** What a list says of a query parameter that is not one of its filters. */
 const NOT_A_FILTER = "Not something this list can be narrowed by";
 
+/** Text that is a uuid, in either case: what a list narrowed by one takes, and nothing else. */
+const A_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** What a list says of a `sort` that names nothing it can be put in order of. */
 const NOT_A_SORT = "Not something this list can be sorted by";
 
@@ -204,8 +207,10 @@ const lifeOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
     // generator's to say, so every plain value is tried: each either finds
     // the record or is refused by name.
     await Object.entries(created.body as Readonly<Record<string, unknown>>)
-      // The three a list reads for itself, which no field of the same name narrows.
-      .filter(([name]) => name !== "limit" && name !== "offset" && name !== "sort")
+      // The four a list reads for itself, which no field of the same name narrows.
+      .filter(
+        ([name]) => name !== "limit" && name !== "offset" && name !== "after" && name !== "sort",
+      )
       .filter(
         ([, value]) =>
           typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value),
@@ -216,13 +221,18 @@ const lifeOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
         const asked = (text: string): Promise<Answer> =>
           send(ask, "GET", `${at}?${encodeURIComponent(name)}=${encodeURIComponent(text)}`);
         const narrowed = await asked(String(value));
-        // A value of the same kind that this record does not hold.
+        // A value of the same kind that this record does not hold. Of a uuid
+        // that is another uuid, with its last digit changed: a list narrowed
+        // by a uuid refuses text that is not one, and this asks for a record
+        // the list does not have.
         const another =
           typeof value === "boolean"
             ? String(!value)
             : typeof value === "number"
               ? String(value === 0 ? 1 : 0)
-              : `${String(value)}x`;
+              : A_UUID.test(String(value))
+                ? `${String(value).slice(0, -1)}${String(value).endsWith("0") ? "1" : "0"}`
+                : `${String(value)}x`;
 
         expect(narrowed, `${at}?${name}`).toEqual(
           narrowed.status === 422
@@ -585,7 +595,9 @@ const exportOf = async (ask: Ask, example: ResourceExample): Promise<void> => {
     // out a record whose text was changed for a formula. Refused by name
     // where the field does not narrow the list, as JSON and as CSV alike.
     ...Object.entries(record)
-      .filter(([name]) => name !== "limit" && name !== "offset" && name !== "sort")
+      .filter(
+        ([name]) => name !== "limit" && name !== "offset" && name !== "after" && name !== "sort",
+      )
       .filter(
         ([, value]) =>
           typeof value === "string" || typeof value === "boolean" || Number.isSafeInteger(value),

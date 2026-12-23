@@ -6,6 +6,7 @@ export { createMemoryMeetingRepository } from "./repository";
 export type {
   MeetingFilter,
   MeetingSort,
+  MeetingPlace,
   MeetingListQuery,
   MeetingPage,
   MeetingCreateResult,

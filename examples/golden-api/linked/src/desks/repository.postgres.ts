@@ -33,15 +33,23 @@ const plain = (value: unknown): unknown => (value === undefined ? null : value);
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"number", "floor"`;
 
-const LIST = `select ${COLUMNS} from "desks" where ($1::bigint is null or "number" = $1) and ($2::bigint is null or "floor" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::bigint is null or "floor" >= $5::bigint) and ($6::bigint is null or "floor" <= $6::bigint) order by "number" limit $7 offset $8`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "desks" where ($1::bigint is null or "number" = $1) and ($2::bigint is null or "floor" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::bigint is null or "floor" >= $5::bigint) and ($6::bigint is null or "floor" <= $6::bigint) and ($9::jsonb is null or "number" > ($9::jsonb->>'number')::bigint) order by "number" limit $7 offset $8`;
 const COUNT = `select count(*) as "total" from "desks" where ($1::bigint is null or "number" = $1) and ($2::bigint is null or "floor" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::bigint is null or "floor" >= $5::bigint) and ($6::bigint is null or "floor" <= $6::bigint)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "desks" where ($1::bigint is null or "number" = $1) and ($2::bigint is null or "floor" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::bigint is null or "floor" >= $5::bigint) and ($6::bigint is null or "floor" <= $6::bigint) order by`,
+    `select ${COLUMNS} from "desks" where ($1::bigint is null or "number" = $1) and ($2::bigint is null or "floor" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::bigint is null or "floor" >= $5::bigint) and ($6::bigint is null or "floor" <= $6::bigint) and`,
+    after,
+    "order by",
     order,
     `limit $7 offset $8`,
   ].join(" ");
@@ -51,8 +59,20 @@ const sorted = (order: string): string =>
 // the module loads, so that the statement that runs is picked from these and
 // never put together from what a request said.
 const SORTED: Readonly<Record<DeskSort["by"], readonly [ascending: string, descending: string]>> = {
-  number: [sorted(`"number"`), sorted(`"number" desc`)],
-  floor: [sorted(`"floor" nulls last, "number"`), sorted(`"floor" desc nulls last, "number"`)],
+  number: [
+    sorted(`($9::jsonb is null or "number" > ($9::jsonb->>'number')::bigint)`, `"number"`),
+    sorted(`($9::jsonb is null or "number" < ($9::jsonb->>'number')::bigint)`, `"number" desc`),
+  ],
+  floor: [
+    sorted(
+      `($9::jsonb is null or ("floor" > ($9::jsonb->>'floor')::double precision or ("floor" is null and ($9::jsonb->>'floor')::double precision is not null) or ("floor" is not distinct from ($9::jsonb->>'floor')::double precision and "number" > ($9::jsonb->>'number')::bigint)))`,
+      `"floor" nulls last, "number"`,
+    ),
+    sorted(
+      `($9::jsonb is null or ("floor" < ($9::jsonb->>'floor')::double precision or ("floor" is null and ($9::jsonb->>'floor')::double precision is not null) or ("floor" is not distinct from ($9::jsonb->>'floor')::double precision and "number" > ($9::jsonb->>'number')::bigint)))`,
+      `"floor" desc nulls last, "number"`,
+    ),
+  ],
 };
 
 const CREATE = `insert into "desks" ("number", "floor")
@@ -143,7 +163,7 @@ export const createPostgresDeskRepository = (client: SqlClient): DeskRepository 
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter and each end of a range, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -154,11 +174,16 @@ export const createPostgresDeskRepository = (client: SqlClient): DeskRepository 
         filter["floor.from"] ?? null,
         filter["floor.to"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

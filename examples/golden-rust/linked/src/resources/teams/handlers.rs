@@ -10,8 +10,8 @@ pub use crate::app::{
 
 use super::model::{Team, TeamInput, TeamIssue, TeamKey, parse_team_input};
 use super::repository::{
-    TeamContains, TeamCreated, TeamFilter, TeamListQuery, TeamPage, TeamReferrer, TeamRemoved,
-    TeamRepository, TeamRevised, TeamSort, TeamSortBy, TeamStorageError,
+    TeamContains, TeamCreated, TeamFilter, TeamListQuery, TeamPage, TeamPlace, TeamReferrer,
+    TeamRemoved, TeamRepository, TeamRevised, TeamSort, TeamSortBy, TeamStorageError,
 };
 
 /// What an answer that is not a success carries.
@@ -964,6 +964,225 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<TeamSort>, TeamIssue> {
         .ok_or_else(|| refused("Not something this list can be sorted by"))
 }
 
+/// A uuid as text, or `None` for text that is none.
+///
+/// Lower case, whatever case it was spelled in. A uuid is a number, and a
+/// database compares the number and returns it in lower case, so that is the
+/// one spelling every repository is asked by.
+fn uuid_of(raw: &str) -> Option<String> {
+    let is_uuid = raw.len() == 36
+        && raw.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        });
+
+    is_uuid.then(|| raw.to_ascii_lowercase())
+}
+
+/// Whether a list in this order is read on by `offset` alone, and never from a
+/// cursor. A cursor holds what the last record of a page holds in the sort
+/// field, all of it, and comes back in a URL. Text with no maximum length, or
+/// one over 256 characters, would make a `next` longer than a request's head
+/// may be, which a server refuses before any route runs. So a page in such an
+/// order says no `next`, whether or not a record follows it, and `after` is
+/// refused there.
+fn offset_only(sort: Option<TeamSort>) -> bool {
+    sort.is_some_and(|sort| sort.by.name() == "name")
+}
+
+/// The fields a place in an order holds beside the key, in the order a cursor
+/// has them: what the list's own order reads before the key, or the one field a
+/// sort is by. A sort by the key reads nothing before it.
+fn held_under(sort: Option<TeamSort>) -> Vec<&'static str> {
+    match sort {
+        None => Vec::new(),
+        Some(sort) if sort.by.name() == "id" => Vec::new(),
+        Some(sort) => vec![sort.by.name()],
+    }
+}
+
+/// An order as `sort` spells it, and null for the list's own: what a cursor says it
+/// was made under.
+fn order_of(sort: Option<TeamSort>) -> Value {
+    sort.map_or(Value::Null, |sort| {
+        let sign = if sort.descending { "-" } else { "" };
+
+        Value::from(format!("{sign}{}", sort.by.name()))
+    })
+}
+
+/// A cursor for the place of a record in an order: the order, the record's key
+/// and what it holds in each field the order reads, as a JSON list in
+/// hexadecimal. Nothing a URL has to escape, and nothing whoever is handed it
+/// is meant to read: it is handed back as it came.
+///
+/// Written by `json_text`, and not as serde_json writes a list: a number held
+/// as a fraction would be `12.0` where JavaScript writes `12`, and a page's
+/// `next` is the same text whichever service answered it.
+///
+/// Not asked for in an order `offset_only` names: what it would hold there
+/// has no length a URL is sure to take.
+fn cursor_of(sort: Option<TeamSort>, record: &Team) -> Option<String> {
+    let Ok(Value::Object(held)) = serde_json::to_value(record) else {
+        return None;
+    };
+    let value = |name: &str| held.get(name).cloned().unwrap_or(Value::Null);
+    let listed: Vec<Value> = [order_of(sort), value("id")]
+        .into_iter()
+        .chain(held_under(sort).into_iter().map(value))
+        .collect();
+
+    Some(
+        json_text(&Value::Array(listed))
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
+/// The list a cursor spells, or `None` for text that is no cursor: anything but
+/// hexadecimal, bytes that are not UTF-8, text that is not JSON, and JSON that
+/// is not a list of plain values with an order in front.
+fn cursor_in(text: &str) -> Option<Vec<Value>> {
+    let hexadecimal = !text.is_empty()
+        && text.len().is_multiple_of(2)
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+
+    if !hexadecimal {
+        return None;
+    }
+
+    let bytes: Vec<u8> = text
+        .as_bytes()
+        .chunks(2)
+        .filter_map(|pair| std::str::from_utf8(pair).ok())
+        .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
+        .collect();
+
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Array(listed))
+            if listed
+                .first()
+                .is_some_and(|order| order.is_null() || order.is_string())
+                && !listed
+                    .iter()
+                    .any(|value| value.is_array() || value.is_object()) =>
+        {
+            Some(listed)
+        }
+        _ => None,
+    }
+}
+
+/// What a cursor may hold for a field a place has, read as the record's own
+/// value, or `None` where it is nothing a record holds there. Held to that
+/// because a cursor is whatever a client sends: a database handed text with a
+/// character no column takes, or a date no calendar has, answers with an error
+/// where it should find a place with nothing after it.
+fn placed(name: &str, value: &Value) -> Option<Value> {
+    match name {
+        "name" => value
+            .as_str()
+            .filter(|text| !text.contains('\0'))
+            .map(Value::from),
+        _ => None,
+    }
+}
+
+/// The place a cursor's list names in an order, or `None` where it is none: more
+/// or fewer values than the order reads, or one no record could hold. A null is
+/// a record that holds nothing in the field, which a place leaves out.
+fn place_in(sort: Option<TeamSort>, read: &[Value]) -> Option<TeamPlace> {
+    let names = held_under(sort);
+
+    if read.len() != names.len() + 2 {
+        return None;
+    }
+
+    let key = read
+        .get(1)
+        .and_then(|value| value.as_str().and_then(uuid_of))?;
+    let mut held = serde_json::Map::new();
+
+    for (name, value) in names.into_iter().zip(read.iter().skip(2)) {
+        if !value.is_null() {
+            held.insert(name.to_string(), placed(name, value)?);
+        }
+    }
+
+    Some(TeamPlace { key, held })
+}
+
+/// Where a list's query asks to be read on from: nowhere, a place in the order
+/// asked for, or what is wrong with the asking. `after` is a cursor, which is what a
+/// page answered as its `next`. One that cannot be read is refused and not passed
+/// over, and so is one made under another order than the one now asked for: a
+/// list from a place nobody named looks exactly like an answer.
+///
+/// A cursor is not signed, and that is deliberate. It names a place in a list
+/// and grants nothing: whoever writes one of their own has asked for the records
+/// after some place, which a filter could have asked for as well, and is
+/// answered with what this list would show them anyway. So it is read as
+/// anything else a client sends is, held to what a record could hold before a
+/// repository sees it, and nothing is trusted for having been in one.
+///
+/// What reading on promises is this much. A list read from `next` to `next`
+/// shows once every record that was there when the reading began and is still
+/// there. A record written meanwhile may be shown or not: under a `sort` by a
+/// field the write changes it takes its new place, and in the list's own order
+/// a new record lands anywhere. That order is the key alone, since no record
+/// here is stamped with when it was made, and nothing makes a new record's key
+/// the largest. So this list is watched for new records by reading it again,
+/// and not by reading on from a place that was kept.
+///
+/// Under an order with no cursor (`offset_only`) any `after` is refused, and in
+/// words that say how such a list is read on: no page there gave one.
+fn after_of(
+    query: &[(String, String)],
+    sort: Option<TeamSort>,
+) -> Result<Option<TeamPlace>, TeamIssue> {
+    let mut values = query
+        .iter()
+        .filter(|(name, _)| name == "after")
+        .map(|(_, value)| value.as_str());
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let refused = |message: &str| TeamIssue {
+        path: "after".to_string(),
+        message: message.to_string(),
+    };
+
+    if values.next().is_some() {
+        return Err(refused("Given more than once"));
+    }
+
+    // Two ways to say where a page starts, and neither is taken over the other.
+    if first(query, "offset").is_some() {
+        return Err(refused("Cannot be given with offset"));
+    }
+
+    if offset_only(sort) {
+        return Err(refused(
+            "Cannot be given in this order, which is read on by offset",
+        ));
+    }
+
+    let Some(read) = cursor_in(value) else {
+        return Err(refused("Not a cursor this list gave"));
+    };
+
+    if read.first() != Some(&order_of(sort)) {
+        return Err(refused("Made for another order than the one asked for"));
+    }
+
+    place_in(sort, &read)
+        .map(Some)
+        .ok_or_else(|| refused("Not a cursor this list gave"))
+}
+
 /// The parameters this list is narrowed by.
 ///
 /// One that ends `.contains` is text the field named before it contains, A to
@@ -1002,7 +1221,8 @@ fn narrowed(query: &[(String, String)]) -> (TeamFilter, TeamContains, Vec<TeamIs
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
-        if !matches!(name.as_str(), "limit" | "offset" | "sort") && !asked.contains(&name.as_str())
+        if !matches!(name.as_str(), "limit" | "offset" | "after" | "sort")
+            && !asked.contains(&name.as_str())
         {
             asked.push(name);
         }
@@ -1047,13 +1267,7 @@ fn narrowed(query: &[(String, String)]) -> (TeamFilter, TeamContains, Vec<TeamIs
 /// database compares the number and returns it in lower case, so that is the
 /// one spelling every repository is asked by.
 fn key_of(raw: &str) -> Option<TeamKey> {
-    let is_uuid = raw.len() == 36
-        && raw.bytes().enumerate().all(|(at, byte)| match at {
-            8 | 13 | 18 | 23 => byte == b'-',
-            _ => byte.is_ascii_hexdigit(),
-        });
-
-    is_uuid.then(|| raw.to_ascii_lowercase())
+    uuid_of(raw)
 }
 
 const NOT_FOUND: TeamAnswer = TeamAnswer::Refused(TeamProblem::NotFound);
@@ -1314,7 +1528,7 @@ fn revised_by(current: &Team, body: &Value) -> Value {
 
 // What each operation on a team answers, with no web framework in it:
 //
-//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
+//   list     200 with a page: limit (1 to 200, default 50), from an offset or after a cursor, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
 //   read     200 with the record, or 404
 //   create   201 with the record and its location, or 422 with issues
 //   create_from_csv   every record of a file or none: 201 with how many, 400 with the row, or 422 with issues and their rows
@@ -1341,9 +1555,23 @@ fn revised_by(current: &Team, body: &Value) -> Value {
 /// A parameter in `FILTERS` named for a field narrows the list to the records
 /// that hold exactly the value given. One that ends `.contains` narrows it to
 /// the records whose text in the field named before it contains the text given.
-/// Any other, `limit`, `offset` and `sort` apart, is a 422.
+/// Any other, `limit`, `offset`, `after` and `sort` apart, is a 422.
 /// `sort` names one of the fields in `TeamSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
+///
+/// A page says where the one after it starts, as `next`, where a record follows
+/// it: a cursor, which `after` takes back. The records after a cursor are the
+/// ones that follow its place in the order the list is in. Read from `next` to
+/// `next`, a list shows once every record that was there when the reading began
+/// and is still there, and one written meanwhile may be shown or not (`after_of`
+/// says why). An `offset` counts from the start again, and repeats a record or
+/// skips one when another is made or removed. `after` is a 422 with an
+/// `offset`, where it is no cursor, and where it was made under another order
+/// than the one asked for.
+///
+/// Not every order has a cursor. Sorted by a field of long text (`offset_only`)
+/// a page says no `next`, `after` is a 422, and the list is read on by
+/// `offset`, as far as `total`.
 ///
 /// `accept` is what the request's `Accept` header held: one that asks for `text/csv`
 /// (`asks_for_csv`) is answered with the same records as CSV, narrowed and
@@ -1355,11 +1583,23 @@ pub async fn list<R: TeamRepository>(
     accept: Option<&str>,
 ) -> Result<TeamAnswer, TeamStorageError> {
     let (filter, contains, mut issues) = narrowed(query);
-    // What is wrong with what narrows the list, then what is wrong with its order.
-    let sort = sort_of(query).unwrap_or_else(|unsorted| {
-        issues.push(unsorted);
-        None
-    });
+    // What is wrong with what narrows the list, then what is wrong with its order,
+    // then with where it is read on from. A place is a place in an order, so where
+    // the order asked for was refused there is none to read it in, and what is
+    // wrong with the order is said alone.
+    let (sort, after) = match sort_of(query) {
+        Ok(sort) => (
+            sort,
+            after_of(query, sort).unwrap_or_else(|unplaced| {
+                issues.push(unplaced);
+                None
+            }),
+        ),
+        Err(unsorted) => {
+            issues.push(unsorted);
+            (None, None)
+        }
+    };
 
     if !issues.is_empty() {
         return Ok(TeamAnswer::Refused(TeamProblem::Invalid { issues }));
@@ -1373,10 +1613,21 @@ pub async fn list<R: TeamRepository>(
     } else {
         (DEFAULT_LIMIT, MAX_LIMIT)
     };
-    let page = repository
+    let limit = whole_number(first(query, "limit"), fallback).clamp(1, most);
+    let mut page = repository
         .list(TeamListQuery {
-            limit: whole_number(first(query, "limit"), fallback).clamp(1, most),
+            // One more than the page, where the page is JSON and in an order that has a
+            // cursor: asked for and not shown. That it came back is how a page knows a
+            // record follows it, and so that it has a `next` to answer. A file has
+            // nowhere to say one, and a page in an order with no cursor says none, so
+            // each asks for itself and no more.
+            limit: if csv || offset_only(sort) {
+                limit
+            } else {
+                limit + 1
+            },
             offset: whole_number(first(query, "offset"), 0),
+            after,
             filter,
             contains,
             sort,
@@ -1392,6 +1643,16 @@ pub async fn list<R: TeamRepository>(
         });
     }
 
+    // The last record the page shows, which is where the page after it starts.
+    // And none in an order no cursor is made for: there a page says nothing of
+    // what follows it, and `total` says how far the list goes.
+    let next = (page.items.len() > limit && !offset_only(sort))
+        .then(|| page.items.get(limit - 1))
+        .flatten()
+        .and_then(|last| cursor_of(sort, last));
+
+    page.items.truncate(limit);
+    page.next = next;
     Ok(TeamAnswer::Listed(page))
 }
 

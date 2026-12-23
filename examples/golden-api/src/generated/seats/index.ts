@@ -6,6 +6,7 @@ export { createMemorySeatRepository } from "./repository";
 export type {
   SeatFilter,
   SeatSort,
+  SeatPlace,
   SeatListQuery,
   SeatPage,
   SeatCreateResult,

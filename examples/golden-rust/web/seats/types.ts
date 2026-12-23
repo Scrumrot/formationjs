@@ -38,8 +38,16 @@ export type SeatSort = Readonly<{ by: "number" | "label"; descending?: boolean }
  * statements: a record stored or deleted between them is counted and not
  * listed, or listed and not counted. The total says how far a list goes, and
  * is not a number to settle anything by.
+ *
+ * `next`, where there is one, is a cursor: where the page after this one
+ * starts, to be handed back as `after`. Formation's own routes answer one
+ * exactly when a record follows this page in an order that has a cursor, and
+ * never under a `sort` by a field of long text, which has none: there a page
+ * says nothing of what follows it, and `total` says how far the list goes.
+ * The routes make it, from the last record of the page, and a repository
+ * answers a page without one.
  */
-export type SeatPage = Readonly<{ items: readonly Seat[]; total: number }>;
+export type SeatPage = Readonly<{ items: readonly Seat[]; total: number; next?: string }>;
 
 /**
  * One thing wrong with a request: a value in its body, at the dotted path a

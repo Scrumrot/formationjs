@@ -155,14 +155,22 @@ export const seatOpenApi = (mount = "/seats") => {
             {
               name: "offset",
               in: "query",
-              description: "How many to skip.",
+              description:
+                "How many to skip. Not with `after`, which is another way to say where a page starts.",
               schema: { type: "integer", minimum: 0, default: 0 },
+            },
+            {
+              name: "after",
+              in: "query",
+              description:
+                "Where to read on from: the `next` a page of this list answered, handed back as it came. The seats returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the seats that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`. Refused under a `sort` by `label`: no page in that order gives a cursor, and it is read on by `offset`.",
+              schema: { type: "string" },
             },
             {
               name: "sort",
               in: "query",
               description:
-                "What to put the seats in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.",
+                "What to put the seats in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order. By `label` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
               schema: { type: "string", enum: ["number", "-number", "label", "-label"] },
             },
             {
@@ -220,7 +228,7 @@ export const seatOpenApi = (mount = "/seats") => {
             },
             "422": {
               description:
-                "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, or an order it cannot be put in. Each issue names the parameter in `path`.",
+                "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
               content: {
                 "application/json": {
                   schema: {
@@ -695,6 +703,11 @@ export const seatOpenApi = (mount = "/seats") => {
             type: "integer",
             minimum: 0,
             description: "How many there are in all, so a caller can page.",
+          },
+          next: {
+            type: "string",
+            description:
+              "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `label`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes.",
           },
         },
         required: ["items", "total"],

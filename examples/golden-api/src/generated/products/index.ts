@@ -6,6 +6,7 @@ export { createMemoryProductRepository } from "./repository";
 export type {
   ProductFilter,
   ProductSort,
+  ProductPlace,
   ProductListQuery,
   ProductPage,
   ProductCreateResult,

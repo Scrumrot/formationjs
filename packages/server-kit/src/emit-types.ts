@@ -2,6 +2,7 @@ import type { Resource } from "@formationjs/resource";
 import { narrowsList, supports } from "@formationjs/resource";
 
 import { issueType, refusesRequests } from "./emit-handlers.js";
+import type { PageRoutes } from "./emit-repository.js";
 import { filterType, pageType, sortType } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE } from "./names.js";
@@ -40,8 +41,15 @@ export const typesExports = (resource: Resource, names: ServerNames): readonly s
  * declare: one that is only read by key and removed lists nothing and is sent
  * nothing it could refuse. No file is written for that one, since an empty
  * module is a file somebody opens to find out why it is there.
+ *
+ * `routes` says whose routes the page is answered by, which is what the
+ * page's declaration turns on (`pageType`).
  */
-export const emitTypes = (resource: Resource, names: ServerNames): string | undefined =>
+export const emitTypes = (
+  resource: Resource,
+  names: ServerNames,
+  routes: PageRoutes,
+): string | undefined =>
   typesExports(resource, names).length === 0
     ? undefined
     : [
@@ -52,7 +60,7 @@ export const emitTypes = (resource: Resource, names: ServerNames): string | unde
               "",
               ...filterType(resource, names),
               ...sortType(resource, names),
-              ...pageType(names),
+              ...pageType(resource, names, routes),
             ]
           : []),
         ...issueType(resource, names),

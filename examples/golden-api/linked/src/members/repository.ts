@@ -4,6 +4,7 @@ import type { Member, MemberInput, MemberKey } from "./model";
 /**
  * What a list is narrowed to: the records that hold exactly these values. A
  * field left out here narrows nothing.
+ * A uuid is the same value in any case: it is compared as the number it is.
  *
  * A member that ends `.from` or `.to` is an end of a range: the least a record
  * may hold in the field named before it, or the most, that value included. A
@@ -18,6 +19,8 @@ import type { Member, MemberInput, MemberKey } from "./model";
  */
 export type MemberFilter = Readonly<{
   name?: string;
+  teamId?: string;
+  mentorId?: string;
   badgeCode?: string;
   deskNumber?: number;
   "deskNumber.from"?: number;
@@ -38,12 +41,38 @@ export type MemberSort = Readonly<{
 }>;
 
 /**
+ * A place in a list: the record a page ended at, cut down to what the list's
+ * order reads of it. Its key, always, and what it holds in the field the list
+ * is sorted by. A field left out is one the record holds nothing in, or one
+ * the order does not read.
+ *
+ * The records that follow a place are the ones the order puts after it, and
+ * the record it was cut from need not still be there: a place is compared as
+ * a record is. So a list read from one place to the next shows once every
+ * record that was there throughout. One written meanwhile is shown where the
+ * order puts it after the place reached, and not where it puts it before.
+ */
+export type MemberPlace = Readonly<
+  Pick<Member, "id"> &
+    Partial<Pick<Member, "name" | "teamId" | "mentorId" | "badgeCode" | "deskNumber">>
+>;
+
+/**
  * Which slice a list returns, of which records and in what order: all of them
  * when `filter` is left out, and in the list's own order when `sort` is.
+ *
+ * `after` is a place in that order, and the slice is then of the records that
+ * follow it: `offset` counts from there, and the page's `total` is still of
+ * every record the filter leaves.
+ *
+ * `limit` is how many records to return, which is not always the page a caller
+ * asked for: formation's own routes ask for one more than a page shows, and
+ * that it came back is how they know a page follows.
  */
 export type MemberListQuery = Readonly<{
   limit: number;
   offset: number;
+  after?: MemberPlace;
   filter?: MemberFilter;
   sort?: MemberSort;
 }>;
@@ -54,8 +83,16 @@ export type MemberListQuery = Readonly<{
  * statements: a record stored or deleted between them is counted and not
  * listed, or listed and not counted. The total says how far a list goes, and
  * is not a number to settle anything by.
+ *
+ * `next`, where there is one, is a cursor: where the page after this one
+ * starts, to be handed back as `after`. Formation's own routes answer one
+ * exactly when a record follows this page in an order that has a cursor, and
+ * never under a `sort` by a field of long text, which has none: there a page
+ * says nothing of what follows it, and `total` says how far the list goes.
+ * The routes make it, from the last record of the page, and a repository
+ * answers a page without one.
  */
-export type MemberPage = Readonly<{ items: readonly Member[]; total: number }>;
+export type MemberPage = Readonly<{ items: readonly Member[]; total: number; next?: string }>;
 
 /**
  * A key that is already taken is an ordinary answer to a create, not an
@@ -214,20 +251,21 @@ const byCodePoint = (left: string, right: string): number => {
  * database is asked for, so a page holds the same records whichever repository
  * the routes were given.
  */
-const inOrder = (left: Member, right: Member): number =>
+const inOrder = (left: MemberPlace, right: MemberPlace): number =>
   left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
 
 /**
  * What a record holds in each field a list can be sorted by, as what two
  * records are compared by: text or a number. Nothing, for a record that holds
- * nothing there.
+ * nothing there. Read off a place, which a record is one of, so that a place
+ * and a record are compared as two records are.
  */
 const SORT_KEYS: Readonly<
-  Record<MemberSort["by"], (record: Member) => string | number | undefined>
+  Record<MemberSort["by"], (record: MemberPlace) => string | number | undefined>
 > = {
   id: (record) => record.id.toLowerCase(),
   name: (record) => record.name,
-  teamId: (record) => record.teamId.toLowerCase(),
+  teamId: (record) => record.teamId?.toLowerCase(),
   mentorId: (record) => record.mentorId?.toLowerCase(),
   badgeCode: (record) => record.badgeCode ?? undefined,
   deskNumber: (record) => record.deskNumber ?? undefined,
@@ -252,7 +290,7 @@ const compared = (left: string | number, right: string | number): number =>
  */
 const sortedBy =
   ({ by, descending = false }: MemberSort) =>
-  (left: Member, right: Member): number => {
+  (left: MemberPlace, right: MemberPlace): number => {
     const a = SORT_KEYS[by](left);
     const b = SORT_KEYS[by](right);
 
@@ -310,6 +348,8 @@ const contains = (held: string | null | undefined, asked: string | undefined): b
  * Whether a record holds every value a list was narrowed to. Exactly that
  * value: a record that leaves the field out holds none, as in a database, where
  * nothing is equal to a blank.
+ * A uuid is equal to the same uuid in any case, as in a database, which
+ * compares the number it is: both are put in lower case first.
  * And whether it is in every range the list was narrowed to, likewise.
  * And whether its text contains what each `.contains` asks, likewise: a
  * record that holds nothing there contains nothing.
@@ -318,6 +358,9 @@ const holds =
   (filter: MemberFilter) =>
   (record: Member): boolean =>
     (filter.name === undefined || record.name === filter.name) &&
+    (filter.teamId === undefined || record.teamId?.toLowerCase() === filter.teamId.toLowerCase()) &&
+    (filter.mentorId === undefined ||
+      record.mentorId?.toLowerCase() === filter.mentorId.toLowerCase()) &&
     (filter.badgeCode === undefined || record.badgeCode === filter.badgeCode) &&
     (filter.deskNumber === undefined || record.deskNumber === filter.deskNumber) &&
     within(record.deskNumber, filter["deskNumber.from"], filter["deskNumber.to"]) &&
@@ -435,12 +478,21 @@ export const createMemoryMemberRepository = (
   // Named, where it would otherwise be returned as it is written, because a
   // revise ends in a replace and asks this repository for it.
   const repository: MemberRepository = {
-    list: async ({ limit, offset, filter = {}, sort }) => {
-      const all = [...records.values()]
-        .filter(holds(filter))
-        .sort(sort === undefined ? inOrder : sortedBy(sort));
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
+      const order = sort === undefined ? inOrder : sortedBy(sort);
+      const all = [...records.values()].filter(holds(filter)).sort(order);
+      // What follows a place is what the list's own comparison puts after it, the
+      // place standing where a record would: where a page starts cannot then
+      // disagree with the order the pages are in.
+      //
+      // Its key in lower case first, as every record here holds its own. A place
+      // is whatever the caller wrote, and a uuid in capitals is the same uuid: a
+      // database compares the number, and text compared as it came would put
+      // every capital before every small letter.
+      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };
+      const rest = from === undefined ? all : all.filter((record) => order(from, record) < 0);
 
-      return { items: all.slice(offset, offset + limit), total: all.length };
+      return { items: rest.slice(offset, offset + limit), total: all.length };
     },
     read: async (id) => records.get(id),
     create: async (input) => {

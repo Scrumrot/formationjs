@@ -108,13 +108,40 @@ pub struct TaskSort {
     pub descending: bool,
 }
 
+/// A place in a list: the record a page ended at, cut down to what the list's
+/// order reads of it. Its key, and in `held` what it holds in the field the list
+/// is sorted by, or for the list's own order in each stamp of when it was made,
+/// as the JSON it is sent as and under the name it is sent by. A
+/// field that is not there is one the record holds nothing in, or one the order
+/// does not read.
+///
+/// The records that follow a place are the ones the order puts after it, and
+/// the record it was cut from need not still be there: a place is compared as
+/// a record is. So a list read from one place to the next shows once every
+/// record that was there throughout. One written meanwhile is shown where the
+/// order puts it after the place reached, and not where it puts it before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskPlace {
+    pub key: TaskKey,
+    pub held: serde_json::Map<String, Value>,
+}
+
 /// Which slice a list returns, of which records and in what order: all of them
 /// when the filter, the ranges and `contains` are their defaults, and in the list's own order when `sort` is
 /// `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `after` is a place in that order, and the slice is then of the records that
+/// follow it: `offset` counts from there, and the page's `total` is still of
+/// every record the list was narrowed to.
+///
+/// `limit` is how many records to return, which is not always the page a caller
+/// asked for: the handlers ask for one more than a page shows, and that it came
+/// back is how they know a page follows.
+#[derive(Debug, Clone, PartialEq)]
 pub struct TaskListQuery {
     pub limit: usize,
     pub offset: usize,
+    pub after: Option<TaskPlace>,
     pub filter: TaskFilter,
     pub ranges: TaskRanges,
     pub contains: TaskContains,
@@ -126,10 +153,16 @@ pub struct TaskListQuery {
 /// statements: a record stored or deleted between them is counted and not
 /// listed, or listed and not counted. The total says how far a list goes, and
 /// is not a number to settle anything by.
+///
+/// `next`, where there is one, is a cursor: where the page after this one
+/// starts, to be handed back as `after`. The handlers make it, from the last
+/// record of a page that a record follows, and a repository answers `None`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TaskPage {
     pub items: Vec<Task>,
     pub total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// What a create came to. The server mints the key, so there is one answer
@@ -357,8 +390,9 @@ fn moment(held: &Value) -> (bool, &str) {
 /// `order by` has for it. They are what two records hold, as JSON.
 fn compared(by: TaskSortBy, left: &Value, right: &Value) -> Ordering {
     match by {
-        // A uuid, by its text. A record holds one in lower case, where the order of
-        // the text is the order of the number a database compares.
+        // A uuid, by its text in lower case, where the order of the text is the order
+        // of the number a database compares. A record holds one so, and the list puts
+        // a place's in lower case before any is compared.
         TaskSortBy::Id => left.as_str().cmp(&right.as_str()),
         // Text, by code point: a `str` is compared byte by byte, and in UTF-8 that is
         // the order of the code points. Never by a language's alphabet.
@@ -394,16 +428,74 @@ fn sorted(records: Vec<&Task>, sort: TaskSort) -> Vec<&Task> {
         .collect();
 
     // The records arrive in key order, and this sort leaves what it calls equal in
-    // the order it found them. So for the largest first it is the comparison of
-    // two values that is turned round and never the list: turned round whole, the
-    // blanks would come first and equal records in the order of their keys
-    // backwards.
-    keyed.sort_by(|(left, _), (right, _)| match (left, right) {
+    // the order it found them.
+    keyed.sort_by(|(left, _), (right, _)| in_order(sort, left.as_ref(), right.as_ref()));
+    keyed.into_iter().map(|(_, record)| record).collect()
+}
+
+/// What two records hold in the field a list is sorted by, in the order asked
+/// for: one that holds nothing after one that does, both ways.
+///
+/// For the largest first it is the comparison of two values that is turned
+/// round and never a list: turned round whole, the blanks would come first and
+/// equal records in the order of their keys backwards.
+fn in_order(sort: TaskSort, left: Option<&Value>, right: Option<&Value>) -> Ordering {
+    match (left, right) {
         (Some(left), Some(right)) if sort.descending => compared(sort.by, right, left),
         (Some(left), Some(right)) => compared(sort.by, left, right),
         _ => left.is_none().cmp(&right.is_none()),
-    });
-    keyed.into_iter().map(|(_, record)| record).collect()
+    }
+}
+
+/// What the list's own order reads of a record before its key: each stamp of
+/// when it was made, oldest first. A stamp is text in one spelling, so it orders
+/// as the instant it is, and a record with none sorts last, as a null column
+/// does.
+fn made(record: &Task) -> [(bool, Option<&str>); 1] {
+    [(false, Some(record.created_at.as_str()))]
+}
+
+/// The same of a place, which holds each stamp of the record it was cut from
+/// under the name a record is sent with it by.
+fn made_at(place: &TaskPlace) -> [(bool, Option<&str>); 1] {
+    ["createdAt"].map(|name| {
+        let held = place.held.get(name).and_then(Value::as_str);
+
+        (held.is_none(), held)
+    })
+}
+
+/// What a place holds in a field, read as `held_in` reads a record: its key
+/// under the key's name, and `None` where it holds nothing.
+fn placed_in(place: &TaskPlace, name: &str) -> Option<Value> {
+    if name == "id" {
+        Some(Value::from(place.key.as_str()))
+    } else {
+        place
+            .held
+            .get(name)
+            .filter(|value| !value.is_null())
+            .cloned()
+    }
+}
+
+/// Whether a record follows a place in the order a list is in: whether the
+/// order puts the place before it. By the comparisons the list is sorted by, the
+/// place standing where a record would, so that where a page starts cannot
+/// disagree with the order the pages are in. Then by key, smallest first
+/// whichever way the rest are going, which is the order the map holds its
+/// records in.
+fn follows(place: &TaskPlace, record: &Task, sort: Option<TaskSort>) -> bool {
+    let before = match sort {
+        Some(sort) => in_order(
+            sort,
+            placed_in(place, sort.by.name()).as_ref(),
+            held_in(record, sort.by.name()).as_ref(),
+        ),
+        None => made_at(place).cmp(&made(record)),
+    };
+
+    before.then_with(|| place.key.cmp(&record.id)) == Ordering::Less
 }
 
 /// Tasks held in memory: for tests, and for running the routes before a
@@ -437,11 +529,26 @@ impl TaskRepository for MemoryTaskRepository {
         let total = all.len();
 
         match query.sort {
-            // The list's own order: oldest first. A stamp is text in one spelling, so it
-            // orders as the instant it is; records made in the same millisecond stay in
-            // key order, which is the order the map already has them in.
-            None => all.sort_by(|left, right| left.created_at.cmp(&right.created_at)),
+            // The list's own order: oldest first (`made`). Records made in the same
+            // millisecond stay in key order, which is the order the map already has them
+            // in.
+            None => all.sort_by(|left, right| made(left).cmp(&made(right))),
             Some(sort) => all = sorted(all, sort),
+        }
+
+        // What follows a place is what the list's own comparisons put after it.
+        if let Some(place) = &query.after {
+            // Every uuid in it in lower case first, as every record here holds its own:
+            // the key where it is one, and one held in the field the list is sorted by.
+            // A place is whatever the caller wrote, and a uuid in capitals is the same
+            // uuid: a database compares the number, and text compared as it came would
+            // put every capital before every small letter.
+            let place = TaskPlace {
+                key: place.key.to_ascii_lowercase(),
+                held: place.held.clone(),
+            };
+
+            all.retain(|record| follows(&place, record, query.sort));
         }
 
         Ok(TaskPage {
@@ -452,6 +559,7 @@ impl TaskRepository for MemoryTaskRepository {
                 .cloned()
                 .collect(),
             total,
+            next: None,
         })
     }
 

@@ -519,6 +519,7 @@ describe("the repository module", () => {
     expect(output.binding.publicTypes["repository"]).toEqual([
       "OrderFilter",
       "OrderSort",
+      "OrderPlace",
       "OrderListQuery",
       "OrderPage",
       "OrderRepository",
@@ -592,7 +593,7 @@ describe("the repository module", () => {
         'export type OrderFilter = Readonly<{ status?: string; gift?: boolean; quantity?: number; "order-ref"?: string; "quantity.from"?: number; "quantity.to"?: number; "status.contains"?: string; "order-ref.contains"?: string; }>;',
       );
       expect(source).toContain(
-        "export type OrderListQuery = Readonly<{ limit: number; offset: number; filter?: OrderFilter; sort?: OrderSort }>;",
+        "export type OrderListQuery = Readonly<{ limit: number; offset: number; after?: OrderPlace; filter?: OrderFilter; sort?: OrderSort }>;",
       );
     });
 
@@ -603,7 +604,7 @@ describe("the repository module", () => {
         '(filter.status === undefined || record.status === filter.status) && (filter["order-ref"] === undefined || record["order-ref"] === filter["order-ref"]) && ',
       );
       // Left out, the filter narrows nothing: a caller that pages need not name it.
-      expect(source).toContain("list: async ({ limit, offset, filter = {}, sort }) => {");
+      expect(source).toContain("list: async ({ limit, offset, after, filter = {}, sort }) => {");
     });
 
     it("declares none of it where no field narrows the list, or nothing is listed", () => {
@@ -613,10 +614,13 @@ describe("the repository module", () => {
       });
 
       expect(unnarrowed).toContain(
-        "export type OrderListQuery = Readonly<{ limit: number; offset: number; sort?: OrderSort }>;",
+        "export type OrderListQuery = Readonly<{ limit: number; offset: number; after?: OrderPlace; sort?: OrderSort }>;",
       );
       expect(unnarrowed).toContain(
-        "const all = [...records.values()].sort(sort === undefined ? inOrder : sortedBy(sort));",
+        [
+          "const order = sort === undefined ? inOrder : sortedBy(sort);",
+          "const all = [...records.values()].sort(order);",
+        ].join("\n"),
       );
       expect(unnarrowed).not.toContain("OrderFilter");
       expect(unnarrowed).not.toContain("const holds");
@@ -679,7 +683,7 @@ describe("the repository module", () => {
         'export type OrderFilter = Readonly<{ status?: string; quantity?: number; "quantity.from"?: number; "quantity.to"?: number; "price.from"?: number; "price.to"?: number; "dueOn.from"?: string; "dueOn.to"?: string; "placedAt.from"?: string; "placedAt.to"?: string; "status.contains"?: string; }>;',
       );
       expect(source).toContain(
-        "export type OrderListQuery = Readonly<{ limit: number; offset: number; filter?: OrderFilter; sort?: OrderSort }>;",
+        "export type OrderListQuery = Readonly<{ limit: number; offset: number; after?: OrderPlace; filter?: OrderFilter; sort?: OrderSort }>;",
       );
     });
 
@@ -728,15 +732,15 @@ describe("the repository module", () => {
         ].join("\n"),
       );
       // Narrowed first: the total is of what the ranges left, and the page is
-      // cut from that.
+      // cut from that, or from what of it follows a place.
       expect(source).toContain(
         [
-          "const all = [...records.values()]",
-          "  .filter(holds(filter))",
-          "  .sort(sort === undefined ? inOrder : sortedBy(sort));",
-          "",
-          "return { items: all.slice(offset, offset + limit), total: all.length };",
+          "const order = sort === undefined ? inOrder : sortedBy(sort);",
+          "const all = [...records.values()].filter(holds(filter)).sort(order);",
         ].join("\n"),
+      );
+      expect(source).toContain(
+        "return { items: rest.slice(offset, offset + limit), total: all.length };",
       );
     });
 
@@ -768,10 +772,167 @@ describe("the repository module", () => {
       expect(source).toContain(
         'export type OrderFilter = Readonly<{ "price.from"?: number; "price.to"?: number; }>;',
       );
-      expect(source).toContain("list: async ({ limit, offset, filter = {}, sort }) => {");
+      expect(source).toContain("list: async ({ limit, offset, after, filter = {}, sort }) => {");
       // And is among what the folder's index re-exports.
       expect(emit([field("price", fraction)]).binding.publicTypes["repository"]).toContain(
         "OrderFilter",
+      );
+    });
+  });
+
+  describe("reads a list on from a place", () => {
+    const placed = (fields: readonly FieldNode[], options: ResourceOptions = {}): string =>
+      fileOf(emit(fields, options), "repository.ts");
+
+    it("declares a place as the key and whatever an order reads, each as the record has it", () => {
+      const source = placed([
+        field("status", text),
+        field("lines", { kind: "array", of: text }),
+        field("createdAt", instant, { readOnly: true }),
+      ]);
+
+      // The stamp the list's own order reads first, then each field a list is
+      // sorted by. Not a list: nothing is in order of one.
+      expect(source).toContain(
+        'export type OrderPlace = Readonly<Pick<Order, "id"> & Partial<Pick<Order, "createdAt" | "status">>>;',
+      );
+      expect(source).toContain(
+        "export type OrderPage = Readonly<{ items: readonly Order[]; total: number; next?: string }>;",
+      );
+    });
+
+    it("says when a page has a `next`, by which orders of the list have a cursor", () => {
+      const short: FieldShape = { kind: "string", max: { value: 80 } };
+      const always = " * exactly when a record follows this page in the order the list is in. They";
+
+      // Every order has a cursor: a `next` exactly when a record follows.
+      expect(placed([field("status", short)])).toContain(always);
+      // Not under a sort by long text, where a page says none whatever
+      // follows it. The comment once promised one there too, and a caller
+      // who walked `next` by it stopped after the first page.
+      const some = placed([field("status", short), field("notes", text)]);
+
+      expect(some).toContain(
+        [
+          " * exactly when a record follows this page in an order that has a cursor, and",
+          " * never under a `sort` by a field of long text, which has none: there a page",
+          " * says nothing of what follows it, and `total` says how far the list goes.",
+        ].join("\n"),
+      );
+      expect(some).not.toContain(always);
+      expect(some).toContain(
+        "export type OrderPage = Readonly<{ items: readonly Order[]; total: number; next?: string }>;",
+      );
+    });
+
+    it("declares an adopted API's page as its client builds it, whatever its key is", () => {
+      // An API somebody else wrote. Which lists have a cursor is formation's
+      // rule about its own cursors, and that API does not use them: its page
+      // once had a `next` or not by the length of its key, and said so by a
+      // rule that is not that API's. One page type, and nothing of a cursor.
+      const adopted = (id: FieldShape): string =>
+        fileOf(
+          emitWebKit({
+            resource: resourceOf([field("id", id), field("notes", text)], {
+              key: "id",
+              heldElsewhere: true,
+            }),
+            schemaModule: "schema",
+            schemaExport: "orderSchema",
+            schemaOrigin: "generated",
+            adopted: true,
+          }),
+          "types.ts",
+        );
+      const page = (source: string): string =>
+        source.slice(
+          source.indexOf("/**\n * A page of the list"),
+          source.indexOf("OrderPage = ") + 80,
+        );
+
+      expect(page(adopted(text))).toBe(page(adopted(uuid)));
+      expect(adopted(text)).toContain(
+        [
+          "/**",
+          " * A page of the list, as the client beside this builds one. That client reads",
+          " * the list on by `offset`.",
+          " */",
+          "export type OrderPage = Readonly<{ items: readonly Order[]; total: number }>;",
+        ].join("\n"),
+      );
+      [adopted(text), adopted(uuid)].forEach((source) => {
+        expect(source).not.toContain("cursor");
+        expect(source).not.toContain("next");
+      });
+    });
+
+    it("declares a page with no `next` where the key is text with no small maximum", () => {
+      // No order of such a list has a cursor, so no page of it says where the
+      // next starts: a client is typed by this declaration.
+      const source = placed([field("slug", text), field("status", text)], { key: "slug" });
+
+      expect(source).toContain(
+        "export type OrderPage = Readonly<{ items: readonly Order[]; total: number }>;",
+      );
+      expect(source).toContain(
+        " * There is no `next`: this list has no cursor, since a cursor holds the key",
+      );
+      // The repository still reads on from a place, for code that calls it
+      // itself, and says the routes never do.
+      expect(source).toContain('export type OrderPlace = Readonly<Pick<Order, "slug">');
+      expect(source).toContain(
+        " * `limit` is how many records to return. Formation's own routes never ask",
+      );
+      // The types module a client beside routes in another language is typed
+      // by declares the same page.
+      expect(
+        fileOf(
+          emitWebKit({
+            resource: resourceOf([field("slug", text)], { key: "slug" }),
+            schemaModule: "schema",
+            schemaExport: "orderSchema",
+            schemaOrigin: "generated",
+          }),
+          "types.ts",
+        ),
+      ).toContain("export type OrderPage = Readonly<{ items: readonly Order[]; total: number }>;");
+    });
+
+    it("is the key alone where nothing but the key puts a list in order", () => {
+      expect(placed([field("lines", { kind: "array", of: text })])).toContain(
+        'export type OrderPlace = Readonly<Pick<Order, "id">>;',
+      );
+    });
+
+    it("finds what follows a place by the comparison the list is sorted by", () => {
+      const source = placed([field("status", text)]);
+
+      // One comparison for both: a second spelling of the order is one that
+      // can come to disagree with the first, and then a page starts where the
+      // list does not say it does.
+      // The place's key in lower case first, where it is a uuid: a record's is
+      // held so, a caller's place is as it was written, and a database
+      // compares the number either spells.
+      expect(source).toContain(
+        [
+          "const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };",
+          "const rest = from === undefined ? all : all.filter((record) => order(from, record) < 0);",
+        ].join("\n"),
+      );
+      // A key that is text or a number is itself as it came.
+      expect(placed([field("sku", text), field("status", text)], { key: "sku" })).toContain(
+        "const rest = after === undefined ? all : all.filter((record) => order(after, record) < 0);",
+      );
+      // The total is of every record the filter leaves, wherever the page starts.
+      expect(source).toContain(
+        "return { items: rest.slice(offset, offset + limit), total: all.length };",
+      );
+      expect(source).toContain("(left: OrderPlace, right: OrderPlace): number => {");
+    });
+
+    it("narrows by a uuid as the number it is, in either case", () => {
+      expect(placed([field("thread", uuid, { optional: true })])).toContain(
+        "(filter.thread === undefined || record.thread?.toLowerCase() === filter.thread.toLowerCase())",
       );
     });
   });
@@ -789,9 +950,8 @@ describe("the repository module", () => {
       // a database is asked for.
       expect(byUuid).toContain(
         [
-          "const all = [...records.values()]",
-          "  .filter(holds(filter))",
-          "  .sort(sort === undefined ? inOrder : sortedBy(sort));",
+          "const order = sort === undefined ? inOrder : sortedBy(sort);",
+          "const all = [...records.values()].filter(holds(filter)).sort(order);",
         ].join("\n"),
       );
       expect(byUuid).toContain("(left.id < right.id ? -1 : left.id > right.id ? 1 : 0);");
@@ -859,11 +1019,15 @@ describe("the repository module", () => {
 
       // In lower case, where the order of the text is the order of the number.
       expect(source).toContain("id: (record) => record.id.toLowerCase(),");
-      expect(source).toContain("customer: (record) => record.customer.toLowerCase(),");
+      // Read off a place, which holds the field only where its order reads
+      // it: so a field every record has is read as one that may not be there.
+      expect(source).toContain("customer: (record) => record.customer?.toLowerCase(),");
       expect(source).toContain("status: (record) => record.status,");
       expect(source).toContain('"order-ref": (record) => record["order-ref"],');
       expect(source).toContain("total: (record) => record.total,");
-      expect(source).toContain("gift: (record) => Number(record.gift),");
+      expect(source).toContain(
+        'gift: (record) => typeof record.gift === "boolean" ? Number(record.gift) : undefined,',
+      );
       // A point in time is a number: its text has no order past year 9999,
       // and a `Date` has no text.
       expect(source).toContain("createdAt: (record) => momentOf(record.createdAt),");
@@ -882,7 +1046,7 @@ describe("the repository module", () => {
       expect(source).toContain("note: (record) => record.note ?? undefined,");
       expect(source).toContain("customer: (record) => record.customer?.toLowerCase(),");
       expect(source).toContain(
-        "gift: (record) => record.gift === undefined || record.gift === null ? undefined : Number(record.gift),",
+        'gift: (record) => typeof record.gift === "boolean" ? Number(record.gift) : undefined,',
       );
       expect(source).toContain("region: (record) => record.region,");
     });
@@ -909,7 +1073,7 @@ describe("the repository module", () => {
       expect(numbers).toContain(
         "const compared = (left: number, right: number): number =>\nleft - right;",
       );
-      expect(numbers).toContain("(record: Order) => number | undefined>> = {");
+      expect(numbers).toContain("(record: OrderPlace) => number | undefined>> = {");
       expect(numbers).not.toContain("byCodePoint");
       expect(numbers).not.toContain("momentOf");
       expect(texts).toContain(

@@ -29,7 +29,9 @@ import {
 /** Only the types the repository module actually declares for this resource. */
 const repositoryTypes = (resource: Resource, names: ServerNames): readonly string[] => [
   ...(narrowsList(resource) ? [names.filterType] : []),
-  ...(supports(resource, "list") ? [names.sortType, names.listQueryType, names.pageType] : []),
+  ...(supports(resource, "list")
+    ? [names.sortType, names.placeType, names.listQueryType, names.pageType]
+    : []),
   ...(supports(resource, "create") ? [names.createResultType] : []),
   ...(supports(resource, "update")
     ? [names.updateResultType, names.changeType, names.revisionType]
@@ -173,16 +175,23 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
  *
  * No example is made and no description: the first is what a server's tests
  * write with and the second is of routes, and neither is written here.
+ *
+ * `adopted` is for a resource whose routes are not formation's in any
+ * language: an API somebody else wrote, which a client was made for. The
+ * page type is then the one that client builds, and says nothing of a
+ * cursor, where beside formation's own routes it follows their rule for
+ * which lists have one (`pageType`).
  */
 export const emitWebKit = (
   input: Pick<
     ServerKitInput,
     "resource" | "schemaModule" | "schemaExport" | "schemaOrigin" | "guard"
-  >,
+  > &
+    Readonly<{ adopted?: boolean }>,
 ): ServerKitOutput => {
   const names = serverNames(input.resource);
   const guard = settledGuard(input);
-  const types = emitTypes(input.resource, names);
+  const types = emitTypes(input.resource, names, input.adopted === true ? "adopted" : "ours");
 
   return {
     binding: {

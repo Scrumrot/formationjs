@@ -7,8 +7,10 @@ import {
   holdsJsonNull,
   ident,
   isKey,
+  listAfter,
   listOrder,
   listWhere,
+  listWhereBefore,
   mappedColumns,
   narrowingParameters,
   pointingColumns,
@@ -31,6 +33,7 @@ import type { ModelPlan } from "./emit-model.js";
 import { readsBody } from "./emit-model.js";
 import { addressesOne, conflicts } from "./emit-handlers.js";
 import { refusesImport } from "./emit-import.js";
+import { pageNext } from "./emit-repository.js";
 import type { RustNames } from "./names.js";
 import { referenceVariants, sortVariants } from "./names.js";
 import { dangles, pinned, updateDangles } from "./references.js";
@@ -185,12 +188,15 @@ const keyParameter = (resource: Resource): string =>
 
 type Statements = Readonly<{
   /**
-   * The list's statement but for what follows `order by`: what comes before
-   * an order, and what comes after it.
+   * The list's statement but for what depends on its order: what comes before
+   * the test for the rows that follow a place, and what comes after what
+   * follows `order by`.
    */
   listed: Readonly<{ before: string; after: string }>;
   /** What follows `order by` where no order was asked for. */
   listOrder: string;
+  /** The test for the rows that follow a place in that order. */
+  listAfter: string;
   /**
    * What follows it for each order that can be asked for: every sortable
    * field, both ways. Typed as what `sortOrders` returns, whose own type the
@@ -235,12 +241,15 @@ const statementsFor = (resource: Resource): Statements => {
 
   return {
     listed: {
-      before: `select ${record}\nfrom ${table}${listWhere(resource, columns).replace(/^ /, "\n")}\norder by `,
+      // Up to the last test of its `where`, which is where the list is read
+      // on from and is the order's to say (`listAfter`, `sortOrders`).
+      before: `select ${record}\nfrom ${table}${listWhereBefore(resource, columns).replace(/^ /, "\n")}\n  `,
       // What narrows the list comes first, so that the statement that counts
       // takes the same parameters under the same numbers.
       after: `\nlimit $${narrowingParameters(resource) + 1} offset $${narrowingParameters(resource) + 2}`,
     },
     listOrder: listOrder(resource, columns),
+    listAfter: listAfter(resource, columns),
     sorted: sortOrders(resource, columns),
     count: `select count(*) from ${table}${listWhere(resource, columns)}`,
     read: `select ${record}\nfrom ${table}\nwhere ${keyColumn} = ${key}`,
@@ -451,10 +460,17 @@ const listing = (
   names: RustNames,
   statements: Statements,
 ): readonly string[] => [
-  "// A list's statement, whole but for what follows `order by`. A statement has to",
+  "// A list's statement, whole but for what depends on the order it is in: what",
+  "// follows `order by`, and before that the test for the rows that follow a place",
+  "// in that order, which is where the list is read on from. A statement has to",
   "// be a `&'static str`, so each order a list can be in is joined to the rest",
   "// where the program is compiled. That takes a macro: `concat!` joins literals,",
   "// and a constant that holds one is not one.",
+  "//",
+  "// The place is one parameter, as JSON, the last, and null where the list is",
+  "// read from its start. Each side of each comparison is what `order by`",
+  "// compares, the place's put through the same expression as the column's, so a",
+  "// page starts where the order says it does.",
   // Indented here: rustfmt leaves what a macro is defined as the way it finds
   // it. The statement's own lines are SQL inside a raw string, and stay at
   // the margin like every other statement's.
@@ -463,9 +479,11 @@ const listing = (
   // name is in the first, and `concat!` joins a raw string to an ordinary one
   // as readily as two of a kind.
   "macro_rules! listed {",
-  "    ($order:literal) => {",
+  "    ($after:literal, $order:literal) => {",
   "        concat!(",
   `            ${sqlLiteral(statements.listed.before)},`,
+  "            $after,",
+  `            "\\norder by ",`,
   "            $order,",
   `            ${sqlLiteral(statements.listed.after)}`,
   "        )",
@@ -473,7 +491,7 @@ const listing = (
   "}",
   "",
   "// The list in its own order, which is the one it is in when none is asked for.",
-  `const LIST: &str = listed!(${sqlLiteral(statements.listOrder)});`,
+  `const LIST: &str = listed!(${sqlLiteral(statements.listAfter)}, ${sqlLiteral(statements.listOrder)});`,
   "",
   ...constant("COUNT", statements.count),
   "/// The statement a list runs: its own, or the one for the order that was asked",
@@ -492,7 +510,7 @@ const listing = (
       .filter((entry) => entry.name === name)
       .map(
         (entry) =>
-          `(${names.sortBy}::${variant}, ${String(entry.descending)}) => listed!(${sqlLiteral(entry.order)}),`,
+          `(${names.sortBy}::${variant}, ${String(entry.descending)}) => listed!(${sqlLiteral(entry.after)}, ${sqlLiteral(entry.order)}),`,
       ),
   ),
   "}",
@@ -622,7 +640,8 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     ...filterFields(resource).map(({ name, kind }) => {
       const field = plan.input.find((entry) => entry.name === name)?.ident ?? name;
 
-      return kind === "text"
+      // A uuid is held as text too, and the statement casts it to its column's type.
+      return kind === "text" || kind === "uuid"
         ? `.bind(query.filter.${field}.as_deref())`
         : `.bind(query.filter.${field})`;
     }),
@@ -668,10 +687,21 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
                   "// the folded column, needs an extension this database may not have.",
                 ]),
           ]),
+      "// Where the list is read on from, as JSON, and null from its start: every",
+      "// statement of the list takes it, whichever order it is in. The key goes in",
+      "// under its own name, beside what the place holds. The total is of every row",
+      "// the list has, wherever the page starts.",
+      "let from = query.after.map(|place| {",
+      "let mut held = place.held;",
+      "",
+      `held.insert(${rustString(resource.key.name)}.to_string(), serde_json::Value::from(place.key));`,
+      "Json(held)",
+      "});",
       `let items: Vec<${record}> = sqlx::query_scalar(listing(query.sort))`,
       ...narrowing,
       ".bind(i64::try_from(query.limit).unwrap_or(i64::MAX))",
       ".bind(i64::try_from(query.offset).unwrap_or(i64::MAX))",
+      ".bind(from)",
       ".fetch_all(&self.pool)",
       ".await?;",
       ...(narrowing.length === 0
@@ -686,6 +716,7 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
       `Ok(${names.page} {`,
       "items: items.into_iter().map(|Json(record)| record).collect(),",
       "total: usize::try_from(total).unwrap_or_default(),",
+      ...pageNext(resource),
       "})",
       "}",
       "",

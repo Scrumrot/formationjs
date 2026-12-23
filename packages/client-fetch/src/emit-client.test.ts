@@ -4,7 +4,7 @@ import { resourceFromForm } from "@formationjs/resource";
 import type { ClientAdapterOutput, Guard } from "@formationjs/server-kit";
 import { emitServerKit, emitWebKit } from "@formationjs/server-kit";
 import ts from "typescript";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { fetchAdapter } from "./emit-client.js";
 
@@ -108,14 +108,17 @@ describe("what the client imports", () => {
   });
 
   it("imports the filter and the issue where a list can be narrowed", () => {
-    const source = client([field("total", text)], { operations: ["list"] });
+    // Text held to a length, so that every order of the list has a cursor.
+    const source = client([field("total", { kind: "string", max: { value: 40 } })], {
+      operations: ["list"],
+    });
 
     expect(source).toContain(
       'import type { OrderFilter, OrderPage, OrderSort } from "./repository";',
     );
     expect(source).toContain('import type { OrderIssue } from "./handlers";');
     expect(source).toContain(
-      "list: (query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListReply>;",
+      "list: (query?: Readonly<{ limit?: number; offset?: number; after?: string; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListReply>;",
     );
     expect(source).toContain('Readonly<{ kind: "invalid"; issues: readonly OrderIssue[] }>');
   });
@@ -130,7 +133,7 @@ describe("what the client imports", () => {
       'import type { OrderFilter, OrderPage, OrderSort } from "./repository";',
     );
     expect(source).toContain(
-      "list: (query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListReply>;",
+      "list: (query?: Readonly<{ limit?: number; offset?: number; after?: string; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListReply>;",
     );
     expect(source).toContain(
       [
@@ -978,6 +981,208 @@ describe("a client for routes that ask who is calling", () => {
     const source = guarded({ list: signedIn, read: signedIn });
 
     expect(replyType(source, "OrderRemoveReply")).toContain('kind: "forbidden"');
+  });
+});
+
+describe("which orders a list takes a cursor in, in the client's types", () => {
+  const short: FieldShape = { kind: "string", max: { value: 40 } };
+
+  it("takes `after` beside a sort that has a cursor, and not beside one that has none", () => {
+    const source = client([field("name", short), field("notes", text)], { operations: ["list"] });
+
+    // Two shapes: one with `after` and the sorts a cursor is made for, each by
+    // name, and one with any sort and no `after`. A query sorted by `notes`
+    // with an `after` in it is neither, and does not compile.
+    expect(source).toContain(
+      'list: (query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter }> & (Readonly<{ after?: string; sort?: OrderSort & Readonly<{ by: "id" | "name" }> }> | Readonly<{ after?: never; sort?: OrderSort }>)) => Promise<OrderListReply>;',
+    );
+    // The file of the same list is asked for the same way.
+    expect(source).toContain(
+      'listCsv: (query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter }> & (Readonly<{ after?: string; sort?: OrderSort & Readonly<{ by: "id" | "name" }> }> | Readonly<{ after?: never; sort?: OrderSort }>)) => Promise<OrderListCsvReply>;',
+    );
+    expect(source).toContain(
+      [
+        "   * A page with no `next` is the last, except where the list is sorted by a",
+        "   * field of long text. Such an order has no cursor, which is why this takes",
+        "   * no `after` beside it: no page of it has a `next`, the routes refuse",
+        "   * `after`, and it is read on by `offset`, as far as `total`.",
+      ].join("\n"),
+    );
+    // Nothing a resource could not then be named for.
+    expect(source).not.toContain("Exclude<");
+  });
+
+  it("is one shape, with `after` and any sort, where every order has a cursor", () => {
+    const source = client([field("name", short)], { operations: ["list"] });
+
+    expect(source).toContain(
+      "list: (query?: Readonly<{ limit?: number; offset?: number; after?: string; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListReply>;",
+    );
+    expect(source).toContain("   * A page with no `next` is the last.");
+    expect(source).not.toContain("field of long text");
+  });
+
+  it("takes no `after` at all, and reads no `next`, where the key is text with no small maximum", () => {
+    const source = client([field("slug", text), field("name", short)], {
+      key: "slug",
+      operations: ["list"],
+    });
+
+    // One shape, with any sort and no `after` to give: every cursor would
+    // hold the key, so no order has one.
+    expect(source).toContain(
+      "list: (query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListReply>;",
+    );
+    expect(source).toContain(
+      "listCsv: (query?: Readonly<{ limit?: number; offset?: number; filter?: OrderFilter; sort?: OrderSort }>) => Promise<OrderListCsvReply>;",
+    );
+    expect(source).toContain(
+      [
+        "   * A page of the list, which is read on by `offset`, as far as the page's",
+        "   * `total`. This list has no cursor, in any order: a cursor holds a record's",
+        "   * key, and the key here is text of no length a cursor has room for. So a",
+        "   * page has no `next`, and this takes no `after`, which the routes refuse.",
+      ].join("\n"),
+    );
+    // Nothing is written into a query, or looked for in a page, that the
+    // types have no word for.
+    expect(source).not.toContain("query.after");
+    expect(source).not.toContain('value["next"]');
+    expect(source).toContain('typeof value["total"] === "number"');
+    // A key held to a length a cursor has room for is a list with one.
+    const capped = client([field("slug", { kind: "string", max: { value: 256 } })], {
+      key: "slug",
+      operations: ["list"],
+    });
+
+    expect(capped).toContain("query.after === undefined");
+    expect(capped).toContain('(value["next"] === undefined || typeof value["next"] === "string")');
+  });
+
+  it("says what a list read from `next` to `next` shows, and how to watch one", () => {
+    const stamp = (name: string, shape: FieldShape): FieldNode => ({
+      ...field(name, shape),
+      readOnly: true,
+    });
+    const said = (...stamps: readonly FieldNode[]): string =>
+      client([field("name", short), ...stamps], { operations: ["list"] });
+    const shown = [
+      "   * records that follow. A list read that way to its end shows once every",
+      "   * record that was there when the reading began and is still there. One",
+    ];
+    const stamped = said(stamp("createdAt", { kind: "date", time: true, encoding: "iso-string" }));
+    const byDay = said(stamp("createdOn", { kind: "date", time: false, encoding: "iso-string" }));
+
+    // Stamped with the moment it was made, a new record is last, usually, and
+    // the list is watched from an earlier place.
+    expect(stamped).toContain(
+      [
+        ...shown,
+        "   * written meanwhile may be shown or not. With no `sort` a new record is",
+        "   * usually after the place reached, so to watch the list for new records",
+        "   * read on with no `sort` from an earlier `next`, and drop what was already",
+        "   * seen.",
+      ].join("\n"),
+    );
+    // With no stamp the list is in the order of its keys, and that advice is
+    // untrue: a new key is as likely before a place as after it, and a
+    // client that followed it was never shown most new records.
+    expect(said()).toContain(
+      [
+        ...shown,
+        "   * written meanwhile may be shown or not. With no `sort` the list is in the",
+        "   * order of its keys, and a new record lands anywhere in it: to watch the",
+        "   * list for new records, read it again, and not on from a `next` that was",
+        "   * kept.",
+      ].join("\n"),
+    );
+    expect(said()).not.toContain("earlier `next`");
+    // Stamped with a day only, it is so among the records of its day.
+    expect(byDay).toContain(
+      [
+        ...shown,
+        "   * written meanwhile may be shown or not. With no `sort` the list goes by",
+        "   * the day a record was made and then by its key, so a new record is",
+        "   * anywhere among those of its day: to watch the list for new records,",
+        "   * read it again, and not on from a `next` that was kept.",
+      ].join("\n"),
+    );
+    expect(byDay).not.toContain("earlier `next`");
+    expect(stamped).not.toContain("whatever is written");
+  });
+
+  it("takes `after` with no sort only, where the key's name gave way and every sort left is long text", () => {
+    // The one way a list with a cursor has no sort with one. A sort by the
+    // key always has a cursor, so there is none only where no sort is by the
+    // key: `-notes` beside `notes` is asked for as `notes` largest first, so
+    // the key's name is not a sort (`sortFields`), and `notes` is long text.
+    const source = client(
+      [field("-notes", { kind: "string", max: { value: 10 } }), field("notes", text)],
+      { key: "-notes", operations: ["list"] },
+    );
+
+    expect(source).toContain(
+      "(Readonly<{ after?: string; sort?: never }> | Readonly<{ after?: never; sort?: OrderSort }>)) => Promise<OrderListReply>;",
+    );
+    // A key the server adds is a sort, and a uuid: such a list always has
+    // a sort with a cursor, whatever else it is sorted by.
+    expect(client([field("notes", text)], { operations: ["list"] })).toContain(
+      'Readonly<{ after?: string; sort?: OrderSort & Readonly<{ by: "id" }> }>',
+    );
+  });
+});
+
+describe("a list read on from a cursor, run", () => {
+  type ListReply = Readonly<{ kind: string; page?: Readonly<{ next?: unknown }> }>;
+  type Query = Readonly<{ limit?: number; offset?: number; after?: string }>;
+
+  /** The emitted client over a `fetch` that answers `body`, with every address it asked at. */
+  const listing = async (
+    body: unknown,
+  ): Promise<
+    Readonly<{ list: (query?: Query) => Promise<ListReply>; asked: () => readonly string[] }>
+  > => {
+    const { outputText } = ts.transpileModule(client([field("total", text)]), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+    });
+    const module = (await import(
+      /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(outputText)}`
+    )) as Readonly<{
+      createOrderClient: (
+        options: unknown,
+      ) => Readonly<{ list: (query?: Query) => Promise<ListReply> }>;
+    }>;
+    const send = vi.fn((_url: string) =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    const { list } = module.createOrderClient({
+      url: "https://api.example.com/orders",
+      fetch: send,
+    });
+
+    return { list, asked: () => send.mock.calls.map(([url]) => url) };
+  };
+
+  it("sends `after` as it was handed over, and hands back the page's `next`", async () => {
+    const { list, asked } = await listing({ items: [], total: 3, next: "5b6e756c6c5d" });
+    const reply = await list({ limit: 2, after: "5b5d" });
+
+    expect(asked()).toEqual(["https://api.example.com/orders?limit=2&after=5b5d"]);
+    expect(reply).toEqual({ kind: "ok", page: { items: [], total: 3, next: "5b6e756c6c5d" } });
+  });
+
+  it("takes a page with no `next` as the last, and one whose `next` is no text as no answer of these routes", async () => {
+    const last = await listing({ items: [], total: 0 });
+    const odd = await listing({ items: [], total: 0, next: 7 });
+
+    expect(await last.list()).toEqual({ kind: "ok", page: { items: [], total: 0 } });
+    expect(last.asked()).toEqual(["https://api.example.com/orders"]);
+    expect(await odd.list()).toEqual({ kind: "unexpected", status: 200 });
   });
 });
 

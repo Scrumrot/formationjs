@@ -120,14 +120,23 @@ describe("what a list is narrowed by is one list, and every reader has the whole
       ).toEqual(names);
       // The SQL: one test for each, in the query that lists and the one that
       // counts. A range is two, one for each of its ends.
-      expect(
-        ["LIST", "COUNT"].map(
-          (query) =>
-            found(files?.get("repository.postgres.ts"), new RegExp(`^const ${query} = (.*)$`, "m"))
-              .join("")
-              .split(" is null or ").length - 1,
-        ),
-      ).toEqual([names.length, names.length]);
+      const statement = (query: string): string =>
+        found(
+          files?.get("repository.postgres.ts"),
+          new RegExp(`^const ${query} = (.*)$`, "m"),
+        ).join("");
+      const tests = (text: string, of = ""): number => text.split(`${of} is null or `).length - 1;
+      // The list has one test more, which narrows nothing: the place it is read
+      // on from, the one parameter that is JSON. The count is of the whole
+      // list, wherever a page starts, and has no such test.
+      const placed = tests(statement("LIST"), "::jsonb");
+
+      expect([tests(statement("LIST")) - placed, tests(statement("COUNT"))]).toEqual([
+        names.length,
+        names.length,
+      ]);
+      expect(placed).toBe(statement("LIST") === "" ? 0 : 1);
+      expect(tests(statement("COUNT"), "::jsonb")).toBe(0);
     });
   });
 

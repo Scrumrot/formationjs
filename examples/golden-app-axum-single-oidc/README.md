@@ -75,10 +75,27 @@ that version: where somebody has written to it since, the answer is 412
 over whatever is there.
 
 A list is narrowed by a query parameter named for a field, to the records that hold
-exactly that value: the fields a client sends that are text, true or false, or a whole
-number. Any other parameter, `limit`, `offset`, `sort` and the ends of a range apart, is
-answered 422 with its name, so a filter that was misspelled is not answered with every
-record. `/openapi.json` lists each resource's filters.
+exactly that value: the fields a client sends that are text, true or false, a whole
+number, or a uuid that is not the record's key. Any other parameter, `limit`, `offset`,
+`after`, `sort` and the ends of a range apart, is answered 422 with its name, so a filter
+that was misspelled is not answered with every record. `/openapi.json` lists each
+resource's filters.
+
+A page that more records follow carries `next`, a cursor, and `?after=<next>` answers
+the page after it, in the same order. Read from `next` to `next`, a list shows once
+every record that was there when the reading began and is still there, where a list read
+by `offset` can show one twice or not at all. A record written meanwhile may be shown or
+not. Where records are stamped with the moment they were made (a read-only
+`createdAt`), a new one is usually after the place reached, so to watch such a list for
+new records read on from an earlier `next` and drop what was already seen. Where they
+are not, the list is in the order of its keys and a new record lands anywhere in it:
+watch that list by reading it again, or give the schema a `createdAt`.
+`/openapi.json` says which a list is, where it describes `after`. A list sorted by
+text with no `maxLength`, or one over 256, has no cursor: no page of it has a `next`,
+`after` is answered 422, and it is read on by `offset`. `/openapi.json` names those
+sorts. A resource whose key is such text has no
+cursor in any order, since every cursor holds the key: give the key a `maxLength` of
+256 or fewer to have one.
 
 A list is also a file. Asked with `Accept: text/csv`, it is answered with the same
 records as CSV, narrowed, sorted and refused as the JSON list is: up to 10,000 of them,

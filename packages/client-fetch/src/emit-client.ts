@@ -1,5 +1,13 @@
-import type { KeyType, Operation, Resource } from "@formationjs/resource";
-import { SORT_DESCENDING, SORT_PARAMETER, narrowsList, supports } from "@formationjs/resource";
+import type { KeyType, NewRecordPlace, Operation, Resource } from "@formationjs/resource";
+import {
+  AFTER_PARAMETER,
+  SORT_DESCENDING,
+  SORT_PARAMETER,
+  narrowsList,
+  cursorOrders,
+  newRecordPlace,
+  supports,
+} from "@formationjs/resource";
 import type {
   ClientAdapter,
   ClientAdapterInput,
@@ -440,11 +448,133 @@ const replyTypes = (
  * it where the routes do. Spelt out, and not read off the client's own type
  * (`Parameters<...>`), which would be one more global a resource could not be
  * named for.
+ *
+ * `after` is a cursor, and only formation's own routes give one or read one:
+ * an API that is not theirs pages however its description says, and is asked
+ * by `offset`.
+ *
+ * Which orders have a cursor is the model's to say (`cursorOrders`), and
+ * the type says it after it. Where only some have one, `after` goes with no
+ * `sort` or with one of the sorts that have a cursor, and a query in any
+ * other order has none. The routes refuse the rest with a 422, and a call
+ * that cannot succeed is better not compiled. It is two shapes and not one
+ * for that reason only, and a query with no `after` in it is the second,
+ * with any `sort` at all, as it always was. Where no order has one, there
+ * is no `after` to give.
+ *
+ * The sorts that have a cursor are written out, each by name, and not taken
+ * from the sort's own type with `Exclude`: that is one more global a resource
+ * could not be named for.
  */
-const listQuery = (input: ClientAdapterInput): string =>
-  `Readonly<{ limit?: number; offset?: number${
-    narrows(input) ? `; filter?: ${input.server.names.filterType}` : ""
-  }${isOurs(input) ? `; sort?: ${input.server.names.sortType}` : ""} }>`;
+const listQuery = (input: ClientAdapterInput): string => {
+  const filter = narrows(input) ? `; filter?: ${input.server.names.filterType}` : "";
+  const sort = input.server.names.sortType;
+
+  if (!isOurs(input)) return `Readonly<{ limit?: number; offset?: number${filter} }>`;
+
+  const orders = cursorOrders(input.resource);
+
+  // No `default` arm: a new case of which orders have a cursor has to say
+  // what a list is asked with.
+  switch (orders.kind) {
+    case "every":
+      return `Readonly<{ limit?: number; offset?: number; after?: string${filter}; sort?: ${sort} }>`;
+    case "some":
+      return `Readonly<{ limit?: number; offset?: number${filter} }> & (Readonly<{ after?: string; sort?: ${
+        // A sort by the key always has a cursor here, so `byCursor` is empty
+        // only where no sort is by the key. That is where the key's name gives
+        // way to a shorter one (`-x` beside `x`, see `sortFields`) and every sort
+        // left is by long text. `after` is then given with no sort only.
+        orders.byCursor.length === 0
+          ? "never"
+          : `${sort} & Readonly<{ by: ${orders.byCursor.map(({ name }) => tsString(name)).join(" | ")} }>`
+      } }> | Readonly<{ after?: never; sort?: ${sort} }>)`;
+    case "none":
+      return `Readonly<{ limit?: number; offset?: number${filter}; sort?: ${sort} }>`;
+  }
+};
+
+/**
+ * Whether a list of formation's own routes is read on from a cursor in any
+ * order: whether a page has a `next` to read and `list` an `after` to send.
+ */
+const cursored = (input: ClientAdapterInput): boolean =>
+  isOurs(input) && cursorOrders(input.resource).kind !== "none";
+
+/** Whether the list is of formation's own routes and has no cursor in any order. */
+const uncursored = (input: ClientAdapterInput): boolean =>
+  isOurs(input) && cursorOrders(input.resource).kind === "none";
+
+/**
+ * How a list with a cursor is watched for new records, by where a new record
+ * lands in the list's own order (`newRecordPlace`). Reading on from an
+ * earlier `next` was once the advice for every list. It works only where
+ * records are stamped with the moment they were made: with no such stamp a
+ * new record is as likely before a place as after it, and a client that
+ * followed the advice was never shown most of them.
+ */
+const WATCH_NOTES: Readonly<Record<NewRecordPlace, readonly string[]>> = {
+  last: [
+    "   * written meanwhile may be shown or not. With no `sort` a new record is",
+    "   * usually after the place reached, so to watch the list for new records",
+    "   * read on with no `sort` from an earlier `next`, and drop what was already",
+    "   * seen.",
+  ],
+  inItsDay: [
+    "   * written meanwhile may be shown or not. With no `sort` the list goes by",
+    "   * the day a record was made and then by its key, so a new record is",
+    "   * anywhere among those of its day: to watch the list for new records,",
+    "   * read it again, and not on from a `next` that was kept.",
+  ],
+  anywhere: [
+    "   * written meanwhile may be shown or not. With no `sort` the list is in the",
+    "   * order of its keys, and a new record lands anywhere in it: to watch the",
+    "   * list for new records, read it again, and not on from a `next` that was",
+    "   * kept.",
+  ],
+};
+
+/** What the client's own comment says of a page and of reading on from it. */
+const listNote = (input: ClientAdapterInput): readonly string[] => {
+  const byCursor = [
+    "   * A page of the list. Its `next`, where it has one, is where the page after",
+    "   * it starts: handed back as `after`, with the same `sort`, it asks for the",
+    "   * records that follow. A list read that way to its end shows once every",
+    "   * record that was there when the reading began and is still there. One",
+    ...WATCH_NOTES[newRecordPlace(input.resource)],
+    "   *",
+  ];
+  const together = [
+    "   *",
+    "   * `after` and `offset` are two ways to say where a page starts, and the",
+    "   * routes refuse the two together.",
+  ];
+
+  // No `default` arm, for the same reason as `listQuery`.
+  switch (cursorOrders(input.resource).kind) {
+    case "every":
+      return [...byCursor, "   * A page with no `next` is the last.", ...together];
+    case "some":
+      return [
+        ...byCursor,
+        "   * A page with no `next` is the last, except where the list is sorted by a",
+        "   * field of long text. Such an order has no cursor, which is why this takes",
+        "   * no `after` beside it: no page of it has a `next`, the routes refuse",
+        "   * `after`, and it is read on by `offset`, as far as `total`.",
+        ...together,
+      ];
+    case "none":
+      return [
+        "   * A page of the list, which is read on by `offset`, as far as the page's",
+        "   * `total`. This list has no cursor, in any order: a cursor holds a record's",
+        "   * key, and the key here is text of no length a cursor has room for. So a",
+        "   * page has no `next`, and this takes no `after`, which the routes refuse.",
+        "   *",
+        "   * Read by `offset`, a list repeats a record or skips one when another is",
+        "   * made or removed between two pages.",
+      ];
+  }
+};
 
 const members = (
   input: ClientAdapterInput,
@@ -459,6 +589,7 @@ const members = (
 
   return {
     list: [
+      ...(isOurs(input) ? ["/**", ...listNote(input), "   */"] : []),
       `list: (${query}) => Promise<${names.replies.list}>;`,
       ...(exportsCsv(input)
         ? [
@@ -708,8 +839,10 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
       "pageIn",
       remote?.page ?? [
         "/**",
-        " * A page out of a response, held to the same standard: a list of objects, and",
-        " * how many there are in all.",
+        " * A page out of a response, held to the same standard: a list of objects, how",
+        uncursored(input)
+          ? " * many there are in all."
+          : " * many there are in all, and where the page after it starts, where it says.",
         " */",
         `const pageIn = async (response: Response): Promise<OnTheWire<${server.names.pageType}> | typeof UNDECODED> => {`,
         "const value = await decode(response);",
@@ -717,7 +850,15 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
         "return isObject(value) &&",
         `Array.isArray(value["items"]) &&`,
         `value["items"].every(isObject) &&`,
-        `typeof value["total"] === "number"`,
+        // No `next` is looked for where formation's own routes never send
+        // one, and the page is typed without. Anybody else's page is held to
+        // what it always was.
+        ...(uncursored(input)
+          ? [`typeof value["total"] === "number"`]
+          : [
+              `typeof value["total"] === "number" &&`,
+              `(value["next"] === undefined || typeof value["next"] === "string")`,
+            ]),
         `? typed<OnTheWire<${server.names.pageType}>>(value)`,
         ": UNDECODED;",
         "};",
@@ -1238,6 +1379,11 @@ export const emitClient = (input: ClientAdapterInput): string => {
           "const params = new URLSearchParams([",
           `...(query.limit === undefined ? [] : [pair("limit", query.limit)]),`,
           `...(query.offset === undefined ? [] : [pair("offset", query.offset)]),`,
+          ...(cursored(input)
+            ? [
+                `...(query.after === undefined ? [] : [pair(${tsString(AFTER_PARAMETER)}, query.after)]),`,
+              ]
+            : []),
           ...(narrows(input)
             ? [
                 "...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>",

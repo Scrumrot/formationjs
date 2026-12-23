@@ -1296,10 +1296,11 @@ decision that has not been made.
   five races for one record answers 409; in Rust it waits its turn and never does.
 - **A list is narrowed by equality, and by a range of a number or a date.**
   `?status=open&gift=true` answers the records that hold exactly those values, by the
-  client's own top-level fields that are text, true or false, or a whole number. Not by a
-  secret (`format: password`), which a query string is no place for. There is no "any of
-  these", no filter on a nested value, and no index made for a filtered column. A
-  parameter that is not a filter is answered 422 and never passed over.
+  client's own top-level fields that are text, true or false, a whole number, or a uuid
+  that is not the record's key. Not by a secret (`format: password`), which a query
+  string is no place for. There is no "any of these", no filter on a nested value, and no
+  index made for a filtered column. A parameter that is not a filter is answered 422 and
+  never passed over.
 - **A list is narrowed to the text a field contains.** `?name.contains=acme` answers the
   records whose `name` holds `acme` anywhere, by the client's own top-level fields of text
   a person types: not a choice, a date, a uuid or a secret. The letters A to Z match in
@@ -1348,6 +1349,43 @@ decision that has not been made.
   A `sort` that names anything else, or is given twice, is answered 422. No index is made
   for a sorted column, so a sort over a large table reads all of it. With no `sort` the
   order is the list's own: oldest first where records are stamped, then by key.
+- **A list read by cursor is not in the order records arrive.** `?after=<cursor>` answers
+  the records that follow a place, and a list read from `next` to `next` shows once every
+  record that was there when the reading began and is still there. It promises nothing
+  of a record written meanwhile. Under a `sort` by a field a write changes, the record
+  moves. The list's own order is oldest first where records are stamped, then by key, and
+  where a new record lands in it turns on the stamp. Where records are stamped with the
+  moment they were made, a new record is usually after the place reached and not always,
+  for two reasons. A stamp is compared to the millisecond, and two records made in one
+  come in the order of their keys. And in Postgres `created_at` is `now()`, the start
+  of the transaction, so a record whose insert began before another's and was committed
+  after it lands behind a reader who has passed: a CSV import is one statement, stamped
+  at its start, and every row of it can. So whoever polls such a list for new records
+  reads on from a little before the last place and drops what was already seen. Where
+  records carry no stamp, the list's own order is the key alone, and a new record lands
+  anywhere in it: a key the server mints is a random uuid, and one a client mints is
+  whatever it sent. A reader that polls from a place it kept is never shown the records
+  that sort before it (about three in four, measured for minted keys and a place kept
+  three quarters of the way down), so such a list is watched by reading it again, or
+  the schema is given a created stamp. A stamp that is a day and not a moment leaves
+  the records of one day in key order, and the same is so among them. The generated
+  comments, the client's and the OpenAPI description say which of the three a list is
+  (`newRecordPlace`). What would close it is an order
+  that is the order of arrival: a number given to a record as its write becomes visible,
+  which a sequence alone is not (it is taken when the row is written, not when it is
+  committed), or writes made to commit in turn. `clock_timestamp()` narrows the gap and
+  does not close it. Neither is built. Nor is a cursor for a list sorted by text with no
+  `maxLength`, or one over 256: a cursor holds the sort value and has to fit a request's
+  head, so such a list is read on by `offset`, a page of it says no `next`, and `after`
+  is a 422. A cursor that held the key alone there, with the repository reading the place
+  back from that record, would give those orders one, and has to answer for a record
+  deleted between two pages. The key is held to the same rule, since every cursor holds
+  it: a resource whose key is text with no `maxLength`, or one over 256, has no cursor in
+  any order, its own included, and is read on by `offset` as it was before there were
+  cursors. That such a key still has an address says nothing for a cursor. A key is
+  percent-encoded in its address at three characters a byte, and written in a cursor at
+  up to twelve a character. What would give such a list a cursor is a `maxLength` on its
+  key, which is the schema author's to add.
 - **Rust takes less than TypeScript does.** `--api axum` takes a schema document and not
   an authored Zod schema, writes a client, a form, a table or a page only where it is told
   to put them (`--web-out`: they are TypeScript, and have no place in a Rust module's

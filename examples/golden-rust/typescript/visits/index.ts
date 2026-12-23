@@ -6,6 +6,7 @@ export { createMemoryVisitRepository } from "./repository";
 export type {
   VisitFilter,
   VisitSort,
+  VisitPlace,
   VisitListQuery,
   VisitPage,
   VisitCreateResult,

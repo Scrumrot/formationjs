@@ -27,14 +27,22 @@ const typed = <T>(value: unknown): T => value as T;
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id"`;
 
-const LIST = `select ${COLUMNS} from "tokens" order by "id" limit $1 offset $2`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "tokens" where ($3::jsonb is null or "id" > ($3::jsonb->>'id')::uuid) order by "id" limit $1 offset $2`;
 const COUNT = `select count(*) as "total" from "tokens"`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
-  [`select ${COLUMNS} from "tokens" order by`, order, `limit $1 offset $2`].join(" ");
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
+  [`select ${COLUMNS} from "tokens" where`, after, "order by", order, `limit $1 offset $2`].join(
+    " ",
+  );
 
 // Each order it can be asked for, smallest first and then largest first: see the
 // repository's sort type for the rules. Every one is written here, whole, when
@@ -42,7 +50,10 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<TokenSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    id: [sorted(`"id"`), sorted(`"id" desc`)],
+    id: [
+      sorted(`($3::jsonb is null or "id" > ($3::jsonb->>'id')::uuid)`, `"id"`),
+      sorted(`($3::jsonb is null or "id" < ($3::jsonb->>'id')::uuid)`, `"id" desc`),
+    ],
   };
 
 const CREATE = `insert into "tokens" default values
@@ -74,11 +85,16 @@ export const createPostgresTokenRepository = (client: SqlClient): TokenRepositor
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, sort }) => {
+    list: async ({ limit, offset, after, sort }) => {
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           limit,
           offset,
+          from,
         ]),
         rows(COUNT),
       ]);

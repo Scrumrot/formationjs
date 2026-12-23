@@ -1,6 +1,7 @@
 import type { FieldNode } from "@formationjs/core";
 import type {
   FilterKind,
+  KeyType,
   Operation,
   RangeField,
   RangeKind,
@@ -11,10 +12,13 @@ import {
   defaultedFields,
   fieldName,
   containsFields,
+  cursorOrders,
   filterFields,
   inputFields,
   managedWith,
   narrowsList,
+  ownOrderFields,
+  placeHeldFields,
   rangeFields,
   supports,
 } from "@formationjs/resource";
@@ -262,13 +266,27 @@ const FILTER_TYPES: Readonly<Record<FilterKind, string>> = {
   text: "String",
   boolean: "bool",
   integer: "i64",
+  uuid: "String",
 };
 
-/** What a filter's value is as JSON, which is what it is compared as. */
-const FILTER_VALUES: Readonly<Record<FilterKind, string>> = {
-  text: "Value::from(value.as_str())",
-  boolean: "Value::from(*value)",
-  integer: "Value::from(*value)",
+/**
+ * Whether a record holds the value a filter asks for: an expression over
+ * `held`, the record as the JSON it is sent as, and `value`, what was asked.
+ * `name` is the field's name there, as Rust spells a string and not as JSON
+ * does: the two escape a control character differently, and Rust refuses
+ * JSON's way.
+ *
+ * Equal as JSON for three kinds. A uuid is equal in either case: a database
+ * compares the number it is, so the same uuid in capitals finds the record
+ * there, and has to find it here.
+ */
+// Exhaustive on purpose: a new kind of filter has to say what "holds" means for it.
+const FILTER_HOLDS: Readonly<Record<FilterKind, (name: string) => string>> = {
+  text: (name) => `held.get(${name}) == Some(&Value::from(value.as_str()))`,
+  boolean: (name) => `held.get(${name}) == Some(&Value::from(*value))`,
+  integer: (name) => `held.get(${name}) == Some(&Value::from(*value))`,
+  uuid: (name) =>
+    `held.get(${name}).and_then(Value::as_str).is_some_and(|held| held.eq_ignore_ascii_case(value))`,
 };
 
 /** The filter's declaration, beside the list query that carries it. */
@@ -280,6 +298,9 @@ const filterType = (resource: Resource, plan: ModelPlan, names: RustNames): read
     : [
         "/// What a list is narrowed to: the records that hold exactly these values. A",
         "/// field that is `None` narrows nothing.",
+        ...(filters.some(({ kind }) => kind === "uuid")
+          ? ["/// A uuid is the same value in any case: it is compared as the number it is."]
+          : []),
         "#[derive(Debug, Clone, Default, PartialEq, Eq)]",
         `pub struct ${names.filter} {`,
         ...filters.map(
@@ -472,6 +493,28 @@ const sortTypes = (resource: Resource, names: RustNames): readonly string[] => {
     "pub descending: bool,",
     "}",
     "",
+    "/// A place in a list: the record a page ended at, cut down to what the list's",
+    "/// order reads of it. Its key, and in `held` what it holds in the field the list",
+    ...(ownOrderFields(resource).length === 0
+      ? ["/// is sorted by, as the JSON it is sent as and under the name it is sent by. A"]
+      : [
+          "/// is sorted by, or for the list's own order in each stamp of when it was made,",
+          "/// as the JSON it is sent as and under the name it is sent by. A",
+        ]),
+    "/// field that is not there is one the record holds nothing in, or one the order",
+    "/// does not read.",
+    "///",
+    "/// The records that follow a place are the ones the order puts after it, and",
+    "/// the record it was cut from need not still be there: a place is compared as",
+    "/// a record is. So a list read from one place to the next shows once every",
+    "/// record that was there throughout. One written meanwhile is shown where the",
+    "/// order puts it after the place reached, and not where it puts it before.",
+    "#[derive(Debug, Clone, PartialEq)]",
+    `pub struct ${names.place} {`,
+    `pub key: ${names.key},`,
+    "pub held: serde_json::Map<String, Value>,",
+    "}",
+    "",
   ];
 };
 
@@ -502,8 +545,9 @@ const SORT_COMPARISONS: Readonly<Record<SortKind, Comparison>> = {
   },
   uuid: {
     why: [
-      "// A uuid, by its text. A record holds one in lower case, where the order of",
-      "// the text is the order of the number a database compares.",
+      "// A uuid, by its text in lower case, where the order of the text is the order",
+      "// of the number a database compares. A record holds one so, and the list puts",
+      "// a place's in lower case before any is compared.",
     ],
     compared: AS_TEXT,
   },
@@ -547,8 +591,13 @@ const SORT_COMPARISONS: Readonly<Record<SortKind, Comparison>> = {
  * A point in time is the one kind that is not compared as it is held: see the
  * emitted `moment`, which says what it relies on.
  */
-const sortFunctions = (resource: Resource, names: RustNames): readonly string[] => {
+const sortFunctions = (
+  resource: Resource,
+  plan: ModelPlan,
+  names: RustNames,
+): readonly string[] => {
   const sorts = sortVariants(resource);
+  const stamps = ownStamps(resource, plan);
   // One arm for each kind this resource has, in the order its fields first
   // need one: a comparison of text in a module with no text to sort would be
   // an arm nothing reaches.
@@ -633,20 +682,103 @@ const sortFunctions = (resource: Resource, names: RustNames): readonly string[] 
     ".collect();",
     "",
     "// The records arrive in key order, and this sort leaves what it calls equal in",
-    "// the order it found them. So for the largest first it is the comparison of",
-    "// two values that is turned round and never the list: turned round whole, the",
-    "// blanks would come first and equal records in the order of their keys",
-    "// backwards.",
-    "keyed.sort_by(|(left, _), (right, _)| match (left, right) {",
+    "// the order it found them.",
+    "keyed.sort_by(|(left, _), (right, _)| in_order(sort, left.as_ref(), right.as_ref()));",
+    "keyed.into_iter().map(|(_, record)| record).collect()",
+    "}",
+    "",
+    "/// What two records hold in the field a list is sorted by, in the order asked",
+    "/// for: one that holds nothing after one that does, both ways.",
+    "///",
+    "/// For the largest first it is the comparison of two values that is turned",
+    "/// round and never a list: turned round whole, the blanks would come first and",
+    "/// equal records in the order of their keys backwards.",
+    `fn in_order(sort: ${names.sort}, left: Option<&Value>, right: Option<&Value>) -> Ordering {`,
+    "match (left, right) {",
     "(Some(left), Some(right)) if sort.descending => compared(sort.by, right, left),",
     "(Some(left), Some(right)) => compared(sort.by, left, right),",
     "_ => left.is_none().cmp(&right.is_none()),",
-    "});",
-    "keyed.into_iter().map(|(_, record)| record).collect()",
+    "}",
+    "}",
+    "",
+    ...(stamps.length === 0
+      ? []
+      : [
+          "/// What the list's own order reads of a record before its key: each stamp of",
+          "/// when it was made, oldest first. A stamp is text in one spelling, so it orders",
+          "/// as the instant it is, and a record with none sorts last, as a null column",
+          "/// does.",
+          `fn made(record: &${names.record}) -> [(bool, Option<&str>); ${stamps.length}] {`,
+          "[",
+          ...stamps.map(({ ident, optional }) =>
+            optional
+              ? `(record.${ident}.is_none(), record.${ident}.as_deref()),`
+              : `(false, Some(record.${ident}.as_str())),`,
+          ),
+          "]",
+          "}",
+          "",
+          "/// The same of a place, which holds each stamp of the record it was cut from",
+          "/// under the name a record is sent with it by.",
+          `fn made_at(place: &${names.place}) -> [(bool, Option<&str>); ${stamps.length}] {`,
+          `[${stamps.map(({ name }) => rustString(name)).join(", ")}].map(|name| {`,
+          "let held = place.held.get(name).and_then(Value::as_str);",
+          "",
+          "(held.is_none(), held)",
+          "})",
+          "}",
+          "",
+        ]),
+    "/// What a place holds in a field, read as `held_in` reads a record: its key",
+    "/// under the key's name, and `None` where it holds nothing.",
+    `fn placed_in(place: &${names.place}, name: &str) -> Option<Value> {`,
+    `if name == ${rustString(resource.key.name)} {`,
+    // A whole number is `Copy`, and text is read through a `&str`.
+    resource.key.type === "integer"
+      ? "Some(Value::from(place.key))"
+      : "Some(Value::from(place.key.as_str()))",
+    "} else {",
+    "place.held.get(name).filter(|value| !value.is_null()).cloned()",
+    "}",
+    "}",
+    "",
+    "/// Whether a record follows a place in the order a list is in: whether the",
+    "/// order puts the place before it. By the comparisons the list is sorted by, the",
+    "/// place standing where a record would, so that where a page starts cannot",
+    "/// disagree with the order the pages are in. Then by key, smallest first",
+    "/// whichever way the rest are going, which is the order the map holds its",
+    "/// records in.",
+    `fn follows(place: &${names.place}, record: &${names.record}, sort: Option<${names.sort}>) -> bool {`,
+    "let before = match sort {",
+    "Some(sort) => in_order(",
+    "sort,",
+    "placed_in(place, sort.by.name()).as_ref(),",
+    "held_in(record, sort.by.name()).as_ref(),",
+    "),",
+    ...(stamps.length === 0
+      ? ["// The list's own order is the order of its keys.", "None => Ordering::Equal,"]
+      : ["None => made_at(place).cmp(&made(record)),"]),
+    "};",
+    "",
+    `before.then_with(|| place.key.cmp(&record.${plan.key.ident})) == Ordering::Less`,
     "}",
     "",
   ];
 };
+
+/**
+ * The stamps the list's own order reads before the key (`ownOrderFields`), as
+ * the record's struct holds them: text, or text that may not be there.
+ */
+const ownStamps = (
+  resource: Resource,
+  plan: ModelPlan,
+): readonly Readonly<{ name: string; ident: string; optional: boolean }>[] =>
+  ownOrderFields(resource).flatMap(({ name }) =>
+    plan.record
+      .filter((field) => field.name === name)
+      .map((field) => ({ name, ident: field.ident, optional: field.type.startsWith("Option<") })),
+  );
 
 /**
  * What a list query's parts are said to be when they narrow nothing, for the
@@ -740,6 +872,12 @@ const holdsFunction = (
               "/// value: a record that leaves the field out holds none, as in a database, where",
               "/// nothing is equal to a blank. Compared as the JSON a record is sent as, so",
               "/// that it is one comparison whatever type holds the field.",
+              ...(filters.some(({ kind }) => kind === "uuid")
+                ? [
+                    "/// A uuid is equal to the same uuid in any case, as in a database, which",
+                    "/// compares the number it is.",
+                  ]
+                : []),
               ...(ranges.length === 0
                 ? []
                 : [
@@ -768,9 +906,7 @@ const holdsFunction = (
           ...filters.map(({ name, kind }) => {
             const ident = plan.input.find((field) => field.name === name)?.ident ?? name;
 
-            // As Rust spells a string, not as JSON does: the two escape a
-            // control character differently, and Rust refuses JSON's way.
-            return `filter.${ident}.as_ref().is_none_or(|value| held.get(${rustString(name)}) == Some(&${FILTER_VALUES[kind]}))`;
+            return `filter.${ident}.as_ref().is_none_or(|value| ${FILTER_HOLDS[kind](rustString(name))})`;
           }),
           ...ranges.map((range) => inRange(range, recordIdent(plan, range.name))),
           ...searched.map(({ name }) => {
@@ -785,9 +921,95 @@ const holdsFunction = (
 };
 
 /**
+ * What a repository answers as a page's `next`: `None`, which the handlers
+ * fill in, where the page has one to fill. A list with no cursor in any
+ * order (`cursorOrders`) has a page with no such member.
+ */
+export const pageNext = (resource: Resource): readonly string[] =>
+  cursorOrders(resource).kind === "none" ? [] : ["next: None,"];
+
+/**
+ * What the list query's comment says of `limit` and of who asks with a
+ * place: the handlers ask for a record more than a page where the list has a
+ * cursor, and never with a place where it has none.
+ */
+const limitNote = (resource: Resource): readonly string[] =>
+  cursorOrders(resource).kind === "none"
+    ? [
+        "/// `limit` is how many records to return. The handlers never ask with `after`",
+        "/// here: this list has no cursor, since its key is text of no length one has",
+        "/// room for. A place is for code that calls this itself.",
+      ]
+    : [
+        "/// `limit` is how many records to return, which is not always the page a caller",
+        "/// asked for: the handlers ask for one more than a page shows, and that it came",
+        "/// back is how they know a page follows.",
+      ];
+
+/**
+ * A place's key as the list compares it, for each type a key has: a uuid in
+ * lower case, and text and a whole number as they came. A whole number is
+ * `Copy` and text is not, which is the only difference between those two.
+ */
+const PLACE_KEYS: Readonly<Record<KeyType, string>> = {
+  uuid: "key: place.key.to_ascii_lowercase(),",
+  string: "key: place.key.clone(),",
+  integer: "key: place.key,",
+};
+
+/**
+ * The records that follow a place, kept: the place first put in the spelling
+ * the records are held in, which for a uuid is lower case, and then compared
+ * (`follows`).
+ *
+ * Every uuid a place holds is folded, the key where it is one and each field
+ * a list can be sorted by that is one, whatever the key's type. Once only the
+ * key was, and only where the key was a uuid. A list sorted by another uuid
+ * then compared a caller's capitals as text, where the TypeScript list and
+ * both Postgres ones compare the number, and answered records the other
+ * three did not. Folded once for the list, and not in `placed_in`, which is
+ * asked for every record.
+ */
+const following = (resource: Resource, names: RustNames): readonly string[] => {
+  const uuids = placeHeldFields(resource)
+    .filter(({ kind }) => kind === "uuid")
+    .map(({ name }) => name);
+
+  return resource.key.type !== "uuid" && uuids.length === 0
+    ? ["all.retain(|record| follows(place, record, query.sort));"]
+    : [
+        "// Every uuid in it in lower case first, as every record here holds its own:",
+        "// the key where it is one, and one held in the field the list is sorted by.",
+        "// A place is whatever the caller wrote, and a uuid in capitals is the same",
+        "// uuid: a database compares the number, and text compared as it came would",
+        "// put every capital before every small letter.",
+        ...(uuids.length === 0
+          ? []
+          : [
+              "let mut held = place.held.clone();",
+              "",
+              ...uuids.flatMap((name) => [
+                `if let Some(Value::String(text)) = held.get_mut(${rustString(name)}) {`,
+                "text.make_ascii_lowercase();",
+                "}",
+              ]),
+              "",
+            ]),
+        `let place = ${names.place} {`,
+        PLACE_KEYS[resource.key.type],
+        uuids.length === 0 ? "held: place.held.clone()," : "held,",
+        "};",
+        "",
+        "all.retain(|record| follows(&place, record, query.sort));",
+      ];
+};
+
+/**
  * The in-memory list, in three steps whatever the resource: the records the
  * filter leaves, put in order, cut to the page. The count is of what the
- * filter left, before the page is cut.
+ * filter left, before the page is cut. Where the list is read on from a place,
+ * the page is cut from the records that follow it (`follows`, in what is
+ * written), and the count is still of them all.
  *
  * The order is the list's own where none was asked for, and that is the only
  * step that differs from one resource to the next. The map holds its records
@@ -796,9 +1018,7 @@ const holdsFunction = (
  * in the order the map had them.
  */
 const listMethod = (resource: Resource, plan: ModelPlan, names: RustNames): readonly string[] => {
-  const created = managedWith(resource, "created-at").flatMap((entry) =>
-    plan.record.filter((field) => field.name === entry.name),
-  );
+  const stamped = ownStamps(resource, plan).length > 0;
   const narrows = narrowsList(resource);
   // What `holds` is asked with: the filter, the ranges, what is to be
   // contained, each where the list has any.
@@ -807,16 +1027,6 @@ const listMethod = (resource: Resource, plan: ModelPlan, names: RustNames): read
     ...(rangeFields(resource).length > 0 ? ["&query.ranges"] : []),
     ...(containsFields(resource).length > 0 ? ["&query.contains"] : []),
   ];
-  // Each stamp in turn, where a record has more than one, every one after the
-  // first inside the `then_with` of the one before it.
-  const byStamp = created
-    .map((field) =>
-      field.type.startsWith("Option<")
-        ? // One with no stamp sorts last, as a null column does.
-          `(left.${field.ident}.is_none(), &left.${field.ident}).cmp(&(right.${field.ident}.is_none(), &right.${field.ident}))`
-        : `left.${field.ident}.cmp(&right.${field.ident})`,
-    )
-    .reduceRight((rest, stamp) => (rest === "" ? stamp : `${stamp}.then_with(|| ${rest})`), "");
 
   return [
     `async fn list(&self, query: ${names.listQuery}) -> Result<${names.page}, ${names.storageError}> {`,
@@ -832,7 +1042,7 @@ const listMethod = (resource: Resource, plan: ModelPlan, names: RustNames): read
       : [`let mut all: Vec<&${names.record}> = held.records.values().collect();`]),
     "let total = all.len();",
     "",
-    ...(created.length === 0
+    ...(!stamped
       ? [
           "// With no order asked for the list is in the order of its keys, which is the",
           "// order the map already has them in.",
@@ -842,17 +1052,23 @@ const listMethod = (resource: Resource, plan: ModelPlan, names: RustNames): read
         ]
       : [
           "match query.sort {",
-          "// The list's own order: oldest first. A stamp is text in one spelling, so it",
-          "// orders as the instant it is; records made in the same millisecond stay in",
-          "// key order, which is the order the map already has them in.",
-          `None => all.sort_by(|left, right| ${byStamp}),`,
+          "// The list's own order: oldest first (`made`). Records made in the same",
+          "// millisecond stay in key order, which is the order the map already has them",
+          "// in.",
+          "None => all.sort_by(|left, right| made(left).cmp(&made(right))),",
           "Some(sort) => all = sorted(all, sort),",
           "}",
         ]),
     "",
+    "// What follows a place is what the list's own comparisons put after it.",
+    "if let Some(place) = &query.after {",
+    ...following(resource, names),
+    "}",
+    "",
     `Ok(${names.page} {`,
     "items: all.into_iter().skip(query.offset).take(query.limit).cloned().collect(),",
     "total,",
+    ...pageNext(resource),
     "})",
     "}",
     "",
@@ -1250,11 +1466,18 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
             ? [
                 "/// Which slice of the records a list returns, and in what order: the list's",
                 "/// own, when `sort` is `None`.",
-                // Two numbers and a sort that is two small values: still `Copy`.
-                "#[derive(Debug, Clone, Copy, PartialEq, Eq)]",
+                "///",
+                "/// `after` is a place in that order, and the slice is then of the records that",
+                "/// follow it: `offset` counts from there, and the page's `total` is still of",
+                "/// every record.",
+                "///",
+                ...limitNote(resource),
+                // Not `Copy`: a place holds what a record does, which may be text.
+                "#[derive(Debug, Clone, PartialEq)]",
                 `pub struct ${names.listQuery} {`,
                 "pub limit: usize,",
                 "pub offset: usize,",
+                `pub after: Option<${names.place}>,`,
                 `pub sort: Option<${names.sort}>,`,
                 "}",
               ]
@@ -1262,12 +1485,18 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
                 "/// Which slice a list returns, of which records and in what order: all of them",
                 `/// when ${defaults(resource)}, and in the list's own order when \`sort\` is`,
                 "/// `None`.",
-                // Not `Copy`: a filter holds text, and so may a range. Not `Eq`
-                // where a range is of fractions, which are not.
-                `#[derive(Debug, Clone, PartialEq${rangesAreEq(resource) ? ", Eq" : ""})]`,
+                "///",
+                "/// `after` is a place in that order, and the slice is then of the records that",
+                "/// follow it: `offset` counts from there, and the page's `total` is still of",
+                "/// every record the list was narrowed to.",
+                "///",
+                ...limitNote(resource),
+                // Not `Copy`: a filter holds text, and so may a range and a place.
+                "#[derive(Debug, Clone, PartialEq)]",
                 `pub struct ${names.listQuery} {`,
                 "pub limit: usize,",
                 "pub offset: usize,",
+                `pub after: Option<${names.place}>,`,
                 ...(filterFields(resource).length === 0 ? [] : [`pub filter: ${names.filter},`]),
                 ...(rangeFields(resource).length === 0 ? [] : [`pub ranges: ${names.ranges},`]),
                 ...(containsFields(resource).length === 0
@@ -1282,11 +1511,32 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
           "/// statements: a record stored or deleted between them is counted and not",
           "/// listed, or listed and not counted. The total says how far a list goes, and",
           "/// is not a number to settle anything by.",
-          "#[derive(Debug, Clone, PartialEq, Serialize)]",
-          `pub struct ${names.page} {`,
-          `pub items: Vec<${names.record}>,`,
-          "pub total: usize,",
-          "}",
+          "///",
+          ...(cursorOrders(resource).kind === "none"
+            ? [
+                "/// There is no `next`: this list has no cursor, since a cursor holds the key",
+                "/// and the key is text of no length a cursor has room for. It is read on by",
+                "/// `offset`, as far as `total`.",
+                "#[derive(Debug, Clone, PartialEq, Serialize)]",
+                `pub struct ${names.page} {`,
+                `pub items: Vec<${names.record}>,`,
+                "pub total: usize,",
+                "}",
+              ]
+            : [
+                "/// `next`, where there is one, is a cursor: where the page after this one",
+                "/// starts, to be handed back as `after`. The handlers make it, from the last",
+                "/// record of a page that a record follows, and a repository answers `None`.",
+                "#[derive(Debug, Clone, PartialEq, Serialize)]",
+                `pub struct ${names.page} {`,
+                `pub items: Vec<${names.record}>,`,
+                "pub total: usize,",
+                // Left out of the JSON where there is none, as the TypeScript routes
+                // leave it out: a client reads "no more" as the member not being there.
+                `#[serde(skip_serializing_if = "Option::is_none")]`,
+                "pub next: Option<String>,",
+                "}",
+              ]),
           "",
         ]
       : []),
@@ -1458,7 +1708,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
     "",
     ...holdsFunction(resource, plan, names),
     ...referenceFunctions(resource, names, plan),
-    ...(supports(resource, "list") ? sortFunctions(resource, names) : []),
+    ...(supports(resource, "list") ? sortFunctions(resource, plan, names) : []),
     // The plural is whatever `--plural` was given: somebody else's prose,
     // which crosses into a comment the way a description does.
     ...docLines(

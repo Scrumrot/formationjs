@@ -92,6 +92,29 @@ describe("when the repository is written at all", () => {
 const containing = (column: string, at: number): string =>
   `($${at}::text is null or strpos(translate(${column}, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($${at}::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
+/** What a place holds in a field, as a statement reads it out of the one parameter a place is. */
+const placed = (at: number, field: string, cast: string): string =>
+  `($${at}::jsonb->>'${field}')::${cast}`;
+
+/**
+ * The rows after a place, as the `where` writes it for a uuid key called
+ * `id`: every row where no place was given, and otherwise the rows past it in
+ * the column, or level with it there and past it by key. `column` and `held`
+ * are the two sides as the `order by` spells the column, and left out the
+ * order is the key's alone.
+ */
+const following = (at: number, sign: ">" | "<" = ">", column?: string, held?: string): string => {
+  const key = `"id" ${column === undefined ? sign : ">"} ${placed(at, "id", "uuid")}`;
+
+  return column === undefined || held === undefined
+    ? `($${at}::jsonb is null or ${key})`
+    : `($${at}::jsonb is null or (${column} ${sign} ${held} or (${column} = ${held} and ${key})))`;
+};
+
+/** The same where a row may hold nothing in the column: such rows come last, both ways. */
+const followingBlanks = (at: number, sign: ">" | "<", column: string, held: string): string =>
+  `($${at}::jsonb is null or (${column} ${sign} ${held} or (${column} is null and ${held} is not null) or (${column} is not distinct from ${held} and "id" > ${placed(at, "id", "uuid")})))`;
+
 describe("statements", () => {
   it("lets the table mint the key: an insert names only what a client sent", () => {
     const source = repository([field("total", whole), field("note", text, { optional: true })]);
@@ -226,9 +249,30 @@ describe("statements", () => {
     expect(repository([field("createdAt", instant, { readOnly: true })])).toContain(
       `order by date_trunc('milliseconds', "created_at"), "id" limit $3 offset $4`,
     );
+    // The page's two parameters, and the place the list is read on from after them.
     expect(repository([field("lines", { kind: "array", of: text })])).toContain(
-      'from "orders" order by "id" limit $1 offset $2',
+      `from "orders" where ${following(3)} order by "id" limit $1 offset $2`,
     );
+  });
+
+  it("reads a list on from a place by the expressions its order is built from", () => {
+    const stamped = repository([field("createdAt", instant, { readOnly: true })]);
+    const moment = `date_trunc('milliseconds', "created_at")`;
+    const held = `date_trunc('milliseconds', ${placed(5, "createdAt", "timestamptz")})`;
+
+    // The list's own order is by the stamp and then by key, and so is what
+    // follows a place: past it by the stamp, or level and past it by key. The
+    // stamp is cut to the millisecond on both sides, as the order cuts it, so
+    // a row is never both after a place and before it in the list.
+    expect(stamped).toContain(
+      `and ${following(5, ">", moment, held)} order by ${moment}, "id" limit $3 offset $4`,
+    );
+    // One parameter, whatever the order: the place as JSON, and null from the start.
+    expect(stamped).toContain("const from = after === undefined ? null : JSON.stringify(after);");
+    expect(stamped).toContain("[...narrowed, limit, offset, from]");
+    // The total is of the whole list, wherever the page starts.
+    expect(stamped).toContain("rows(COUNT, narrowed),");
+    expect(stamped.match(/const COUNT = .*/)?.[0]).not.toContain("jsonb");
   });
 
   it("orders by the stored stamp to the millisecond, however the statement selects it", () => {
@@ -290,21 +334,32 @@ describe("statements", () => {
     );
     // The key is the whole order. Everything else is then by key, smallest
     // first both ways, which is what makes a page a stable slice.
-    expect(source).toContain('id: [sorted(`"id"`), sorted(`"id" desc`)],');
+    // Each order with what follows a place in it: the same expressions, and
+    // the comparison turned round with the order.
+    const pair = (name: string, column: string, held: string): string =>
+      `${name}: [sorted(\`${following(7, ">", column, held)}\`, \`${column}, "id"\`), sorted(\`${following(7, "<", column, held)}\`, \`${column} desc, "id"\`)],`;
+
+    expect(source).toContain(
+      `id: [sorted(\`${following(7)}\`, \`"id"\`), sorted(\`${following(7, "<")}\`, \`"id" desc\`)],`,
+    );
     // Text by code point, as the in-memory list has it.
     expect(source).toContain(
-      'status: [sorted(`"status" collate "C", "id"`), sorted(`"status" collate "C" desc, "id"`)],',
+      pair("status", '"status" collate "C"', `${placed(7, "status", "text")} collate "C"`),
     );
     expect(source).toContain(
-      'lineCount: [sorted(`"line_count", "id"`), sorted(`"line_count" desc, "id"`)],',
+      pair("lineCount", '"line_count"', placed(7, "lineCount", "double precision")),
     );
     // A point in time to the millisecond, which is as fine as a record shows one.
     expect(source).toContain(
-      'createdAt: [sorted(`date_trunc(\'milliseconds\', "created_at"), "id"`), sorted(`date_trunc(\'milliseconds\', "created_at") desc, "id"`)],',
+      pair(
+        "createdAt",
+        `date_trunc('milliseconds', "created_at")`,
+        `date_trunc('milliseconds', ${placed(7, "createdAt", "timestamptz")})`,
+      ),
     );
     // The same select and the same slice as the list's own statement.
     expect(source).toContain(
-      `[\`select \${COLUMNS} from "orders" where ($1::text is null or "status" = $1) and ($2::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $2::timestamptz)) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $3::timestamptz)) and ${containing('"status"', 4)} order by\`, order, \`limit $5 offset $6\`].join(" ");`,
+      `[\`select \${COLUMNS} from "orders" where ($1::text is null or "status" = $1) and ($2::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $2::timestamptz)) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $3::timestamptz)) and ${containing('"status"', 4)} and\`, after, "order by", order, \`limit $5 offset $6\`].join(" ");`,
     );
     // Named beside whatever else the operations need from the repository.
     expect(source).toMatch(/^import type \{ [^}]*\bOrderSort \} from "\.\/repository";$/m);
@@ -317,24 +372,34 @@ describe("statements", () => {
     ]);
 
     // Left to itself Postgres puts them first when the rest are descending.
+    // And what follows a place says it too: a row that holds nothing is after
+    // every place that holds something, and level with one that holds nothing.
+    const pair = (name: string, column: string, held: string): string =>
+      `${name}: [sorted(\`${followingBlanks(7, ">", column, held)}\`, \`${column} nulls last, "id"\`), sorted(\`${followingBlanks(7, "<", column, held)}\`, \`${column} desc nulls last, "id"\`)],`;
+
     expect(source).toContain(
-      'note: [sorted(`"note" collate "C" nulls last, "id"`), sorted(`"note" collate "C" desc nulls last, "id"`)],',
+      pair("note", '"note" collate "C"', `${placed(7, "note", "text")} collate "C"`),
     );
     // A day as an expression, so that it is the stored column and not the
     // text the statement selects under the same name.
     expect(source).toContain(
-      'dueOn: [sorted(`"due_on"::date nulls last, "id"`), sorted(`"due_on"::date desc nulls last, "id"`)],',
+      pair("dueOn", '"due_on"::date', `${placed(7, "dueOn", "date")}::date`),
     );
   });
 
   it("breaks a tie by a text key in the order of its code points", () => {
     const source = repository([field("sku", text), field("total", whole)], { key: "sku" });
 
+    const sku = `${placed(8, "sku", "text")} collate "C"`;
+    const total = placed(8, "total", "double precision");
+    const past = (sign: string): string =>
+      `($8::jsonb is null or ("total" ${sign} ${total} or ("total" = ${total} and "sku" collate "C" > ${sku})))`;
+
     expect(source).toContain(
-      'sku: [sorted(`"sku" collate "C"`), sorted(`"sku" collate "C" desc`)],',
+      `sku: [sorted(\`($8::jsonb is null or "sku" collate "C" > ${sku})\`, \`"sku" collate "C"\`), sorted(\`($8::jsonb is null or "sku" collate "C" < ${sku})\`, \`"sku" collate "C" desc\`)],`,
     );
     expect(source).toContain(
-      'total: [sorted(`"total", "sku" collate "C"`), sorted(`"total" desc, "sku" collate "C"`)],',
+      `total: [sorted(\`${past(">")}\`, \`"total", "sku" collate "C"\`), sorted(\`${past("<")}\`, \`"total" desc, "sku" collate "C"\`)],`,
     );
   });
 
@@ -358,14 +423,17 @@ describe("statements", () => {
     ].join(" and ");
 
     // The filters come first, so that the count takes the same parameters
-    // under the same numbers; the page comes after them.
-    expect(source).toContain(`from "orders" ${where} order by "id" limit $6 offset $7`);
+    // under the same numbers; the page comes after them, and the place a list
+    // is read on from after the page, which the count does not take.
+    expect(source).toContain(
+      `from "orders" ${where} and ${following(8)} order by "id" limit $6 offset $7`,
+    );
     expect(source).toContain(`select count(*) as "total" from "orders" ${where}\`;`);
     expect(source).toContain(
       'const narrowed = [filter.status ?? null, filter.gift ?? null, filter["order-ref"] ?? null, filter["status.contains"] ?? null, filter["order-ref.contains"] ?? null];',
     );
     expect(source).toContain(
-      "rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [...narrowed, limit, offset]),",
+      "rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [...narrowed, limit, offset, from]),",
     );
     expect(source).toContain("rows(COUNT, narrowed),");
   });
@@ -394,7 +462,9 @@ describe("statements", () => {
 
     // After the filters, the least of each range before its most; the page
     // after all of them, and the count under the same numbers.
-    expect(source).toContain(`from "orders" ${where} order by "id" limit $9 offset $10`);
+    expect(source).toContain(
+      `from "orders" ${where} and ${following(11)} order by "id" limit $9 offset $10`,
+    );
     expect(source).toContain(`select count(*) as "total" from "orders" ${where}\`;`);
     // A fixed text: one value for each end, and null where it was not asked.
     expect(source).toContain(
@@ -414,14 +484,14 @@ describe("statements", () => {
     // The filter first, and then the two ends: any safe integer is a fair
     // least or most, and cast to `integer` one past 32 bits would be an error.
     expect(repository([field("stock", bounded)])).toContain(
-      'where ($1::bigint is null or "stock" = $1) and ($2::bigint is null or "stock" >= $2::bigint) and ($3::bigint is null or "stock" <= $3::bigint) order by "id" limit $4 offset $5',
+      `where ($1::bigint is null or "stock" = $1) and ($2::bigint is null or "stock" >= $2::bigint) and ($3::bigint is null or "stock" <= $3::bigint) and ${following(6)} order by "id" limit $4 offset $5`,
     );
   });
 
   it("narrows by a range alone, of a field the server owns too", () => {
     const source = repository([field("createdAt", instant, { readOnly: true })]);
 
-    expect(source).toContain("list: async ({ limit, offset, filter = {}, sort }) => {");
+    expect(source).toContain("list: async ({ limit, offset, after, filter = {}, sort }) => {");
     expect(source).toContain(
       'const narrowed = [filter["createdAt.from"] ?? null, filter["createdAt.to"] ?? null];',
     );
@@ -435,7 +505,7 @@ describe("statements", () => {
 
     // `total` and `total.from` are filters; `total` has no range.
     expect(source).toContain(
-      `where ($1::bigint is null or "total" = $1) and ($2::text is null or "total_from" = $2) and ${containing('"total_from"', 3)} order by "id" limit $4 offset $5`,
+      `where ($1::bigint is null or "total" = $1) and ($2::text is null or "total_from" = $2) and ${containing('"total_from"', 3)} and ${following(6)} order by "id" limit $4 offset $5`,
     );
   });
 
@@ -443,7 +513,7 @@ describe("statements", () => {
     const source = repository([field("title", text, { optional: true })]);
 
     expect(source).toContain(
-      `where ($1::text is null or "title" = $1) and ($2::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $3 offset $4`,
+      `where ($1::text is null or "title" = $1) and ($2::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ${following(5)} order by "id" limit $3 offset $4`,
     );
     expect(source).toContain(
       'const narrowed = [filter.title ?? null, filter["title.contains"] ?? null];',
@@ -451,6 +521,20 @@ describe("statements", () => {
     // No pattern, and no folding a database does by rules of its own.
     expect(source).not.toMatch(/\b(like|ilike|lower)\b/i);
     expect(source).toContain("which no index serves: it reads every row the other tests");
+  });
+
+  it("narrows by a uuid as the column's own type, so that either case finds the record", () => {
+    const source = repository([
+      field("thread", { kind: "string", format: "uuid" }, { optional: true }),
+    ]);
+
+    // The cast at both places the parameter stands: Postgres then compares
+    // two uuids, which are numbers, and not the text one was spelled as. No
+    // `.contains` beside it, which is of text.
+    expect(source).toContain(
+      `where ($1::uuid is null or "thread" = $1::uuid) and ${following(4)} order by "id" limit $2 offset $3`,
+    );
+    expect(source).toContain("const narrowed = [filter.thread ?? null];");
   });
 
   it("compares a whole number as bigint, whatever the column is", () => {

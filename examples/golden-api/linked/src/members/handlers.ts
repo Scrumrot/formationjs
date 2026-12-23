@@ -6,6 +6,7 @@ import type { Member, MemberKey } from "./model";
 import type {
   MemberFilter,
   MemberPage,
+  MemberPlace,
   MemberSort,
   MemberRepository,
   MemberRevision,
@@ -187,7 +188,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
 /**
  * What each operation on a member answers, with no web framework in it:
  *
- *   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
+ *   list     200 with a page: limit (1 to 200, default 50), from an offset or after a cursor, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
  *   read     200 with the record and its version, or 404
  *   create   201 with the record and its location, or 422 with issues
  *   createFromCsv   a file of records: 201 with how many it stored, 400 with the row it is no CSV on, or 422 with issues and their rows, and none stored
@@ -225,10 +226,24 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * hold exactly the value given. One that ends `.from` or `.to` narrows it to
  * the records that hold at least, or at most, the value given in the field
  * named before it, and one that ends `.contains` to the records whose text
- * there contains the text given. Any other, `limit`, `offset` and `sort`
- * apart, is a 422.
+ * there contains the text given. Any other, `limit`, `offset`, `after` and
+ * `sort` apart, is a 422.
  * `sort` names one of `SORTS`, with a `-` before it for the largest first, and
  * is a 422 where it names anything else.
+ *
+ * A page says where the one after it starts, as `next`, where a record follows
+ * it: a cursor, which `after` takes back. The records after a cursor are the
+ * ones that follow its place in the order the list is in. Read from `next` to
+ * `next`, a list shows once every record that was there when the reading began
+ * and is still there, and one written meanwhile may be shown or not (`afterOf`
+ * says why). An `offset` counts from the start again, and repeats a record or
+ * skips one when another is made or removed. `after` is a 422 with an
+ * `offset`, where it is no cursor, and where it was made under another order
+ * than the one asked for.
+ *
+ * Not every order has a cursor. Sorted by a field of long text (`offsetOnly`)
+ * a page says no `next`, `after` is a 422, and the list is read on by
+ * `offset`, as far as `total`.
  *
  * A list also takes what the request's `Accept` header held, or nothing where
  * none was sent. One that asks for `text/csv` (`asksForCsv`) is answered with the
@@ -328,8 +343,213 @@ const sortOf = (
         : { sort: { by, descending: upward === undefined }, issues: [] };
 };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** A whole number as a query spells one: digits, with a minus sign or without. */
 const WHOLE = /^-?\d+$/;
+
+/**
+ * Whether a list in this order is read on by `offset` alone, and never from a
+ * cursor. A cursor holds what the last record of a page holds in the sort
+ * field, all of it, and comes back in a URL. Text with no maximum length, or
+ * one over 256 characters, would make a `next` longer than a request's head
+ * may be, which a server refuses before any route runs. So a page in such an
+ * order says no `next`, whether or not a record follows it, and `after` is
+ * refused there.
+ */
+const offsetOnly = (sort: MemberSort | undefined): boolean =>
+  sort !== undefined && (sort.by === "name" || sort.by === "badgeCode");
+
+/**
+ * What a cursor may hold for each field a place has, each read as the record's
+ * own value, or as `undefined` where it is nothing a record holds there. Held
+ * to that because a cursor is whatever a client sends: a database handed text
+ * with a character no column takes, or a date no calendar has, answers with an
+ * error where it should find a place with nothing after it.
+ */
+const PLACED: Readonly<Record<keyof MemberPlace, (value: unknown) => unknown>> = {
+  id: (value) => (typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined),
+  name: (value) => (typeof value === "string" && !value.includes("\u0000") ? value : undefined),
+  teamId: (value) =>
+    typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined,
+  mentorId: (value) =>
+    typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined,
+  badgeCode: (value) =>
+    typeof value === "string" && !value.includes("\u0000") ? value : undefined,
+  deskNumber: (value) => (typeof value === "number" && Number.isFinite(value) ? value : undefined),
+};
+
+/**
+ * What the list's own order reads of a record before its key: the repository's
+ * `inOrder`, which goes by the key alone.
+ */
+const OWN_ORDER: readonly (keyof MemberPlace)[] = [];
+
+/**
+ * The fields a place in an order holds beside the key, in the order a cursor
+ * has them: the list's own, or the one field a sort is by. A sort by the key
+ * reads nothing before it.
+ */
+const heldIn = (sort: MemberSort | undefined): readonly (keyof MemberPlace)[] =>
+  sort === undefined ? OWN_ORDER : sort.by === "id" ? [] : [sort.by];
+
+/**
+ * An order as `sort` spells it, and null for the list's own: what a cursor says it
+ * was made under.
+ */
+const orderOf = (sort: MemberSort | undefined): string | null =>
+  sort === undefined ? null : `${sort.descending === true ? "-" : ""}${sort.by}`;
+
+/**
+ * A cursor for the place of a record in an order: the order, the record's key
+ * and what it holds in each field the order reads, as a JSON list in
+ * hexadecimal. Nothing a URL has to escape, and nothing whoever is handed it
+ * is meant to read: it is handed back as it came.
+ *
+ * Not asked for in an order `offsetOnly` names: what it would hold there has
+ * no length a URL is sure to take.
+ */
+const cursorOf = (sort: MemberSort | undefined, record: Member): string =>
+  Array.from(
+    new TextEncoder().encode(
+      JSON.stringify([
+        orderOf(sort),
+        record.id,
+        ...heldIn(sort).map((name) => record[name] ?? null),
+      ]),
+    ),
+    (byte) => byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+/**
+ * The list a cursor spells, or `undefined` for text that is no cursor: anything
+ * but hexadecimal, bytes that are not UTF-8, text that is not JSON, and JSON
+ * that is not a list of plain values with an order in front.
+ *
+ * A plain value is null, true or false, a number there is, or text that is
+ * text. Half a surrogate pair is not, and JSON can spell both that and a number
+ * past what a number is (`1e999`). A reader of JSON in another language
+ * refuses the two outright, so they are refused here, of the whole cursor and
+ * before anything is made of it: every generator's routes then say the same
+ * of the same text.
+ */
+const cursorIn = (text: string): readonly unknown[] | undefined => {
+  if (!/^(?:[0-9a-f]{2})+$/.test(text)) return undefined;
+
+  // Both of these throw for what they cannot read, and nothing a client sends is
+  // thrown out of a handler: so this is where it is caught.
+  try {
+    const read: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        Uint8Array.from(text.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16)),
+      ),
+    );
+
+    const plain = (value: unknown): boolean =>
+      value === null ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value)) ||
+      (typeof value === "string" && !/\p{Cs}/u.test(value));
+
+    return Array.isArray(read) &&
+      read.every(plain) &&
+      (read[0] === null || typeof read[0] === "string")
+      ? read
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * The place a cursor's list names in an order, or `undefined` where it is none:
+ * more or fewer values than the order reads, or one no record could hold. A
+ * null is a record that holds nothing in the field, which a place leaves out.
+ */
+const placeIn = (
+  sort: MemberSort | undefined,
+  read: readonly unknown[],
+): MemberPlace | undefined => {
+  const names = heldIn(sort);
+  const key = PLACED.id(read[1]);
+  const held = names.flatMap((name, at) => {
+    const value = read[at + 2];
+
+    return value === null ? [] : [[name, PLACED[name](value)] as const];
+  });
+
+  return read.length !== names.length + 2 ||
+    key === undefined ||
+    held.some(([, value]) => value === undefined)
+    ? undefined
+    : // Each value was read by its own field's reader, just above, which is what
+      // makes this a place: the one cast the reading of a cursor needs.
+      (Object.fromEntries([["id", key], ...held]) as MemberPlace);
+};
+
+/**
+ * Where a list's query asks to be read on from: nowhere, a place in the order
+ * asked for, or what is wrong with the asking. `after` is a cursor, which is what a
+ * page answered as its `next`. One that cannot be read is refused and not passed
+ * over, and so is one made under another order than the one now asked for: a
+ * list from a place nobody named looks exactly like an answer.
+ *
+ * A cursor is not signed, and that is deliberate. It names a place in a list
+ * and grants nothing: whoever writes one of their own has asked for the records
+ * after some place, which a filter could have asked for as well, and is
+ * answered with what this list would show them anyway. So it is read as
+ * anything else a client sends is, held to what a record could hold before a
+ * repository sees it, and nothing is trusted for having been in one.
+ *
+ * What reading on promises is this much. A list read from `next` to `next`
+ * shows once every record that was there when the reading began and is still
+ * there. A record written meanwhile may be shown or not: under a `sort` by a
+ * field the write changes it takes its new place, and in the list's own order
+ * a new record lands anywhere. That order is the key alone, since no record
+ * here is stamped with when it was made, and nothing makes a new record's key
+ * the largest. So this list is watched for new records by reading it again,
+ * and not by reading on from a place that was kept.
+ *
+ * Under an order with no cursor (`offsetOnly`) any `after` is refused, and in
+ * words that say how such a list is read on: no page there gave one.
+ */
+const afterOf = (
+  query: URLSearchParams,
+  sort: MemberSort | undefined,
+): Readonly<{ after?: MemberPlace; issues: readonly MemberIssue[] }> => {
+  const values = query.getAll("after");
+  const read = cursorIn(values[0] ?? "");
+  const made = read !== undefined && read[0] === orderOf(sort);
+  const after = read !== undefined && made ? placeIn(sort, read) : undefined;
+
+  return values.length === 0
+    ? { issues: [] }
+    : values.length > 1
+      ? { issues: [{ path: "after", message: "Given more than once" }] }
+      : // Two ways to say where a page starts, and neither is taken over the other.
+        query.has("offset")
+        ? { issues: [{ path: "after", message: "Cannot be given with offset" }] }
+        : offsetOnly(sort)
+          ? {
+              issues: [
+                {
+                  path: "after",
+                  message: "Cannot be given in this order, which is read on by offset",
+                },
+              ],
+            }
+          : read === undefined
+            ? { issues: [{ path: "after", message: "Not a cursor this list gave" }] }
+            : !made
+              ? {
+                  issues: [
+                    { path: "after", message: "Made for another order than the one asked for" },
+                  ],
+                }
+              : after === undefined
+                ? { issues: [{ path: "after", message: "Not a cursor this list gave" }] }
+                : { after, issues: [] };
+};
 
 /** What one parameter was read as: part of a filter, or why it is none. */
 type Narrowing = Readonly<{ filter: MemberFilter }> | Readonly<{ message: string }>;
@@ -353,6 +573,16 @@ const FILTERS: ReadonlyMap<string, (raw: string) => Narrowing> = new Map<
   (raw: string) => Narrowing
 >([
   ["name", (raw) => ({ filter: { name: raw } })],
+  [
+    "teamId",
+    (raw) =>
+      UUID.test(raw) ? { filter: { teamId: raw.toLowerCase() } } : { message: "Must be a uuid" },
+  ],
+  [
+    "mentorId",
+    (raw) =>
+      UUID.test(raw) ? { filter: { mentorId: raw.toLowerCase() } } : { message: "Must be a uuid" },
+  ],
   ["badgeCode", (raw) => ({ filter: { badgeCode: raw } })],
   [
     "deskNumber",
@@ -402,7 +632,7 @@ const narrowed = (
   query: URLSearchParams,
 ): Readonly<{ filter: MemberFilter; issues: readonly MemberIssue[] }> => {
   const read = [...new Set(query.keys())]
-    .filter((name) => name !== "limit" && name !== "offset" && name !== "sort")
+    .filter((name) => name !== "limit" && name !== "offset" && name !== "after" && name !== "sort")
     .map((name) => {
       const values = query.getAll(name);
       const value = values[0] ?? "";
@@ -608,8 +838,6 @@ const NO_SUCH: Readonly<Record<MemberReference, string>> = {
  */
 const astray = (field: MemberReference): MemberAnswer =>
   rejected([{ path: field, message: NO_SUCH[field] }]);
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Lower case, whatever case the URL spelled it in. A uuid is a number, and a
 // database compares the number and returns it in lower case, so that is the
@@ -1374,11 +1602,19 @@ const revisedAs = (revision: MemberRevision<MemberAnswer>): MemberAnswer => {
 /** What each operation answers, with nothing put on record of it. */
 const answering = (repository: MemberRepository): MemberHandlers => ({
   list: async (url, accept) => {
-    const query = new URLSearchParams(queryOf(url));
+    // Behind an `&`, which is an empty pair and read as nothing. Handed the query
+    // bare, the reader drops a `?` it starts with: a URL that ends `??limit=1`
+    // would be read as `limit`, where its first parameter is named `?limit` and is
+    // one this list does not have. Every generator's routes say that of it.
+    const query = new URLSearchParams(`&${queryOf(url)}`);
     const { filter, issues: unread } = narrowed(query);
     const { sort, issues: unsorted } = sortOf(query);
-    // What is wrong with what narrows the list, then what is wrong with its order.
-    const issues = [...unread, ...unsorted];
+    const { after, issues: unplaced } = afterOf(query, sort);
+    // What is wrong with what narrows the list, then what is wrong with its order,
+    // then with where it is read on from. A place is a place in an order, so where
+    // the order asked for was refused there is none to read it in, and what is
+    // wrong with the order is said alone.
+    const issues = [...unread, ...unsorted, ...(unsorted.length > 0 ? [] : unplaced)];
 
     if (issues.length > 0) return rejected(issues);
 
@@ -1386,14 +1622,23 @@ const answering = (repository: MemberRepository): MemberHandlers => ({
     // The same list either way, narrowed and sorted by the same lines. Only how
     // long it may be differs: see `CSV_LIMIT`.
     const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];
+    const limit = Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most);
     const page = await repository.list({
-      limit: Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most),
+      // One more than the page, where the page is JSON and in an order that has a
+      // cursor: asked for and not shown. That it came back is how a page knows a
+      // record follows it, and so that it has a `next` to answer. A file has
+      // nowhere to say one, and a page in an order with no cursor says none, so
+      // each asks for itself and no more.
+      limit: csv || offsetOnly(sort) ? limit : limit + 1,
       offset: wholeNumber(query.get("offset"), 0),
+      ...(after === undefined ? {} : { after }),
       filter,
       // Only where one was asked for: a list with no `sort` is in the repository's
       // own order, and is told nothing about order at all.
       ...(sort === undefined ? {} : { sort }),
     });
+    // The last record the page shows, which is where the page after it starts.
+    const last = page.items[limit - 1];
 
     return csv
       ? {
@@ -1403,7 +1648,18 @@ const answering = (repository: MemberRepository): MemberHandlers => ({
           rows: page.items.length,
           total: page.total,
         }
-      : { status: 200, body: page };
+      : {
+          status: 200,
+          body: {
+            items: page.items.slice(0, limit),
+            total: page.total,
+            // And none in an order no cursor is made for: there a page says nothing of
+            // what follows it, and `total` says how far the list goes.
+            ...(page.items.length > limit && last !== undefined && !offsetOnly(sort)
+              ? { next: cursorOf(sort, last) }
+              : {}),
+          },
+        };
   },
   read: async (raw) => {
     const id = keyOf(raw);

@@ -1345,20 +1345,52 @@ export const supports = (resource: Pick<Resource, "operations">, operation: Oper
   resource.operations.includes(operation);
 
 /**
- * What a query parameter that narrows a list is read as. Three kinds, because
- * these are the three for which "equal" means the same thing to a JavaScript
- * map, a Rust map and a Postgres column, with no rule of its own to write down.
+ * What a query parameter that narrows a list is read as. Three kinds for which
+ * "equal" means the same thing to a JavaScript map, a Rust map and a Postgres
+ * column, with no rule of its own to write down, and one that has a rule:
+ *
+ * - `uuid`: a uuid is a number spelled in hexadecimal, and its letters carry
+ *   no case. A `uuid` column compares the number, so the same uuid in capitals
+ *   is equal there, and text compared as text would not be. Every repository
+ *   therefore compares it folded to lower case, which is the spelling a record
+ *   holds one in, and what is asked for has to be a uuid before any of them is
+ *   asked: a database handed anything else answers with an error where it
+ *   should find nothing.
  */
-export type FilterKind = "text" | "boolean" | "integer";
+export type FilterKind = "text" | "boolean" | "integer" | "uuid";
 
 export type FilterField = Readonly<{ name: string; kind: FilterKind }>;
 
 /**
- * The two parameters a list already reads. A field with one of these names
- * cannot be asked for by it, and is not a filter rather than being renamed:
- * `?limit=5` means five records on every list, whatever the schema holds.
+ * The parameter that says where a list is read on from: `?after=<cursor>`,
+ * the cursor being what the page before answered as its `next`.
+ *
+ * A list paged by `offset` counts records from the start each time, so a
+ * record made or removed between two pages moves every record after it, and
+ * the second page repeats one or skips one. A cursor names a place in the
+ * list's order (what the last record of a page holds in what the order reads,
+ * and its key), and the page after it is the records that follow that place.
+ *
+ * What a list read that way promises, and no more: every record that was
+ * there when the reading began and is still there is shown once. A record
+ * written while it is read may be shown or not. Under a `sort` by a field a
+ * write changes, the record takes its new place, before or after the one
+ * reached. In the list's own order, where a record made meanwhile lands is
+ * `newRecordPlace`'s to say. Where records are stamped with the moment they
+ * were made it is usually after the place reached and not always: two made
+ * in one millisecond are in the order of their keys, and a database stamps a
+ * record when its transaction began, which may be before a record that was
+ * stored first. Where they are not, it is anywhere the key puts it.
  */
-export const PAGING_PARAMETERS: readonly string[] = ["limit", "offset"];
+export const AFTER_PARAMETER = "after";
+
+/**
+ * The three parameters a list already reads to say which page is wanted. A
+ * field with one of these names cannot be asked for by it, and is not a filter
+ * rather than being renamed: `?limit=5` means five records on every list,
+ * whatever the schema holds.
+ */
+export const PAGING_PARAMETERS: readonly string[] = ["limit", "offset", AFTER_PARAMETER];
 
 /**
  * The parameter that says what a list is in order of: `?sort=total`, or
@@ -1427,9 +1459,10 @@ export const CONTAINS_MAX = 200;
 /**
  * Every parameter a list reads for itself. A field with one of these names is
  * not a filter, for the reason `PAGING_PARAMETERS` gives. They are not all
- * read alike: a paging parameter that makes no sense falls back to its
- * default, and a `sort` that makes none is refused, because a list in an
- * order nobody asked for looks like an answer.
+ * read alike: a `limit` or an `offset` that makes no sense falls back to its
+ * default, and a `sort` or an `after` that makes none is refused, because a
+ * list in an order nobody asked for, or from a place nobody named, looks like
+ * an answer.
  */
 export const LIST_PARAMETERS: readonly string[] = [...PAGING_PARAMETERS, SORT_PARAMETER];
 
@@ -1441,6 +1474,7 @@ export const LIST_PARAMETERS: readonly string[] = [...PAGING_PARAMETERS, SORT_PA
  * `number`, `day` and `instant` are what an end of a range is told. A whole
  * number at an end of one is read as a filter reads it, and is told `integer`.
  * `long` is what text asked for by `CONTAINS` is told past `CONTAINS_MAX`.
+ * `uuid` is what a field that holds one is told of text that is none.
  */
 export const FILTER_MESSAGES = {
   unknown: "Not something this list can be narrowed by",
@@ -1448,6 +1482,7 @@ export const FILTER_MESSAGES = {
   unstorable: "Holds a character that cannot be stored",
   boolean: "Must be true or false",
   integer: "Must be a whole number",
+  uuid: "Must be a uuid",
   number: "Must be a number",
   day: "Must be a day, as YYYY-MM-DD",
   instant: "Must be a date and time in UTC, as 2030-01-21T09:30:00Z",
@@ -1459,20 +1494,44 @@ export const SORT_MESSAGES = {
   unknown: "Not something this list can be sorted by",
 } as const;
 
+/**
+ * What a list answers an `after` it cannot read on from, in every language
+ * alike, each at the parameter `after`.
+ *
+ * - `offset`: sent with an `offset`, which is a second way to say where a
+ *   page starts. Neither is taken over the other: a list from a place nobody
+ *   meant looks exactly like an answer.
+ * - `unreadable`: not a cursor at all, or not one of this list's.
+ * - `order`: a cursor made while the list was in another order than the one
+ *   now asked for. A place is a place in one order, and means nothing in the
+ *   next.
+ * - `byOffset`: sent under an order no cursor is made for (`readOnByCursor`),
+ *   which for some resources is every order. Said of any `after` there,
+ *   readable or not, and before either of the two above: no page in that
+ *   order gave one, and what the caller needs to know is how such a list is
+ *   read on.
+ */
+export const CURSOR_MESSAGES = {
+  offset: "Cannot be given with offset",
+  byOffset: "Cannot be given in this order, which is read on by offset",
+  unreadable: "Not a cursor this list gave",
+  order: "Made for another order than the one asked for",
+} as const;
+
 const filterKind = (shape: FieldShape): FilterKind | undefined => {
   // No `default` arm: a new kind of field has to say whether a list can be
   // narrowed by it.
   switch (shape.kind) {
     case "string":
-      // A uuid is held in a `uuid` column, which compares the number and not
-      // the spelling. Equal there is not equal in a map, so it is left out
-      // until it has a rule of its own.
-      //
       // A secret is left out for what asking would do. `?pin=1234` puts the
       // secret in an address, which is what proxies and access logs keep,
       // and the answer says whether anybody holds that one: a list that can
       // be narrowed by a secret is a way to guess them, one request each.
-      return shape.format === "uuid" || shape.format === "password" ? undefined : "text";
+      //
+      // A uuid is a kind of its own and not text: a `uuid` column compares
+      // the number and not the spelling, and equal there is not equal in a
+      // map unless both are folded (`FilterKind`).
+      return shape.format === "password" ? undefined : shape.format === "uuid" ? "uuid" : "text";
     case "boolean":
       return "boolean";
     case "number":
@@ -1496,26 +1555,36 @@ const filterKind = (shape: FieldShape): FilterKind | undefined => {
 /**
  * The fields a list can be narrowed by, each to the records that hold exactly
  * the value asked for: the client's own top-level fields that are text, true
- * or false, or a whole number. In schema order.
+ * or false, a whole number, or a uuid. In schema order.
  *
  * Every repository and every description of the API reads this one list, so a
  * parameter the description offers is one each repository answers, alike.
  * Server-owned fields are left out for now: a key the server mints has an
  * address of its own, and a stamp is a date, which is asked for by a range
  * (`rangeFields`) and not by a value. A key the client mints is one of
- * the client's fields, and narrows a list like any other. A resource with no
- * list has nothing to narrow, and that is answered here so that no caller has
- * to remember to ask.
+ * the client's fields, and narrows a list like any other, where it is text or
+ * a whole number. A resource with no list has nothing to narrow, and that is
+ * answered here so that no caller has to remember to ask.
+ *
+ * A uuid narrows a list where it is not the record's own key. The kind is
+ * there for the fields that hold another record's key (a message's thread),
+ * which is the question a list is asked of a uuid. A list narrowed to one key
+ * is the record at that key's address, and nothing has asked for it a second
+ * way.
  */
 export const filterFields = (
-  resource: Pick<Resource, "fields" | "managed" | "operations">,
+  resource: Pick<Resource, "fields" | "key" | "managed" | "operations">,
 ): readonly FilterField[] =>
   supports(resource, "list")
     ? inputFields(resource).flatMap((field) => {
         const kind = filterKind(field.shape);
         const name = nameOf(field);
 
-        return kind === undefined || LIST_PARAMETERS.includes(name) ? [] : [{ name, kind }];
+        return kind === undefined ||
+          LIST_PARAMETERS.includes(name) ||
+          (kind === "uuid" && name === resource.key.name)
+          ? []
+          : [{ name, kind }];
       })
     : [];
 
@@ -1672,6 +1741,229 @@ export const sortFields = (
 };
 
 /**
+ * What a list's own order reads of a record before its key: each stamp of
+ * when the record was made, oldest first, in schema order. Nothing for a
+ * resource whose records carry none, whose list is then in the order of its
+ * keys.
+ *
+ * Each is a `SortField`, because the list's own order is a sort by them: a
+ * day by the calendar and a point in time to the millisecond, by the rule the
+ * stamp's column was typed by (`isInstant`), and a record with no stamp after
+ * every record that has one.
+ *
+ * Every repository's own order and every reader of a cursor go by this one
+ * list, so a place in the list's own order holds the same things whoever made
+ * it and whoever reads it.
+ */
+export const ownOrderFields = (resource: Resource): readonly SortField[] =>
+  supports(resource, "list")
+    ? managedWith(resource, "created-at").flatMap(({ name, field }): readonly SortField[] =>
+        // A stamp is a date by what makes it one (`roleOf`); asked again
+        // here so that the kind is read off a shape known to have one.
+        field.shape.kind === "date"
+          ? [
+              {
+                name,
+                kind: isInstant(field.shape) ? "instant" : "date",
+                blank: !requiredInRecord(field) || holdsNull(field),
+              },
+            ]
+          : [],
+      )
+    : [];
+
+/**
+ * Where a record just made lands in a list's own order: last, anywhere among
+ * the records of its day, or anywhere at all. It is what says how a list is
+ * watched for new records, and every sentence that tells a reader how asks
+ * here, so that none of them promises an order of arrival a list does not
+ * have.
+ *
+ * Last is said only where a stamp is a point in time, and it means usually:
+ * two records made in one millisecond come in the order of their keys, and a
+ * database stamps a record when its transaction began. Where the only stamp
+ * is a day, the day's records are in the order of their keys, and where there
+ * is none the whole list is. Nothing makes a new record's key the largest: one
+ * the server mints is a random uuid, and a client's is whatever it sent.
+ * Measured for a list of minted keys, about three new records in four sorted
+ * before a place kept from an earlier page, and were never shown to a client
+ * that read on from it.
+ */
+export type NewRecordPlace = "last" | "inItsDay" | "anywhere";
+
+export const newRecordPlace = (resource: Resource): NewRecordPlace => {
+  const stamps = ownOrderFields(resource);
+
+  return stamps.some(({ kind }) => kind === "instant")
+    ? "last"
+    : stamps.length > 0
+      ? "inItsDay"
+      : "anywhere";
+};
+
+/**
+ * What a place in a list holds beside the key of the record there: what that
+ * record holds in each field the order reads before the key. The list's own
+ * order reads its stamps (`ownOrderFields`); an order that was asked for
+ * reads the one field it is by, and nothing where that field is the key,
+ * which is the whole of that order.
+ *
+ * A cursor is a place written down (`AFTER_PARAMETER`), and this is the one
+ * statement of what it has in it: the handlers write and read a cursor by it,
+ * and each repository compares a place with a record by it.
+ */
+export const placeFields = (
+  resource: Resource,
+  sort: SortField | undefined,
+): readonly SortField[] =>
+  sort === undefined ? ownOrderFields(resource) : sort.name === resource.key.name ? [] : [sort];
+
+/**
+ * Every field a place in this resource's list can hold beside the key,
+ * whichever order the list is in: `placeFields` for its own order and for
+ * each it can be asked for, each field once. What a place's type has room
+ * for, and what a cursor's values are read as.
+ */
+export const placeHeldFields = (resource: Resource): readonly SortField[] =>
+  [undefined, ...sortFields(resource)]
+    .flatMap((sort) => placeFields(resource, sort))
+    .filter(({ name }, at, all) => all.findIndex((other) => other.name === name) === at);
+
+/**
+ * The most characters a piece of text in a place may run to, for a list to be
+ * read on from a cursor: the key where it is text, and the field a list is
+ * sorted by.
+ *
+ * A cursor holds the key of the record a page ended at and what that record
+ * holds in the sort field, and all of both: the page after is compared with
+ * the whole values, so neither can be cut short. It is written as JSON in
+ * hexadecimal and comes back in a URL. At the worst a character is twelve of
+ * a cursor's (a control character is six bytes of JSON, `\u0001`, at two a
+ * byte), so 256 make 3,072, and a key and a sort field both that long keep a
+ * cursor near 6,200 characters. Node refuses a request whose head is over
+ * 16,384 bytes before any route runs, and a proxy in front may refuse sooner
+ * (8,192 is a common limit): a cursor of 2,000 such characters is 24,000
+ * long, a `next` nobody could send back.
+ *
+ * The limit of a server is not raised to make room instead. A field with no
+ * maximum has no size to raise it to, and the server a resource is added to
+ * need not be one formation started.
+ */
+export const CURSOR_TEXT_MAX = 256;
+
+/**
+ * Whether text a place holds for a field is short enough to go in a cursor:
+ * a field of text the schema holds to `CURSOR_TEXT_MAX` characters or fewer,
+ * or a choice among words that are each that short. Text with no maximum is
+ * not, whatever else bounds it: a pattern may, and nothing here reads one.
+ */
+const fitsCursor = (shape: FieldShape | undefined): boolean => {
+  // A subset on purpose: only the two shapes a sort compares as text
+  // (`sortKind`) are asked about. Anything else was never text in a place.
+  switch (shape?.kind) {
+    case "string":
+      return shape.max !== undefined && shape.max.value <= CURSOR_TEXT_MAX;
+    case "enum":
+      return shape.options.every((option) => String(option.value).length <= CURSOR_TEXT_MAX);
+    default:
+      return false;
+  }
+};
+
+/** The shape of the field of this name, where the resource's schema has one. */
+const shapeNamed = (resource: Resource, name: string): FieldShape | undefined =>
+  resource.fields.find((field) => nameOf(field) === name)?.shape;
+
+/**
+ * Whether the key is short enough to go in a cursor, which every cursor holds
+ * it in. A uuid and a whole number are, whatever they are. A key of text is
+ * where the schema holds it to `CURSOR_TEXT_MAX`, and where the server
+ * mints it, since what it mints is a uuid (`resolveKey`). Anything else is
+ * as long as whoever creates a record makes it.
+ *
+ * That a long key is also a long address does not bound it. A key is
+ * percent-encoded in its address at three characters a byte, and written in a
+ * cursor at up to twelve a character: 1,400 control characters are an address
+ * of about 4,200, which a server takes, and a cursor of about 16,900, which it
+ * does not.
+ */
+const keyFitsCursor = (resource: Resource): boolean =>
+  resource.key.type !== "string" ||
+  resource.key.mintedBy === "server" ||
+  fitsCursor(shapeNamed(resource, resource.key.name));
+
+/**
+ * Whether a list in this order is read on from a cursor: whether a page of it
+ * says where the next starts (`next`), and `after` is taken.
+ *
+ * It is where every piece of text its place holds is held by the schema to
+ * `CURSOR_TEXT_MAX` characters or fewer: the key, which a place holds in
+ * every order (`keyFitsCursor`), and what it holds beside the key
+ * (`placeFields`), which is the field a sort is by. A uuid, a number, a
+ * date and a key the server mints are not text anybody chose the length of,
+ * and always pass.
+ *
+ * So a resource whose key is text with no maximum length, or one over the
+ * cap, has no cursor in any order, its own included. One whose key passes
+ * has a cursor in its own order and under a sort by the key, and under every
+ * other sort but one by text with no maximum or one over the cap.
+ *
+ * In an order with no cursor a page says no `next` whether or not records
+ * follow it, `after` is refused (`CURSOR_MESSAGES.byOffset`), and the list
+ * is read on by `offset`.
+ *
+ * Every generator's routes ask this one question (through `cursorOrders`),
+ * so they offer a cursor for the same orders. A repository is not asked: it
+ * reads on from a place in any order, since it is called by more than the
+ * routes.
+ */
+export const readOnByCursor = (resource: Resource, sort: SortField | undefined): boolean =>
+  keyFitsCursor(resource) &&
+  placeFields(resource, sort).every(
+    ({ name, kind }) => kind !== "text" || fitsCursor(shapeNamed(resource, name)),
+  );
+
+/**
+ * Which of a list's orders are read on from a cursor, as the three cases a
+ * generator writes differently:
+ *
+ * - `every`: all of them. Nothing is said of any order.
+ * - `some`: the list's own, and the sorts in `byCursor`. Under a sort in
+ *   `byOffset` there is none. Both in the order `sortFields` has them.
+ * - `none`: not one, the list's own included. Nothing that writes or reads
+ *   a cursor is generated, and `after` is refused whatever the order.
+ */
+export type CursorOrders =
+  | Readonly<{ kind: "every" }>
+  | Readonly<{ kind: "some"; byCursor: readonly SortField[]; byOffset: readonly SortField[] }>
+  | Readonly<{ kind: "none" }>;
+
+/**
+ * Which orders this resource's list is read on from a cursor in:
+ * `readOnByCursor`, asked of the list's own order and of every sort, as one
+ * answer. Asked of a resource that has a list.
+ *
+ * The list's own order is not named in `some`, and need not be. Its place
+ * holds the key and the stamps a record was made at, so it has a cursor
+ * exactly where the key passes, and where the key does not no order has one:
+ * the list's own order is without a cursor only in `none`.
+ */
+export const cursorOrders = (resource: Resource): CursorOrders => {
+  const sorts = sortFields(resource);
+  const byCursor = sorts.filter((sort) => readOnByCursor(resource, sort));
+
+  return !readOnByCursor(resource, undefined)
+    ? { kind: "none" }
+    : byCursor.length === sorts.length
+      ? { kind: "every" }
+      : {
+          kind: "some",
+          byCursor,
+          byOffset: sorts.filter((sort) => !readOnByCursor(resource, sort)),
+        };
+};
+
+/**
  * What an end of a range is read as, and how a record is held to it. A kind
  * for each rule that has to be the same rule in a JavaScript array, a Rust
  * one and a Postgres `where`:
@@ -1755,7 +2047,7 @@ const rangeKind = (shape: FieldShape): RangeKind | undefined => {
  * is a name nobody could be expected to read right.
  */
 export const rangeFields = (
-  resource: Pick<Resource, "fields" | "managed" | "operations">,
+  resource: Pick<Resource, "fields" | "key" | "managed" | "operations">,
 ): readonly RangeField[] => {
   const taken = [...LIST_PARAMETERS, ...filterFields(resource).map(({ name }) => name)];
 
@@ -1813,7 +2105,7 @@ const searchable = (shape: FieldShape): boolean =>
  * a parameter the list reads for itself.
  */
 export const containsFields = (
-  resource: Pick<Resource, "fields" | "managed" | "operations">,
+  resource: Pick<Resource, "fields" | "key" | "managed" | "operations">,
 ): readonly ContainsField[] => {
   const taken = [
     ...LIST_PARAMETERS,

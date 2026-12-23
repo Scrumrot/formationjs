@@ -28,15 +28,23 @@ const typed = <T>(value: unknown): T => value as T;
 // Every statement reads the same columns, in the form a record holds them.
 const COLUMNS = `"id", to_char("created_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "created_at", to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "updated_at"`;
 
-const LIST = `select ${COLUMNS} from "visits" where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) order by date_trunc('milliseconds', "created_at"), "id" limit $7 offset $8`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "visits" where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint))) order by date_trunc('milliseconds', "created_at"), "id" limit $7 offset $8`;
 const COUNT = `select count(*) as "total" from "visits" where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz))`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "visits" where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) order by`,
+    `select ${COLUMNS} from "visits" where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and`,
+    after,
+    "order by",
     order,
     `limit $7 offset $8`,
   ].join(" ");
@@ -47,14 +55,29 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<VisitSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    id: [sorted(`"id"`), sorted(`"id" desc`)],
+    id: [
+      sorted(`($9::jsonb is null or "id" > ($9::jsonb->>'id')::bigint)`, `"id"`),
+      sorted(`($9::jsonb is null or "id" < ($9::jsonb->>'id')::bigint)`, `"id" desc`),
+    ],
     createdAt: [
-      sorted(`date_trunc('milliseconds', "created_at"), "id"`),
-      sorted(`date_trunc('milliseconds', "created_at") desc, "id"`),
+      sorted(
+        `($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))`,
+        `date_trunc('milliseconds', "created_at"), "id"`,
+      ),
+      sorted(
+        `($9::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))`,
+        `date_trunc('milliseconds', "created_at") desc, "id"`,
+      ),
     ],
     updatedAt: [
-      sorted(`date_trunc('milliseconds', "updated_at"), "id"`),
-      sorted(`date_trunc('milliseconds', "updated_at") desc, "id"`),
+      sorted(
+        `($9::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))`,
+        `date_trunc('milliseconds', "updated_at"), "id"`,
+      ),
+      sorted(
+        `($9::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))`,
+        `date_trunc('milliseconds', "updated_at") desc, "id"`,
+      ),
     ],
   };
 
@@ -97,7 +120,7 @@ export const createPostgresVisitRepository = (client: SqlClient): VisitRepositor
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter and each end of a range, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -108,11 +131,16 @@ export const createPostgresVisitRepository = (client: SqlClient): VisitRepositor
         filter["updatedAt.from"] ?? null,
         filter["updatedAt.to"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

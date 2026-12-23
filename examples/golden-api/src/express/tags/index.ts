@@ -6,6 +6,7 @@ export { createMemoryTagRepository } from "./repository";
 export type {
   TagFilter,
   TagSort,
+  TagPlace,
   TagListQuery,
   TagPage,
   TagCreateResult,

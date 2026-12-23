@@ -13,12 +13,19 @@ use super::repository::{
 // bound as JSON. So what a column holds becomes what a record says, and back,
 // in one place: these statements.
 
-// A list's statement, whole but for what follows `order by`. A statement has to
+// A list's statement, whole but for what depends on the order it is in: what
+// follows `order by`, and before that the test for the rows that follow a place
+// in that order, which is where the list is read on from. A statement has to
 // be a `&'static str`, so each order a list can be in is joined to the rest
 // where the program is compiled. That takes a macro: `concat!` joins literals,
 // and a constant that holds one is not one.
+//
+// The place is one parameter, as JSON, the last, and null where the list is
+// read from its start. Each side of each comparison is what `order by`
+// compares, the place's put through the same expression as the column's, so a
+// page starts where the order says it does.
 macro_rules! listed {
-    ($order:literal) => {
+    ($after:literal, $order:literal) => {
         concat!(
             r#"select jsonb_build_object(
   'id', "id",
@@ -30,19 +37,24 @@ macro_rules! listed {
   'seenAt', to_char("seen_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "devices"
-where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
-order by "#,
+where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::uuid is null or "paired_with" = $3::uuid) and ($4::bigint is null or "interval" >= $4::bigint) and ($5::bigint is null or "interval" <= $5::bigint) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
+  "#,
+            $after,
+            "\norder by ",
             $order,
             r#"
-limit $8 offset $9"#
+limit $9 offset $10"#
         )
     };
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
-const LIST: &str = listed!(r#""id""#);
+const LIST: &str = listed!(
+    r#"($11::jsonb is null or "id" > ($11::jsonb->>'id')::uuid)"#,
+    r#""id""#
+);
 
-const COUNT: &str = r#"select count(*) from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
+const COUNT: &str = r#"select count(*) from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::uuid is null or "paired_with" = $3::uuid) and ($4::bigint is null or "interval" >= $4::bigint) and ($5::bigint is null or "interval" <= $5::bigint) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -55,22 +67,54 @@ fn listing(sort: Option<DeviceSort>) -> &'static str {
     };
 
     match (by, descending) {
-        (DeviceSortBy::Id, false) => listed!(r#""id""#),
-        (DeviceSortBy::Id, true) => listed!(r#""id" desc"#),
-        (DeviceSortBy::Name, false) => listed!(r#""name" collate "C", "id""#),
-        (DeviceSortBy::Name, true) => listed!(r#""name" collate "C" desc, "id""#),
-        (DeviceSortBy::Frequency, false) => listed!(r#""frequency" nulls last, "id""#),
-        (DeviceSortBy::Frequency, true) => listed!(r#""frequency" desc nulls last, "id""#),
-        (DeviceSortBy::Interval, false) => listed!(r#""interval" nulls last, "id""#),
-        (DeviceSortBy::Interval, true) => listed!(r#""interval" desc nulls last, "id""#),
-        (DeviceSortBy::PairedWith, false) => listed!(r#""paired_with" nulls last, "id""#),
-        (DeviceSortBy::PairedWith, true) => listed!(r#""paired_with" desc nulls last, "id""#),
-        (DeviceSortBy::SeenAt, false) => {
-            listed!(r#"date_trunc('milliseconds', "seen_at") nulls last, "id""#)
-        }
-        (DeviceSortBy::SeenAt, true) => {
-            listed!(r#"date_trunc('milliseconds', "seen_at") desc nulls last, "id""#)
-        }
+        (DeviceSortBy::Id, false) => listed!(
+            r#"($11::jsonb is null or "id" > ($11::jsonb->>'id')::uuid)"#,
+            r#""id""#
+        ),
+        (DeviceSortBy::Id, true) => listed!(
+            r#"($11::jsonb is null or "id" < ($11::jsonb->>'id')::uuid)"#,
+            r#""id" desc"#
+        ),
+        (DeviceSortBy::Name, false) => listed!(
+            r#"($11::jsonb is null or ("name" collate "C" > ($11::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($11::jsonb->>'name')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""name" collate "C", "id""#
+        ),
+        (DeviceSortBy::Name, true) => listed!(
+            r#"($11::jsonb is null or ("name" collate "C" < ($11::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($11::jsonb->>'name')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""name" collate "C" desc, "id""#
+        ),
+        (DeviceSortBy::Frequency, false) => listed!(
+            r#"($11::jsonb is null or ("frequency" > ($11::jsonb->>'frequency')::double precision or ("frequency" is null and ($11::jsonb->>'frequency')::double precision is not null) or ("frequency" is not distinct from ($11::jsonb->>'frequency')::double precision and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""frequency" nulls last, "id""#
+        ),
+        (DeviceSortBy::Frequency, true) => listed!(
+            r#"($11::jsonb is null or ("frequency" < ($11::jsonb->>'frequency')::double precision or ("frequency" is null and ($11::jsonb->>'frequency')::double precision is not null) or ("frequency" is not distinct from ($11::jsonb->>'frequency')::double precision and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""frequency" desc nulls last, "id""#
+        ),
+        (DeviceSortBy::Interval, false) => listed!(
+            r#"($11::jsonb is null or ("interval" > ($11::jsonb->>'interval')::double precision or ("interval" is null and ($11::jsonb->>'interval')::double precision is not null) or ("interval" is not distinct from ($11::jsonb->>'interval')::double precision and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""interval" nulls last, "id""#
+        ),
+        (DeviceSortBy::Interval, true) => listed!(
+            r#"($11::jsonb is null or ("interval" < ($11::jsonb->>'interval')::double precision or ("interval" is null and ($11::jsonb->>'interval')::double precision is not null) or ("interval" is not distinct from ($11::jsonb->>'interval')::double precision and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""interval" desc nulls last, "id""#
+        ),
+        (DeviceSortBy::PairedWith, false) => listed!(
+            r#"($11::jsonb is null or ("paired_with" > ($11::jsonb->>'pairedWith')::uuid or ("paired_with" is null and ($11::jsonb->>'pairedWith')::uuid is not null) or ("paired_with" is not distinct from ($11::jsonb->>'pairedWith')::uuid and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""paired_with" nulls last, "id""#
+        ),
+        (DeviceSortBy::PairedWith, true) => listed!(
+            r#"($11::jsonb is null or ("paired_with" < ($11::jsonb->>'pairedWith')::uuid or ("paired_with" is null and ($11::jsonb->>'pairedWith')::uuid is not null) or ("paired_with" is not distinct from ($11::jsonb->>'pairedWith')::uuid and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#""paired_with" desc nulls last, "id""#
+        ),
+        (DeviceSortBy::SeenAt, false) => listed!(
+            r#"($11::jsonb is null or (date_trunc('milliseconds', "seen_at") > date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) or (date_trunc('milliseconds', "seen_at") is null and date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) is not null) or (date_trunc('milliseconds', "seen_at") is not distinct from date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "seen_at") nulls last, "id""#
+        ),
+        (DeviceSortBy::SeenAt, true) => listed!(
+            r#"($11::jsonb is null or (date_trunc('milliseconds', "seen_at") < date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) or (date_trunc('milliseconds', "seen_at") is null and date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) is not null) or (date_trunc('milliseconds', "seen_at") is not distinct from date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "seen_at") desc nulls last, "id""#
+        ),
     }
 }
 
@@ -178,9 +222,20 @@ impl DeviceRepository for PostgresDeviceRepository {
         // (`translate`), which no index serves: it reads every row the other tests
         // leave, and no index is written for it. One that would, a trigram index on
         // the folded column, needs an extension this database may not have.
+        // Where the list is read on from, as JSON, and null from its start: every
+        // statement of the list takes it, whichever order it is in. The key goes in
+        // under its own name, beside what the place holds. The total is of every row
+        // the list has, wherever the page starts.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("id".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
         let items: Vec<Json<Device>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.name.as_deref())
             .bind(query.filter.interval)
+            .bind(query.filter.paired_with.as_deref())
             .bind(query.ranges.interval.from)
             .bind(query.ranges.interval.to)
             .bind(query.ranges.seen_at.from.as_deref())
@@ -188,11 +243,13 @@ impl DeviceRepository for PostgresDeviceRepository {
             .bind(query.contains.name.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
+            .bind(from)
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
             .bind(query.filter.name.as_deref())
             .bind(query.filter.interval)
+            .bind(query.filter.paired_with.as_deref())
             .bind(query.ranges.interval.from)
             .bind(query.ranges.interval.to)
             .bind(query.ranges.seen_at.from.as_deref())
@@ -204,6 +261,7 @@ impl DeviceRepository for PostgresDeviceRepository {
         Ok(DevicePage {
             items: items.into_iter().map(|Json(record)| record).collect(),
             total: usize::try_from(total).unwrap_or_default(),
+            next: None,
         })
     }
 

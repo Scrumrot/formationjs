@@ -35,15 +35,23 @@ const COLUMNS = `"id", "title", "notes", "done", "priority", to_char("due_on", '
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by date_trunc('milliseconds', "created_at"), "id" limit $13 offset $14`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid))) order by date_trunc('milliseconds', "created_at"), "id" limit $13 offset $14`;
 const COUNT = `select count(*) as "total" from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $13 offset $14`,
   ].join(" ");
@@ -53,28 +61,79 @@ const sorted = (order: string): string =>
 // the module loads, so that the statement that runs is picked from these and
 // never put together from what a request said.
 const SORTED: Readonly<Record<TaskSort["by"], readonly [ascending: string, descending: string]>> = {
-  id: [sorted(`"id"`), sorted(`"id" desc`)],
-  title: [sorted(`"title" collate "C", "id"`), sorted(`"title" collate "C" desc, "id"`)],
-  notes: [
-    sorted(`"notes" collate "C" nulls last, "id"`),
-    sorted(`"notes" collate "C" desc nulls last, "id"`),
+  id: [
+    sorted(`($15::jsonb is null or "id" > ($15::jsonb->>'id')::uuid)`, `"id"`),
+    sorted(`($15::jsonb is null or "id" < ($15::jsonb->>'id')::uuid)`, `"id" desc`),
   ],
-  done: [sorted(`"done" nulls last, "id"`), sorted(`"done" desc nulls last, "id"`)],
+  title: [
+    sorted(
+      `($15::jsonb is null or ("title" collate "C" > ($15::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($15::jsonb->>'title')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"title" collate "C", "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or ("title" collate "C" < ($15::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($15::jsonb->>'title')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"title" collate "C" desc, "id"`,
+    ),
+  ],
+  notes: [
+    sorted(
+      `($15::jsonb is null or ("notes" collate "C" > ($15::jsonb->>'notes')::text collate "C" or ("notes" collate "C" is null and ($15::jsonb->>'notes')::text collate "C" is not null) or ("notes" collate "C" is not distinct from ($15::jsonb->>'notes')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"notes" collate "C" nulls last, "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or ("notes" collate "C" < ($15::jsonb->>'notes')::text collate "C" or ("notes" collate "C" is null and ($15::jsonb->>'notes')::text collate "C" is not null) or ("notes" collate "C" is not distinct from ($15::jsonb->>'notes')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"notes" collate "C" desc nulls last, "id"`,
+    ),
+  ],
+  done: [
+    sorted(
+      `($15::jsonb is null or ("done" > ($15::jsonb->>'done')::boolean or ("done" is null and ($15::jsonb->>'done')::boolean is not null) or ("done" is not distinct from ($15::jsonb->>'done')::boolean and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"done" nulls last, "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or ("done" < ($15::jsonb->>'done')::boolean or ("done" is null and ($15::jsonb->>'done')::boolean is not null) or ("done" is not distinct from ($15::jsonb->>'done')::boolean and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"done" desc nulls last, "id"`,
+    ),
+  ],
   priority: [
-    sorted(`"priority" collate "C" nulls last, "id"`),
-    sorted(`"priority" collate "C" desc nulls last, "id"`),
+    sorted(
+      `($15::jsonb is null or ("priority" collate "C" > ($15::jsonb->>'priority')::text collate "C" or ("priority" collate "C" is null and ($15::jsonb->>'priority')::text collate "C" is not null) or ("priority" collate "C" is not distinct from ($15::jsonb->>'priority')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"priority" collate "C" nulls last, "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or ("priority" collate "C" < ($15::jsonb->>'priority')::text collate "C" or ("priority" collate "C" is null and ($15::jsonb->>'priority')::text collate "C" is not null) or ("priority" collate "C" is not distinct from ($15::jsonb->>'priority')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"priority" collate "C" desc nulls last, "id"`,
+    ),
   ],
   dueOn: [
-    sorted(`"due_on"::date nulls last, "id"`),
-    sorted(`"due_on"::date desc nulls last, "id"`),
+    sorted(
+      `($15::jsonb is null or ("due_on"::date > ($15::jsonb->>'dueOn')::date::date or ("due_on"::date is null and ($15::jsonb->>'dueOn')::date::date is not null) or ("due_on"::date is not distinct from ($15::jsonb->>'dueOn')::date::date and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"due_on"::date nulls last, "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or ("due_on"::date < ($15::jsonb->>'dueOn')::date::date or ("due_on"::date is null and ($15::jsonb->>'dueOn')::date::date is not null) or ("due_on"::date is not distinct from ($15::jsonb->>'dueOn')::date::date and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `"due_on"::date desc nulls last, "id"`,
+    ),
   ],
   createdAt: [
-    sorted(`date_trunc('milliseconds', "created_at"), "id"`),
-    sorted(`date_trunc('milliseconds', "created_at") desc, "id"`),
+    sorted(
+      `($15::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "created_at"), "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "created_at") desc, "id"`,
+    ),
   ],
   updatedAt: [
-    sorted(`date_trunc('milliseconds', "updated_at"), "id"`),
-    sorted(`date_trunc('milliseconds', "updated_at") desc, "id"`),
+    sorted(
+      `($15::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "updated_at"), "id"`,
+    ),
+    sorted(
+      `($15::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "updated_at") desc, "id"`,
+    ),
   ],
 };
 
@@ -125,7 +184,7 @@ export const createPostgresTaskRepository = (client: SqlClient): TaskRepository 
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -142,11 +201,16 @@ export const createPostgresTaskRepository = (client: SqlClient): TaskRepository 
         filter["title.contains"] ?? null,
         filter["notes.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

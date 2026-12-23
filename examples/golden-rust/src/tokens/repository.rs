@@ -38,12 +38,38 @@ pub struct TokenSort {
     pub descending: bool,
 }
 
+/// A place in a list: the record a page ended at, cut down to what the list's
+/// order reads of it. Its key, and in `held` what it holds in the field the list
+/// is sorted by, as the JSON it is sent as and under the name it is sent by. A
+/// field that is not there is one the record holds nothing in, or one the order
+/// does not read.
+///
+/// The records that follow a place are the ones the order puts after it, and
+/// the record it was cut from need not still be there: a place is compared as
+/// a record is. So a list read from one place to the next shows once every
+/// record that was there throughout. One written meanwhile is shown where the
+/// order puts it after the place reached, and not where it puts it before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenPlace {
+    pub key: TokenKey,
+    pub held: serde_json::Map<String, Value>,
+}
+
 /// Which slice of the records a list returns, and in what order: the list's
 /// own, when `sort` is `None`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `after` is a place in that order, and the slice is then of the records that
+/// follow it: `offset` counts from there, and the page's `total` is still of
+/// every record.
+///
+/// `limit` is how many records to return, which is not always the page a caller
+/// asked for: the handlers ask for one more than a page shows, and that it came
+/// back is how they know a page follows.
+#[derive(Debug, Clone, PartialEq)]
 pub struct TokenListQuery {
     pub limit: usize,
     pub offset: usize,
+    pub after: Option<TokenPlace>,
     pub sort: Option<TokenSort>,
 }
 
@@ -52,10 +78,16 @@ pub struct TokenListQuery {
 /// statements: a record stored or deleted between them is counted and not
 /// listed, or listed and not counted. The total says how far a list goes, and
 /// is not a number to settle anything by.
+///
+/// `next`, where there is one, is a cursor: where the page after this one
+/// starts, to be handed back as `after`. The handlers make it, from the last
+/// record of a page that a record follows, and a repository answers `None`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TokenPage {
     pub items: Vec<Token>,
     pub total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// What a create came to. The server mints the key, so there is one answer
@@ -156,8 +188,9 @@ fn held_in(record: &Token, name: &str) -> Option<Value> {
 /// `order by` has for it. They are what two records hold, as JSON.
 fn compared(by: TokenSortBy, left: &Value, right: &Value) -> Ordering {
     match by {
-        // A uuid, by its text. A record holds one in lower case, where the order of
-        // the text is the order of the number a database compares.
+        // A uuid, by its text in lower case, where the order of the text is the order
+        // of the number a database compares. A record holds one so, and the list puts
+        // a place's in lower case before any is compared.
         TokenSortBy::Id => left.as_str().cmp(&right.as_str()),
     }
 }
@@ -182,16 +215,57 @@ fn sorted(records: Vec<&Token>, sort: TokenSort) -> Vec<&Token> {
         .collect();
 
     // The records arrive in key order, and this sort leaves what it calls equal in
-    // the order it found them. So for the largest first it is the comparison of
-    // two values that is turned round and never the list: turned round whole, the
-    // blanks would come first and equal records in the order of their keys
-    // backwards.
-    keyed.sort_by(|(left, _), (right, _)| match (left, right) {
+    // the order it found them.
+    keyed.sort_by(|(left, _), (right, _)| in_order(sort, left.as_ref(), right.as_ref()));
+    keyed.into_iter().map(|(_, record)| record).collect()
+}
+
+/// What two records hold in the field a list is sorted by, in the order asked
+/// for: one that holds nothing after one that does, both ways.
+///
+/// For the largest first it is the comparison of two values that is turned
+/// round and never a list: turned round whole, the blanks would come first and
+/// equal records in the order of their keys backwards.
+fn in_order(sort: TokenSort, left: Option<&Value>, right: Option<&Value>) -> Ordering {
+    match (left, right) {
         (Some(left), Some(right)) if sort.descending => compared(sort.by, right, left),
         (Some(left), Some(right)) => compared(sort.by, left, right),
         _ => left.is_none().cmp(&right.is_none()),
-    });
-    keyed.into_iter().map(|(_, record)| record).collect()
+    }
+}
+
+/// What a place holds in a field, read as `held_in` reads a record: its key
+/// under the key's name, and `None` where it holds nothing.
+fn placed_in(place: &TokenPlace, name: &str) -> Option<Value> {
+    if name == "id" {
+        Some(Value::from(place.key.as_str()))
+    } else {
+        place
+            .held
+            .get(name)
+            .filter(|value| !value.is_null())
+            .cloned()
+    }
+}
+
+/// Whether a record follows a place in the order a list is in: whether the
+/// order puts the place before it. By the comparisons the list is sorted by, the
+/// place standing where a record would, so that where a page starts cannot
+/// disagree with the order the pages are in. Then by key, smallest first
+/// whichever way the rest are going, which is the order the map holds its
+/// records in.
+fn follows(place: &TokenPlace, record: &Token, sort: Option<TokenSort>) -> bool {
+    let before = match sort {
+        Some(sort) => in_order(
+            sort,
+            placed_in(place, sort.by.name()).as_ref(),
+            held_in(record, sort.by.name()).as_ref(),
+        ),
+        // The list's own order is the order of its keys.
+        None => Ordering::Equal,
+    };
+
+    before.then_with(|| place.key.cmp(&record.id)) == Ordering::Less
 }
 
 /// Tokens held in memory: for tests, and for running the routes before a
@@ -226,6 +300,21 @@ impl TokenRepository for MemoryTokenRepository {
             all = sorted(all, sort);
         }
 
+        // What follows a place is what the list's own comparisons put after it.
+        if let Some(place) = &query.after {
+            // Every uuid in it in lower case first, as every record here holds its own:
+            // the key where it is one, and one held in the field the list is sorted by.
+            // A place is whatever the caller wrote, and a uuid in capitals is the same
+            // uuid: a database compares the number, and text compared as it came would
+            // put every capital before every small letter.
+            let place = TokenPlace {
+                key: place.key.to_ascii_lowercase(),
+                held: place.held.clone(),
+            };
+
+            all.retain(|record| follows(&place, record, query.sort));
+        }
+
         Ok(TokenPage {
             items: all
                 .into_iter()
@@ -234,6 +323,7 @@ impl TokenRepository for MemoryTokenRepository {
                 .cloned()
                 .collect(),
             total,
+            next: None,
         })
     }
 

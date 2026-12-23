@@ -38,6 +38,10 @@ export type TagSort = Readonly<{
  * statements: a record stored or deleted between them is counted and not
  * listed, or listed and not counted. The total says how far a list goes, and
  * is not a number to settle anything by.
+ *
+ * There is no `next`: this list has no cursor, since a cursor holds the key
+ * and the key is text of no length a cursor has room for. It is read on by
+ * `offset`, as far as `total`.
  */
 export type TagPage = Readonly<{ items: readonly Tag[]; total: number }>;
 

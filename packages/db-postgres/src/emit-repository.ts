@@ -1,10 +1,12 @@
 import type {
   ContainsField,
   FilterKind,
+  KeyType,
   Operation,
   RangeField,
   RangeKind,
   Resource,
+  SortField,
   SortKind,
 } from "@formationjs/resource";
 import {
@@ -14,6 +16,7 @@ import {
   holdsNull,
   inputFields,
   narrowsList,
+  ownOrderFields,
   rangeFields,
   requiredInRecord,
   sortFields,
@@ -266,24 +269,48 @@ const returnsRecord = (resource: Resource): boolean => resource.operations.lengt
  * list returned depended on the language its service was written in.
  */
 export const listOrder = (resource: Resource, columns: readonly MappedColumn[]): string =>
-  [
-    ...columns.filter((mapped) => mapped.role === "created-at").map(stampOrder),
-    keyOrder(resource, columns),
-  ].join(", ");
+  [...ownSteps(resource, columns).map(({ held }) => held), keyOrder(resource, columns)].join(", ");
 
 /**
- * A creation stamp as `order by` compares it: a day as a day, a point in time
- * to the millisecond. Which of the two it is is `isInstant`, the rule its
- * column was typed by, and not the shape's `time`: a `z.date()` stamp says
- * no time and is a `timestamptz`, and ordered as a day every record made on
- * one day tied.
+ * One thing an order reads of a row before its key, as the two sides of a
+ * comparison: the column as `order by` compares it, and what a place holds
+ * for it, put through the same expression. `blank` is whether a row may hold
+ * nothing there, which comes last either way.
  */
-const stampOrder = (mapped: MappedColumn): string => {
-  const shape = mapped.field?.shape;
-  const kind: SortKind = shape?.kind === "date" && !isInstant(shape) ? "date" : "instant";
+type Step = Readonly<{ held: string; asked: string; descending: boolean; blank: boolean }>;
 
-  return SORT_EXPRESSIONS[kind](ident(mapped.column.name));
-};
+/** The column a field is held in, as SQL names it. */
+const columnOf = (columns: readonly MappedColumn[], name: string): string =>
+  ident(columns.find((mapped) => mapped.column.field === name)?.column.name ?? name);
+
+/**
+ * One field as an order reads it. The column's side is `SORT_EXPRESSIONS`'s,
+ * which is what follows `order by`; the place's side is the same expression
+ * over what the place holds. One spelling of each rule for both, so that where
+ * a page starts cannot disagree with the order the pages are in.
+ */
+const stepOf = (
+  resource: Resource,
+  columns: readonly MappedColumn[],
+  { name, kind, blank }: SortField,
+  descending: boolean,
+): Step => ({
+  held: SORT_EXPRESSIONS[kind](columnOf(columns, name)),
+  asked: SORT_EXPRESSIONS[kind](placed(resource, name, PLACE_CASTS[kind])),
+  descending,
+  blank,
+});
+
+/**
+ * What the list's own order reads before the key: each creation stamp as
+ * `order by` compares it, a day as a day and a point in time to the
+ * millisecond. Which of the two it is is `isInstant`, the rule its column was
+ * typed by, and not the shape's `time`: a `z.date()` stamp says no time and is
+ * a `timestamptz`, and ordered as a day every record made on one day tied.
+ * That is `ownOrderFields`'s to say, for every repository alike.
+ */
+const ownSteps = (resource: Resource, columns: readonly MappedColumn[]): readonly Step[] =>
+  ownOrderFields(resource).map((stamp) => stepOf(resource, columns, stamp, false));
 
 /** The key as `order by` compares it: a text key by code point. */
 const keyOrder = (resource: Resource, columns: readonly MappedColumn[]): string =>
@@ -328,8 +355,107 @@ const SORT_EXPRESSIONS: Readonly<Record<SortKind, (column: string) => string>> =
   instant: (column) => `date_trunc('milliseconds', ${column})`,
 };
 
-/** A sort a list can be asked for, and what follows `order by` for it. */
-export type SortOrder = Readonly<{ name: string; descending: boolean; order: string }>;
+/**
+ * A sort a list can be asked for: what follows `order by` for it, and the
+ * test for the rows that follow a place in it (`after`).
+ */
+export type SortOrder = Readonly<{
+  name: string;
+  descending: boolean;
+  order: string;
+  after: string;
+}>;
+
+/**
+ * The parameter a place is bound at: after what narrows the list, its limit
+ * and its offset. It is one parameter whatever the order, the place as JSON
+ * (an object of the fields it holds, by the names a record has them by), and
+ * null where the list is read from its start.
+ *
+ * One, and JSON, so that every statement of a list takes the same values: a
+ * place holds a different number of things from one order to the next, and a
+ * statement is bound exactly the parameters it names.
+ */
+export const placeParameter = (resource: Resource): number => narrowingParameters(resource) + 3;
+
+/**
+ * What a place's value is cast to, having come out of JSON as text: the type
+ * its column is compared as.
+ *
+ * A number is always `double precision`, whatever the column is. It is what a
+ * JSON number is, so a record's own value is read back to the last bit, and a
+ * whole-number column compared with it is compared exactly. Cast to the
+ * column's own `integer`, a cursor somebody wrote with `1.5` or `1e300` in it
+ * would be an error and a 500, where it is a place like any other.
+ */
+// Exhaustive on purpose: a new kind of sort has to say what Postgres reads a place's value as.
+const PLACE_CASTS: Readonly<Record<SortKind, string>> = {
+  text: "text",
+  uuid: "uuid",
+  number: "double precision",
+  boolean: "boolean",
+  date: "date",
+  instant: "timestamptz",
+};
+
+// Exhaustive on purpose: a new key type has to say what Postgres reads a place's key as.
+const PLACE_KEY_CASTS: Readonly<Record<KeyType, string>> = {
+  uuid: "uuid",
+  // As a filter's whole number is, and for its reason (`FILTER_CASTS`).
+  integer: "bigint",
+  string: "text",
+};
+
+/** What a place holds in a field, as SQL: taken out of the place as text, and cast. */
+const placed = (resource: Resource, field: string, cast: string): string =>
+  `($${placeParameter(resource)}::jsonb->>${sqlText(field)})::${cast}`;
+
+/**
+ * The rows that follow a place in an order, as a test: those the order puts
+ * after it. Step by step, as `order by` goes: past the place in the first
+ * thing the order reads, or level with it there and past it in the next, and
+ * last of all past it by key, which is unique.
+ *
+ * Where a row may hold nothing in a field, nothing comes last whichever way
+ * the rest are going, as `nulls last` has it: such a row follows every place
+ * that holds something, and is level with a place that holds nothing.
+ * (`is not distinct from` is `=` that calls two blanks equal.) A field every
+ * row holds is not tested for a blank it cannot have.
+ */
+const following = (steps: readonly Step[], last: string): string =>
+  steps.reduceRight((rest, { held, asked, descending, blank }) => {
+    const past = `${held} ${descending ? "<" : ">"} ${asked}`;
+
+    return blank
+      ? `(${past} or (${held} is null and ${asked} is not null) or (${held} is not distinct from ${asked} and ${rest}))`
+      : `(${past} or (${held} = ${asked} and ${rest}))`;
+  }, last);
+
+/** Whether a row's key is past a place's, the key compared as `order by` compares it. */
+const pastKey = (
+  resource: Resource,
+  columns: readonly MappedColumn[],
+  descending: boolean,
+): string => {
+  const asked = placed(resource, resource.key.name, PLACE_KEY_CASTS[resource.key.type]);
+
+  return `${keyOrder(resource, columns)} ${descending ? "<" : ">"} ${
+    // A text key by code point, on both sides.
+    resource.key.type === "string" ? `${asked} collate "C"` : asked
+  }`;
+};
+
+/** A test for the rows that follow a place, or every row where no place was given. */
+const afterPlace = (resource: Resource, test: string): string =>
+  `($${placeParameter(resource)}::jsonb is null or ${test})`;
+
+/**
+ * The rows that follow a place in the list's own order, as a test for a
+ * `where`: every row, where the place is null. Beside `listOrder`, which it is
+ * built from the same pieces as.
+ */
+export const listAfter = (resource: Resource, columns: readonly MappedColumn[]): string =>
+  afterPlace(resource, following(ownSteps(resource, columns), pastKey(resource, columns, false)));
 
 /**
  * Every order a list can be asked for: each of `sortFields`, both ways.
@@ -347,21 +473,28 @@ export const sortOrders = (
 ): readonly SortOrder[] => {
   const key = keyOrder(resource, columns);
 
-  return sortFields(resource).flatMap(({ name, kind, blank }) => {
-    const column = ident(
-      columns.find((mapped) => mapped.column.field === name)?.column.name ?? name,
-    );
-    const expression = SORT_EXPRESSIONS[kind](column);
+  return sortFields(resource).flatMap((sort) => {
+    const { name, blank } = sort;
 
-    return [false, true].map((descending) => ({
-      name,
-      descending,
-      order:
-        name === resource.key.name
-          ? // The key is the whole order, with nothing left to break a tie.
-            `${key}${descending ? " desc" : ""}`
-          : `${expression}${descending ? " desc" : ""}${blank ? " nulls last" : ""}, ${key}`,
-    }));
+    return [false, true].map((descending) => {
+      const step = stepOf(resource, columns, sort, descending);
+
+      return name === resource.key.name
+        ? {
+            name,
+            descending,
+            // The key is the whole order, with nothing left to break a tie.
+            order: `${key}${descending ? " desc" : ""}`,
+            after: afterPlace(resource, pastKey(resource, columns, descending)),
+          }
+        : {
+            name,
+            descending,
+            order: `${step.held}${descending ? " desc" : ""}${blank ? " nulls last" : ""}, ${key}`,
+            // Then by key, smallest first both ways, as the order has it.
+            after: afterPlace(resource, following([step], pastKey(resource, columns, false))),
+          };
+    });
   });
 };
 
@@ -376,6 +509,10 @@ const FILTER_CASTS: Readonly<Record<FilterKind, string>> = {
   text: "text",
   boolean: "boolean",
   integer: "bigint",
+  // The column's own type, which compares the number a uuid is: the same one
+  // in capitals is equal. What is bound has been read as a uuid by then (the
+  // handlers refuse anything else), so the cast has nothing to fail on.
+  uuid: "uuid",
 };
 
 /**
@@ -506,7 +643,10 @@ export const listWhere = (resource: Resource, columns: readonly MappedColumn[]):
     ...filters.map(({ name, kind }, index) => {
       const column = columns.find((mapped) => mapped.column.field === name)?.column.name ?? name;
 
-      return `($${index + 1}::${FILTER_CASTS[kind]} is null or ${ident(column)} = $${index + 1})`;
+      // A uuid is cast where it is compared as well as where it is tested for
+      // null, for the reason `rangeTerms` gives: a driver that sends it typed
+      // as text would otherwise have a `uuid` compared with text.
+      return `($${index + 1}::${FILTER_CASTS[kind]} is null or ${ident(column)} = $${index + 1}${kind === "uuid" ? "::uuid" : ""})`;
     }),
     ...rangeFields(resource).flatMap((range, index) =>
       rangeTerms(range, filters.length + 2 * index + 1, columns),
@@ -517,6 +657,18 @@ export const listWhere = (resource: Resource, columns: readonly MappedColumn[]):
   ];
 
   return terms.length === 0 ? "" : ` where ${terms.join(" and ")}`;
+};
+
+/**
+ * The same clause, as the start of the one a list is read by: `where`, with a
+ * space before it, and what narrows the list, ready for the test that says
+ * where it is read on from (`listAfter`, or an order's own `after`). That
+ * test is always there, so the clause always is.
+ */
+export const listWhereBefore = (resource: Resource, columns: readonly MappedColumn[]): string => {
+  const narrowed = listWhere(resource, columns);
+
+  return narrowed === "" ? " where" : `${narrowed} and`;
 };
 
 /**
@@ -567,13 +719,17 @@ const statements = (resource: Resource, sortName: string): Statements => {
   // ordered the same way everywhere: by code point (`collate "C"`), not by the
   // database's own collation, which differs from one database to the next and
   // which nothing outside the database can reproduce.
+  //
+  // What does not repeat or skip is a list read from one place to the next
+  // (`listAfter`): the rows that follow a place are the same rows whatever was
+  // written before it.
   const order = listOrder(resource, columns);
   const where = listWhere(resource, columns);
   // What narrows the list comes first, so that the statement that counts
   // takes the same parameters under the same numbers.
   const paged = narrowingParameters(resource);
 
-  const picked = `select \${COLUMNS} from ${table}${where} order by`;
+  const picked = `select \${COLUMNS} from ${table}${listWhereBefore(resource, columns)}`;
   const sliced = `limit $${paged + 1} offset $${paged + 2}`;
   const orders = sortOrders(resource, columns);
 
@@ -589,14 +745,20 @@ const statements = (resource: Resource, sortName: string): Statements => {
             "// leave, and no index is written for it. One that would, a trigram index on",
             "// the folded column, needs an extension this database may not have.",
           ]),
-      `const LIST = ${template(`${picked} ${order} ${sliced}`)};`,
+      "// The last test of a list's `where` is where it is read on from: the rows that",
+      "// follow a place in the order the list is in, or every row where no place was",
+      "// given. The place is one parameter, as JSON, the last. Each side of each",
+      "// comparison is what `order by` compares, the place's put through the same",
+      "// expression as the column's, so a page starts where the order says it does.",
+      `const LIST = ${template(`${picked} ${listAfter(resource, columns)} order by ${order} ${sliced}`)};`,
       `const COUNT = ${template(`select count(*) as "total" from ${table}${where}`)};`,
       "",
       "// The list in an order that was asked for: the statement above, but for what",
-      "// follows `order by`. Joined and not interpolated, so that nothing in an order",
-      "// is read as part of this module's code.",
-      "const sorted = (order: string): string =>",
-      `  [${template(picked)}, order, ${template(sliced)}].join(" ");`,
+      "// follows `order by` and the test for what follows a place in that order.",
+      "// Joined and not interpolated, so that nothing in either is read as part of",
+      "// this module's code.",
+      "const sorted = (after: string, order: string): string =>",
+      `  [${template(picked)}, after, "order by", order, ${template(sliced)}].join(" ");`,
       "",
       "// Each order it can be asked for, smallest first and then largest first: see the",
       "// repository's sort type for the rules. Every one is written here, whole, when",
@@ -607,7 +769,7 @@ const statements = (resource: Resource, sortName: string): Statements => {
         ({ name }) =>
           `${keyText(name)}: [${orders
             .filter((entry) => entry.name === name)
-            .map((entry) => `sorted(${template(entry.order)})`)
+            .map((entry) => `sorted(${template(entry.after)}, ${template(entry.order)})`)
             .join(", ")}],`,
       ),
       "};",
@@ -994,6 +1156,18 @@ const guarded = (
     ? [`${head} => {`, ...body, "},"]
     : [`${head} =>`, `${guard.by}<${guard.result}>(async () => {`, ...body, "}),"];
 
+/**
+ * The place a list is read on from, as the statement takes it: the JSON of the
+ * place, whose members are a record's own (a `Date` writes itself as the ISO
+ * text a column reads), and null where the list is read from its start.
+ */
+const PLACE_BOUND: readonly string[] = [
+  "// Where the list is read on from, as JSON, and null from its start: every",
+  "// statement of the list takes it, whichever order it is in. The total is of",
+  "// every row the list has, wherever the page starts.",
+  "const from = after === undefined ? null : JSON.stringify(after);",
+];
+
 /** The statement a list runs: its own, or the one for the order that was asked for. */
 const LISTED = "sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0]";
 
@@ -1004,9 +1178,10 @@ const methods = (
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: !narrowsList(resource)
     ? [
-        "list: async ({ limit, offset, sort }) => {",
+        "list: async ({ limit, offset, after, sort }) => {",
+        ...PLACE_BOUND,
         "const [items, counted] = await Promise.all([",
-        `rows(${LISTED}, [limit, offset]),`,
+        `rows(${LISTED}, [limit, offset, from]),`,
         "rows(COUNT),",
         "]);",
         "",
@@ -1014,7 +1189,7 @@ const methods = (
         "},",
       ]
     : [
-        "list: async ({ limit, offset, filter = {}, sort }) => {",
+        "list: async ({ limit, offset, after, filter = {}, sort }) => {",
         rangeFields(resource).length === 0 && containsFields(resource).length === 0
           ? "// One value for each filter, and null where the list is not narrowed by it:"
           : containsFields(resource).length === 0
@@ -1030,8 +1205,9 @@ const methods = (
         ]
           .map((name) => `${access("filter", name)} ?? null`)
           .join(", ")}];`,
+        ...PLACE_BOUND,
         "const [items, counted] = await Promise.all([",
-        `rows(${LISTED}, [...narrowed, limit, offset]),`,
+        `rows(${LISTED}, [...narrowed, limit, offset, from]),`,
         "rows(COUNT, narrowed),",
         "]);",
         "",

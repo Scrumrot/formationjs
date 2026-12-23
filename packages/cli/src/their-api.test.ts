@@ -125,6 +125,40 @@ describe("a web side for an API that is somebody else's", () => {
       expect(await read("src/api/contacts/ContactForm/ContactForm.tsx")).not.toContain("score");
     }));
 
+  it("types a page as its client builds one, whatever the API's key is", () =>
+    inProject(
+      [
+        { schema: at, select: "Contact" },
+        { schema: at, select: "Note" },
+      ],
+      async (root, read) => {
+        const synced = await executeSync(run, root);
+
+        expect(said(synced)).toBe("");
+
+        const contacts = await read("src/api/contacts/types.ts");
+        const notes = await read("src/api/notes/types.ts");
+
+        // A key of text with no maximum length, and a whole number. Formation's
+        // own routes would have no cursor for the first and one for the second,
+        // and the page type once followed that rule here too: no `next` for
+        // contacts, "since a cursor holds the key", and one for notes. Neither
+        // is formation's API, and its client asks both by offset.
+        // Read past the formatter, which breaks the longer of the two over lines.
+        expect(contacts).toMatch(
+          /export type ContactPage = Readonly<\{\s*items: readonly Contact\[\];\s*total: number;?\s*\}>;/,
+        );
+        expect(notes).toMatch(
+          /export type NotePage = Readonly<\{\s*items: readonly Note\[\];\s*total: number;?\s*\}>;/,
+        );
+        [contacts, notes].forEach((source) => {
+          expect(source).toContain(" * the list on by `offset`.");
+          expect(source).not.toContain("cursor");
+          expect(source).not.toContain("next");
+        });
+      },
+    ));
+
   it("says no number of records where the API says none, and what it cannot call", () =>
     inProject([{ schema: at, select: "Note" }], async (root, read) => {
       const synced = await executeSync(run, root);

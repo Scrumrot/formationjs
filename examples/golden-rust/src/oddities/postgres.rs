@@ -13,12 +13,19 @@ use super::repository::{
 // bound as JSON. So what a column holds becomes what a record says, and back,
 // in one place: these statements.
 
-// A list's statement, whole but for what follows `order by`. A statement has to
+// A list's statement, whole but for what depends on the order it is in: what
+// follows `order by`, and before that the test for the rows that follow a place
+// in that order, which is where the list is read on from. A statement has to
 // be a `&'static str`, so each order a list can be in is joined to the rest
 // where the program is compiled. That takes a macro: `concat!` joins literals,
 // and a constant that holds one is not one.
+//
+// The place is one parameter, as JSON, the last, and null where the list is
+// read from its start. Each side of each comparison is what `order by`
+// compares, the place's put through the same expression as the column's, so a
+// page starts where the order says it does.
 macro_rules! listed {
-    ($order:literal) => {
+    ($after:literal, $order:literal) => {
         concat!(
             r#"select jsonb_build_object(
   'id', "id",
@@ -52,19 +59,24 @@ macro_rules! listed {
   'letters', "letters"
 )
 from "oddities"
-where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz)) and ($28::text is null or strpos(translate("path", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($28::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($29::text is null or strpos(translate("pair", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($29::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($30::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($30::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($31::text is null or strpos(translate("letters", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($31::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
-order by "#,
+where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::uuid is null or "maybe" = $5::uuid) and ($6::boolean is null or "flag" = $6) and ($7::bigint is null or "rank" = $7) and ($8::text is null or "mode" = $8) and ($9::bigint is null or "retries" = $9) and ($10::text is null or "label" = $10) and ($11::boolean is null or "active" = $11) and ($12::text is null or "wish" = $12) and ($13::text is null or "sign" = $13) and ($14::text is null or "letters" = $14) and ($15::bigint is null or "value" >= $15::bigint) and ($16::bigint is null or "value" <= $16::bigint) and ($17::double precision is null or "ratio" >= $17::double precision) and ($18::double precision is null or "ratio" <= $18::double precision) and ($19::bigint is null or "rank" >= $19::bigint) and ($20::bigint is null or "rank" <= $20::bigint) and ($21::bigint is null or "retries" >= $21::bigint) and ($22::bigint is null or "retries" <= $22::bigint) and ($23::double precision is null or "weight" >= $23::double precision) and ($24::double precision is null or "weight" <= $24::double precision) and ($25::date is null or "created_on" >= $25::date) and ($26::date is null or "created_on" <= $26::date) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $27::timestamptz)) and ($28::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $28::timestamptz)) and ($29::text is null or strpos(translate("path", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($29::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($30::text is null or strpos(translate("pair", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($30::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($31::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($31::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($32::text is null or strpos(translate("letters", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($32::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
+  "#,
+            $after,
+            "\norder by ",
             $order,
             r#"
-limit $32 offset $33"#
+limit $33 offset $34"#
         )
     };
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
-const LIST: &str = listed!(r#""created_on"::date, "id""#);
+const LIST: &str = listed!(
+    r#"($35::jsonb is null or ("created_on"::date > ($35::jsonb->>'createdOn')::date::date or ("created_on"::date is null and ($35::jsonb->>'createdOn')::date::date is not null) or ("created_on"::date is not distinct from ($35::jsonb->>'createdOn')::date::date and "id" > ($35::jsonb->>'id')::uuid)))"#,
+    r#""created_on"::date, "id""#
+);
 
-const COUNT: &str = r#"select count(*) from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::boolean is null or "flag" = $5) and ($6::bigint is null or "rank" = $6) and ($7::text is null or "mode" = $7) and ($8::bigint is null or "retries" = $8) and ($9::text is null or "label" = $9) and ($10::boolean is null or "active" = $10) and ($11::text is null or "wish" = $11) and ($12::text is null or "sign" = $12) and ($13::text is null or "letters" = $13) and ($14::bigint is null or "value" >= $14::bigint) and ($15::bigint is null or "value" <= $15::bigint) and ($16::double precision is null or "ratio" >= $16::double precision) and ($17::double precision is null or "ratio" <= $17::double precision) and ($18::bigint is null or "rank" >= $18::bigint) and ($19::bigint is null or "rank" <= $19::bigint) and ($20::bigint is null or "retries" >= $20::bigint) and ($21::bigint is null or "retries" <= $21::bigint) and ($22::double precision is null or "weight" >= $22::double precision) and ($23::double precision is null or "weight" <= $23::double precision) and ($24::date is null or "created_on" >= $24::date) and ($25::date is null or "created_on" <= $25::date) and ($26::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $26::timestamptz)) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $27::timestamptz)) and ($28::text is null or strpos(translate("path", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($28::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($29::text is null or strpos(translate("pair", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($29::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($30::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($30::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($31::text is null or strpos(translate("letters", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($31::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
+const COUNT: &str = r#"select count(*) from "oddities" where ($1::text is null or "type" = $1) and ($2::text is null or "path" = $2) and ($3::bigint is null or "value" = $3) and ($4::text is null or "pair" = $4) and ($5::uuid is null or "maybe" = $5::uuid) and ($6::boolean is null or "flag" = $6) and ($7::bigint is null or "rank" = $7) and ($8::text is null or "mode" = $8) and ($9::bigint is null or "retries" = $9) and ($10::text is null or "label" = $10) and ($11::boolean is null or "active" = $11) and ($12::text is null or "wish" = $12) and ($13::text is null or "sign" = $13) and ($14::text is null or "letters" = $14) and ($15::bigint is null or "value" >= $15::bigint) and ($16::bigint is null or "value" <= $16::bigint) and ($17::double precision is null or "ratio" >= $17::double precision) and ($18::double precision is null or "ratio" <= $18::double precision) and ($19::bigint is null or "rank" >= $19::bigint) and ($20::bigint is null or "rank" <= $20::bigint) and ($21::bigint is null or "retries" >= $21::bigint) and ($22::bigint is null or "retries" <= $22::bigint) and ($23::double precision is null or "weight" >= $23::double precision) and ($24::double precision is null or "weight" <= $24::double precision) and ($25::date is null or "created_on" >= $25::date) and ($26::date is null or "created_on" <= $26::date) and ($27::timestamptz is null or date_trunc('milliseconds', "modified_at") >= date_trunc('milliseconds', $27::timestamptz)) and ($28::timestamptz is null or date_trunc('milliseconds', "modified_at") <= date_trunc('milliseconds', $28::timestamptz)) and ($29::text is null or strpos(translate("path", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($29::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($30::text is null or strpos(translate("pair", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($30::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($31::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($31::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($32::text is null or strpos(translate("letters", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($32::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
 /// The statement a list runs: its own, or the one for the order that was asked
 /// for. Each order it can be asked for is here, smallest first and then largest
@@ -77,54 +89,182 @@ fn listing(sort: Option<OdditySort>) -> &'static str {
     };
 
     match (by, descending) {
-        (OdditySortBy::Id, false) => listed!(r#""id""#),
-        (OdditySortBy::Id, true) => listed!(r#""id" desc"#),
-        (OdditySortBy::Type, false) => listed!(r#""type" collate "C", "id""#),
-        (OdditySortBy::Type, true) => listed!(r#""type" collate "C" desc, "id""#),
-        (OdditySortBy::Path, false) => listed!(r#""path" collate "C", "id""#),
-        (OdditySortBy::Path, true) => listed!(r#""path" collate "C" desc, "id""#),
-        (OdditySortBy::Value, false) => listed!(r#""value" nulls last, "id""#),
-        (OdditySortBy::Value, true) => listed!(r#""value" desc nulls last, "id""#),
-        (OdditySortBy::Pair, false) => listed!(r#""pair" collate "C" nulls last, "id""#),
-        (OdditySortBy::Pair, true) => listed!(r#""pair" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::Ratio, false) => listed!(r#""ratio", "id""#),
-        (OdditySortBy::Ratio, true) => listed!(r#""ratio" desc, "id""#),
-        (OdditySortBy::Level, false) => listed!(r#""level", "id""#),
-        (OdditySortBy::Level, true) => listed!(r#""level" desc, "id""#),
-        (OdditySortBy::Maybe, false) => listed!(r#""maybe" nulls last, "id""#),
-        (OdditySortBy::Maybe, true) => listed!(r#""maybe" desc nulls last, "id""#),
-        (OdditySortBy::Flag, false) => listed!(r#""flag", "id""#),
-        (OdditySortBy::Flag, true) => listed!(r#""flag" desc, "id""#),
-        (OdditySortBy::Rank, false) => listed!(r#""rank" nulls last, "id""#),
-        (OdditySortBy::Rank, true) => listed!(r#""rank" desc nulls last, "id""#),
-        (OdditySortBy::Mode, false) => listed!(r#""mode" collate "C" nulls last, "id""#),
-        (OdditySortBy::Mode, true) => listed!(r#""mode" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::Retries, false) => listed!(r#""retries" nulls last, "id""#),
-        (OdditySortBy::Retries, true) => listed!(r#""retries" desc nulls last, "id""#),
-        (OdditySortBy::Label, false) => listed!(r#""label" collate "C" nulls last, "id""#),
-        (OdditySortBy::Label, true) => listed!(r#""label" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::Weight, false) => listed!(r#""weight" nulls last, "id""#),
-        (OdditySortBy::Weight, true) => listed!(r#""weight" desc nulls last, "id""#),
-        (OdditySortBy::Active, false) => listed!(r#""active" nulls last, "id""#),
-        (OdditySortBy::Active, true) => listed!(r#""active" desc nulls last, "id""#),
-        (OdditySortBy::Status, false) => listed!(r#""status" collate "C" nulls last, "id""#),
-        (OdditySortBy::Status, true) => listed!(r#""status" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::Audit, false) => listed!(r#""audit" collate "C" nulls last, "id""#),
-        (OdditySortBy::Audit, true) => listed!(r#""audit" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::CreatedOn, false) => listed!(r#""created_on"::date nulls last, "id""#),
-        (OdditySortBy::CreatedOn, true) => listed!(r#""created_on"::date desc nulls last, "id""#),
-        (OdditySortBy::ModifiedAt, false) => {
-            listed!(r#"date_trunc('milliseconds', "modified_at"), "id""#)
-        }
-        (OdditySortBy::ModifiedAt, true) => {
-            listed!(r#"date_trunc('milliseconds', "modified_at") desc, "id""#)
-        }
-        (OdditySortBy::Wish, false) => listed!(r#""wish" collate "C" nulls last, "id""#),
-        (OdditySortBy::Wish, true) => listed!(r#""wish" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::Sign, false) => listed!(r#""sign" collate "C" nulls last, "id""#),
-        (OdditySortBy::Sign, true) => listed!(r#""sign" collate "C" desc nulls last, "id""#),
-        (OdditySortBy::Letters, false) => listed!(r#""letters" collate "C" nulls last, "id""#),
-        (OdditySortBy::Letters, true) => listed!(r#""letters" collate "C" desc nulls last, "id""#),
+        (OdditySortBy::Id, false) => listed!(
+            r#"($35::jsonb is null or "id" > ($35::jsonb->>'id')::uuid)"#,
+            r#""id""#
+        ),
+        (OdditySortBy::Id, true) => listed!(
+            r#"($35::jsonb is null or "id" < ($35::jsonb->>'id')::uuid)"#,
+            r#""id" desc"#
+        ),
+        (OdditySortBy::Type, false) => listed!(
+            r#"($35::jsonb is null or ("type" collate "C" > ($35::jsonb->>'type')::text collate "C" or ("type" collate "C" = ($35::jsonb->>'type')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""type" collate "C", "id""#
+        ),
+        (OdditySortBy::Type, true) => listed!(
+            r#"($35::jsonb is null or ("type" collate "C" < ($35::jsonb->>'type')::text collate "C" or ("type" collate "C" = ($35::jsonb->>'type')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""type" collate "C" desc, "id""#
+        ),
+        (OdditySortBy::Path, false) => listed!(
+            r#"($35::jsonb is null or ("path" collate "C" > ($35::jsonb->>'path')::text collate "C" or ("path" collate "C" = ($35::jsonb->>'path')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""path" collate "C", "id""#
+        ),
+        (OdditySortBy::Path, true) => listed!(
+            r#"($35::jsonb is null or ("path" collate "C" < ($35::jsonb->>'path')::text collate "C" or ("path" collate "C" = ($35::jsonb->>'path')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""path" collate "C" desc, "id""#
+        ),
+        (OdditySortBy::Value, false) => listed!(
+            r#"($35::jsonb is null or ("value" > ($35::jsonb->>'value')::double precision or ("value" is null and ($35::jsonb->>'value')::double precision is not null) or ("value" is not distinct from ($35::jsonb->>'value')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""value" nulls last, "id""#
+        ),
+        (OdditySortBy::Value, true) => listed!(
+            r#"($35::jsonb is null or ("value" < ($35::jsonb->>'value')::double precision or ("value" is null and ($35::jsonb->>'value')::double precision is not null) or ("value" is not distinct from ($35::jsonb->>'value')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""value" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Pair, false) => listed!(
+            r#"($35::jsonb is null or ("pair" collate "C" > ($35::jsonb->>'pair')::text collate "C" or ("pair" collate "C" is null and ($35::jsonb->>'pair')::text collate "C" is not null) or ("pair" collate "C" is not distinct from ($35::jsonb->>'pair')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""pair" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Pair, true) => listed!(
+            r#"($35::jsonb is null or ("pair" collate "C" < ($35::jsonb->>'pair')::text collate "C" or ("pair" collate "C" is null and ($35::jsonb->>'pair')::text collate "C" is not null) or ("pair" collate "C" is not distinct from ($35::jsonb->>'pair')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""pair" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Ratio, false) => listed!(
+            r#"($35::jsonb is null or ("ratio" > ($35::jsonb->>'ratio')::double precision or ("ratio" = ($35::jsonb->>'ratio')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""ratio", "id""#
+        ),
+        (OdditySortBy::Ratio, true) => listed!(
+            r#"($35::jsonb is null or ("ratio" < ($35::jsonb->>'ratio')::double precision or ("ratio" = ($35::jsonb->>'ratio')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""ratio" desc, "id""#
+        ),
+        (OdditySortBy::Level, false) => listed!(
+            r#"($35::jsonb is null or ("level" > ($35::jsonb->>'level')::double precision or ("level" = ($35::jsonb->>'level')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""level", "id""#
+        ),
+        (OdditySortBy::Level, true) => listed!(
+            r#"($35::jsonb is null or ("level" < ($35::jsonb->>'level')::double precision or ("level" = ($35::jsonb->>'level')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""level" desc, "id""#
+        ),
+        (OdditySortBy::Maybe, false) => listed!(
+            r#"($35::jsonb is null or ("maybe" > ($35::jsonb->>'maybe')::uuid or ("maybe" is null and ($35::jsonb->>'maybe')::uuid is not null) or ("maybe" is not distinct from ($35::jsonb->>'maybe')::uuid and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""maybe" nulls last, "id""#
+        ),
+        (OdditySortBy::Maybe, true) => listed!(
+            r#"($35::jsonb is null or ("maybe" < ($35::jsonb->>'maybe')::uuid or ("maybe" is null and ($35::jsonb->>'maybe')::uuid is not null) or ("maybe" is not distinct from ($35::jsonb->>'maybe')::uuid and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""maybe" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Flag, false) => listed!(
+            r#"($35::jsonb is null or ("flag" > ($35::jsonb->>'flag')::boolean or ("flag" = ($35::jsonb->>'flag')::boolean and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""flag", "id""#
+        ),
+        (OdditySortBy::Flag, true) => listed!(
+            r#"($35::jsonb is null or ("flag" < ($35::jsonb->>'flag')::boolean or ("flag" = ($35::jsonb->>'flag')::boolean and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""flag" desc, "id""#
+        ),
+        (OdditySortBy::Rank, false) => listed!(
+            r#"($35::jsonb is null or ("rank" > ($35::jsonb->>'-rank')::double precision or ("rank" is null and ($35::jsonb->>'-rank')::double precision is not null) or ("rank" is not distinct from ($35::jsonb->>'-rank')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""rank" nulls last, "id""#
+        ),
+        (OdditySortBy::Rank, true) => listed!(
+            r#"($35::jsonb is null or ("rank" < ($35::jsonb->>'-rank')::double precision or ("rank" is null and ($35::jsonb->>'-rank')::double precision is not null) or ("rank" is not distinct from ($35::jsonb->>'-rank')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""rank" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Mode, false) => listed!(
+            r#"($35::jsonb is null or ("mode" collate "C" > ($35::jsonb->>'mode')::text collate "C" or ("mode" collate "C" is null and ($35::jsonb->>'mode')::text collate "C" is not null) or ("mode" collate "C" is not distinct from ($35::jsonb->>'mode')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""mode" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Mode, true) => listed!(
+            r#"($35::jsonb is null or ("mode" collate "C" < ($35::jsonb->>'mode')::text collate "C" or ("mode" collate "C" is null and ($35::jsonb->>'mode')::text collate "C" is not null) or ("mode" collate "C" is not distinct from ($35::jsonb->>'mode')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""mode" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Retries, false) => listed!(
+            r#"($35::jsonb is null or ("retries" > ($35::jsonb->>'retries')::double precision or ("retries" is null and ($35::jsonb->>'retries')::double precision is not null) or ("retries" is not distinct from ($35::jsonb->>'retries')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""retries" nulls last, "id""#
+        ),
+        (OdditySortBy::Retries, true) => listed!(
+            r#"($35::jsonb is null or ("retries" < ($35::jsonb->>'retries')::double precision or ("retries" is null and ($35::jsonb->>'retries')::double precision is not null) or ("retries" is not distinct from ($35::jsonb->>'retries')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""retries" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Label, false) => listed!(
+            r#"($35::jsonb is null or ("label" collate "C" > ($35::jsonb->>'label')::text collate "C" or ("label" collate "C" is null and ($35::jsonb->>'label')::text collate "C" is not null) or ("label" collate "C" is not distinct from ($35::jsonb->>'label')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""label" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Label, true) => listed!(
+            r#"($35::jsonb is null or ("label" collate "C" < ($35::jsonb->>'label')::text collate "C" or ("label" collate "C" is null and ($35::jsonb->>'label')::text collate "C" is not null) or ("label" collate "C" is not distinct from ($35::jsonb->>'label')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""label" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Weight, false) => listed!(
+            r#"($35::jsonb is null or ("weight" > ($35::jsonb->>'weight')::double precision or ("weight" is null and ($35::jsonb->>'weight')::double precision is not null) or ("weight" is not distinct from ($35::jsonb->>'weight')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""weight" nulls last, "id""#
+        ),
+        (OdditySortBy::Weight, true) => listed!(
+            r#"($35::jsonb is null or ("weight" < ($35::jsonb->>'weight')::double precision or ("weight" is null and ($35::jsonb->>'weight')::double precision is not null) or ("weight" is not distinct from ($35::jsonb->>'weight')::double precision and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""weight" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Active, false) => listed!(
+            r#"($35::jsonb is null or ("active" > ($35::jsonb->>'active')::boolean or ("active" is null and ($35::jsonb->>'active')::boolean is not null) or ("active" is not distinct from ($35::jsonb->>'active')::boolean and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""active" nulls last, "id""#
+        ),
+        (OdditySortBy::Active, true) => listed!(
+            r#"($35::jsonb is null or ("active" < ($35::jsonb->>'active')::boolean or ("active" is null and ($35::jsonb->>'active')::boolean is not null) or ("active" is not distinct from ($35::jsonb->>'active')::boolean and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""active" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Status, false) => listed!(
+            r#"($35::jsonb is null or ("status" collate "C" > ($35::jsonb->>'status')::text collate "C" or ("status" collate "C" is null and ($35::jsonb->>'status')::text collate "C" is not null) or ("status" collate "C" is not distinct from ($35::jsonb->>'status')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""status" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Status, true) => listed!(
+            r#"($35::jsonb is null or ("status" collate "C" < ($35::jsonb->>'status')::text collate "C" or ("status" collate "C" is null and ($35::jsonb->>'status')::text collate "C" is not null) or ("status" collate "C" is not distinct from ($35::jsonb->>'status')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""status" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Audit, false) => listed!(
+            r#"($35::jsonb is null or ("audit" collate "C" > ($35::jsonb->>'audit')::text collate "C" or ("audit" collate "C" is null and ($35::jsonb->>'audit')::text collate "C" is not null) or ("audit" collate "C" is not distinct from ($35::jsonb->>'audit')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""audit" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Audit, true) => listed!(
+            r#"($35::jsonb is null or ("audit" collate "C" < ($35::jsonb->>'audit')::text collate "C" or ("audit" collate "C" is null and ($35::jsonb->>'audit')::text collate "C" is not null) or ("audit" collate "C" is not distinct from ($35::jsonb->>'audit')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""audit" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::CreatedOn, false) => listed!(
+            r#"($35::jsonb is null or ("created_on"::date > ($35::jsonb->>'createdOn')::date::date or ("created_on"::date is null and ($35::jsonb->>'createdOn')::date::date is not null) or ("created_on"::date is not distinct from ($35::jsonb->>'createdOn')::date::date and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""created_on"::date nulls last, "id""#
+        ),
+        (OdditySortBy::CreatedOn, true) => listed!(
+            r#"($35::jsonb is null or ("created_on"::date < ($35::jsonb->>'createdOn')::date::date or ("created_on"::date is null and ($35::jsonb->>'createdOn')::date::date is not null) or ("created_on"::date is not distinct from ($35::jsonb->>'createdOn')::date::date and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""created_on"::date desc nulls last, "id""#
+        ),
+        (OdditySortBy::ModifiedAt, false) => listed!(
+            r#"($35::jsonb is null or (date_trunc('milliseconds', "modified_at") > date_trunc('milliseconds', ($35::jsonb->>'modifiedAt')::timestamptz) or (date_trunc('milliseconds', "modified_at") = date_trunc('milliseconds', ($35::jsonb->>'modifiedAt')::timestamptz) and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "modified_at"), "id""#
+        ),
+        (OdditySortBy::ModifiedAt, true) => listed!(
+            r#"($35::jsonb is null or (date_trunc('milliseconds', "modified_at") < date_trunc('milliseconds', ($35::jsonb->>'modifiedAt')::timestamptz) or (date_trunc('milliseconds', "modified_at") = date_trunc('milliseconds', ($35::jsonb->>'modifiedAt')::timestamptz) and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "modified_at") desc, "id""#
+        ),
+        (OdditySortBy::Wish, false) => listed!(
+            r#"($35::jsonb is null or ("wish" collate "C" > ($35::jsonb->>'wish')::text collate "C" or ("wish" collate "C" is null and ($35::jsonb->>'wish')::text collate "C" is not null) or ("wish" collate "C" is not distinct from ($35::jsonb->>'wish')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""wish" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Wish, true) => listed!(
+            r#"($35::jsonb is null or ("wish" collate "C" < ($35::jsonb->>'wish')::text collate "C" or ("wish" collate "C" is null and ($35::jsonb->>'wish')::text collate "C" is not null) or ("wish" collate "C" is not distinct from ($35::jsonb->>'wish')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""wish" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Sign, false) => listed!(
+            r#"($35::jsonb is null or ("sign" collate "C" > ($35::jsonb->>'sign')::text collate "C" or ("sign" collate "C" is null and ($35::jsonb->>'sign')::text collate "C" is not null) or ("sign" collate "C" is not distinct from ($35::jsonb->>'sign')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""sign" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Sign, true) => listed!(
+            r#"($35::jsonb is null or ("sign" collate "C" < ($35::jsonb->>'sign')::text collate "C" or ("sign" collate "C" is null and ($35::jsonb->>'sign')::text collate "C" is not null) or ("sign" collate "C" is not distinct from ($35::jsonb->>'sign')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""sign" collate "C" desc nulls last, "id""#
+        ),
+        (OdditySortBy::Letters, false) => listed!(
+            r#"($35::jsonb is null or ("letters" collate "C" > ($35::jsonb->>'letters')::text collate "C" or ("letters" collate "C" is null and ($35::jsonb->>'letters')::text collate "C" is not null) or ("letters" collate "C" is not distinct from ($35::jsonb->>'letters')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""letters" collate "C" nulls last, "id""#
+        ),
+        (OdditySortBy::Letters, true) => listed!(
+            r#"($35::jsonb is null or ("letters" collate "C" < ($35::jsonb->>'letters')::text collate "C" or ("letters" collate "C" is null and ($35::jsonb->>'letters')::text collate "C" is not null) or ("letters" collate "C" is not distinct from ($35::jsonb->>'letters')::text collate "C" and "id" > ($35::jsonb->>'id')::uuid)))"#,
+            r#""letters" collate "C" desc nulls last, "id""#
+        ),
     }
 }
 
@@ -355,11 +495,22 @@ impl OddityRepository for PostgresOddityRepository {
         // (`translate`), which no index serves: it reads every row the other tests
         // leave, and no index is written for it. One that would, a trigram index on
         // the folded column, needs an extension this database may not have.
+        // Where the list is read on from, as JSON, and null from its start: every
+        // statement of the list takes it, whichever order it is in. The key goes in
+        // under its own name, beside what the place holds. The total is of every row
+        // the list has, wherever the page starts.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("id".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
         let items: Vec<Json<Oddity>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.r#type.as_deref())
             .bind(query.filter.path.as_deref())
             .bind(query.filter.value)
             .bind(query.filter.pair.as_deref())
+            .bind(query.filter.maybe.as_deref())
             .bind(query.filter.flag)
             .bind(query.filter.rank)
             .bind(query.filter.mode.as_deref())
@@ -389,6 +540,7 @@ impl OddityRepository for PostgresOddityRepository {
             .bind(query.contains.letters.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
+            .bind(from)
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
@@ -396,6 +548,7 @@ impl OddityRepository for PostgresOddityRepository {
             .bind(query.filter.path.as_deref())
             .bind(query.filter.value)
             .bind(query.filter.pair.as_deref())
+            .bind(query.filter.maybe.as_deref())
             .bind(query.filter.flag)
             .bind(query.filter.rank)
             .bind(query.filter.mode.as_deref())
@@ -429,6 +582,7 @@ impl OddityRepository for PostgresOddityRepository {
         Ok(OddityPage {
             items: items.into_iter().map(|Json(record)| record).collect(),
             total: usize::try_from(total).unwrap_or_default(),
+            next: None,
         })
     }
 

@@ -33,15 +33,23 @@ const COLUMNS = `"id", "name"`;
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $3 offset $4`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($5::jsonb is null or "id" > ($5::jsonb->>'id')::uuid) order by "id" limit $3 offset $4`;
 const COUNT = `select count(*) as "total" from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "teams" where ($1::text is null or "name" = $1) and ($2::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($2::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $3 offset $4`,
   ].join(" ");
@@ -51,8 +59,20 @@ const sorted = (order: string): string =>
 // the module loads, so that the statement that runs is picked from these and
 // never put together from what a request said.
 const SORTED: Readonly<Record<TeamSort["by"], readonly [ascending: string, descending: string]>> = {
-  id: [sorted(`"id"`), sorted(`"id" desc`)],
-  name: [sorted(`"name" collate "C", "id"`), sorted(`"name" collate "C" desc, "id"`)],
+  id: [
+    sorted(`($5::jsonb is null or "id" > ($5::jsonb->>'id')::uuid)`, `"id"`),
+    sorted(`($5::jsonb is null or "id" < ($5::jsonb->>'id')::uuid)`, `"id" desc`),
+  ],
+  name: [
+    sorted(
+      `($5::jsonb is null or ("name" collate "C" > ($5::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($5::jsonb->>'name')::text collate "C" and "id" > ($5::jsonb->>'id')::uuid)))`,
+      `"name" collate "C", "id"`,
+    ),
+    sorted(
+      `($5::jsonb is null or ("name" collate "C" < ($5::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($5::jsonb->>'name')::text collate "C" and "id" > ($5::jsonb->>'id')::uuid)))`,
+      `"name" collate "C" desc, "id"`,
+    ),
+  ],
 };
 
 const CREATE = `insert into "teams" ("name")
@@ -140,15 +160,20 @@ export const createPostgresTeamRepository = (client: SqlClient): TeamRepository 
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [filter.name ?? null, filter["name.contains"] ?? null];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

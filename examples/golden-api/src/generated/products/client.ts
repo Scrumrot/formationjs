@@ -114,10 +114,26 @@ export type ProductRemoveReply =
  * none of them rejects.
  */
 export type ProductClient = Readonly<{
+  /**
+   * A page of the list. Its `next`, where it has one, is where the page after
+   * it starts: handed back as `after`, with the same `sort`, it asks for the
+   * records that follow. A list read that way to its end shows once every
+   * record that was there when the reading began and is still there. One
+   * written meanwhile may be shown or not. With no `sort` a new record is
+   * usually after the place reached, so to watch the list for new records
+   * read on with no `sort` from an earlier `next`, and drop what was already
+   * seen.
+   *
+   * A page with no `next` is the last.
+   *
+   * `after` and `offset` are two ways to say where a page starts, and the
+   * routes refuse the two together.
+   */
   list: (
     query?: Readonly<{
       limit?: number;
       offset?: number;
+      after?: string;
       filter?: ProductFilter;
       sort?: ProductSort;
     }>,
@@ -131,6 +147,7 @@ export type ProductClient = Readonly<{
     query?: Readonly<{
       limit?: number;
       offset?: number;
+      after?: string;
       filter?: ProductFilter;
       sort?: ProductSort;
     }>,
@@ -261,8 +278,8 @@ const totalIn = (response: Response): number | typeof UNDECODED => {
 };
 
 /**
- * A page out of a response, held to the same standard: a list of objects, and
- * how many there are in all.
+ * A page out of a response, held to the same standard: a list of objects, how
+ * many there are in all, and where the page after it starts, where it says.
  */
 const pageIn = async (response: Response): Promise<OnTheWire<ProductPage> | typeof UNDECODED> => {
   const value = await decode(response);
@@ -270,7 +287,8 @@ const pageIn = async (response: Response): Promise<OnTheWire<ProductPage> | type
   return isObject(value) &&
     Array.isArray(value["items"]) &&
     value["items"].every(isObject) &&
-    typeof value["total"] === "number"
+    typeof value["total"] === "number" &&
+    (value["next"] === undefined || typeof value["next"] === "string")
     ? typed<OnTheWire<ProductPage>>(value)
     : UNDECODED;
 };
@@ -368,6 +386,7 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
     query: Readonly<{
       limit?: number;
       offset?: number;
+      after?: string;
       filter?: ProductFilter;
       sort?: ProductSort;
     }>,
@@ -382,6 +401,7 @@ export const createProductClient = (options: ProductClientOptions): ProductClien
     const params = new URLSearchParams([
       ...(query.limit === undefined ? [] : [pair("limit", query.limit)]),
       ...(query.offset === undefined ? [] : [pair("offset", query.offset)]),
+      ...(query.after === undefined ? [] : [pair("after", query.after)]),
       ...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>
         value === undefined ? [] : [pair(name, value)],
       ),

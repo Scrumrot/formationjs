@@ -2320,7 +2320,18 @@ describe("a file that begins with a byte-order mark is the file it shows", () =>
 
 // ---- What a new project is made of --------------------------------------------------
 
-const TEMPLATES = fileURLToPath(new URL("../packages/project/templates/", import.meta.url));
+const PROJECT = fileURLToPath(new URL("../packages/project/", import.meta.url));
+
+// Both folders `formation create` copies from. A part is laid over a template
+// as a template's own layers are, and its files reach a new project the same
+// way. This law once read the first folder alone while saying both, so the
+// web app every full-stack project begins with was held to nothing.
+const COPIED = ["templates", "parts"] as const;
+
+const copiedIn = (folder: (typeof COPIED)[number]): readonly string[] =>
+  readdirSync(join(PROJECT, folder), { recursive: true, encoding: "utf8" })
+    .map((name) => join(folder, name))
+    .filter((name) => statSync(join(PROJECT, name)).isFile());
 
 describe("the files a new project is made of hold no character nobody can see", () => {
   it("in any template, or any part laid over one", () => {
@@ -2333,19 +2344,19 @@ describe("the files a new project is made of hold no character nobody can see", 
     //
     // Read where they lie and not through `create`, which would take a
     // process and a folder for each template and its options to find what
-    // one pass over this folder finds.
-    const files = readdirSync(TEMPLATES, { recursive: true, encoding: "utf8" }).filter((name) =>
-      statSync(join(TEMPLATES, name)).isFile(),
-    );
-    const raw = files.flatMap((name) =>
+    // one pass over these folders finds.
+    const found = COPIED.map((folder) => copiedIn(folder));
+    const raw = found.flat().flatMap((name) =>
       // The line feed and nothing else: every one of them is checked out
       // with that for its line ending, on any machine (`.gitattributes`).
-      unseenBy(readFileSync(join(TEMPLATES, name), "utf8"), [LINE_FEED])
+      unseenBy(readFileSync(join(PROJECT, name), "utf8"), [LINE_FEED])
         .slice(0, 5)
         .map((found) => `${name}: ${codePointLabel(found.codePoint)} at character ${found.at}`),
     );
 
-    expect(files.length).toBeGreaterThan(100);
+    // Each folder by itself, so that one moved or renamed is not read as a
+    // folder with nothing wrong in it.
+    expect(found.map((files) => files.length > 20)).toEqual(COPIED.map(() => true));
     expect(raw).toEqual([]);
   });
 });

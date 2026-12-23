@@ -20,7 +20,7 @@ import {
   createProductClient,
   createProductRoutes,
 } from "./generated/products";
-import { createMemoryTagRepository, createTagClient } from "./generated/tags";
+import { createMemoryTagRepository, createTagClient, createTagRoutes } from "./generated/tags";
 import { listening } from "./serving";
 
 // The generated client calling the generated routes. Its `fetch` is the app's
@@ -351,6 +351,41 @@ describe("the answers the routes are designed to give", () => {
 
     expect(paged.kind === "ok" && paged.page.items.map((item) => item.sku)).toEqual(["ABC-3"]);
     expect(paged.kind === "ok" && paged.page.total).toBe(2);
+  });
+
+  it("reads a list sorted by long text by offset, since no page of it says where the next starts", async () => {
+    const app = new Hono().route("/orders", createOrderRoutes(createMemoryOrderRepository()));
+    const client = createOrderClient({
+      url: "/orders",
+      fetch: async (url, init) => app.request(url, init),
+    });
+
+    await client.create({ ...validOrder, notes: "b" });
+    await client.create({ ...validOrder, notes: "a" });
+    await client.create({ ...validOrder, notes: "c" });
+
+    // An order's notes may be a thousand characters, which is more than a
+    // cursor has room for: sorted by them a page has no `next`, though two
+    // orders follow this one, and `total` is what says so.
+    const first = await client.list({ sort: { by: "notes" }, limit: 1 });
+    const second = await client.list({ sort: { by: "notes" }, limit: 1, offset: 1 });
+
+    expect(first.kind === "ok" && first.page.items.map((item) => item.notes)).toEqual(["a"]);
+    expect(first.kind === "ok" && first.page.total).toBe(3);
+    expect(first.kind === "ok" && first.page.next).toBeUndefined();
+    expect(second.kind === "ok" && second.page.items.map((item) => item.notes)).toEqual(["b"]);
+
+    // Its own order has a cursor, and so has a sort by text held to a length
+    // a cursor has room for.
+    const own = await client.list({ limit: 1 });
+    const next = own.kind === "ok" ? own.page.next : undefined;
+    const byReference = await client.list({ sort: { by: "reference" }, limit: 1 });
+
+    expect(next).toEqual(expect.any(String));
+    expect(byReference.kind === "ok" && byReference.page.next).toEqual(expect.any(String));
+    expect(
+      (await client.list({ limit: 1, ...(next === undefined ? {} : { after: next }) })).kind,
+    ).toBe("ok");
   });
 
   it("is told, as issues, of a value the filter's type allows and its field cannot hold", async () => {
@@ -769,5 +804,72 @@ describe("what the types promise", () => {
     };
 
     expect(summarize({ kind: "unexpected", status: 500 })).toBe("500");
+  });
+
+  it("takes no `after` beside a sort that has no cursor", async () => {
+    const asked: string[] = [];
+    const client = createOrderClient({
+      url: "https://api.example.com/orders",
+      fetch: async (url) => {
+        asked.push(new URL(url).search);
+
+        return new Response('{"items":[],"total":0}', { status: 200 });
+      },
+    });
+
+    // Compiled as much as run: each of these is a query the type takes.
+    await client.list({ after: "5b5d" });
+    await client.list({ sort: { by: "reference", descending: true }, after: "5b5d" });
+    await client.list({ sort: { by: "notes" }, offset: 50 });
+    // And this is one it does not, which the routes would answer 422. It is
+    // sent as written all the same: a type is no reason to drop what a caller
+    // without one asked for.
+    // @ts-expect-error A list sorted by `notes` has no cursor, and so takes no `after`.
+    await client.list({ sort: { by: "notes" }, after: "5b5d" });
+
+    expect(asked).toEqual([
+      "?after=5b5d",
+      "?after=5b5d&sort=-reference",
+      "?offset=50&sort=notes",
+      "?after=5b5d&sort=notes",
+    ]);
+  });
+
+  it("takes no `after` at all for a list with no cursor, and reads a page that has no `next`", async () => {
+    // A tag's key is text of any length, and a cursor would hold it: so the
+    // list has none, in any order, and is read on by `offset`.
+    const app = new Hono().route("/tags", createTagRoutes(createMemoryTagRepository()));
+    const asked: string[] = [];
+    const client = createTagClient({
+      url: "/tags",
+      fetch: async (url, init) => {
+        asked.push(url);
+
+        return app.request(url, init);
+      },
+    });
+
+    await client.create({ slug: "b" });
+    await client.create({ slug: "a" });
+
+    const first = await client.list({ limit: 1, sort: { by: "slug" } });
+    const second = await client.list({ limit: 1, offset: 1, sort: { by: "slug" } });
+
+    expect(first.kind === "ok" && first.page.items.map((item) => item.slug)).toEqual(["a"]);
+    expect(first.kind === "ok" && first.page.total).toBe(2);
+    expect(first.kind === "ok" && "next" in first.page).toBe(false);
+    expect(second.kind === "ok" && second.page.items.map((item) => item.slug)).toEqual(["b"]);
+    // Compiled as much as run: the page is typed with no `next` to wait for,
+    // and the query with no `after` to give.
+    // @ts-expect-error A page of tags has no `next`: the list has no cursor.
+    expect(first.kind === "ok" && first.page.next).toBeUndefined();
+    // @ts-expect-error A list with no cursor takes no `after`.
+    const third = await client.list({ after: "5b5d" });
+
+    // Nothing is written into the query for it: this client has no word for
+    // a cursor, and the routes would refuse one.
+    expect(third.kind).toBe("ok");
+    expect(asked.at(-1)).not.toContain("after");
+    expect(asked.at(-2)).toBe("/tags?limit=1&offset=1&sort=slug");
   });
 });

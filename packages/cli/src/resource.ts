@@ -26,7 +26,11 @@ import {
   widestOf,
 } from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
-import type { ListPageFilterRules, ListPageRelated } from "@formationjs/framework-react";
+import type {
+  ListPageFilterKind,
+  ListPageFilterRules,
+  ListPageRelated,
+} from "@formationjs/framework-react";
 import type {
   ApiClientId,
   ApiFrameworkId,
@@ -56,6 +60,7 @@ import { readText } from "./read-text.js";
 import type {
   AccessRules,
   Audited,
+  FilterKind,
   Operation,
   ReferenceTarget,
   Referrer,
@@ -683,6 +688,9 @@ const emitBrowsed = (
     schemaExport: ingested.schemaExport,
     schemaOrigin: ingested.origin,
     ...(guard === undefined ? {} : { guard }),
+    // Routes that were described to us are an adopted API's, and its page is
+    // typed as its client builds it, not by formation's rule for cursors.
+    adopted: routes !== undefined,
   });
   const client = clientAdapter?.({
     resource,
@@ -839,6 +847,27 @@ const FILTER_RULES: ListPageFilterRules = {
     number: FILTER_MESSAGES.number,
     day: FILTER_MESSAGES.day,
   },
+};
+
+/**
+ * How the page reads what a control holds, for each kind of value the routes
+ * narrow a list by.
+ *
+ * A uuid has none, and so no control on the page. The routes narrow by one,
+ * which is what "the messages of this thread" is asked with, and whoever calls
+ * the client asks it that way. On a page the only control there is for it
+ * today is a box, and a box for a uuid is one nobody can use: a key is not
+ * something a person knows, and one half typed is refused by the routes and
+ * shown as a list that could not be read. The control a person would use is
+ * the one that picks the record pointed at by what it is called, which the
+ * form has and the bar of filters does not yet.
+ */
+// Exhaustive on purpose: a new kind of filter has to say how a page reads its control.
+const PAGE_FILTER_KINDS: Readonly<Record<FilterKind, ListPageFilterKind | undefined>> = {
+  text: "text",
+  boolean: "boolean",
+  integer: "integer",
+  uuid: undefined,
 };
 
 /**
@@ -1041,18 +1070,17 @@ const listPageOf = (
                 // A box somebody types text into asks for the records whose
                 // text contains it, where the routes can be asked that
                 // (`containsFields`): nobody types a whole title to find one.
-                // One the routes cannot (a uuid) asks for exactly what was
-                // typed, as every box did before.
                 const contains = containsFields(resource).find(
                   (searched) => searched.name === name,
                 )?.parameter;
+                const read = PAGE_FILTER_KINDS[kind];
 
-                return field === undefined || control === undefined
+                return field === undefined || control === undefined || read === undefined
                   ? []
                   : [
                       {
                         name,
-                        kind,
+                        kind: read,
                         label: field.label,
                         control,
                         ...(contains === undefined ? {} : { contains }),

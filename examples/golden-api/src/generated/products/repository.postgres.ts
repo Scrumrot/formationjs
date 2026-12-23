@@ -36,15 +36,23 @@ const COLUMNS = `"sku", "name", "price", "stock", "status", "tags", to_char("rel
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by date_trunc('milliseconds', "created_at"), "sku" collate "C" limit $17 offset $18`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($19::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($19::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($19::jsonb->>'createdAt')::timestamptz) and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C"))) order by date_trunc('milliseconds', "created_at"), "sku" collate "C" limit $17 offset $18`;
 const COUNT = `select count(*) as "total" from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "products" where ($1::text is null or "sku" = $1) and ($2::text is null or "name" = $2) and ($3::bigint is null or "stock" = $3) and ($4::text is null or "status" = $4) and ($5::double precision is null or "price" >= $5::double precision) and ($6::double precision is null or "price" <= $6::double precision) and ($7::bigint is null or "stock" >= $7::bigint) and ($8::bigint is null or "stock" <= $8::bigint) and ($9::date is null or "released_on" >= $9::date) and ($10::date is null or "released_on" <= $10::date) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $13::timestamptz)) and ($14::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $14::timestamptz)) and ($15::text is null or strpos(translate("sku", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($16::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($16::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $17 offset $18`,
   ].join(" ");
@@ -56,31 +64,85 @@ const sorted = (order: string): string =>
 const SORTED: Readonly<
   Record<ProductSort["by"], readonly [ascending: string, descending: string]>
 > = {
-  sku: [sorted(`"sku" collate "C"`), sorted(`"sku" collate "C" desc`)],
-  name: [
-    sorted(`"name" collate "C", "sku" collate "C"`),
-    sorted(`"name" collate "C" desc, "sku" collate "C"`),
+  sku: [
+    sorted(
+      `($19::jsonb is null or "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")`,
+      `"sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or "sku" collate "C" < ($19::jsonb->>'sku')::text collate "C")`,
+      `"sku" collate "C" desc`,
+    ),
   ],
-  price: [sorted(`"price", "sku" collate "C"`), sorted(`"price" desc, "sku" collate "C"`)],
+  name: [
+    sorted(
+      `($19::jsonb is null or ("name" collate "C" > ($19::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($19::jsonb->>'name')::text collate "C" and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"name" collate "C", "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or ("name" collate "C" < ($19::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($19::jsonb->>'name')::text collate "C" and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"name" collate "C" desc, "sku" collate "C"`,
+    ),
+  ],
+  price: [
+    sorted(
+      `($19::jsonb is null or ("price" > ($19::jsonb->>'price')::double precision or ("price" = ($19::jsonb->>'price')::double precision and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"price", "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or ("price" < ($19::jsonb->>'price')::double precision or ("price" = ($19::jsonb->>'price')::double precision and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"price" desc, "sku" collate "C"`,
+    ),
+  ],
   stock: [
-    sorted(`"stock" nulls last, "sku" collate "C"`),
-    sorted(`"stock" desc nulls last, "sku" collate "C"`),
+    sorted(
+      `($19::jsonb is null or ("stock" > ($19::jsonb->>'stock')::double precision or ("stock" is null and ($19::jsonb->>'stock')::double precision is not null) or ("stock" is not distinct from ($19::jsonb->>'stock')::double precision and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"stock" nulls last, "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or ("stock" < ($19::jsonb->>'stock')::double precision or ("stock" is null and ($19::jsonb->>'stock')::double precision is not null) or ("stock" is not distinct from ($19::jsonb->>'stock')::double precision and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"stock" desc nulls last, "sku" collate "C"`,
+    ),
   ],
   status: [
-    sorted(`"status" collate "C", "sku" collate "C"`),
-    sorted(`"status" collate "C" desc, "sku" collate "C"`),
+    sorted(
+      `($19::jsonb is null or ("status" collate "C" > ($19::jsonb->>'status')::text collate "C" or ("status" collate "C" = ($19::jsonb->>'status')::text collate "C" and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"status" collate "C", "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or ("status" collate "C" < ($19::jsonb->>'status')::text collate "C" or ("status" collate "C" = ($19::jsonb->>'status')::text collate "C" and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"status" collate "C" desc, "sku" collate "C"`,
+    ),
   ],
   releasedOn: [
-    sorted(`"released_on"::date nulls last, "sku" collate "C"`),
-    sorted(`"released_on"::date desc nulls last, "sku" collate "C"`),
+    sorted(
+      `($19::jsonb is null or ("released_on"::date > ($19::jsonb->>'releasedOn')::date::date or ("released_on"::date is null and ($19::jsonb->>'releasedOn')::date::date is not null) or ("released_on"::date is not distinct from ($19::jsonb->>'releasedOn')::date::date and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"released_on"::date nulls last, "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or ("released_on"::date < ($19::jsonb->>'releasedOn')::date::date or ("released_on"::date is null and ($19::jsonb->>'releasedOn')::date::date is not null) or ("released_on"::date is not distinct from ($19::jsonb->>'releasedOn')::date::date and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `"released_on"::date desc nulls last, "sku" collate "C"`,
+    ),
   ],
   createdAt: [
-    sorted(`date_trunc('milliseconds', "created_at"), "sku" collate "C"`),
-    sorted(`date_trunc('milliseconds', "created_at") desc, "sku" collate "C"`),
+    sorted(
+      `($19::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($19::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($19::jsonb->>'createdAt')::timestamptz) and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `date_trunc('milliseconds', "created_at"), "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($19::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($19::jsonb->>'createdAt')::timestamptz) and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `date_trunc('milliseconds', "created_at") desc, "sku" collate "C"`,
+    ),
   ],
   updatedAt: [
-    sorted(`date_trunc('milliseconds', "updated_at"), "sku" collate "C"`),
-    sorted(`date_trunc('milliseconds', "updated_at") desc, "sku" collate "C"`),
+    sorted(
+      `($19::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($19::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($19::jsonb->>'updatedAt')::timestamptz) and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `date_trunc('milliseconds', "updated_at"), "sku" collate "C"`,
+    ),
+    sorted(
+      `($19::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($19::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($19::jsonb->>'updatedAt')::timestamptz) and "sku" collate "C" > ($19::jsonb->>'sku')::text collate "C")))`,
+      `date_trunc('milliseconds', "updated_at") desc, "sku" collate "C"`,
+    ),
   ],
 };
 
@@ -133,7 +195,7 @@ export const createPostgresProductRepository = (client: SqlClient): ProductRepos
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -154,11 +216,16 @@ export const createPostgresProductRepository = (client: SqlClient): ProductRepos
         filter["sku.contains"] ?? null,
         filter["name.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

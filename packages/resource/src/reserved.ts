@@ -119,6 +119,8 @@ export const RESERVED_NAMES: readonly string[] = [
   "WHOLE",
   "SORTED",
   "SORTS",
+  // What a cursor may hold for each field of a place in a list.
+  "PLACED",
   "OnTheWire",
   "UNDECODED",
   // What a list answered as CSV is written with.

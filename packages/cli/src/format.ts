@@ -78,6 +78,13 @@ const PASSES = 3;
  *
  * Bounded, so that two layouts Prettier might swap between for ever are a
  * file that is formatted and not a run that never ends.
+ *
+ * It costs a second pass over every file, since the only way to know a
+ * layout is settled is to format it again: measured over one app's generated
+ * files, 0.7 of a second for the first pass and 0.5 for the second. Worth it
+ * to a person, who waits that once, for a file their own check never
+ * refuses. It is felt in this repository's tests, which create projects by
+ * the hundred, and their time limit says so (`vitest.config.ts`).
  */
 const settled = async (
   content: string,

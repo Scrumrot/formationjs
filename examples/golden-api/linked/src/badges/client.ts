@@ -115,6 +115,15 @@ export type BadgeRemoveReply =
  * none of them rejects.
  */
 export type BadgeClient = Readonly<{
+  /**
+   * A page of the list, which is read on by `offset`, as far as the page's
+   * `total`. This list has no cursor, in any order: a cursor holds a record's
+   * key, and the key here is text of no length a cursor has room for. So a
+   * page has no `next`, and this takes no `after`, which the routes refuse.
+   *
+   * Read by `offset`, a list repeats a record or skips one when another is
+   * made or removed between two pages.
+   */
   list: (
     query?: Readonly<{ limit?: number; offset?: number; filter?: BadgeFilter; sort?: BadgeSort }>,
   ) => Promise<BadgeListReply>;
@@ -252,8 +261,8 @@ const totalIn = (response: Response): number | typeof UNDECODED => {
 };
 
 /**
- * A page out of a response, held to the same standard: a list of objects, and
- * how many there are in all.
+ * A page out of a response, held to the same standard: a list of objects, how
+ * many there are in all.
  */
 const pageIn = async (response: Response): Promise<OnTheWire<BadgePage> | typeof UNDECODED> => {
   const value = await decode(response);

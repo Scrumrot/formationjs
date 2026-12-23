@@ -13,8 +13,8 @@ use time::macros::format_description;
 
 use super::model::{Visit, VisitInput, VisitIssue, VisitKey, parse_visit_input};
 use super::repository::{
-    VisitCreated, VisitListQuery, VisitPage, VisitRanges, VisitRemoved, VisitRepository,
-    VisitRevised, VisitSort, VisitSortBy, VisitStorageError,
+    VisitCreated, VisitListQuery, VisitPage, VisitPlace, VisitRanges, VisitRemoved,
+    VisitRepository, VisitRevised, VisitSort, VisitSortBy, VisitStorageError,
 };
 
 /// How a request arrived: which request it was, and where it came from. The
@@ -1325,35 +1325,6 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<VisitSort>, VisitIssue> 
         .ok_or_else(|| refused("Not something this list can be sorted by"))
 }
 
-/// The parameters this list is narrowed by.
-///
-/// One that ends `.from` or `.to` is an end of a range: the least a record may
-/// hold in the field named before it, or the most, that value included. A field
-/// that has no range has no such parameter here, and one sent is refused like
-/// any other name this list does not have.
-const FILTERS: [&str; 6] = [
-    "id.from",
-    "id.to",
-    "createdAt.from",
-    "createdAt.to",
-    "updatedAt.from",
-    "updatedAt.to",
-];
-
-/// A whole number as a query spells one: digits, with a minus sign or without,
-/// and no further from zero than a JSON number holds exactly (2^53 - 1).
-fn whole(raw: &str) -> Option<i64> {
-    let digits = raw.strip_prefix('-').unwrap_or(raw);
-
-    if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
-        return None;
-    }
-
-    raw.parse::<i64>()
-        .ok()
-        .filter(|value| value.unsigned_abs() <= 9_007_199_254_740_991)
-}
-
 /// Whether text is what a pattern says it is. A pattern that does not compile
 /// is held as nothing, and nothing is what it says.
 fn reads_as(pattern: &Option<Regex>, text: &str) -> bool {
@@ -1411,6 +1382,216 @@ fn instant(raw: &str) -> Option<String> {
     })
 }
 
+/// The fields a place in an order holds beside the key, in the order a cursor
+/// has them: what the list's own order reads before the key, or the one field a
+/// sort is by. A sort by the key reads nothing before it.
+fn held_under(sort: Option<VisitSort>) -> Vec<&'static str> {
+    match sort {
+        None => vec!["createdAt"],
+        Some(sort) if sort.by.name() == "id" => Vec::new(),
+        Some(sort) => vec![sort.by.name()],
+    }
+}
+
+/// An order as `sort` spells it, and null for the list's own: what a cursor says it
+/// was made under.
+fn order_of(sort: Option<VisitSort>) -> Value {
+    sort.map_or(Value::Null, |sort| {
+        let sign = if sort.descending { "-" } else { "" };
+
+        Value::from(format!("{sign}{}", sort.by.name()))
+    })
+}
+
+/// A cursor for the place of a record in an order: the order, the record's key
+/// and what it holds in each field the order reads, as a JSON list in
+/// hexadecimal. Nothing a URL has to escape, and nothing whoever is handed it
+/// is meant to read: it is handed back as it came.
+///
+/// Written by `json_text`, and not as serde_json writes a list: a number held
+/// as a fraction would be `12.0` where JavaScript writes `12`, and a page's
+/// `next` is the same text whichever service answered it.
+fn cursor_of(sort: Option<VisitSort>, record: &Visit) -> Option<String> {
+    let Ok(Value::Object(held)) = serde_json::to_value(record) else {
+        return None;
+    };
+    let value = |name: &str| held.get(name).cloned().unwrap_or(Value::Null);
+    let listed: Vec<Value> = [order_of(sort), value("id")]
+        .into_iter()
+        .chain(held_under(sort).into_iter().map(value))
+        .collect();
+
+    Some(
+        json_text(&Value::Array(listed))
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
+/// The list a cursor spells, or `None` for text that is no cursor: anything but
+/// hexadecimal, bytes that are not UTF-8, text that is not JSON, and JSON that
+/// is not a list of plain values with an order in front.
+fn cursor_in(text: &str) -> Option<Vec<Value>> {
+    let hexadecimal = !text.is_empty()
+        && text.len().is_multiple_of(2)
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+
+    if !hexadecimal {
+        return None;
+    }
+
+    let bytes: Vec<u8> = text
+        .as_bytes()
+        .chunks(2)
+        .filter_map(|pair| std::str::from_utf8(pair).ok())
+        .filter_map(|pair| u8::from_str_radix(pair, 16).ok())
+        .collect();
+
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Array(listed))
+            if listed
+                .first()
+                .is_some_and(|order| order.is_null() || order.is_string())
+                && !listed
+                    .iter()
+                    .any(|value| value.is_array() || value.is_object()) =>
+        {
+            Some(listed)
+        }
+        _ => None,
+    }
+}
+
+/// What a cursor may hold for a field a place has, read as the record's own
+/// value, or `None` where it is nothing a record holds there. Held to that
+/// because a cursor is whatever a client sends: a database handed text with a
+/// character no column takes, or a date no calendar has, answers with an error
+/// where it should find a place with nothing after it.
+fn placed(name: &str, value: &Value) -> Option<Value> {
+    match name {
+        "createdAt" => value.as_str().and_then(instant).map(Value::from),
+        "updatedAt" => value.as_str().and_then(instant).map(Value::from),
+        _ => None,
+    }
+}
+
+/// The place a cursor's list names in an order, or `None` where it is none: more
+/// or fewer values than the order reads, or one no record could hold. A null is
+/// a record that holds nothing in the field, which a place leaves out.
+fn place_in(sort: Option<VisitSort>, read: &[Value]) -> Option<VisitPlace> {
+    let names = held_under(sort);
+
+    if read.len() != names.len() + 2 {
+        return None;
+    }
+
+    let key = read.get(1).and_then(|value| {
+        value
+            .as_f64()
+            .filter(|number| number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER)
+            .map(|number| number as i64)
+    })?;
+    let mut held = serde_json::Map::new();
+
+    for (name, value) in names.into_iter().zip(read.iter().skip(2)) {
+        if !value.is_null() {
+            held.insert(name.to_string(), placed(name, value)?);
+        }
+    }
+
+    Some(VisitPlace { key, held })
+}
+
+/// Where a list's query asks to be read on from: nowhere, a place in the order
+/// asked for, or what is wrong with the asking. `after` is a cursor, which is what a
+/// page answered as its `next`. One that cannot be read is refused and not passed
+/// over, and so is one made under another order than the one now asked for: a
+/// list from a place nobody named looks exactly like an answer.
+///
+/// A cursor is not signed, and that is deliberate. It names a place in a list
+/// and grants nothing: whoever writes one of their own has asked for the records
+/// after some place, which a filter could have asked for as well, and is
+/// answered with what this list would show them anyway. So it is read as
+/// anything else a client sends is, held to what a record could hold before a
+/// repository sees it, and nothing is trusted for having been in one.
+///
+/// What reading on promises is this much. A list read from `next` to `next`
+/// shows once every record that was there when the reading began and is still
+/// there. A record written meanwhile may be shown or not: under a `sort` by a
+/// field the write changes it takes its new place, and in the list's own order
+/// a new record is usually after the place reached and not always, since two
+/// made in one millisecond are in the order of their keys and a database stamps
+/// a record when its transaction began.
+fn after_of(
+    query: &[(String, String)],
+    sort: Option<VisitSort>,
+) -> Result<Option<VisitPlace>, VisitIssue> {
+    let mut values = query
+        .iter()
+        .filter(|(name, _)| name == "after")
+        .map(|(_, value)| value.as_str());
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let refused = |message: &str| VisitIssue {
+        path: "after".to_string(),
+        message: message.to_string(),
+    };
+
+    if values.next().is_some() {
+        return Err(refused("Given more than once"));
+    }
+
+    // Two ways to say where a page starts, and neither is taken over the other.
+    if first(query, "offset").is_some() {
+        return Err(refused("Cannot be given with offset"));
+    }
+
+    let Some(read) = cursor_in(value) else {
+        return Err(refused("Not a cursor this list gave"));
+    };
+
+    if read.first() != Some(&order_of(sort)) {
+        return Err(refused("Made for another order than the one asked for"));
+    }
+
+    place_in(sort, &read)
+        .map(Some)
+        .ok_or_else(|| refused("Not a cursor this list gave"))
+}
+
+/// The parameters this list is narrowed by.
+///
+/// One that ends `.from` or `.to` is an end of a range: the least a record may
+/// hold in the field named before it, or the most, that value included. A field
+/// that has no range has no such parameter here, and one sent is refused like
+/// any other name this list does not have.
+const FILTERS: [&str; 6] = [
+    "id.from",
+    "id.to",
+    "createdAt.from",
+    "createdAt.to",
+    "updatedAt.from",
+    "updatedAt.to",
+];
+
+/// A whole number as a query spells one: digits, with a minus sign or without,
+/// and no further from zero than a JSON number holds exactly (2^53 - 1).
+fn whole(raw: &str) -> Option<i64> {
+    let digits = raw.strip_prefix('-').unwrap_or(raw);
+
+    if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    raw.parse::<i64>()
+        .ok()
+        .filter(|value| value.unsigned_abs() <= 9_007_199_254_740_991)
+}
+
 /// Reads one parameter into the ranges, or says why its value is not one its
 /// field could hold.
 fn narrow(ranges: &mut VisitRanges, name: &str, value: &str) -> Option<&'static str> {
@@ -1454,7 +1635,8 @@ fn narrowed(query: &[(String, String)]) -> (VisitRanges, Vec<VisitIssue>) {
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
-        if !matches!(name.as_str(), "limit" | "offset" | "sort") && !asked.contains(&name.as_str())
+        if !matches!(name.as_str(), "limit" | "offset" | "after" | "sort")
+            && !asked.contains(&name.as_str())
         {
             asked.push(name);
         }
@@ -1751,7 +1933,7 @@ fn revised_by(current: &Visit, body: &Value) -> Value {
 
 // What each operation on a visit answers, with no web framework in it:
 //
-//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
+//   list     200 with a page: limit (1 to 200, default 50), from an offset or after a cursor, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
 //   read     200 with the record, or 404
 //   create   201 with the record and its location, or 422 with issues
 //   create_from_csv   every record of a file or none: 201 with how many, 400 with the row, or 422 with issues and their rows
@@ -1777,10 +1959,20 @@ fn revised_by(current: &Visit, body: &Value) -> Value {
 ///
 /// Each parameter in `FILTERS` is an end of a range: one that ends `.from` or `.to`
 /// narrows the list to the records that hold at least, or at most, the value
-/// given in the field named before it. Any other, `limit`, `offset` and `sort`
-/// apart, is a 422.
+/// given in the field named before it. Any other, `limit`, `offset`, `after`
+/// and `sort` apart, is a 422.
 /// `sort` names one of the fields in `VisitSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
+///
+/// A page says where the one after it starts, as `next`, where a record follows
+/// it: a cursor, which `after` takes back. The records after a cursor are the
+/// ones that follow its place in the order the list is in. Read from `next` to
+/// `next`, a list shows once every record that was there when the reading began
+/// and is still there, and one written meanwhile may be shown or not (`after_of`
+/// says why). An `offset` counts from the start again, and repeats a record or
+/// skips one when another is made or removed. `after` is a 422 with an
+/// `offset`, where it is no cursor, and where it was made under another order
+/// than the one asked for.
 ///
 /// `accept` is what the request's `Accept` header held: one that asks for `text/csv`
 /// (`asks_for_csv`) is answered with the same records as CSV, narrowed and
@@ -1792,11 +1984,23 @@ pub async fn list<R: VisitRepository>(
     accept: Option<&str>,
 ) -> Result<VisitAnswer, VisitStorageError> {
     let (ranges, mut issues) = narrowed(query);
-    // What is wrong with what narrows the list, then what is wrong with its order.
-    let sort = sort_of(query).unwrap_or_else(|unsorted| {
-        issues.push(unsorted);
-        None
-    });
+    // What is wrong with what narrows the list, then what is wrong with its order,
+    // then with where it is read on from. A place is a place in an order, so where
+    // the order asked for was refused there is none to read it in, and what is
+    // wrong with the order is said alone.
+    let (sort, after) = match sort_of(query) {
+        Ok(sort) => (
+            sort,
+            after_of(query, sort).unwrap_or_else(|unplaced| {
+                issues.push(unplaced);
+                None
+            }),
+        ),
+        Err(unsorted) => {
+            issues.push(unsorted);
+            (None, None)
+        }
+    };
 
     if !issues.is_empty() {
         return Ok(VisitAnswer::Refused(VisitProblem::Invalid { issues }));
@@ -1810,10 +2014,15 @@ pub async fn list<R: VisitRepository>(
     } else {
         (DEFAULT_LIMIT, MAX_LIMIT)
     };
-    let page = repository
+    let limit = whole_number(first(query, "limit"), fallback).clamp(1, most);
+    let mut page = repository
         .list(VisitListQuery {
-            limit: whole_number(first(query, "limit"), fallback).clamp(1, most),
+            // One more than the page, where the page is JSON: asked for and not shown.
+            // That it came back is how a page knows a record follows it, and so that it
+            // has a `next` to answer. A file has nowhere to say one, and asks for itself.
+            limit: if csv { limit } else { limit + 1 },
             offset: whole_number(first(query, "offset"), 0),
+            after,
             ranges,
             sort,
         })
@@ -1828,6 +2037,14 @@ pub async fn list<R: VisitRepository>(
         });
     }
 
+    // The last record the page shows, which is where the page after it starts.
+    let next = (page.items.len() > limit)
+        .then(|| page.items.get(limit - 1))
+        .flatten()
+        .and_then(|last| cursor_of(sort, last));
+
+    page.items.truncate(limit);
+    page.next = next;
     Ok(VisitAnswer::Listed(page))
 }
 

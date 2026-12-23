@@ -274,6 +274,7 @@ describe("the ends of a range, described", () => {
     expect(parameters(order).map(({ name }) => name)).toEqual([
       "limit",
       "offset",
+      "after",
       "sort",
       "status",
       "total",
@@ -339,6 +340,7 @@ describe("the ends of a range, described", () => {
     expect(taken.map(({ name }) => name)).toEqual([
       "limit",
       "offset",
+      "after",
       "sort",
       "total",
       "total.from",
@@ -353,10 +355,121 @@ describe("the ends of a range, described", () => {
     expect(paths(order, { operations: ["read", "create"] }).collection).not.toHaveProperty("get");
   });
 
+  it("come after the cursor a list is read on from, which is described with the page's `next`", () => {
+    const after = parameters(order).find(({ name }) => name === "after");
+
+    expect(after?.in).toBe("query");
+    expect(after?.schema).toEqual({ type: "string" });
+    expect(after?.description).toContain("the `next` a page of this list answered");
+    expect(after?.description).toContain("refused with `offset`");
+    // What reading on promises, and no more than that.
+    expect(after?.description).toContain(
+      "Read this way to its end, a list shows once every one of the orders that was there when the reading began and is still there. One written meanwhile may be shown or not.",
+    );
+    expect(after?.description).not.toContain("whatever has been written");
+
+    // How a list is watched for new records turns on where one lands in the
+    // list's own order. Reading on from an earlier `next` was once said of
+    // every list, and is so only where a record is stamped with its moment:
+    // with no stamp a new key is as likely before a place as after it.
+    const watched = (...stamps: readonly FieldNode[]): string =>
+      parameters([field("total", whole), ...stamps]).find(({ name }) => name === "after")
+        ?.description ?? "";
+
+    expect(watched(field("createdAt", instant, { readOnly: true }))).toContain(
+      "With no `sort` a new one is usually after the place reached, so to watch a list for new ones read on with no `sort` from an earlier `next` and drop what was already seen. A cursor is good for",
+    );
+    expect(watched()).toContain(
+      "With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for",
+    );
+    expect(watched()).not.toContain("earlier `next`");
+    expect(watched(field("createdOn", day, { readOnly: true }))).toContain(
+      "With no `sort` the list goes by the day each was made and then by its key, so a new one is anywhere among those of its day: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for",
+    );
+
+    // Every order of this list has a cursor: its one field of text is short.
+    const source = moduleOf([field("status", { kind: "string", max: { value: 20 } })]);
+
+    // Not among what a page has to have: the last page has none.
+    expect(source).toContain(
+      '"next":{"type":"string","description":"A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in."}},"required":["items","total"]}',
+    );
+    expect(source).not.toContain("has no cursor");
+  });
+
+  it("name the sorts a list has no cursor under, where `next`, `after` and `sort` are described", () => {
+    // `status` and `notes` are text with no maximum, and `code` is held to
+    // a length a cursor has room for.
+    const long = [
+      field("status", text),
+      field("code", { kind: "string", max: { value: 20 } }),
+      field("notes", text),
+    ];
+    const described = (name: string): string =>
+      parameters(long).find((parameter) => parameter.name === name)?.description ?? "";
+
+    expect(described("after")).toContain(
+      "Refused under a `sort` by `status` or `notes`: no page in that order gives a cursor, and it is read on by `offset`.",
+    );
+    expect(described("sort")).toContain(
+      "By `status` or `notes` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`.",
+    );
+    expect(moduleOf(long)).toContain(
+      "There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `status` or `notes`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes.",
+    );
+    // One is named alone, and three with a comma.
+    expect(
+      parameters([field("notes", text)]).find(({ name }) => name === "after")?.description,
+    ).toContain("under a `sort` by `notes`:");
+    expect(
+      parameters([field("a", text), field("b", text), field("c", text)]).find(
+        ({ name }) => name === "after",
+      )?.description,
+    ).toContain("under a `sort` by `a`, `b` or `c`:");
+  });
+
+  it("leave `after` and `next` out where no order has a cursor, and say why at `offset`", () => {
+    // The key is text with no maximum, and every cursor would hold it.
+    const keyed = [field("slug", text), field("code", { kind: "string", max: { value: 20 } })];
+    const listed = parameters(keyed, { key: "slug" });
+
+    expect(listed.map(({ name }) => name)).toEqual([
+      "limit",
+      "offset",
+      "sort",
+      "slug",
+      "code",
+      "slug.contains",
+      "code.contains",
+    ]);
+    expect(listed.find(({ name }) => name === "offset")?.description).toBe(
+      "How many to skip, which is the one way to say where a page starts: `total` says how far the list goes. This list has no cursor (a page has no `next`, and `after` is refused), since a cursor holds the key, and the key is text with no maximum length, or one over 256 characters, which would make a cursor too long to send back.",
+    );
+    expect(listed.find(({ name }) => name === "sort")?.description).not.toContain("cursor");
+    expect(moduleOf(keyed, { key: "slug" })).not.toContain("A cursor for the page after this one");
+    // A key held to the cap is described as it was.
+    const capped = parameters([field("slug", { kind: "string", max: { value: 256 } })], {
+      key: "slug",
+    });
+
+    expect(capped.map(({ name }) => name)).toContain("after");
+    expect(capped.find(({ name }) => name === "offset")?.description).toBe(
+      "How many to skip. Not with `after`, which is another way to say where a page starts.",
+    );
+  });
+
+  it("describe a uuid a list is narrowed by as one", () => {
+    const thread = parameters([
+      field("thread", { kind: "string", format: "uuid" }, { optional: true }),
+    ]).find(({ name }) => name === "thread");
+
+    expect(thread?.schema).toEqual({ type: "string", format: "uuid" });
+  });
+
   it("are there for a list that nothing else narrows", () => {
     expect(
       parameters([field("price", { kind: "number", integer: false })]).map(({ name }) => name),
-    ).toEqual(["limit", "offset", "sort", "price.from", "price.to"]);
+    ).toEqual(["limit", "offset", "after", "sort", "price.from", "price.to"]);
   });
 });
 

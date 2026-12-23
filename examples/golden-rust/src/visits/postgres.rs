@@ -13,12 +13,19 @@ use super::repository::{
 // bound as JSON. So what a column holds becomes what a record says, and back,
 // in one place: these statements.
 
-// A list's statement, whole but for what follows `order by`. A statement has to
+// A list's statement, whole but for what depends on the order it is in: what
+// follows `order by`, and before that the test for the rows that follow a place
+// in that order, which is where the list is read on from. A statement has to
 // be a `&'static str`, so each order a list can be in is joined to the rest
 // where the program is compiled. That takes a macro: `concat!` joins literals,
 // and a constant that holds one is not one.
+//
+// The place is one parameter, as JSON, the last, and null where the list is
+// read from its start. Each side of each comparison is what `order by`
+// compares, the place's put through the same expression as the column's, so a
+// page starts where the order says it does.
 macro_rules! listed {
-    ($order:literal) => {
+    ($after:literal, $order:literal) => {
         concat!(
             r#"select jsonb_build_object(
   'id', "id",
@@ -26,8 +33,10 @@ macro_rules! listed {
   'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "visits"
-where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz))
-order by "#,
+where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz)) and
+  "#,
+            $after,
+            "\norder by ",
             $order,
             r#"
 limit $7 offset $8"#
@@ -36,7 +45,10 @@ limit $7 offset $8"#
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
-const LIST: &str = listed!(r#"date_trunc('milliseconds', "created_at"), "id""#);
+const LIST: &str = listed!(
+    r#"($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))"#,
+    r#"date_trunc('milliseconds', "created_at"), "id""#
+);
 
 const COUNT: &str = r#"select count(*) from "visits" where ($1::bigint is null or "id" >= $1::bigint) and ($2::bigint is null or "id" <= $2::bigint) and ($3::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $3::timestamptz)) and ($4::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $6::timestamptz))"#;
 
@@ -51,20 +63,30 @@ fn listing(sort: Option<VisitSort>) -> &'static str {
     };
 
     match (by, descending) {
-        (VisitSortBy::Id, false) => listed!(r#""id""#),
-        (VisitSortBy::Id, true) => listed!(r#""id" desc"#),
-        (VisitSortBy::CreatedAt, false) => {
-            listed!(r#"date_trunc('milliseconds', "created_at"), "id""#)
-        }
-        (VisitSortBy::CreatedAt, true) => {
-            listed!(r#"date_trunc('milliseconds', "created_at") desc, "id""#)
-        }
-        (VisitSortBy::UpdatedAt, false) => {
-            listed!(r#"date_trunc('milliseconds', "updated_at"), "id""#)
-        }
-        (VisitSortBy::UpdatedAt, true) => {
-            listed!(r#"date_trunc('milliseconds', "updated_at") desc, "id""#)
-        }
+        (VisitSortBy::Id, false) => listed!(
+            r#"($9::jsonb is null or "id" > ($9::jsonb->>'id')::bigint)"#,
+            r#""id""#
+        ),
+        (VisitSortBy::Id, true) => listed!(
+            r#"($9::jsonb is null or "id" < ($9::jsonb->>'id')::bigint)"#,
+            r#""id" desc"#
+        ),
+        (VisitSortBy::CreatedAt, false) => listed!(
+            r#"($9::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))"#,
+            r#"date_trunc('milliseconds', "created_at"), "id""#
+        ),
+        (VisitSortBy::CreatedAt, true) => listed!(
+            r#"($9::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($9::jsonb->>'createdAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))"#,
+            r#"date_trunc('milliseconds', "created_at") desc, "id""#
+        ),
+        (VisitSortBy::UpdatedAt, false) => listed!(
+            r#"($9::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))"#,
+            r#"date_trunc('milliseconds', "updated_at"), "id""#
+        ),
+        (VisitSortBy::UpdatedAt, true) => listed!(
+            r#"($9::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($9::jsonb->>'updatedAt')::timestamptz) and "id" > ($9::jsonb->>'id')::bigint)))"#,
+            r#"date_trunc('milliseconds', "updated_at") desc, "id""#
+        ),
     }
 }
 
@@ -137,6 +159,16 @@ impl VisitRepository for PostgresVisitRepository {
         // One value for each filter and each end of a range, and none where the list
         // is not narrowed by it:
         // the statement is the same text whatever was asked.
+        // Where the list is read on from, as JSON, and null from its start: every
+        // statement of the list takes it, whichever order it is in. The key goes in
+        // under its own name, beside what the place holds. The total is of every row
+        // the list has, wherever the page starts.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("id".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
         let items: Vec<Json<Visit>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.ranges.id.from)
             .bind(query.ranges.id.to)
@@ -146,6 +178,7 @@ impl VisitRepository for PostgresVisitRepository {
             .bind(query.ranges.updated_at.to.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
+            .bind(from)
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
@@ -161,6 +194,7 @@ impl VisitRepository for PostgresVisitRepository {
         Ok(VisitPage {
             items: items.into_iter().map(|Json(record)| record).collect(),
             total: usize::try_from(total).unwrap_or_default(),
+            next: None,
         })
     }
 

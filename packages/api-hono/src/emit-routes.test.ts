@@ -484,3 +484,23 @@ describe("a list asked for as CSV", () => {
     expect(unlisted).not.toContain('c.header("Vary", "Accept", { append: true });');
   });
 });
+
+describe("what the summary says a list is read on by", () => {
+  it("names `?after` only where some order of the list has a cursor", () => {
+    // The key the server adds is a uuid, which every cursor has room for.
+    expect(routes([field("total", text)], { operations: ["list"] })).toContain(
+      "?limit (1 to 200, default 50), ?offset or ?after, ?sort, and its filters",
+    );
+
+    // A key of text with no maximum length is in every cursor, so no order of
+    // this list has one and every `after` is a 422. A summary that offered
+    // one would disagree with the handlers beside it, which say an offset only.
+    const keyed = routes([field("slug", text), field("total", text)], {
+      key: "slug",
+      operations: ["list"],
+    });
+
+    expect(keyed).toContain("?limit (1 to 200, default 50), ?offset, ?sort, and its filters");
+    expect(keyed).not.toContain("?after");
+  });
+});
