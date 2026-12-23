@@ -6,12 +6,17 @@ import {
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
+  HOLD_GIVEN,
   NUMBER_HELPERS,
+  OF_GIVEN,
   PATTERN_OF,
   SUBMIT_OUTCOME_TYPE,
   blankRowsTable,
   dateEncodingsTable,
   emptyValuesTable,
+  givenHook,
+  givenOf,
+  givenSection,
   handlesSection,
   pathsSection,
   section,
@@ -106,10 +111,21 @@ const errorsOf = (values: ${names.valuesType}): Dict<string> => {
   return result.success
     ? {}
     : result.error.issues.reduce<Dict<string>>((errors, issue) => {
-        const key = issue.path.map(String).join(".");
+        ${
+          givenOf(input).length === 0
+            ? `const key = issue.path.map(String).join(".");
 
         // The first issue per field is the one shown.
-        return key in errors ? errors : { ...errors, [key]: issue.message };
+        return key in errors ? errors : { ...errors, [key]: issue.message };`
+            : `const path = issue.path.map(String).join(".");
+        // A given field has no control to stand beside, so what is wrong with
+        // one is the form's own.
+        const ofForm = ${OF_GIVEN}(path, issue.message);
+        const key = ofForm === undefined ? path : "";
+
+        // The first issue per field is the one shown.
+        return key in errors ? errors : { ...errors, [key]: ofForm ?? issue.message };`
+        }
       }, {});
 };
 ${section("Store")}
@@ -279,7 +295,10 @@ ${when(
 }));
 `;
 
-const hooksSection = (names: StoreNames, usage: Usage): string => `
+const hooksSection = (input: StateAdapterInput, names: StoreNames, usage: Usage): string => {
+  const given = givenHook(input, names);
+
+  return `
 ${section("Hooks")}
 ${when(
   usage.reads,
@@ -294,8 +313,8 @@ const useError = (path: string): string | undefined =>
   );
 `,
 )}${when(
-  usage.control,
-  `
+    usage.control,
+    `
 // Each selector returns one field's slice, so a keystroke re-renders that
 // field's control and nothing else.
 const useBinding = (path: ${names.pathType}) => ({
@@ -305,9 +324,9 @@ const useBinding = (path: ${names.pathType}) => ({
   blur: ${names.store}((state) => state.blur),
 });
 `,
-)}${when(
-  usage.text,
-  `
+  )}${when(
+    usage.text,
+    `
 export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): FieldHandle<string> => {
   const { value, error, setValue, blur } = useBinding(path);
 
@@ -320,9 +339,9 @@ export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.number,
-  `
+  )}${when(
+    usage.number,
+    `
 export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType}): FieldHandle<string> => {
   const { value, error, setValue, blur } = useBinding(path);
   // The text as typed, honoured only while the store still holds what it
@@ -359,9 +378,9 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
   };
 };
 `,
-)}${when(
-  usage.boolean,
-  `
+  )}${when(
+    usage.boolean,
+    `
 export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType}): FieldHandle<boolean> => {
   const { value, error, setValue, blur } = useBinding(path);
 
@@ -374,9 +393,9 @@ export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType
   };
 };
 `,
-)}${when(
-  usage.choice,
-  `
+  )}${when(
+    usage.choice,
+    `
 export const ${names.hooks.choice.name} = (
   path: ${names.hooks.choice.pathType},
   options: readonly ${names.optionType}[],
@@ -399,9 +418,9 @@ export const ${names.hooks.choice.name} = (
   };
 };
 `,
-)}${when(
-  usage.date,
-  `
+  )}${when(
+    usage.date,
+    `
 export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): FieldHandle<string> => {
   const { value, error, setValue, blur } = useBinding(path);
   const encoding = dateEncodings[patternOf(path)] ?? "iso-date";
@@ -416,9 +435,9 @@ export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.list,
-  `
+  )}${when(
+    usage.list,
+    `
 export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => {
   // Two primitive-ish selections rather than one derived array: a selector that
   // builds a fresh array on every call would re-render forever.
@@ -436,9 +455,9 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
   };
 };
 `,
-)}${when(
-  usage.variant,
-  `
+  )}${when(
+    usage.variant,
+    `
 export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
   const union = unions[patternOf(path)];
   const tagPath = branchPath(path);
@@ -471,8 +490,18 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
   };
 };
 `,
-)}
-export const ${names.form} = (): FormHandle => {
+  )}${when(
+    givenOf(input).length > 0,
+    `
+// Takes what the form is given now, and asks the schema again: its verdict was
+// about what the form was given before.
+const ${HOLD_GIVEN} = (given: ${names.givenType}): void => {
+  held.given = given;
+  ${names.store}.setState((state) => ({ errors: errorsOf(state.values) }));
+};
+`,
+  )}
+export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect}
   const submitting = ${names.store}((state) => state.submitting);
   const edited = ${names.store}((state) => state.values !== state.opened);
   const error = ${names.store}(
@@ -486,30 +515,33 @@ export const ${names.form} = (): FormHandle => {
     edited,
     error,
     handleSubmit: (onValid) => (event) => {
-      event.preventDefault();
+      event.preventDefault();${given.submit}
       void submit(onValid);
     },
     reset: (values) => reset(values),
   };
 };
 `;
+};
 
 /** The state module's source. Unformatted; the CLI runs Prettier over it. */
 export const emitStore = (input: StateAdapterInput, names: StoreNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
   const checked = checkedSchema(input, BLANKS);
+  const given = givenOf(input).length > 0;
+  const fromReact = [...(given ? ["useEffect"] : []), ...(usage.number ? ["useState"] : [])];
 
-  return `${when(usage.number, `import { useState } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
+  return `${when(fromReact.length > 0, `import { ${fromReact.join(", ")} } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 import { create } from "zustand";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
-${valuesSection(input, names, BLANKS)}${pathsSection(
+${valuesSection(input, names, BLANKS)}${givenSection(input, names)}${pathsSection(
     bindings,
     names,
     usage,
     `They are in the store; bind them through \`${names.store}\`.`,
   )}
 ${DICT_TYPE}
-${when(usage.patterns, section("Field tables"))}${tablesSection(bindings, usage)}${helpersSection(usage)}${checked.source}${storeSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+${when(usage.patterns, section("Field tables"))}${tablesSection(bindings, usage)}${helpersSection(usage)}${checked.source}${storeSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

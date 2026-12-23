@@ -147,7 +147,7 @@ export const caller = async (roles: readonly string[]): Promise<Caller> => {
 
   return {
     settings: toldOf(provider),
-    viewer: { kind: "signed-in", roles },
+    viewer: { kind: "signed-in", subject: SOMEBODY, roles },
     // As `src/web/session.ts` sends one: the token written over whatever was
     // there under the same name.
     fetch: (input, init) => {

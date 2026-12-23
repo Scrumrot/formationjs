@@ -1,3 +1,4 @@
+import { withArticle } from "@formationjs/core";
 import type { RelatedKey, RelatedTarget } from "./list-page.js";
 import { quoted } from "./sayings.js";
 
@@ -134,7 +135,7 @@ export const relatedOptionsType = (
   noun: string,
   fields: readonly RelatedField[],
 ): string => `/**
- * What the page is handed for each field of a ${noun} that points at another
+ * What the page is handed for each field of ${withArticle(noun)} that points at another
  * resource's record. Each is optional: a field with none is shown and typed
  * as the key it holds.
  */
@@ -142,7 +143,7 @@ export type ${name} = Readonly<{
 ${fields
   .map(
     (related) =>
-      `  /** The ${related.to.noun} a ${noun}'s ${quoted(related.field)} points at. */
+      `  /** The ${related.to.noun} ${withArticle(noun)}'s ${quoted(related.field)} points at. */
   ${keyed(related.field)}?: Related<${related.key}, ${itemType(related)}${askedTypes(related)}> | undefined;`,
   )
   .join("\n")}

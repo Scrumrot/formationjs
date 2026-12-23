@@ -86,6 +86,6 @@ export const asTheProxy = (sent: HeadersInit | undefined, certified: boolean): H
 export const caller = (roles: readonly string[]): Promise<Caller> =>
   Promise.resolve({
     settings: toldOf({ [JANE]: roles }),
-    viewer: { kind: "signed-in", roles },
+    viewer: { kind: "signed-in", subject: JANE, roles },
     fetch: (input, init) => fetch(input, { ...init, headers: asTheProxy(init?.headers, true) }),
   });

@@ -69,5 +69,46 @@ export const singularize = (label: string): string => {
   return [...words.slice(0, -1), singular].join(" ");
 };
 
+/**
+ * A vowel letter said as "you" (User, Unit, URL, Euro). After "uni" the words
+ * are named, because "un" before an "i" is as often the negative, said as a
+ * vowel: an UnimprovedLot, an UnidentifiedVehicle.
+ */
+const SAID_AS_YOU =
+  /^(uni(t|on|que|vers|form|code|f[iy]|corn|son|lateral|cycle|x)|us[aeu]|util|ur[il]|uuid|eu)/i;
+
+/**
+ * "One" and "once", said as "won". The case is read, which the other lists do
+ * not do: a name is written in words that each start with a capital, and
+ * "OnEvent" is "on" and "event".
+ */
+const SAID_AS_WON = /^([Oo]n(e|ce)(?![a-z])|ONE)/;
+
+/** An "h" that is not said at all. */
+const SILENT_H = /^(hour|honest|heir|honou?r)/i;
+
+/**
+ * "a" or "an", by the first letter of what follows it. Messages and generated
+ * comments are read by people, and a name put after a fixed "a" was "A Order"
+ * for every resource that begins with a vowel.
+ *
+ * By the letter, but for the three lists above. They are the beginnings that
+ * names of resources, fields and kinds of value really have ("an User", "an
+ * URL" and "an union" are what the letter alone wrote), and they are short on
+ * purpose. They are not English: a name neither has goes by its letter and may
+ * come out wrong, which costs a sentence its polish and nothing else.
+ */
+export const article = (name: string): "a" | "an" =>
+  SILENT_H.test(name) ||
+  (/^[aeiou]/i.test(name) && !SAID_AS_YOU.test(name) && !SAID_AS_WON.test(name))
+    ? "an"
+    : "a";
+
+/** A name with its article, inside a sentence: "an Order". */
+export const withArticle = (name: string): string => `${article(name)} ${name}`;
+
+/** The same where the sentence starts with it: "An Order". */
+export const startingWithArticle = (name: string): string => capitalize(withArticle(name));
+
 /** Whether `name` can be written bare as an object key or a member access. */
 export const isIdentifier = (name: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);

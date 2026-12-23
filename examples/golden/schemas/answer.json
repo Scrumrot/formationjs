@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Answer",
+  "type": "object",
+  "required": ["id", "threadId", "questionId", "body"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "threadId": { "type": "string", "format": "uuid", "title": "Thread" },
+    "questionId": { "type": "integer", "minimum": 1, "title": "Question" },
+    "source": {
+      "type": "object",
+      "required": ["channel"],
+      "properties": {
+        "channel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ref": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "askedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "required": ["shared"],
+      "properties": { "shared": { "type": "boolean" } }
+    },
+    "internal": { "type": "boolean" },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "confidence": { "type": "integer", "minimum": 0, "maximum": 100 }
+  }
+}

@@ -45,6 +45,7 @@ import {
   TRY_LOCK_MIGRATIONS,
   UNLOCK_MIGRATIONS,
   WAITING_TO_MIGRATE,
+  applyingNotice,
   auditExtension,
   auditNotice,
   closedWithin,
@@ -52,6 +53,7 @@ import {
   databaseUrlIsEmpty,
   inALine,
   migrate,
+  migratesEmbedded,
   migrationStatus,
   openConfiguredDatabase,
   openDatabase,
@@ -3570,8 +3572,14 @@ describe("the record of who changed what", () => {
   // then no handler runs: nobody is told the record is not there, and nothing
   // is kept of the attempt to change it. So this is asked through the
   // framework, by a key that such a limit stops unless the app lifted it.
+  //
+  // One answer may be another than the 404, and is by the handler all the
+  // same: a replace under a key its client chooses. The address's key is
+  // written into the body before the body is judged, so where the schema
+  // holds that key to a length the body is refused for it (422, at the key),
+  // and that is what is on record.
   it.each(askedOfOne)(
-    "has what was tried on one of $resource by a key 300 characters long on record, as the 404 it was",
+    "has what was tried on one of $resource by a key 300 characters long on record, as it was answered",
     async (example) => {
       const audit = vi.fn<Audit>();
       const ask = await serving(memoryRepositories(), everyRole, audit);
@@ -3581,13 +3589,12 @@ describe("the record of who changed what", () => {
       const deletes = example.operations.includes("delete");
 
       const read = reads ? [(await send(ask, "GET", one)).status] : [];
-      const replaced = replaces
-        ? [
-            (await send(ask, "PUT", one, example.bodies.replace)).status,
-            (await send(ask, "PATCH", one, {})).status,
-          ]
-        : [];
+      const put = replaces ? await send(ask, "PUT", one, example.bodies.replace) : undefined;
+      const revised = replaces ? [(await send(ask, "PATCH", one, {})).status] : [];
       const deleted = deletes ? [(await send(ask, "DELETE", one)).status] : [];
+      // Only where the example's own body holds its key, which is where a
+      // client chooses it, and only as the refusal of that one field.
+      const judged = put?.status === 422 && example.key in ((example.bodies.create ?? {}) as Body);
 
       const entry = {
         resource: example.resource,
@@ -3600,12 +3607,17 @@ describe("the record of who changed what", () => {
 
       // Answered by the handlers, each of them: a router that gave up on the
       // key answers something else, in its own words.
-      expect([...read, ...replaced, ...deleted].filter((status) => status !== 404)).toEqual([]);
+      expect(put ?? { status: 404 }).toMatchObject(
+        judged
+          ? { status: 422, body: { error: "invalid", issues: [{ path: example.key }] } }
+          : { status: 404 },
+      );
+      expect([...read, ...revised, ...deleted].filter((status) => status !== 404)).toEqual([]);
       expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toStrictEqual([
         ...(reads ? [{ ...entry, operation: "read" }] : []),
         ...(replaces
           ? [
-              { ...entry, operation: "update" },
+              { ...entry, operation: "update", status: judged ? 422 : 404 },
               { ...entry, operation: "revise" },
             ]
           : []),
@@ -5109,6 +5121,43 @@ describe("a database the server sets up itself", () => {
 
       expect(await setUp(database, "migrations")).toEqual({ kind: "left", pending: [] });
     }));
+});
+
+// The one start that migrates a database with something in it, and how
+// narrow that is kept.
+describe("a start that migrates the embedded database", () => {
+  const developing = ["node", "src/server.ts", "--migrate-embedded"];
+
+  it("is one that asks to by name, with no DATABASE_URL", () => {
+    expect(migratesEmbedded(developing, {})).toBe(true);
+    expect(migratesEmbedded(["node", "dist/server.js"], {})).toBe(false);
+  });
+
+  it("is never one that is pointed at a database, whatever it asks for", () => {
+    ["postgres://localhost/app", ""].forEach((url) =>
+      expect(migratesEmbedded(developing, { DATABASE_URL: url }), url).toBe(false),
+    );
+  });
+
+  it("names each file it is about to apply, and says nothing with none", () => {
+    expect(applyingNotice(["0002_drop_note.sql", "0003_add_due.sql"]).join("\n")).toContain(
+      "Applying 0002_drop_note.sql, 0003_add_due.sql from migrations/ to the embedded database",
+    );
+    expect(applyingNotice([])).toEqual([]);
+  });
+
+  it("is what npm run dev asks for, and no other script", () => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as Readonly<{
+      scripts: Readonly<Record<string, string>>;
+    }>;
+    const asking = Object.entries(scripts).filter(([, script]) =>
+      script.includes("--migrate-embedded"),
+    );
+
+    // A script of the project's own may ask for it too, if it is one to
+    // develop with. What is deployed is started by `start`, or as the image is.
+    expect(asking.map(([name]) => name).filter((name) => !name.startsWith("dev"))).toEqual([]);
+  });
 });
 
 // The extension that records statements (`auditExtension`, in

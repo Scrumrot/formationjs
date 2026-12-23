@@ -1,3 +1,4 @@
+import { article } from "@formationjs/core";
 import type { MappedColumn } from "@formationjs/db-postgres";
 import {
   IMPORT_REFUSALS,
@@ -517,8 +518,6 @@ const listing = (
   "}",
   "",
 ];
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /**
  * What reads, off an error sqlx hands back, which foreign key refused a

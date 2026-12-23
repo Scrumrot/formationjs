@@ -6,11 +6,16 @@ import {
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
+  FIRST_OF_GIVEN,
+  HOLD_GIVEN,
   NUMBER_HELPERS,
   PATTERN_OF,
   blankRowsTable,
   dateEncodingsTable,
   emptyValuesTable,
+  givenHook,
+  givenOf,
+  givenSection,
   handlesSection,
   pathsSection,
   section,
@@ -189,7 +194,11 @@ const useError = (path: string): string | undefined =>
 `,
 )}`;
 
-const hooksSection = (names: FormNames, usage: Usage): string => `
+const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => {
+  const given = givenHook(input, names);
+  const gives = givenOf(input).length > 0;
+
+  return `
 ${section("Hooks")}
 ${when(
   usage.control,
@@ -219,8 +228,8 @@ const useBinding = (path: ${names.pathType}) => {
 };
 `,
 )}${when(
-  usage.text,
-  `
+    usage.text,
+    `
 export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): FieldHandle<string> => {
   const { name, value, error, change, blur } = useBinding(path);
 
@@ -233,9 +242,9 @@ export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.number,
-  `
+  )}${when(
+    usage.number,
+    `
 export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType}): FieldHandle<string> => {
   const { name, value, error, change, blur } = useBinding(path);
   // The text as typed, honoured only while the form still holds what it
@@ -272,18 +281,18 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
   };
 };
 `,
-)}${when(
-  usage.boolean,
-  `
+  )}${when(
+    usage.boolean,
+    `
 export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType}): FieldHandle<boolean> => {
   const { name, value, error, change, blur } = useBinding(path);
 
   return { name, value: value === true, error, setValue: change, onBlur: blur };
 };
 `,
-)}${when(
-  usage.choice,
-  `
+  )}${when(
+    usage.choice,
+    `
 export const ${names.hooks.choice.name} = (
   path: ${names.hooks.choice.pathType},
   options: readonly ${names.optionType}[],
@@ -304,9 +313,9 @@ export const ${names.hooks.choice.name} = (
   };
 };
 `,
-)}${when(
-  usage.date,
-  `
+  )}${when(
+    usage.date,
+    `
 export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): FieldHandle<string> => {
   const { name, value, error, change, blur } = useBinding(path);
   const encoding = dateEncodings[patternOf(path)] ?? "iso-date";
@@ -321,9 +330,9 @@ export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.list,
-  `
+  )}${when(
+    usage.list,
+    `
 export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => {
   const name = nameOf(path);
   // Only the row count: typing in a row must not re-render the list.
@@ -365,9 +374,9 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
   };
 };
 `,
-)}${when(
-  usage.variant,
-  `
+  )}${when(
+    usage.variant,
+    `
 export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
   const union = unions[patternOf(path)];
   const name = nameOf(path);
@@ -414,7 +423,7 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
   };
 };
 `,
-)}
+  )}
 /** As much of a field's record as says whether a server has spoken about it. */
 type ServerJudged = Readonly<{ errorMap?: Readonly<{ onServer?: unknown }> }>;
 
@@ -428,12 +437,25 @@ const release = (about: (name: string) => boolean): void =>
         errorMap: { ...meta?.errorMap, onServer: undefined },
       })),
     );
-
-export const ${names.form} = (): FormHandle => {
+${when(
+  gives,
+  `
+/**
+ * Takes what the form is given now, and asks the schema again. TanStack Form
+ * will not submit a form it counts invalid, and a verdict on what the form
+ * was given before would go on counting: no control is there to be edited.
+ */
+const ${HOLD_GIVEN} = (given: ${names.givenType}): void => {
+  held.given = given;
+  void untyped.validate("change");
+};
+`,
+)}
+export const ${names.form} = (${given.parameter}): FormHandle => {
   // What \`useForm()\` does for a form it owns: announces it to the devtools
   // while this component is mounted. \`mount\` returns its own cleanup.
   useEffect(() => ${names.instance}.mount(), []);
-
+${given.effect}
   const submitting = useStore(untyped.store, (state) => state.isSubmitting);
   const edited = useStore(untyped.store, (state) => state.isDirty);
   const error = useStore(
@@ -445,7 +467,15 @@ export const ${names.form} = (): FormHandle => {
       // field) are under the empty key. Held back until a submit, like a
       // field's error is held back until the field is left.
       (state.submissionAttempts > 0
-        ? messageOf((state.errorMap.onChange as Readonly<Record<string, unknown>> | undefined)?.[""])
+        ? ${when(gives, "(")}messageOf((state.errorMap.onChange as Readonly<Record<string, unknown>> | undefined)?.[""])${when(
+          gives,
+          ` ??
+          // And those about a given field, which has no control to stand beside.
+          ${FIRST_OF_GIVEN}(
+            state.errorMap.onChange as Readonly<Record<string, unknown>> | undefined,
+            messageOf,
+          ))`,
+        )}
         : undefined),
   );
 
@@ -460,7 +490,7 @@ export const ${names.form} = (): FormHandle => {
       // counts invalid: nothing could be sent again until something was
       // edited, though the server may no longer say what it said.
       release(() => true);
-      untyped.setErrorMap({ onServer: undefined });
+      untyped.setErrorMap({ onServer: undefined });${given.submit}
       void ${names.instance}.handleSubmit({
         onValid: async (data) => {
           const placed = placedIssues(await onValid(data));
@@ -492,12 +522,14 @@ export const ${names.form} = (): FormHandle => {
   };
 };
 `;
+};
 
 /** The state module's source. Unformatted; the CLI runs Prettier over it. */
 export const emitForm = (input: StateAdapterInput, names: FormNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
   const checked = checkedSchema(input, BLANKS);
+  const given = givenOf(input).length > 0;
 
   return `import {
   ${libraryImports(usage)},
@@ -506,10 +538,10 @@ import { ${reactImports(usage)} } from "react";
 import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
-${valuesSection(input, names, BLANKS)}${pathsSection(
+${valuesSection(input, names, BLANKS)}${givenSection(input, names, "bracketed")}${pathsSection(
     bindings,
     names,
     usage,
     `They are in the form; reach them with \`${names.instance}.getFieldValue\` and \`${names.instance}.setFieldValue\`.`,
-  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

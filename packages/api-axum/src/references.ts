@@ -1,3 +1,4 @@
+import { article } from "@formationjs/core";
 import type { KeyType, Reference, Resource } from "@formationjs/resource";
 import { supports } from "@formationjs/resource";
 import {
@@ -104,8 +105,6 @@ const pointsAtItself = (resource: Resource): boolean =>
   resource.referencedBy.some((referrer) => referrer.from.name === resource.name);
 
 const ARC = "std::sync::Arc";
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /** A field as the struct a body is read into names it. */
 const planned = (plan: ModelPlan, name: string): FieldPlan | undefined =>

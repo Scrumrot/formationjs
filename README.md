@@ -201,10 +201,12 @@ Under both, an error replaces the description under a control while it is showin
 
 ### Regenerating
 
-Generated files are yours to edit. formation records a hash of what it wrote in
-`.formation/manifest.json`; re-running regenerates files you have not touched and refuses
-(writing nothing) if any file was edited, unless you pass `--force`. Commit the manifest so
-the rule holds for your teammates too.
+formation records a hash of what it wrote in `.formation/manifest.json`; re-running
+regenerates files you have not touched and refuses (writing nothing) if any file was
+edited, unless you pass `--force`. So code of your own goes in a file beside a generated
+one, and each says so at its top. A migration is the one file written once: it is yours to
+edit, and no run writes it again. Commit the manifest so the rule holds for your teammates
+too.
 
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
@@ -509,23 +511,41 @@ position: sections, columns and order, and no coordinates.
   top-level fields, in the order they are drawn) and may have a `title`, `columns` (1, 2
   or 3; left out, 1) and `wide` (those of its fields that take a whole row). Columns
   become one on a narrow screen.
+- `given` is the fields the form does not ask for, because the screen that draws it knows
+  them: the thread a message is in, the question an answer is to. See below.
 - `list` is the fields that are the columns of the table, in order. A field not named
   has no column.
+- `details` is the fields one record read on its own shows, in order, in place of the
+  form's sections. A field not named is not shown.
 
 A field the form's layout does not name is never dropped. It is drawn after the sections,
 in the schema's order, and the run says which fields those are (`project/layout-unplaced`,
 an `info`). So a field added to the schema later shows up in the form with nothing done.
-A record's own page is read in the same sections, and the dialog the form opens in is as
-wide as its widest section needs.
+With no `details`, a record's own page is read in the same sections. The dialog the form
+opens in is as wide as its widest section needs.
+
+**A form that is given a field** draws no control for it and takes its value as a prop,
+typed from the schema. With `"given": ["threadId", "questionId"]` on an answer:
+
+```tsx
+<AnswerForm given={{ threadId, questionId }} onSubmit={save} />
+```
+
+The given values are checked with what is typed and sent with it. What the schema or the
+server says of one is shown as the form's own error, under the field's label, since there
+is no control for it to stand beside. The resource's list page shows every record and
+knows no one thread, so it has no New button, and no Import. Edit stays: the record has
+the values. A field is in `given` or in a section of `form`, and not in both. The table
+and the details still show it, unless `list` and `details` say otherwise.
 
 Only a record's top-level fields are placed. A group or a list is one unit: it is placed
 by its name and laid out inside as it always is. A name that is not a field the form has
-(one the server fills in, say), or not one a table can show, is refused with
-`project/config-invalid` at its place in the config, with the fields that can be named.
-So is a field named twice, and an unknown key under either. A `layout` for a form or a
-table that is not written is said with a warning and does nothing. With no `layout` a
-resource is written exactly as it was before there was one. It is drawn under `mui`,
-`mui@7`, `mui@9` and `shadcn`.
+(one the server fills in, say), or not one a table or a record's page can show, is
+refused with `project/config-invalid` at its place in the config, with the fields that can
+be named. So is a field named twice, and an unknown key. A `layout` for a form, a table or
+a record's page that is not written is said with a warning and does nothing. With no
+`layout` a resource is written exactly as it was before there was one. It is drawn under
+`mui`, `mui@7`, `mui@9` and `shadcn`.
 
 **Beside a service in Rust** the section takes one key more, `out`, because a resource's
 folder there is a module of the crate and TypeScript does not go in it:
@@ -646,7 +666,10 @@ The created service applies each file as one transaction, so a file must not hol
 `BEGIN` or `COMMIT`, nor a statement that cannot run inside a transaction. Starting the
 server sets up a database that has no tables at all. Any other database is left alone:
 with migrations pending the server stops and says to run `npm run migrate`, which is also
-what brings in a database that has tables and no record of what was applied to it.
+what brings in a database that has tables and no record of what was applied to it. The
+exception is `npm run dev` with no `DATABASE_URL`: it applies what is pending to the
+embedded database, a migration that deletes data included, and starts the API again when
+`sync` writes one.
 
 Two tests are behind it. For a series of schema changes, a database migrated step by step
 is compared, catalog to catalog in a real Postgres, with one created fresh from the final
@@ -1114,15 +1137,15 @@ With `--auth oidc` the app signs somebody in, and nothing about it assumes how t
 who they are: that is the identity provider's business (a password, a second factor, a
 certificate on a card). `src/web/session.ts` is the app's half, the authorization code
 flow with PKCE as a public client. The token is kept in memory only, so a reload asks the
-provider again, without a click. The viewer's roles are not read out of the token: the app
-asks the service (`/whoami`) and shows a page or a button only to a viewer the service's
-own rule lets through. A request answered 401 on any page sends the app back to asking
-the viewer to sign in. `npm run dev` starts a provider to develop against beside the two
-halves (`dev/identity.ts`): it asks for no password, offers the roles the project's rules
-name, listens on the developer's machine only and sends a browser back only there, so
-trying the app as each kind of user needs no Keycloak installed. Set `OIDC_ISSUER` and it
-is not started, and both halves use the real one. With `--auth none`, which is the
-default, nobody signs in and none of this is in the project.
+provider again, without a click. The viewer's subject and roles are not read out of the
+token: the app asks the service (`/whoami`) and shows a page or a button only to a viewer
+the service's own rule lets through. A request answered 401 on any page sends the app back
+to asking the viewer to sign in. `npm run dev` starts a provider to develop against beside
+the two halves (`dev/identity.ts`): it asks for no password, offers the roles the
+project's rules name, listens on the developer's machine only and sends a browser back
+only there, so trying the app as each kind of user needs no Keycloak installed. Set
+`OIDC_ISSUER` and it is not started, and both halves use the real one. With `--auth none`,
+which is the default, nobody signs in and none of this is in the project.
 
 A language is a template of its own and not a layer of another: nothing of a Node
 project (its manifest, its compiler settings, its entry point) is a file a Rust crate
@@ -1778,6 +1801,71 @@ picked as its bytes (a file past 5 MiB is not sent), and says how many records w
 or that none was and why: each issue by its row and column, the first 10 of them and how
 many there are. Stored, the list is read again from its start.
 
+A list can also be followed. A resource whose entry in `formation.config.json` says
+`"follow": true` offers its list as server-sent events: ask the list's own address with
+`Accept: text/event-stream` and the list's filters. The answer is the records the list has,
+oldest first, then an event that says it has caught up, then each new record, usually within
+about two seconds of its being stored, for as long as the connection is open. The client
+reads it with `fetch`, in a browser and in Node. One call is one connection, so whoever wants
+the list for longer calls again:
+
+```ts
+type Place = Readonly<{ after?: string }>;
+
+const following = async (place: Place, stop: AbortSignal): Promise<void> => {
+  const reply = await client.follow(
+    { ...place, filter: { threadId } },
+    // Kept by key: after a reconnect a record can be told again.
+    (event) => (event.kind === "record" ? keep(event.record) : caughtUp()),
+    stop,
+  );
+
+  switch (reply.kind) {
+    case "ended": // Closed in order, after a quarter of an hour at the most.
+      return following(reply, stop);
+    case "cut":
+      await pause(2_000);
+      return following(reply, stop);
+    case "busy":
+      await pause(reply.retryAfter * 1_000);
+      return following(place, stop);
+    case "unreachable":
+      await pause(5_000);
+      return following(place, stop);
+    default: // Stopped, refused, or not answered by these routes.
+      return;
+  }
+};
+```
+
+Every batch is read from the database for the caller as they are at that moment: they are
+identified again, `"access"` is asked again, and the rule under `"records"` is in the
+statement. So a stream gives nobody a record the list would not give them then, and it
+closes within a few seconds of a token running out, on a page nobody is touching too. What
+is already written to the connection cannot be taken back. Where reads are put on record
+(`"audit"`), each batch is an entry of its own, a `list` under the one request, and is kept
+before the batch is sent.
+
+It sends new records only. It does not say that a record was changed or deleted, that one
+stopped being the caller's, or that they were given an older one: read the list again for
+those. On one connection a record is sent once. After a reconnect it can be sent again. A
+record whose write took more than 30 seconds to become visible can be missed, and so can
+one stamped by something other than the database's clock. After a burst of more than 10,000
+new records, the next can be half a minute late.
+
+It needs a TypeScript API (`--api axum` is refused) and a list whose records carry a
+required `createdAt` the server fills, as a date and time. `sync` refuses the rest with
+`resource/follow-unusable`. Each open stream costs one statement every two seconds, and no
+index serves the list's order, so follow a list narrowed by a field that points at another
+record. All the followed lists of a process have at most four statements in flight. A process
+holds 200 streams of a resource (past that, a 503) and 6 of them for one caller (a 429),
+each with `Retry-After`. Each stream is a connection, and a browser gives a site six where
+nothing in front speaks HTTP/2. `createApp` takes a last argument, `following`, with the
+clock and the pause for tests, and `leaving`, a signal that closes every stream in order when
+the process is about to stop. The `src/server.ts` a project is created with does not pass it
+yet, so a stop waits for the streams and then cuts them, and the client goes on from its
+place.
+
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |
 | `--api <id>`    | what answers HTTP: `hono`, `express`, `fastify`, or `axum` for Rust (below)             |
@@ -2381,8 +2469,9 @@ answered 422 at create.
   is checked two ways: against the OpenAPI specification's own schema, and by validating
   the server's real answers against what the document says of each.
 
-What this does not do yet (authorization, relations between resources, a filter by any
-of several values, a search across fields or with an index behind it) is listed in
+What this does not do yet (rules about records in Rust, or in the pages of an app; a
+table of its own for a nested list, or for a link between two resources; a filter by any
+of several values; a search across fields or with an index behind it) is listed in
 [`docs/product.md`](./docs/product.md), with the plan for the whole project generator this
 is the first server-side piece of.
 

@@ -197,6 +197,9 @@ const renderList = (list: ListField, parts: PathParts, context: Context): Render
   };
 };
 
+/** The form's prop for the values of the fields it draws no control for. */
+const GIVEN = "given";
+
 /** The form's prop for what each field that points at a record may be picked from. */
 const CHOICES = "choices";
 
@@ -263,7 +266,7 @@ const renderField = (field: FieldNode, parts: PathParts, context: Context): Rend
   if (kind !== undefined) {
     const control = context.ui.control({ kind, field, path: pathExpr(parts) });
     const pick = pickKindOf(field);
-    const given = member(ref(CHOICES), lastSegment(field));
+    const offered = member(ref(CHOICES), lastSegment(field));
 
     return {
       // Picked from what the form was handed for it, and typed as it always
@@ -273,12 +276,12 @@ const renderField = (field: FieldNode, parts: PathParts, context: Context): Rend
         pick === undefined
           ? control
           : when(
-              isDefined(given),
+              isDefined(offered),
               context.ui.pick({
                 kind: pick,
                 field,
                 path: pathExpr(parts),
-                from: given,
+                from: offered,
                 clearable: field.optional || field.nullable,
                 noun: nounOf(field),
               }),
@@ -514,6 +517,19 @@ export const assembleForm = (
         optional: false,
         doc: "Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path.",
       },
+      // Required, and not optional with a blank: a form drawn without them
+      // would be one nobody could submit, with nothing on it to fill in.
+      ...(state.given === undefined
+        ? []
+        : [
+            {
+              name: GIVEN,
+              type: state.given.type,
+              uses: [state.given.type],
+              optional: false,
+              doc: "The values of the fields this form draws no control for, which whoever draws it knows. They are checked and sent with what is typed. What is wrong with one is shown as the form's own error, under the field's label.",
+            },
+          ]),
       { name: "submitLabel", type: "string", optional: true, defaultValue: lit("Submit") },
       {
         name: "onCancel",
@@ -542,7 +558,12 @@ export const assembleForm = (
             },
           ]),
     ],
-    setup: [{ name: "form", init: call(ref(state.form)) }],
+    setup: [
+      {
+        name: "form",
+        init: call(ref(state.form), state.given === undefined ? [] : [ref(GIVEN)]),
+      },
+    ],
     root: ui.form({
       handle: ref("form"),
       onSubmit: ref("onSubmit"),

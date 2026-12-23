@@ -68,6 +68,13 @@ export type ResourceEntry = Readonly<{
    */
   records?: Readonly<Record<string, unknown>>;
   /**
+   * Whether a caller may follow its list: be sent its records on one
+   * connection, and then each new one as it is made. Left out, or false, no
+   * route offers it. Whether a list can be followed turns on the schema, so
+   * that is said where the schema is read (`resourceFromForm`).
+   */
+  follow?: boolean;
+  /**
    * Where its fields go: the sections of its form, and the columns of its
    * table. Unlike the rest of an entry it is held to its rules when the file
    * is read (`parseLayout`), all but whether a field it names is one the
@@ -279,14 +286,15 @@ export const SERVER_KEYS = [
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
 // `records` after `access`: what it says narrows what `access` said just before
-// it. `layout` after both, as what a resource looks like comes after who may
-// reach it.
+// it. `follow` after both, since a list is followed by whoever they let list
+// it. `layout` last, as what a resource looks like comes after what it is.
 export const RESOURCE_KEYS = [
   "schema",
   ...RESOURCE_STRINGS,
   "operations",
   "access",
   "records",
+  "follow",
   "layout",
 ] as const;
 
@@ -405,6 +413,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
   const operations = value["operations"];
   const access = value["access"];
   const records = value["records"];
+  const follow = value["follow"];
   const layout =
     value["layout"] === undefined
       ? undefined
@@ -448,6 +457,15 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             source,
           ),
         ]),
+    ...(follow === undefined || typeof follow === "boolean"
+      ? []
+      : [
+          invalid(
+            '"follow" must be true or false: whether a caller may be sent each new record of the list as it is made.',
+            [...path, "follow"],
+            source,
+          ),
+        ]),
     ...(layout?.problems ?? []),
   ];
 
@@ -465,6 +483,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             ...(records === undefined
               ? {}
               : { records: records as Readonly<Record<string, unknown>> }),
+            ...(follow === undefined ? {} : { follow: follow as boolean }),
             layout: layout?.value,
           }) as ResourceEntry),
     problems,
@@ -696,11 +715,11 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
   resources: config.resources.some((existing) => sameResource(existing, entry))
     ? config.resources.map((existing) =>
         sameResource(existing, entry)
-          ? // Its rules are kept where the new entry states none. They are the one
-            // part of an entry written by hand and never by a flag, and adding a
+          ? // Its rules are kept where the new entry states none. They are
+            // written by hand and never by a flag, and adding a
             // schema again to change its key must not reopen who may delete it,
-            // nor which records each caller is given. Its layout is kept for the
-            // same reason: no flag writes one.
+            // nor which records each caller is given. Whether its list is followed
+            // and its layout are kept for the same reason: no flag writes either.
             {
               ...entry,
               ...(entry.access === undefined && existing.access !== undefined
@@ -708,6 +727,9 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
                 : {}),
               ...(entry.records === undefined && existing.records !== undefined
                 ? { records: existing.records }
+                : {}),
+              ...(entry.follow === undefined && existing.follow !== undefined
+                ? { follow: existing.follow }
                 : {}),
               ...(entry.layout === undefined && existing.layout !== undefined
                 ? { layout: existing.layout }

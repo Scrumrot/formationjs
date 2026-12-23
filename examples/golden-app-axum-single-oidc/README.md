@@ -227,11 +227,11 @@ the schema and sync. Set `TEST_DATABASE_URL` to a Postgres database and the same
 also run over the Postgres repositories, in a schema of their own that the migrations set
 up.
 
-A generated file is yours to edit. formation records what it wrote in
-`.formation/manifest.json`: syncing again regenerates the files you have not touched and
-refuses, writing nothing, if you have edited one it would change (`--force` overwrites).
-Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays it out, so formatting
-the project does not count as editing it.
+Code of your own goes in a file beside a generated one, and not in it. formation records
+what it wrote in `.formation/manifest.json`: syncing again regenerates the files you have
+not touched and refuses, writing nothing, if you have edited one it would change
+(`--force` overwrites). Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays
+it out, so formatting the project does not count as editing it.
 
 ## Changing it
 
@@ -2393,6 +2393,10 @@ and `"write"` covers creating, updating and deleting, unless the operation has a
 its own. Every operation a resource has must be covered: nothing is granted by leaving
 it out, and `formation sync` stops and says which is missing. The project is created
 with `"read"` and `"write"` open to whoever is signed in.
+
+A rule is about an operation on a resource. There is none about which of its records a
+caller is given: `"records"`, which says that in a project with a TypeScript API, is
+refused here.
 
 The rules are generated into each resource's `handlers.rs` as a table of constants
 (`MAY_CREATE` and the rest), and every handler asks its own before it looks at anything

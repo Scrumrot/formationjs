@@ -1,5 +1,5 @@
 import type { FieldNode } from "@formationjs/core";
-import { jsonText, tsString } from "@formationjs/core";
+import { jsonText, tsString, withArticle } from "@formationjs/core";
 import type {
   FilterKind,
   ManagedField,
@@ -197,7 +197,7 @@ const referenceTypes = (resource: Resource, names: ServerNames): readonly string
   ...(dangles(resource)
     ? [
         "/**",
-        ` * The fields of ${article(nounOf(resource))} that hold the key of another record. A write that`,
+        ` * The fields of ${withArticle(nounOf(resource))} that hold the key of another record. A write that`,
         " * names a record there is not is not made, and ends `dangling`, with the field.",
         " */",
         `export type ${names.referenceType} = ${pointingFields(resource)
@@ -209,7 +209,7 @@ const referenceTypes = (resource: Resource, names: ServerNames): readonly string
   ...(pinned(resource)
     ? [
         "/**",
-        ` * What can point at ${article(nounOf(resource))}: a resource, and its field that holds the key. While`,
+        ` * What can point at ${withArticle(nounOf(resource))}: a resource, and its field that holds the key. While`,
         " * one does, the record is not removed, and the remove ends `referenced`.",
         " */",
         `export type ${names.referrerType} =`,
@@ -273,9 +273,6 @@ const importTypes = (resource: Resource, names: ServerNames): readonly string[] 
       ];
 
 const capitalised = (text: string): string => text.slice(0, 1).toUpperCase() + text.slice(1);
-
-/** "a" or "an", with the noun: generated comments are read by people. */
-const article = (noun: string): string => `${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
 
 /** The module-level helper a write asks about each field that points with. */
 const absentFunction = (resource: Resource): readonly string[] =>
@@ -511,20 +508,20 @@ const memoryType = (
           ? kept?.read !== undefined
             ? [
                 "/**",
-                ` * Whether there is ${article(nounOf(resource))} with this key that the caller is given. There is`,
+                ` * Whether there is ${withArticle(nounOf(resource))} with this key that the caller is given. There is`,
                 " * no asking whether there is one at all: to a caller who is not given it,",
                 " * there is not.",
                 " */",
                 `seenBy: (subject: string, key: ${names.keyType}) => boolean;`,
               ]
             : [
-                `/** Whether there is ${article(nounOf(resource))} with this key. */`,
+                `/** Whether there is ${withArticle(nounOf(resource))} with this key. */`,
                 `has: (key: ${names.keyType}) => boolean;`,
               ]
           : []),
         ...(outward(resource).length > 0
           ? [
-              `/** Whether ${article(nounOf(resource))} holds this key in the field. */`,
+              `/** Whether ${withArticle(nounOf(resource))} holds this key in the field. */`,
               `pointing: (field: ${outward(resource)
                 .map((reference) => quote(reference.field))
                 .join(" | ")}, key: unknown) => boolean;`,
@@ -1608,7 +1605,7 @@ const removeTypes = (
               "declare const leave: unique symbol;",
               "",
               "/**",
-              ` * Leave for ${article(nounOf(resource))} to go: what \`parting\` answers with when the record is its`,
+              ` * Leave for ${withArticle(nounOf(resource))} to go: what \`parting\` answers with when the record is its`,
               " * caller's to delete, and what a remove has to hand back to say the record is",
               " * gone. Whose a record is to delete is asked in `parting` and nowhere else, so",
               " * a remove that never asked has nothing to answer `removed` with, and does not",
@@ -2042,6 +2039,56 @@ const updateMethod = (
 };
 
 /**
+ * What the repository's comment says of `follow`, and its two halves: the
+ * member of the type, and the method in memory. Only where the list can be
+ * followed (`Resource.followed`).
+ *
+ * A method of its own beside `list`, and not `list` with its total thrown away:
+ * a follower asks again every two seconds, and a total counts every record the
+ * list has each time. It is the same records in the same order by the same
+ * rules, and a database adapter runs the very statement its `list` does.
+ */
+const followMembers = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): Readonly<{ note: readonly string[]; member: readonly string[]; body: readonly string[] }> => {
+  if (resource.followed !== true) return { note: [], member: [], body: [] };
+
+  const asks = asksWho(kept).list;
+  const key = resource.key.name;
+
+  return {
+    note: [
+      " *",
+      " * `follow` is the list in its own order, from a place in it and with no total:",
+      " * what somebody following the list is asked for again and again. It reads what is",
+      " * stored each time it is called, and is handed nothing from the time before.",
+    ],
+    member: [
+      `follow: (${asks ? "subject: string, " : ""}query: Omit<${names.listQueryType}, "offset" | "sort">) => Promise<readonly ${names.recordType}[]>;`,
+    ],
+    body: [
+      `follow: async (${asks ? "subject, " : ""}{ limit, after${narrowsList(resource) ? ", filter = {}" : ""} }) => {`,
+      "// The list again, by the same three questions: whose, which, and what follows.",
+      ...(resource.key.type === "uuid"
+        ? [
+            `const from = after === undefined ? undefined : { ...after, ${keyText(key)}: ${access("after", key)}.toLowerCase() };`,
+          ]
+        : ["const from = after;"]),
+      "",
+      "return [...records.values()]",
+      ...(kept?.read === undefined ? [] : [".filter((record) => shown(subject, record))"]),
+      ...(narrowsList(resource) ? [".filter(holds(filter))"] : []),
+      ".filter((record) => from === undefined || inOrder(from, record) < 0)",
+      ".sort(inOrder)",
+      ".slice(0, limit);",
+      "},",
+    ],
+  };
+};
+
+/**
  * What a revise and a remove ask again once `change` or `parting` has
  * answered, where a record is seen through the one it points at: whether the
  * caller is still given it. The record is the same object, so a rule it
@@ -2170,6 +2217,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
   // told something only its caller knows.
   const required = managed || seenOfOthers(resource, kept).length > 0;
   const asks = asksWho(kept);
+  const followed = followMembers(resource, names, kept);
 
   return [
     `import type { ${modelImports(resource, names).join(", ")} } from "./${MODEL_MODULE}";`,
@@ -2297,7 +2345,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
     ...(pinned(resource)
       ? [
           " *",
-          ` * ${capitalised(article(noun))} that another record points at is not removed: the remove ends`,
+          ` * ${capitalised(withArticle(noun))} that another record points at is not removed: the remove ends`,
           " * `referenced`, with what points.",
         ]
       : []),
@@ -2312,7 +2360,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
             : [
                 " *",
                 ` * Not every ${noun} is every caller's. One is for ${ruleInWords(kept.read, noun)}.`,
-                ` * To anybody else it is ${article(noun)} there is not: it is in no list and no total, a`,
+                ` * To anybody else it is ${withArticle(noun)} there is not: it is in no list and no total, a`,
                 " * read of it finds nothing, and a revise or a remove of it ends `missing`.",
               ]),
           ...(kept.stamps.length === 0
@@ -2338,9 +2386,11 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
           " * the record is its caller's to change.",
         ]
       : []),
+    ...followed.note,
     " */",
     `export type ${names.repositoryType} = Readonly<{`,
     ...resource.operations.map((operation) => members[operation]),
+    ...followed.member,
     "}>;",
     "",
     ...memoryType(resource, names, kept),
@@ -2389,6 +2439,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
           "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it.",
           `const repository: ${names.repositoryType} = {`,
           ...resource.operations.flatMap((operation) => bodies[operation]),
+          ...followed.body,
           "};",
           "",
           extras.length === 0
@@ -2398,6 +2449,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
       : [
           "return {",
           ...resource.operations.flatMap((operation) => bodies[operation]),
+          ...followed.body,
           ...extras,
           "};",
         ]),

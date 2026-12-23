@@ -55,9 +55,16 @@ export type AppPageInput = Readonly<{
    * The page for one record, where the resource has one: its module and its
    * component, and the property of a record that is its key, which that
    * page's address ends in. Given, the app has an address for each record
-   * (`/purchase-orders/42`) and the list's View goes there.
+   * (`/purchase-orders/42`) and the list's View goes there. `related` is
+   * which of the fields in `related` below that page takes the other resource
+   * for, where that is not all of them.
    */
-  record?: Readonly<{ from: string; component: string; key: string }>;
+  record?: Readonly<{
+    from: string;
+    component: string;
+    key: string;
+    related?: readonly string[];
+  }>;
   /**
    * The fields of its records that point at another resource's records, each
    * with the name of the page of that resource (`name` of another entry, or of
@@ -144,7 +151,9 @@ const relatedOf = (
 const othersOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly AppPageInput[] =>
   relatedOf(page, pages)
     .map(({ to }) => to)
-    .filter((to, index, all) => to !== page && all.indexOf(to) === index);
+    // By name: the page for one record is asked about as a page with fewer
+    // fields that point (`ofRecord`), which is another object and the same page.
+    .filter((to, index, all) => to.name !== page.name && all.indexOf(to) === index);
 
 /** The lines that make a page its client, which the list's page and the record's both begin with. */
 const clientOf = (page: AppPageInput, pages: readonly AppPageInput[] = []): readonly string[] => [
@@ -170,7 +179,7 @@ const relatedProp = (page: AppPageInput, pages: readonly AppPageInput[]): readon
         "      related={{",
         ...related.flatMap(({ field, to }) => [
           `        ${/^[A-Za-z_$][\w$]*$/.test(field) ? field : quoted(field)}: {`,
-          `          client: ${to === page ? "client" : clientName(to)},`,
+          `          client: ${to.name === page.name ? "client" : clientName(to)},`,
           ...(to.record === undefined
             ? []
             : [
@@ -203,19 +212,28 @@ const recordName = (page: AppPageInput, pages: readonly AppPageInput[]): string 
   return free("Record");
 };
 
+/** A page as its page for one record is made from it: with the fields that page takes something for. */
+const ofRecord = (page: AppPageInput): AppPageInput => {
+  const taken = page.record?.related;
+
+  return taken === undefined
+    ? page
+    : { ...page, related: (page.related ?? []).filter(({ field }) => taken.includes(field)) };
+};
+
 /** The component drawn at one record's address: the resource's own page for one, handed the key and the way back. */
 const recordOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] =>
   page.record === undefined
     ? []
     : [
         `const ${recordName(page, pages)} = ({ api, id, navigation }: RecordPageProps): ReactElement => {`,
-        ...clientOf(page, pages),
+        ...clientOf(ofRecord(page), pages),
         "  return (",
         `    <${page.record.component}`,
         "      client={client}",
         "      id={id}",
         `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
-        ...relatedProp(page, pages),
+        ...relatedProp(ofRecord(page), pages),
         "    />",
         "  );",
         "};",
@@ -358,10 +376,16 @@ export const emitAppPages = (input: AppPagesInput): string => {
     "  fetch: typeof fetch;",
     "}>;",
     "",
-    "/** Who is looking, as far as a page has to know: whether anyone, and the roles they hold. */",
+    "/**",
+    " * Who is looking, as far as a page has to know: whether anyone, who that is,",
+    " * and the roles they hold. `subject` is the name the service knows them by,",
+    " * which it answers at `callerPath` and writes into a record they create. It",
+    " * is for telling whose something is, and not for showing. Nobody has none, as",
+    " * in a project that asks nobody who they are.",
+    " */",
     "export type Viewer =",
     '  | Readonly<{ kind: "anonymous" }>',
-    '  | Readonly<{ kind: "signed-in"; roles: readonly string[] }>;',
+    '  | Readonly<{ kind: "signed-in"; subject: string; roles: readonly string[] }>;',
     "",
     "/**",
     " * How a page sends the browser to another page of this app. The app's own",
@@ -428,8 +452,8 @@ export const emitAppPages = (input: AppPagesInput): string => {
     "/**",
     " * Where the service says who it takes the caller to be, under its own",
     " * address, or `undefined` where it asks nobody. It is how the app learns its",
-    " * viewer's roles: asked of the service, which decides, and not read out of a",
-    " * token.",
+    " * viewer's subject and roles: asked of the service, which decides, and not",
+    " * read out of a token.",
     " */",
     `export const callerPath: string | undefined = ${input.callerPath === undefined ? "undefined" : quoted(input.callerPath)};`,
     "",

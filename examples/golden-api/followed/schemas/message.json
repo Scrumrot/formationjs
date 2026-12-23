@@ -1,0 +1,27 @@
+{
+  "title": "Message",
+  "description": "What somebody said in a thread. Its list can be followed: new ones are sent as they are made.",
+  "type": "object",
+  "required": ["threadId", "body", "author", "createdAt"],
+  "properties": {
+    "threadId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1
+    },
+    "author": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

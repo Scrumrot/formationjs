@@ -58,6 +58,8 @@ export type ServerNames = Readonly<{
   problemType: string;
   /** An HTTP answer as data: what every handler resolves. */
   answerType: string;
+  /** What a request to follow the list is answered with; only declared where it can be followed. */
+  followAnswerType: string;
   handlersType: string;
   handlersFactory: string;
   /**
@@ -132,6 +134,13 @@ export const AUDIT_TYPE = "Audit";
  */
 export const ARRIVED_TYPE = "Arrived";
 
+/**
+ * What following a list is given by whoever runs the service: when it is about
+ * to stop, and the time. One name in every followed resource's handlers and in
+ * the app, and a name no followed resource can have (`FOLLOWED_NAMES`).
+ */
+export const FOLLOWING_TYPE = "Following";
+
 export const serverNames = (resource: Resource): ServerNames => {
   const name = resource.name;
 
@@ -165,6 +174,7 @@ export const serverNames = (resource: Resource): ServerNames => {
     importRefusalType: `${name}ImportRefusal`,
     problemType: `${name}Problem`,
     answerType: `${name}Answer`,
+    followAnswerType: `${name}FollowAnswer`,
     handlersType: `${name}Handlers`,
     handlersFactory: `create${name}Handlers`,
     routesFactory: `create${name}Routes`,

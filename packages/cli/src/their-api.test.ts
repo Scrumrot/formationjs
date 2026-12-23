@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { headerFor } from "./header.js";
 import { executeAdd, executeSync } from "./project.js";
 import { executeResource } from "./resource.js";
 import type { RunResult } from "./run.js";
@@ -154,7 +155,8 @@ describe("a web side for an API that is somebody else's", () => {
         [contacts, notes].forEach((source) => {
           expect(source).toContain(" * the list on by `offset`.");
           expect(source).not.toContain("cursor");
-          expect(source).not.toContain("next");
+          // The header speaks of the next run.
+          expect(source.replace(headerFor("types.ts"), "")).not.toContain("next");
         });
       },
     ));

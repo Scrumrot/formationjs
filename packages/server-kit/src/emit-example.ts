@@ -3,7 +3,7 @@ import type { ExampleBodies, Refused } from "@formationjs/resource";
 import type { ServerKitInput } from "./adapters.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, nounOf } from "./names.js";
-import { jsonText } from "@formationjs/core";
+import { jsonText, article } from "@formationjs/core";
 
 /**
  * The example module: two request bodies the resource's own validator accepts.
@@ -22,8 +22,6 @@ import { jsonText } from "@formationjs/core";
  * generated module is a name no resource can have (see `RESERVED_NAMES`), and
  * a second mention is cheaper than refusing someone a resource called `Body`.
  */
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 export const emitExample = (
   input: ServerKitInput,

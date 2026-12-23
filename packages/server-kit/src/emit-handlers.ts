@@ -1,5 +1,5 @@
 import type { FieldNode } from "@formationjs/core";
-import { jsonText, tsString, ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
+import { jsonText, tsString, ZOD_DATE, ZOD_DATE_TIME, article } from "@formationjs/core";
 import type {
   Audited,
   ContainsField,
@@ -48,6 +48,16 @@ import type { Guard } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
 import { auditEntryType } from "./emit-audit-entry.js";
 import {
+  asksForEvents,
+  followAnswerType,
+  followHelpers,
+  followHandlerNote,
+  followSignature,
+  followingType,
+  follows,
+  followProblems,
+} from "./emit-follow.js";
+import {
   CSV_LIMIT,
   CSV_MESSAGES,
   csvKind,
@@ -72,6 +82,7 @@ import {
   AUDIT_ENTRY_TYPE,
   AUDIT_TYPE,
   CALLER_TYPE,
+  FOLLOWING_TYPE,
   IDENTIFY_TYPE,
   MODEL_MODULE,
   REPOSITORY_MODULE,
@@ -342,6 +353,7 @@ const problemType = (
     ...(conflicts(resource) ? [`Readonly<{ error: "conflict" }>`] : []),
     ...(pinned(resource) ? [`Readonly<{ error: "referenced"; by: ${names.referrerType} }>`] : []),
     ...(conditional(resource) ? [`Readonly<{ error: "changed" }>`] : []),
+    ...(follows(resource) ? followProblems : []),
   ].map((variant) => `  | ${variant}`),
   // No operation is the one case with no failure to report, and no resource
   // has none; the arm keeps the type well-formed if that ever changes.
@@ -1638,6 +1650,15 @@ const unheld = (resource: Resource): string => {
  * `Date` a validator made is the text it is sent as, and a field left out is
  * an empty cell.
  */
+/** What the reading of an `Accept` header says of itself where a list can be followed too. */
+const weighingNote: readonly string[] = [
+  " * How a request's `Accept` header weighs a type, or `undefined` for a request",
+  " * with no such header or with one that cannot be read. Two questions are asked",
+  " * through it, by `asksForCsv` and `asksForEvents`. What is said here of CSV is as",
+  " * true of the other.",
+  " *",
+];
+
 /**
  * What the handlers module answers a list asked for as CSV with: whether it was
  * asked for (`asksForCsv`) and the file (`csvOf`), with what they stand on.
@@ -1673,6 +1694,7 @@ export const csvHelpers = (resource: Resource, names: ServerNames): readonly str
           "",
         ]),
     "/**",
+    ...(follows(resource) ? weighingNote : []),
     ` * Whether a request's \`Accept\` header asks for the list as CSV: it names`,
     ` * \`${CSV_MEDIA_TYPE}\`, in any case and whatever parameters it has, with a weight above`,
     " * nothing, and does not weigh JSON more. A type with a wildcard in it is never",
@@ -1705,13 +1727,18 @@ export const csvHelpers = (resource: Resource, names: ServerNames): readonly str
     " * none. The Rust output cannot read such a header as text at all, and the two",
     " * must not answer one request in two ways.",
     " */",
-    "const asksForCsv = (accept: string | undefined): boolean => {",
+    // Where the list can be followed as well, two questions are asked of the
+    // header, and the reading of it is a function of its own for both. The
+    // comment above is then that function's, and holds as it stands.
+    follows(resource)
+      ? "const weighing = (accept: string | undefined): ((type: string) => number | undefined) | undefined => {"
+      : "const asksForCsv = (accept: string | undefined): boolean => {",
     "if (",
     "accept === undefined ||",
     "!/^[\\t\\x20-\\x7e]*$/.test(accept) ||",
     '!/^(?:[^"]|"(?:[^"\\\\]|\\\\.)*")*$/.test(accept)',
     ") {",
-    "return false;",
+    follows(resource) ? "return undefined;" : "return false;",
     "}",
     "",
     "// Each entry as the type it names and its weight, in thousandths.",
@@ -1738,19 +1765,41 @@ export const csvHelpers = (resource: Resource, names: ServerNames): readonly str
     "return { type: type.toLowerCase(), weight };",
     "});",
     "// The most a type was given, or nothing where no entry names it.",
-    "const weightOf = (type: string): number | undefined =>",
+    follows(resource)
+      ? "return (type) =>"
+      : "const weightOf = (type: string): number | undefined =>",
     "entries",
     ".filter((entry) => entry.type === type)",
     ".reduce<number | undefined>(",
     "(most, entry) => (most === undefined || entry.weight > most ? entry.weight : most),",
     "undefined,",
     ");",
-    `const csv = weightOf(${tsString(CSV_MEDIA_TYPE)}) ?? 0;`,
-    'const json = weightOf("application/json") ?? weightOf("application/*") ?? weightOf("*/*") ?? 0;',
-    "",
-    "return csv > 0 && csv >= json;",
-    "};",
-    "",
+    ...(follows(resource)
+      ? [
+          "};",
+          "",
+          "/** What a header read that way gives JSON. */",
+          "const jsonWeight = (weightOf: (type: string) => number | undefined): number =>",
+          '  weightOf("application/json") ?? weightOf("application/*") ?? weightOf("*/*") ?? 0;',
+          "",
+          "/** Whether a request asks for the list as CSV: it names it, and does not weigh JSON more. */",
+          "const asksForCsv = (accept: string | undefined): boolean => {",
+          "const weightOf = weighing(accept);",
+          `const csv = weightOf?.(${tsString(CSV_MEDIA_TYPE)}) ?? 0;`,
+          "",
+          "return weightOf !== undefined && csv > 0 && csv >= jsonWeight(weightOf);",
+          "};",
+          "",
+          ...asksForEvents(CSV_MEDIA_TYPE),
+        ]
+      : [
+          `const csv = weightOf(${tsString(CSV_MEDIA_TYPE)}) ?? 0;`,
+          'const json = weightOf("application/json") ?? weightOf("application/*") ?? weightOf("*/*") ?? 0;',
+          "",
+          "return csv > 0 && csv >= json;",
+          "};",
+          "",
+        ]),
     "/**",
     " * What a spreadsheet takes a cell for a formula by, where the cell starts with",
     " * it: `=`, `+`, `-` and `@`, and a tab or a carriage return before one. Such a",
@@ -2427,8 +2476,15 @@ const auditing = (
           " * what an operation answers, and not for a server.",
         ]),
     " */",
-    `export const ${names.handlersFactory} = (repository: ${names.repositoryType}, audit?: ${AUDIT_TYPE}): ${names.handlersType} => {`,
-    "const handlers = answering(repository);",
+    `export const ${names.handlersFactory} = (repository: ${names.repositoryType}, audit?: ${AUDIT_TYPE}${follows(resource) ? `, following: ${FOLLOWING_TYPE} = {}` : ""}): ${names.handlersType} => {`,
+    ...(follows(resource)
+      ? [
+          "const handlers = {",
+          "...answering(repository),",
+          `follow: followed(repository, ${keepsReads(audited) ? "audit, " : ""}following),`,
+          "};",
+        ]
+      : ["const handlers = answering(repository);"]),
     "",
     "// Nowhere to put anything on record: the handlers as they are.",
     "if (audit === undefined) return handlers;",
@@ -3657,8 +3713,6 @@ const summaries = (resource: Resource): Readonly<Record<Operation, string>> => (
   delete: "remove   204, 404, 409, or 412",
 });
 
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
-
 /**
  * `guard` is what the binding carries: present only for a resource that asks
  * who is calling (see `ServerBinding.guard`). Left out, the module is the one
@@ -3722,7 +3776,8 @@ export const emitHandlers = (
     ...problemType(resource, names, guard, kept),
     ...answerType(resource, names, guard, kept),
     ...(guarded ? callerTypes : []),
-    ...(records ? auditTypes(resource, guarded, audited) : []),
+    ...(records ? auditTypes(resource, guarded, audited) : follows(resource) ? arrivedType : []),
+    ...(follows(resource) ? [...followAnswerType(names), ...followingType] : []),
     "/**",
     ` * What each operation on ${article(nounOf(resource))} ${nounOf(resource)} answers, with no web framework in it:`,
     " *",
@@ -3810,6 +3865,7 @@ export const emitHandlers = (
           ` * Its \`limit\` is up to ${CSV_LIMIT}, and that when none is given.`,
         ]
       : []),
+    ...(follows(resource) ? followHandlerNote(guarded) : []),
     ...(takesCsv(resource)
       ? [
           " *",
@@ -3839,15 +3895,17 @@ export const emitHandlers = (
     " */",
     `export type ${names.handlersType} = Readonly<{`,
     ...resource.operations.map((operation) => signature[operation]),
+    ...(follows(resource) ? [followSignature(names, guarded)] : []),
     "}>;",
     "",
     ...(guard === undefined ? [] : guarding(resource, names, guard, kept)),
     ...helpers(resource, names),
     ...(guard === undefined ? [] : keeping(resource, names, kept)),
+    ...(follows(resource) ? followHelpers(resource, names, guard, kept, audited) : []),
     ...(records
       ? [
           "/** What each operation answers, with nothing put on record of it. */",
-          `const answering = (repository: ${names.repositoryType}): ${names.handlersType} => ({`,
+          `const answering = (repository: ${names.repositoryType}): ${follows(resource) ? `Omit<${names.handlersType}, "follow">` : names.handlersType} => ({`,
           ...resource.operations.flatMap((operation) => body[operation]),
           "});",
           "",
@@ -3855,8 +3913,9 @@ export const emitHandlers = (
           ...(guarded ? ["", ...unidentified(resource, audited)] : []),
         ]
       : [
-          `export const ${names.handlersFactory} = (repository: ${names.repositoryType}): ${names.handlersType} => ({`,
+          `export const ${names.handlersFactory} = (repository: ${names.repositoryType}${follows(resource) ? `, following: ${FOLLOWING_TYPE} = {}` : ""}): ${names.handlersType} => ({`,
           ...resource.operations.flatMap((operation) => body[operation]),
+          ...(follows(resource) ? ["follow: followed(repository, following),"] : []),
           "});",
         ]),
     "",
@@ -3880,7 +3939,12 @@ export const handlersExports = (
     ...(guard === undefined ? [] : [CALLER_TYPE, IDENTIFY_TYPE]),
     // What an app's own `audit` is written against, and what whoever calls a
     // handler that is put on record hands it.
-    ...(putsOnRecord(resource, audited) ? [ARRIVED_TYPE, AUDIT_ENTRY_TYPE, AUDIT_TYPE] : []),
+    ...(putsOnRecord(resource, audited)
+      ? [ARRIVED_TYPE, AUDIT_ENTRY_TYPE, AUDIT_TYPE]
+      : follows(resource)
+        ? [ARRIVED_TYPE]
+        : []),
+    ...(follows(resource) ? [names.followAnswerType, FOLLOWING_TYPE] : []),
     names.handlersType,
   ],
 });

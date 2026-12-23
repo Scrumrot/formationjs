@@ -149,12 +149,13 @@ rule the generator could neither see nor ask about, and the same cure applies. A
 has no example, and no such test, when its schema does not say enough to make a record
 from: the run that added it said which field.
 
-A generated file is yours to edit. formation records what it wrote in
-`.formation/manifest.json`: running `npm run sync` again regenerates the files you have not
-touched and refuses, writing nothing, if you have edited one it would change (`--force`
-overrides). It also deletes generated files the config no longer produces (a resource you
-took out, an option you dropped) when you have not edited them, and leaves an edited one
-where it is, with a warning. Commit the manifest, and `migrations/snapshot.json` with it.
+Code of your own goes in a file beside a generated one, and not in it. formation records
+what it wrote in `.formation/manifest.json`: running `npm run sync` again regenerates the
+files you have not touched and refuses, writing nothing, if you have edited one it would
+change (`--force` overrides). It also deletes generated files the config no longer
+produces (a resource you took out, an option you dropped) when you have not edited them,
+and leaves an edited one where it is, with a warning. Commit the manifest, and
+`migrations/snapshot.json` with it.
 
 ## Add a resource
 
@@ -165,6 +166,9 @@ property, then:
 npx formation add schemas/customer.json
 npm run migrate
 ```
+
+While `npm run dev` is running on the embedded database, leave the second line out: it
+applies the migration itself (see [When a schema changes](#when-a-schema-changes)).
 
 That adds it to `formation.config.json`, generates `src/resources/customers/`, mounts it in
 `src/app.ts`, and writes a migration that creates its table.
@@ -240,9 +244,22 @@ behind, and the next migration is worked out from it. Commit it, and do not edit
 goes missing while migrations are there, `npm run sync` stops and says how to recover.
 
 Starting the server sets up a database that has no tables at all. It never changes any
-other: with migrations pending it stops and tells you to run `npm run migrate`. That
-includes a database that has tables and no record of what was applied to it (one restored
-without its `formation_migrations` table, say), which only `npm run migrate` migrates.
+other, `npm run dev` on the embedded database apart: with migrations pending it stops and
+tells you to run `npm run migrate`. That includes a database that has tables and no record
+of what was applied to it (one restored without its `formation_migrations` table, say),
+which only `npm run migrate` migrates.
+
+`npm run dev` with no `DATABASE_URL` is the exception. It applies what is pending to the
+embedded database in `.data/`, whatever that holds, and starts again when a file arrives
+in `migrations/` or changes, so the API is back by itself after `npm run sync` or
+`formation add`. Do not run `npm run migrate` beside it: a database in a folder is one
+process's at a time. What is applied includes a migration that deletes data, and the server
+names each file before it applies it. Read each one all the same, before you commit it.
+One you correct after it was applied is not applied again: delete `.data/` and the next
+start makes the database afresh. A migration that fails stops the API with what Postgres
+said, and saving a corrected file starts it again. With `DATABASE_URL` set, `npm run dev`
+changes nothing that `npm start` would not.
+
 A database that has had migrations `migrations/` does not hold is one a later version of
 this project migrated. The server says which they are and starts: that is what going back
 a version is.
@@ -314,6 +331,13 @@ Nothing is allowed by being left out. With `"auth"` set, `npm run sync` stops, w
 nothing, at a resource with no `"access"` and at an operation no rule covers. A resource
 added with `formation add` is given `{ "read": "signed-in", "write": "signed-in" }`, in the
 config, where it can be read and tightened.
+
+A rule under `"access"` is about an operation on a resource, and knows nothing of the
+record. Which of a resource's records a caller is given is said beside it, under
+`"records"`: `"read"` is which of them a caller sees and `"write"` which they may change,
+each `"all"` or the name of the field that says whose a record is. A record that is not a
+caller's to read is answered as one that is not there. Which fields can be named is in
+[formation's README](https://github.com/Scrumrot/formationjs#who-may-call-it).
 
 The rules are enforced in the generated handlers (`src/resources/<name>/handlers.ts`), the
 first thing each one does, and so they hold whichever web framework is in front. A request
@@ -885,8 +909,8 @@ counted against them: a rule that names roles and was held to nothing fails the 
 
 ## What is not here
 
-Relations between resources, and rules about which records a caller may touch: a rule
-here is about an operation on a resource, and not about whose record it is.
+Relations between resources, beyond a field that holds the key of another resource's
+record (`x-formation-references` in the schema).
 
 Structured logs. What this server says about itself is plain lines on standard error,
 and the record of who changed what is the one thing it writes as JSON. `LOG_FORMAT` is

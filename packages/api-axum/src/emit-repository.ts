@@ -1,3 +1,4 @@
+import { article } from "@formationjs/core";
 import type { FieldNode } from "@formationjs/core";
 import type {
   FilterKind,
@@ -59,8 +60,6 @@ import { docLines, firstOf, rustString } from "./rust.js";
  * every method returns a `Result`, and the error is storage itself failing.
  * Nothing a client sends is one.
  */
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /** The client's own date-times: a record's own fields, held as the instant and not the text. */
 const instants = (resource: Resource): readonly FieldNode[] =>

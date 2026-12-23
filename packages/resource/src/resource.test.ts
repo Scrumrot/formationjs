@@ -1661,7 +1661,7 @@ describe("one record that points at another", () => {
     expect(
       refusals([field("id", uuid, { readOnly: true, references: { resource: "Customer" } })]),
     ).toEqual([
-      "resource/reference-unusable: \"id\" is the key of a Order and cannot also be the key of a Customer: a record's own key is not another record's to delete or change. Give the Order a field of its own for the Customer it points at.",
+      "resource/reference-unusable: \"id\" is the key of an Order and cannot also be the key of a Customer: a record's own key is not another record's to delete or change. Give the Order a field of its own for the Customer it points at.",
     ]);
   });
 

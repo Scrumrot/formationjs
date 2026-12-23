@@ -194,7 +194,7 @@ export { CONTROLS_MODULE, assembleForm } from "./assemble.js";
 export type { AssembledListTable, ListTableInput } from "./assemble-table.js";
 export { assembleListTable, columnFields } from "./assemble-table.js";
 export type { AssembledDetails, DetailsInput } from "./assemble-details.js";
-export { assembleDetails } from "./assemble-details.js";
+export { assembleDetails, detailFields } from "./assemble-details.js";
 export type {
   AssembledListPage,
   ListPageFilter,
@@ -211,6 +211,7 @@ export type { AssembledDetailsPage, DetailsPageInput } from "./assemble-details-
 export { assembleDetailsPage } from "./assemble-details-page.js";
 
 export {
+  article,
   camelCase,
   capitalize,
   isIdentifier,
@@ -218,6 +219,8 @@ export {
   pascalCase,
   singularize,
   splitWords,
+  startingWithArticle,
+  withArticle,
 } from "./casing.js";
 
 export type { Held, RemoteList, RemotePaging, RemoteRecord, RemoteRoutes } from "./routes.js";

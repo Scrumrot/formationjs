@@ -1,0 +1,23 @@
+{
+  "server": {
+    "api": "fastify",
+    "db": "postgres",
+    "client": "fetch",
+    "out": "src",
+    "app": "src/app.ts",
+    "openapi": "/openapi.json"
+  },
+  "resources": [
+    {
+      "schema": "../schemas/notice.ts",
+      "operations": ["list", "create"],
+      "follow": true
+    },
+    {
+      "schema": "../schemas/reading.json",
+      "key": "number",
+      "operations": ["list"],
+      "follow": true
+    }
+  ]
+}

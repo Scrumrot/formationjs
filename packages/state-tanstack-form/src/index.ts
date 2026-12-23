@@ -1,6 +1,6 @@
 import type { StateAdapter } from "@formationjs/core";
 import { collectBindings } from "@formationjs/core";
-import { bindingOf, branchConflicts, tabledBlank } from "@formationjs/state-kit";
+import { bindingOf, branchConflicts, givenOf, tabledBlank } from "@formationjs/state-kit";
 
 import { emitForm } from "./emit-form.js";
 import { BLANKS, FORM_MODULE, formNames } from "./names.js";
@@ -21,7 +21,7 @@ export const tanstackFormAdapter: StateAdapter = (input) => {
   const names = formNames(input.form.name);
 
   return {
-    binding: bindingOf(names, FORM_MODULE, names.instance),
+    binding: bindingOf(names, FORM_MODULE, names.instance, givenOf(input).length > 0),
     files: [{ path: `${FORM_MODULE}.ts`, content: emitForm(input, names) }],
     diagnostics: branchConflicts(collectBindings(input.form.fields), tabledBlank(BLANKS)),
   };

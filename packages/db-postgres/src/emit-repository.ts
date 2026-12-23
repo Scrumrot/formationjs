@@ -1534,6 +1534,39 @@ const PLACE_BOUND: readonly string[] = [
   "const from = after === undefined ? null : JSON.stringify(after);",
 ];
 
+/**
+ * `follow`, where the list can be followed: `LIST`, the statement the list runs
+ * in its own order, bound as the list binds it, and no `COUNT` beside it. No
+ * statement of its own, so whatever says which rows a caller is given says it
+ * of a follower in the same clause.
+ */
+const followMethod = (resource: Resource, server: ServerBinding): readonly string[] => {
+  const asks = asksWho(server.kept).list;
+  const filtered = narrowsList(resource);
+
+  return resource.followed !== true
+    ? []
+    : [
+        `follow: async (${asks ? "subject, " : ""}{ limit, after${filtered ? ", filter = {}" : ""} }) => {`,
+        ...(filtered ? [narrowedLine(resource)] : []),
+        "const from = after === undefined ? null : JSON.stringify(after);",
+        `const items = await rows(LIST, [${filtered ? "...narrowed, " : ""}limit, 0, from${server.kept?.read === undefined ? "" : ", subject"}]);`,
+        "",
+        "return items.map(toRecord);",
+        "},",
+      ];
+};
+
+/** The values a list's statement is narrowed by, in the order it takes them. */
+const narrowedLine = (resource: Resource): string =>
+  `const narrowed = [${[
+    ...filterFields(resource).map(({ name }) => name),
+    ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+    ...containsFields(resource).map(({ parameter }) => parameter),
+  ]
+    .map((name) => `${access("filter", name)} ?? null`)
+    .join(", ")}];`;
+
 /** The statement a list runs: its own, or the one for the order that was asked for. */
 const LISTED = "sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0]";
 
@@ -1648,13 +1681,7 @@ const methods = (
                 ? "// One value for each filter and each `.contains`, and null where the list is not narrowed by it:"
                 : "// One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:",
           "// the statement is the same text whatever was asked.",
-          `const narrowed = [${[
-            ...filterFields(resource).map(({ name }) => name),
-            ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
-            ...containsFields(resource).map(({ parameter }) => parameter),
-          ]
-            .map((name) => `${access("filter", name)} ?? null`)
-            .join(", ")}];`,
+          narrowedLine(resource),
           ...PLACE_BOUND,
           "const [items, counted] = await Promise.all([",
           `rows(${LISTED}, [...narrowed, limit, offset, from${whose}]),`,
@@ -2099,6 +2126,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
     ...unseenFunction(resource, server),
     "return {",
     ...resource.operations.flatMap((operation) => bodies[operation]),
+    ...followMethod(resource, server),
     "};",
     "};",
     "",

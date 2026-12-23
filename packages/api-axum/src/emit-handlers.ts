@@ -1,4 +1,4 @@
-import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
+import { ZOD_DATE, ZOD_DATE_TIME, article } from "@formationjs/core";
 import type {
   Audited,
   ContainsField,
@@ -109,8 +109,6 @@ const storedDates = (resource: Resource, plan: ModelPlan): ModelPlan["input"] =>
 
   return plan.input.filter((field) => dated.has(field.name));
 };
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /** Whether any operation has a failure to answer with. */
 export const refuses = (resource: Resource, guarded = false): boolean =>

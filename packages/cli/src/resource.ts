@@ -112,10 +112,12 @@ import {
   emitWebKit,
   mountedAsks,
   needsManaged,
+  follows,
   writes,
 } from "@formationjs/server-kit";
 
-import { deliver, withHeader } from "./deliver.js";
+import { deliver } from "./deliver.js";
+import { withHeader } from "./header.js";
 import {
   componentsAliasFor,
   componentsAliasNear,
@@ -125,7 +127,13 @@ import {
 import type { IngestedSchema } from "./ingest.js";
 import { SCHEMA_MODULE, ingestSchema } from "./ingest.js";
 import type { AskedLayout } from "./layout.js";
-import { formLayoutOf, layoutUnused, listColumnsOf } from "./layout.js";
+import {
+  detailsShownOf,
+  formLayoutOf,
+  givenFieldsOf,
+  layoutUnused,
+  listColumnsOf,
+} from "./layout.js";
 import { exclusively } from "./lock.js";
 import type {
   FormTarget,
@@ -244,6 +252,8 @@ export type ResourceRequest = Readonly<{
   plural?: string;
   /** The top-level field a record is shown by where another points at it (`Resource.label`). */
   label?: string;
+  /** Whether the list can be followed (`Resource.followed`). Needs an API of formation's own. */
+  follow?: boolean;
   operations?: readonly Operation[];
   /** Also describe the routes, as part of an OpenAPI document. Needs an API. */
   openapi?: boolean;
@@ -275,8 +285,8 @@ export type ResourceRequest = Readonly<{
    */
   listPage?: ViewTarget;
   /**
-   * Where its fields go in its form and in its table, as a project's config
-   * says, and where in the config that is said. Held against the resource's
+   * Where its fields go in its form, in its table and in one record read on
+   * its own, and which of them its form is given, as a project's config says, and where in the config that is said. Held against the resource's
    * fields here, where those are first known: a name that is no field's
    * stops the run, at the place it was written. Left out, a form's fields
    * and a table's columns are in the schema's order, as they always were.
@@ -413,7 +423,12 @@ export type GeneratedResource = Readonly<{
        * whatever routes an app: the first is what it draws at a record's
        * address, and the second is what that address is made from.
        */
-      record?: Readonly<{ componentName: string; key: string }>;
+      record?: Readonly<{
+        componentName: string;
+        key: string;
+        /** Those of `related` that page takes, by field: fewer where what it shows was chosen. */
+        related: readonly string[];
+      }>;
       /**
        * The fields its records point at other resources' records by, each
        * with the name of the resource pointed at, where the page and its page
@@ -682,6 +697,7 @@ const emitServed = (
       listable: supports(resource, "list"),
       writes: writes(resource),
       reads: readsRecords(resource),
+      ...(follows(resource) ? { followed: true as const } : {}),
       routes: api.routes,
       // The rules as resolved, whether or not any of them asks who is calling:
       // the app publishes every resource's, the open ones included.
@@ -797,6 +813,9 @@ const formOf = (
   input: Emitted["input"],
   target: FormTarget,
   layout: FormLayout | undefined,
+  // The fields it is given and draws no control for, already held to being
+  // ones a client may send.
+  given: readonly string[],
 ): Outcome<GeneratedForm> =>
   input === undefined
     ? failed([
@@ -824,6 +843,7 @@ const formOf = (
         target,
         [],
         layout,
+        given,
       );
 
 /** `PurchaseOrders` as a person reads it: "Purchase orders". */
@@ -968,8 +988,14 @@ const isSecret = (field: FieldNode): boolean =>
  * that handed them did not compile. Nor should it be asked about: the page
  * asks for the record under each key in view, by an address the key is in.
  */
-const relatedOf = (resource: Resource): readonly ListPageRelated[] => {
-  const sent = inputFields(resource).map(fieldName);
+const relatedOf = (
+  resource: Resource,
+  // What the form is given: nothing is picked for it.
+  given: readonly string[],
+): readonly ListPageRelated[] => {
+  const sent = inputFields(resource)
+    .map(fieldName)
+    .filter((name) => !given.includes(name));
   const secret = resource.fields.filter(isSecret).map(fieldName);
 
   return resource.references.flatMap((reference) =>
@@ -1031,6 +1057,9 @@ const listPageOf = (
   // the same sections, and the dialog the form opens in is as wide as its
   // columns need.
   layout: FormLayout | undefined,
+  given: readonly string[],
+  // The fields a record read on its own shows, where a layout chose them.
+  shown: readonly string[] | undefined,
 ): Outcome<GeneratedListPage> => {
   const calls = client?.calls;
   const list = calls?.methods.list;
@@ -1176,6 +1205,7 @@ const listPageOf = (
                 fields: section.fields,
               })),
             }),
+        ...(shown === undefined ? {} : { shown }),
       },
       // A page for one record, where the client can ask for one.
       ...(calls.methods.read === undefined
@@ -1197,8 +1227,11 @@ const listPageOf = (
 
   if (paged.kind === "failed") return paged;
 
+  // A page that has the form and no New has it for one reason: the form is
+  // given fields a page of the whole list cannot know the values of.
+  const withheld = form !== undefined && given.length > 0 && calls.methods.create !== undefined;
   const lacking = [
-    ...(calls.methods.create !== undefined && !paged.value.can.create ? ["New"] : []),
+    ...(calls.methods.create !== undefined && !paged.value.can.create && !withheld ? ["New"] : []),
     ...(calls.methods.update !== undefined && !paged.value.can.edit ? ["Edit"] : []),
   ];
 
@@ -1208,6 +1241,15 @@ const listPageOf = (
     // was in that file's comment and nowhere a person running the command
     // would see it, which is the quiet omission the remark exists to prevent.
     ...paged.diagnostics,
+    ...(withheld
+      ? [
+          {
+            severity: "info" as const,
+            code: "emit/capability-unsupported" as const,
+            message: `${paged.value.componentName} was written with no New${calls.imported === undefined ? "" : " or Import"} button: ${listed(given)} ${given.length === 1 ? "is" : "are"} given to ${form.componentName} by the screen that draws it, and a page of the whole list has no value to give. Draw ${form.componentName} on a screen that knows ${given.length === 1 ? "it" : "them"}.`,
+          },
+        ]
+      : []),
     ...(lacking.length === 0
       ? []
       : [
@@ -1255,39 +1297,81 @@ const viewsOf = (
   // before either stops the run, so a layout wrong in its form and in its
   // list is told both.
   const asked = request.layout;
+  const gives =
+    asked?.given === undefined || request.form === undefined
+      ? undefined
+      : givenFieldsOf(asked.given, inputFields(resource), resource.fields, resource.name, asked.at);
   const sections =
     asked?.form === undefined || request.form === undefined
       ? undefined
-      : formLayoutOf(asked.form, inputFields(resource), resource.fields, resource.name, asked.at);
+      : formLayoutOf(
+          asked.form,
+          // The fields it has a control for. One it is given is in no
+          // section, and is not said to have been left out of them.
+          inputFields(resource).filter((field) => asked.given?.includes(fieldName(field)) !== true),
+          resource.fields,
+          resource.name,
+          asked.at,
+        );
   const chosen =
     asked?.list === undefined || tableTarget === undefined
       ? undefined
       : listColumnsOf(asked.list, resource.fields, resource.name, asked.at);
+  const details =
+    asked?.details === undefined || request.listPage === undefined
+      ? undefined
+      : detailsShownOf(asked.details, resource.fields, resource.name, asked.at);
   const laid: readonly Diagnostic[] = [
     ...(sections?.diagnostics ?? []),
+    ...(gives?.diagnostics ?? []),
     ...(chosen?.diagnostics ?? []),
+    ...(details?.diagnostics ?? []),
     ...(asked?.form !== undefined && request.form === undefined
       ? [layoutUnused("form", resource.name, asked.at)]
+      : []),
+    ...(asked?.given !== undefined && request.form === undefined
+      ? [layoutUnused("given", resource.name, asked.at)]
       : []),
     ...(asked?.list !== undefined && tableTarget === undefined
       ? [layoutUnused("list", resource.name, asked.at)]
       : []),
+    ...(asked?.details !== undefined && request.listPage === undefined
+      ? [layoutUnused("details", resource.name, asked.at)]
+      : []),
   ];
 
-  if (sections?.kind === "failed" || chosen?.kind === "failed") return failed(laid);
+  if (
+    sections?.kind === "failed" ||
+    gives?.kind === "failed" ||
+    chosen?.kind === "failed" ||
+    details?.kind === "failed"
+  ) {
+    return failed(laid);
+  }
 
   const layout = sections?.value;
+  const given = gives?.value ?? [];
   const formed =
     request.form === undefined
       ? undefined
-      : formOf(resource, described, emitted.input, request.form, layout);
+      : formOf(resource, described, emitted.input, request.form, layout, given);
 
   if (formed?.kind === "failed") return failed([...laid, ...formed.diagnostics]);
 
   const form = formed?.value;
-  // Only in a project with a page: see `relatedOf`.
+  // Only in a project with a page: see `relatedOf`. And only a field
+  // something on the page shows or picks: with the columns and the details
+  // both chosen and a field in neither, the page would ask another resource
+  // about it and have nowhere to say what it was told.
   const related =
-    request.project === true && request.listPage !== undefined ? relatedOf(resource) : [];
+    request.project === true && request.listPage !== undefined
+      ? relatedOf(resource, given).filter(
+          ({ field, picked }) =>
+            picked ||
+            chosen?.value.includes(field) !== false ||
+            details?.value.includes(field) !== false,
+        )
+      : [];
   const tabled =
     tableTarget === undefined
       ? undefined
@@ -1310,6 +1394,8 @@ const viewsOf = (
           request.project === true,
           related,
           layout,
+          given,
+          details?.value,
         );
 
   if (paged?.kind === "failed") {
@@ -1374,6 +1460,7 @@ const viewsOf = (
                       record: {
                         componentName: listPage.record.componentName,
                         key: resource.key.name,
+                        related: listPage.record.related,
                       },
                     }),
                 ...(listPage.copyIn === undefined ? {} : { copyIn: listPage.copyIn }),
@@ -1506,7 +1593,7 @@ const generateCalled = (
         {
           name: resource.name,
           folder: resource.slug,
-          files: [...emitted.files, ...views.value.files].map(withHeader),
+          files: [...emitted.files, ...views.value.files].map((file) => withHeader(file)),
           called: { path: routes.collection },
           ...views.value.described,
         },
@@ -1610,6 +1697,20 @@ export const generateResource = async (
 
   if (ingested.kind === "failed") return ingested;
 
+  // A list is followed over a route, and only one of formation's own answers
+  // that way: a client of somebody else's API would ask for what no document
+  // it was written from says is there.
+  if (request.follow === true && request.server.api === undefined) {
+    return failed([
+      ...ingested.diagnostics,
+      {
+        severity: "error",
+        code: "resource/follow-unusable",
+        message: `"follow" is set for "${legible(ingested.value.form.name)}", and this project generates no routes to follow it over. Set "api" under "server" to hono, express or fastify, or leave "follow" out.`,
+      },
+    ]);
+  }
+
   if (request.server.client !== undefined && request.server.api === undefined) {
     const called = generateCalled(request, ingested.value);
     const said = [...ingested.diagnostics, ...called.diagnostics];
@@ -1624,6 +1725,7 @@ export const generateResource = async (
     ...(request.operations === undefined ? {} : { operations: request.operations }),
     ...(request.others === undefined ? {} : { others: request.others }),
     ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
+    ...(request.follow === undefined ? {} : { follow: request.follow }),
   });
 
   if (derived.kind === "failed") {
@@ -1729,7 +1831,7 @@ export const generateResource = async (
     const served: GeneratedResource = {
       name: resource.name,
       folder: emitted.folder,
-      files: emitted.files.map(withHeader),
+      files: emitted.files.map((file) => withHeader(file)),
       ...(emitted.mount === undefined ? {} : { module: emitted.mount }),
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
       // A table is SQL, whatever the service is written in, and a
@@ -1766,7 +1868,7 @@ export const generateResource = async (
         ...served,
         web: {
           folder: webFolder,
-          files: [...web.files, ...views.value.files].map(withHeader),
+          files: [...web.files, ...views.value.files].map((file) => withHeader(file)),
         },
         ...views.value.described,
       },
@@ -1827,7 +1929,7 @@ export const generateResource = async (
     {
       name: resource.name,
       folder,
-      files: [...emitted.files, ...views.value.files].map(withHeader),
+      files: [...emitted.files, ...views.value.files].map((file) => withHeader(file)),
       ...(emitted.mount === undefined ? {} : { mount: emitted.mount }),
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
       ...(emitted.table === undefined ? {} : { table: emitted.table }),

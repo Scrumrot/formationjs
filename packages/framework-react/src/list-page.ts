@@ -166,6 +166,13 @@ export type ListPageStateInput = Readonly<{
     valuesFrom: string;
     /** Type of what the form hands `onSubmit`. */
     dataType: string;
+    /**
+     * Set for a form that takes the values of fields it has no control for:
+     * their type, and the function that reads them off a record. The page
+     * then edits and does not create. A record it opens the form on has the
+     * values; for a new one only a screen that knows them does.
+     */
+    given?: Readonly<{ type: string; from: string }>;
   }>;
   /**
    * What the client's list can be narrowed by: `list` takes a `filter`
@@ -607,9 +614,11 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
   const { form, noun } = input;
   // A page can only do what the client has a method for, and can only create
   // or edit where there is a form to do it in.
-  const create = form === undefined ? undefined : calls.create;
+  const given = form?.given;
+  const create = form === undefined || given !== undefined ? undefined : calls.create;
   const update = form === undefined ? undefined : calls.update;
   const remove = calls.delete;
+  const givenOfRecord = given === undefined ? "" : `, given: ${given.from}(record)`;
   const exported = input.exported;
   // A file of records is records created: only where the page creates, and
   // withheld from whoever may not.
@@ -1155,7 +1164,7 @@ const importedFrom = (reply: ImportReply): Imported => {
 ${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "react";\n`)}${typeImports}
 ${when(
   form !== undefined && edits,
-  `import { type ${form?.dataType ?? ""}, ${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
+  `import { type ${form?.dataType ?? ""}, ${given === undefined ? "" : `type ${given.type}, ${given.from}, `}${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
 )}
 
 // What the ${noun} page does. What it looks like is ${input.name}ListPage's, which calls
@@ -1333,9 +1342,12 @@ ${when(
     edits,
     `  /**
    * The form's dialog. \`record\` outlives \`open\`, so that a dialog on its way
-   * shut still says what it was opened on.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `behind` holds where it said the row was out of date and somebody had\n   * already started typing over it: what they typed is kept, and a save is\n   * not sent.")}
+   * shut still says what it was opened on.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `behind` holds where it said the row was out of date and somebody had\n   * already started typing over it: what they typed is kept, and a save is\n   * not sent.")}${when(
+     given !== undefined,
+     "\n   *\n   * `given` is the values of the fields the form has no control for, read off\n   * the same record the form was filled from.",
+   )}
    */
-  editing: Readonly<{ open: boolean; record: ${record} | undefined${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined`)} }>;
+  editing: Readonly<{ open: boolean; record: ${record} | undefined${given === undefined ? "" : `; given: ${given.type}`}${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined`)} }>;
 `,
   )}${when(
     can.remove,
@@ -1381,7 +1393,7 @@ const saveFile = (text: string, name: string): void => {
   total: 0,
 ${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
+${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${given === undefined ? "" : `, given: ${given.from}({})`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -1512,7 +1524,14 @@ ${when(
         ...held.editing,
         version: answered.version,
         behind: behind && form.edited,
-        answered: undefined,
+        answered: undefined,${
+          given === undefined
+            ? ""
+            : `
+        // With the form's own values, and never without them: what the row
+        // held may be what somebody has since replaced.
+        ...(behind && !form.edited ? { given: ${given.from}(answered.record) } : {}),`
+        }
       },
     }));
     // Only \`answered\`: it is acted on once, as it arrives, with the form and
@@ -1616,10 +1635,10 @@ ${
     ? `    // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record${when(kept, AFRESH)} },
+      editing: { open: true, record${givenOfRecord}${when(kept, AFRESH)} },
       viewing: { ...held.viewing, open: false },
     }));`
-    : `    change({ editing: { open: true, record${when(kept, AFRESH)} } });`
+    : `    change({ editing: { open: true, record${givenOfRecord}${when(kept, AFRESH)} } });`
 }
   };
 `,

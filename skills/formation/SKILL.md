@@ -70,9 +70,10 @@ Every failed run exits 1 and every successful one 0. The exit code does not say 
 
 ## Ownership
 
-Generated files belong to the project. Edit them freely. formation records a hash of what it wrote in `.formation/manifest.json`.
+Generated files belong to the project, and an edit to one stops the next run that would change it. formation records a hash of what it wrote in `.formation/manifest.json`.
 
 - Re-running regenerates files nobody touched.
+- Put code of your own in a file beside a generated one. The header of each says so; only a migration is written once and is the project's to edit.
 - If any generated file was edited and would change, the whole run is refused and nothing is written. That is `problem: "blocked"`. A file formation has no record of writing, at a path it is about to write, blocks a run the same way.
 - `--force` overwrites edited files. Do not pass it without telling the user which edits it discards.
 - `--dry-run` runs everything and writes nothing. Use it to see what a change to a schema would do.

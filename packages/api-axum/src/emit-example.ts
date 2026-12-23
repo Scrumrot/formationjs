@@ -1,3 +1,4 @@
+import { article } from "@formationjs/core";
 import type { ExampleBodies, Refused } from "@formationjs/resource";
 
 import { jsonConstant, jsonTests, readJson } from "./emit-openapi.js";
@@ -34,8 +35,6 @@ import type { RustNames } from "./names.js";
  * is refused before anything is written (`MAX_TYPE_DEPTH` in
  * `emit-model.ts`), for the compiler's sake.
  */
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 export const emitExample = (
   names: RustNames,

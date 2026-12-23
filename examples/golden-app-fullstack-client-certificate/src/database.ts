@@ -1303,9 +1303,38 @@ export const migrate = async (
   );
 };
 
+/** What `npm run dev` starts the server with, in package.json, and nothing else does. */
+export const MIGRATE_EMBEDDED = "--migrate-embedded";
+
+/**
+ * Whether this start may migrate a database that already holds something: it
+ * was asked to by name, and the database is the one embedded in the process.
+ *
+ * Both, because either alone is a deployment one mistake away from a changed
+ * database. `npm run dev` with a `DATABASE_URL` in the shell is pointed at a
+ * database somebody else may be using, and `npm start` with none is a server
+ * nobody is watching. A `DATABASE_URL` that is there and empty is one that is
+ * there: it is refused before this is asked (`databaseUrlIsEmpty`).
+ */
+export const migratesEmbedded = (
+  args: readonly string[],
+  environment: NodeJS.ProcessEnv = process.env,
+): boolean => args.includes(MIGRATE_EMBEDDED) && environment["DATABASE_URL"] === undefined;
+
+/**
+ * What is said before the embedded database is migrated: which files, by name.
+ * One of them may drop a column, and nobody typed a command to have it done.
+ * Before and not only after, because what is said after is not reached where a
+ * later file fails, and the ones before that one have been applied by then.
+ */
+export const applyingNotice = (pending: readonly string[]): readonly string[] =>
+  pending.length === 0
+    ? []
+    : [`Applying ${pending.join(", ")} from migrations/ to the embedded database.`];
+
 /** What came of setting a database up. */
 export type SetUp =
-  /** It had nothing in it, and has now had these. */
+  /** What it had not had was this server's to apply, and it has now had these. */
   | Readonly<{ kind: "set-up"; applied: readonly string[] }>
   /**
    * It was not fresh after all, and was left as it was: these are what it has
@@ -1315,7 +1344,8 @@ export type SetUp =
 
 /**
  * Sets up a database with nothing in it, which is the one thing the server
- * does to a database without being told to, and only that.
+ * does to a database without being told to, and only that. (`npm run dev` tells
+ * it to migrate the embedded one: `migratesEmbedded`.)
  *
  * Whether it has nothing in it is asked here, inside the lock, whatever was
  * found before. A server that asked first and then waited for the lock may

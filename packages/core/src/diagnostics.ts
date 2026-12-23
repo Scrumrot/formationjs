@@ -83,6 +83,9 @@ export type DiagnosticCode =
   // The field a record is known by where another points at it, stated and
   // not one that can be shown as a line of text.
   | "resource/label-unusable"
+  // A list said to be followed that cannot be: there is none, a new record
+  // does not come last in it, or it is not read on from a cursor.
+  | "resource/follow-unusable"
   // Project: a directory of resources described by one config file
   | "project/config-missing"
   | "project/config-invalid"

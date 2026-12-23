@@ -17,6 +17,10 @@ import {
   askedLines,
   arrivalOf,
   auditNote,
+  followArgument,
+  followNote,
+  follows,
+  FOLLOWING_TYPE,
   nounOf,
   onRecord,
   putsOnRecord,
@@ -203,13 +207,34 @@ const csvSent: readonly string[] = [
 ];
 
 /**
+ * A list that is followed: a body that goes on, handed to Hono as the stream it
+ * is. Ahead of the rest, and with the one header a refusal to open one has.
+ */
+const eventsSent: readonly string[] = [
+  "// The list followed: events, for as long as it is.",
+  `if ("events" in answer) return c.body(answer.events, 200, EVENT_HEADERS);`,
+  `if ("retryAfter" in answer) c.header("Retry-After", String(answer.retryAfter));`,
+  "",
+];
+
+/** The route's own part of following a list: who asks for it, and for which requests. */
+const followed = (guarded: boolean): readonly string[] => [
+  "// Or as events that go on, where `Accept` asks to follow it. A GET alone: a HEAD",
+  "// has no body to wait for, and is answered as the page would be.",
+  `if (c.req.method === "GET" && asksForEvents(c.req.header("Accept")))`,
+  `return send(c, await handlers.follow(${guarded ? "() => caller(c), " : ""}c.req.url, arrival(c)));`,
+  "",
+];
+
+/**
  * Turning an answer into a response. Each branch is emitted only when the
  * resource has the operation that produces it: comparing a status the answer
  * type does not have is a compile error in the project the code lands in.
  */
 const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   "/** Hono's response for an answer. Everything it says was decided in `./handlers`. */",
-  `const send = (c: Context, answer: ${server.names.answerType}): Response => {`,
+  `const send = (c: Context, answer: ${follows(resource) ? server.names.followAnswerType : server.names.answerType}): Response => {`,
+  ...(follows(resource) ? eventsSent : []),
   ...(supports(resource, "list") ? csvSent : []),
   ...(supports(resource, "delete") ? ["if (answer.status === 204) return c.body(null, 204);"] : []),
   ...(supports(resource, "create")
@@ -427,6 +452,7 @@ const routes = (
   key: string,
   who: CallerArgument,
   how: (operation: Operation) => string,
+  followed: readonly string[],
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
     `app.get("/", async (c) => {`,
@@ -436,6 +462,7 @@ const routes = (
     "// `Vary: Origin` would be an answer for one origin kept for every other.",
     `c.header("Vary", "Accept", { append: true });`,
     "",
+    ...followed,
     // The URL and not Hono's reading of its query: the handlers read the query
     // themselves, so that every binding's list was asked the same thing.
     `return send(c, await handlers.list(${who("list", "list")}c.req.url, c.req.header("Accept")${how("list")}));`,
@@ -518,17 +545,18 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     key,
     askedFor(guarded, server.audited, { request: "c", both: "c" }),
     (operation) => (onRecord(operation, server.audited) ? ", arrival(c)" : ""),
+    follows(resource) ? followed(guarded) : [],
   );
 
   return [
     // Node's own, and the one import here that is not Hono's: the id a request
     // is given is made with it (`arrivalOf`).
-    ...(recorded ? [arrivalImport, ""] : []),
+    ...(recorded || follows(resource) ? [arrivalImport, ""] : []),
     `import { Hono } from "hono";`,
     `import type { Context } from "hono";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
-    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : follows(resource) ? [ARRIVED_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(follows(resource) ? [FOLLOWING_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), follows(resource) ? server.names.followAnswerType : server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
@@ -536,9 +564,9 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(supports(resource, "create") ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
-    ...(guarded || recorded ? [...sentOnce, ...linesOf] : []),
+    ...(guarded || recorded || follows(resource) ? [...sentOnce, ...linesOf] : []),
     ...(guarded ? headerOf : []),
-    ...(recorded ? [...arrivalOf, ...arrival] : []),
+    ...(recorded || follows(resource) ? [...arrivalOf, ...arrival] : []),
     "/**",
     ` * The ${nounOf(resource)} routes, to mount under the resource's own path:`,
     " *",
@@ -557,10 +585,11 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
         ]
       : []),
     ...auditNote(resource, guarded, server.audited),
+    ...(follows(resource) ? followNote : []),
     " */",
-    `export const ${factory} = (${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : [])].join(", ")}): Hono => {`,
+    `export const ${factory} = (${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : []), ...(follows(resource) ? [`following?: ${FOLLOWING_TYPE}`] : [])].join(", ")}): Hono => {`,
     "const app = new Hono();",
-    `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""});`,
+    `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""}${followArgument(resource)});`,
     ...(guarded
       ? [
           "// Who sent a request: the app's `identify`, handed a way of reading a header",

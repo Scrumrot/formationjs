@@ -1,6 +1,15 @@
 export type { BlankRule } from "./conflicts.js";
 export { branchConflicts, tabledBlank } from "./conflicts.js";
 export { section, table, tableKey, union, when } from "./emit.js";
+export {
+  FIRST_OF_GIVEN,
+  HOLD_GIVEN,
+  OF_GIVEN,
+  givenHook,
+  givenNames,
+  givenOf,
+  givenSection,
+} from "./given.js";
 export type { StateNames } from "./names.js";
 export {
   SUBMIT_ISSUE_TYPE,

@@ -3873,6 +3873,12 @@ describe("migrations", () => {
     inProject(async (project) => {
       const first = "migrations/0001_create_tasks.sql";
 
+      // It says so itself, and a file that is written again says the opposite.
+      expect(await project.read(first)).toContain("This file is yours: edit it freely.");
+      expect(await project.read("src/app.ts")).toContain(
+        "// edited: code of your own goes in a file beside it.",
+      );
+
       await writeFile(join(project.root, first), "-- corrected by hand\n", "utf8");
       await changeSchema(project, withEstimate);
 
@@ -5393,7 +5399,9 @@ describe("the full-stack template", () => {
 
     // Replaced: one command starts both halves.
     expect(manifest.scripts["dev"]).toBe("node scripts/dev.mjs");
-    expect(manifest.scripts["dev:api"]).toBe("tsx watch --env-file=dev.env src/server.ts");
+    expect(manifest.scripts["dev:api"]).toBe(
+      "tsx watch --clear-screen=false --env-file=dev.env --include=migrations/*.sql src/server.ts --migrate-embedded",
+    );
     expect(manifest.scripts["build"]).toBe("npm run build:api && npm run build:web");
     // Kept.
     expect(manifest.scripts["sync"]).toBe("formation sync");
@@ -5775,6 +5783,153 @@ describe("what a project puts on record", () => {
 
       expect(errors(ran)).toEqual([]);
     }));
+});
+
+describe("a list that is followed", () => {
+  // What a stream does is held where one can be opened (`laws/following.test.ts` and
+  // `examples/golden-api/src/followed.test.ts`). Here it is what a project does with
+  // the key: what it writes with it, that it writes nothing else without it, and what
+  // it refuses.
+  type Entry = Readonly<Record<string, unknown>>;
+
+  const stamped: Entry = {
+    title: "Notice",
+    type: "object",
+    required: ["text", "createdAt"],
+    properties: {
+      text: { type: "string" },
+      createdAt: { type: "string", format: "date-time", readOnly: true },
+    },
+  };
+  const synced = async (
+    schema: Entry,
+    entry: Entry = {},
+    server: Entry = {},
+  ): Promise<RunResult> => {
+    const root = await mkdtemp(join(tmpdir(), "formation-follow-"));
+
+    try {
+      await mkdir(join(root, "schemas"));
+      await writeFile(join(root, "schemas/notice.json"), JSON.stringify(schema), "utf8");
+      await writeFile(join(root, "schemas/tag.json"), JSON.stringify({ ...schema, title: "Tag" }));
+      await writeFile(
+        join(root, "formation.config.json"),
+        JSON.stringify({
+          server: {
+            api: "hono",
+            db: "postgres",
+            client: "fetch",
+            out: "src/resources",
+            app: "src/app.ts",
+            openapi: "/openapi.json",
+            ...server,
+          },
+          resources: [{ schema: "schemas/notice.json", ...entry }, { schema: "schemas/tag.json" }],
+        }),
+        "utf8",
+      );
+
+      return await executeSync(run, root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  const filesOf = (ran: RunResult): Readonly<Record<string, string>> =>
+    Object.fromEntries(
+      ran.files
+        .filter((file) => file.path.startsWith("src/"))
+        .map((file) => [file.path, file.content ?? ""]),
+    );
+  const refusal = (ran: RunResult): readonly (readonly [string, string])[] =>
+    errors(ran).map(({ code, message }) => [code, message]);
+
+  it("is in every file of the resource that has to do with a list, and in no other resource's", async () => {
+    const files = filesOf(await synced(stamped, { follow: true }));
+    const plain = filesOf(await synced(stamped));
+    const changed = Object.keys(files)
+      .filter((path) => files[path] !== plain[path])
+      .sort();
+
+    expect(Object.keys(files).sort()).toEqual(Object.keys(plain).sort());
+    expect(changed).toEqual([
+      "src/app.ts",
+      "src/resources/notices/client.ts",
+      "src/resources/notices/handlers.ts",
+      "src/resources/notices/index.ts",
+      "src/resources/notices/openapi.ts",
+      "src/resources/notices/repository.postgres.ts",
+      "src/resources/notices/repository.ts",
+      "src/resources/notices/routes.ts",
+    ]);
+    // Written as it always was: with nothing said, and with "no" said aloud.
+    expect(Object.values(plain).join("\n")).not.toMatch(/event-stream|Following|follow:/);
+    expect(filesOf(await synced(stamped, { follow: false }))).toEqual(plain);
+  });
+
+  it.each([
+    {
+      why: "there is no list",
+      schema: stamped,
+      entry: { operations: ["create", "read"] },
+      says: "which has no list to follow",
+    },
+    {
+      why: "nothing says when a record was made",
+      schema: { ...stamped, required: ["text"], properties: { text: { type: "string" } } },
+      entry: {},
+      says: "createdAt",
+    },
+    {
+      why: "a stamp is a day",
+      schema: {
+        ...stamped,
+        properties: {
+          text: { type: "string" },
+          createdAt: { type: "string", format: "date", readOnly: true },
+        },
+      },
+      entry: {},
+      says: "createdAt",
+    },
+    {
+      why: "a cursor cannot hold its key",
+      schema: stamped,
+      entry: { key: "text" },
+      says: "cursor",
+    },
+    {
+      why: "its name is one the modules use",
+      schema: { ...stamped, title: "Following" },
+      entry: {},
+      says: 'a resource called "Following"',
+    },
+  ])("is refused where $why, and nothing is written", async ({ schema, entry, says }) => {
+    const ran = await synced(schema, { ...entry, follow: true });
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusal(ran)).toEqual([
+      ["resource/follow-unusable", expect.stringContaining(says) as string],
+    ]);
+    // Nothing of it is wrong but that it is followed.
+    expect((await synced(schema, entry)).ok).toBe(true);
+  });
+
+  it("is refused of a Rust API, and of a value that is neither yes nor no", async () => {
+    const rust = await synced(
+      stamped,
+      { follow: true },
+      { api: "axum", client: undefined, app: "src/app.rs" },
+    );
+    const asked = await synced(stamped, { follow: "yes" });
+
+    expect(rust.ok).toBe(false);
+    expect(refusal(rust).map(([, message]) => message)).toContainEqual(
+      expect.stringContaining("cannot yet generate a list that can be followed"),
+    );
+    expect(errors(asked).map(({ code, path }) => [code, path?.join(".")])).toEqual([
+      ["project/config-invalid", "resources.0.follow"],
+    ]);
+  });
 });
 
 describe("which of its records a caller is given", () => {

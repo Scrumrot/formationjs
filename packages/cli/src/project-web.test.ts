@@ -984,6 +984,54 @@ const twins = async (
   return { rust, twin };
 };
 
+describe("a Rust project's web side, where a form is given a field", () => {
+  it("is the text a TypeScript project of the same layout has", () =>
+    inDirectory(async (directory) => {
+      const given =
+        (change: (config: Config) => Config) =>
+        (config: Config): Config => ({
+          ...change(config),
+          resources: [
+            {
+              schema: "schemas/task.json",
+              layout: { given: ["title"], details: ["title"] },
+            },
+          ],
+        });
+      const rust = await projectOf(directory, "rust", "rust-service", "none", given(withWebSide()));
+      const twin = await projectOf(
+        directory,
+        "twin",
+        "service",
+        "none",
+        given((config) => ({ ...config, web: TWIN_WEB })),
+      );
+
+      sound(await executeSync(run, rust.root));
+      sound(await executeSync(run, twin.root));
+
+      const pairs = await Promise.all(
+        [
+          "TaskForm/TaskForm.tsx",
+          "TaskForm/store.ts",
+          "TaskListPage.tsx",
+          "useTaskListPage.ts",
+          "TaskDetails.tsx",
+        ].map(async (file) => ({
+          file,
+          web: parted((await rust.read(`${WEB_OUT}/tasks/${file}`)) ?? "").rest,
+          beside: parted((await twin.read(`${TWIN_OUT}/tasks/${file}`)) ?? "").rest,
+        })),
+      );
+
+      pairs.forEach(({ file, web, beside }) =>
+        expect({ file, text: web }).toEqual({ file, text: beside }),
+      );
+      expect(pairs[0]?.web).toContain("given: TaskGiven;");
+      expect(pairs[3]?.web).toContain("taskGivenFrom(record)");
+    }));
+});
+
 describe.each(RULES)(
   "a Rust project's web side, held to a TypeScript project of the same config: $rules",
   (variant) => {

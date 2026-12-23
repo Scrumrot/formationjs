@@ -3,10 +3,13 @@ import { identifyFrom } from "./auth";
 import type { SetUp } from "./database";
 import {
   EMPTY_DATABASE_URL,
+  applyingNotice,
   closedWithin,
   databasePasswordFrom,
   databaseUrlIsEmpty,
   inALine,
+  migrate,
+  migratesEmbedded,
   migrationStatus,
   misnamedNotice,
   openConfiguredDatabase,
@@ -98,31 +101,53 @@ misnamedNotice(status.misnamed).forEach((line) => console.warn(line));
 // by going back, and this code runs on the tables as that migration left them.
 unknownNotice(status.unknown).forEach((line) => console.warn(line));
 
+// The start of `npm run dev`, on the embedded database. It names the files
+// first: one of them may drop a column, and nobody typed a command to have it
+// done.
+const migrateEmbedded = async (): Promise<SetUp> => {
+  applyingNotice(status.pending).forEach((line) => console.log(line));
+
+  return { kind: "set-up", applied: await migrate(database, MIGRATIONS) };
+};
+
 // A database nothing has been applied to is set up without being asked: there
 // is nothing in it to lose, and a first `npm run dev` should just work. One
 // that already holds data is never changed by starting the server. A migration
 // may drop a column, and that should happen because someone ran it, not
 // because a process restarted.
 //
+// There is one exception, and it is `npm run dev` with no DATABASE_URL. The
+// embedded database of a project being worked on has its pending migrations
+// applied, whatever it holds. `formation sync` writes one while the server
+// runs, and a server that stopped over it would have to be brought back by
+// hand after every change to a schema. `npm run dev` asks for that by name
+// (`--migrate-embedded`, in package.json), `tsx` starts this again when a
+// file arrives in migrations/ or changes, and a database that DATABASE_URL
+// names is not touched by it (`migratesEmbedded`, in `./database`).
+//
 // `setUp` asks once more whether there is nothing in it, when it holds the
 // lock a migration run holds. What was found above was found before that, and
 // a server that then waited for somebody else's migrator has a different
 // database in front of it when the wait is over.
-const found: SetUp = status.fresh
-  ? await setUp(database, MIGRATIONS).catch(async (cause: unknown) => {
-      // Stopped by something other than a migration of its own (its session
-      // ended under it, its lock was not let go): said in a line, and the
-      // server does not go on. Anything else is not expected, and is thrown
-      // as it is.
-      const line = inALine(cause);
+const upToDate = async (): Promise<SetUp> =>
+  status.fresh
+    ? setUp(database, MIGRATIONS)
+    : migratesEmbedded(process.argv)
+      ? migrateEmbedded()
+      : { kind: "left", pending: status.pending };
+const found = await upToDate().catch(async (cause: unknown) => {
+  // Stopped by something other than a migration of its own (its session
+  // ended under it, its lock was not let go): said in a line, and the
+  // server does not go on. Anything else is thrown as it is: a migration
+  // that fails, with everything Postgres said of it.
+  const line = inALine(cause);
 
-      if (line === undefined) throw cause;
+  if (line === undefined) throw cause;
 
-      console.error(line);
-      await database.close();
-      return process.exit(1);
-    })
-  : { kind: "left", pending: status.pending };
+  console.error(line);
+  await database.close();
+  return process.exit(1);
+});
 
 if (found.kind === "left" && found.pending.length > 0) {
   console.error(

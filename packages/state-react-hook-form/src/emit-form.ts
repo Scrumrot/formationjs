@@ -6,11 +6,17 @@ import {
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
+  HOLD_GIVEN,
   NUMBER_HELPERS,
+  OF_GIVEN,
   PATTERN_OF,
   blankRowsTable,
   dateEncodingsTable,
   emptyValuesTable,
+  givenHook,
+  givenNames,
+  givenOf,
+  givenSection,
   handlesSection,
   pathsSection,
   section,
@@ -45,10 +51,10 @@ import { BLANKS } from "./names.js";
  */
 
 /** Which of react-hook-form's exports the module uses, so none is imported unused. */
-const libraryImports = (usage: Usage): string => {
+const libraryImports = (usage: Usage, given: boolean): string => {
   const values = [
     "createFormControl",
-    ...(usage.list || usage.variant ? ["get"] : []),
+    ...(usage.list || usage.variant || given ? ["get"] : []),
     ...(usage.control ? ["useController"] : []),
     "useForm",
     "useFormState",
@@ -144,7 +150,11 @@ const messageAt = (errors: unknown, path: string): string | undefined =>
 `,
 )}`;
 
-const hooksSection = (names: FormNames, usage: Usage): string => `
+const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => {
+  const given = givenHook(input, names);
+  const gives = givenOf(input).length > 0;
+
+  return `
 ${section("Hooks")}
 ${when(
   usage.control,
@@ -176,8 +186,8 @@ const useBinding = (path: ${names.pathType}) => {
 };
 `,
 )}${when(
-  usage.text,
-  `
+    usage.text,
+    `
 export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): FieldHandle<string> => {
   const { name, value, error, change, blur } = useBinding(path);
 
@@ -190,9 +200,9 @@ export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.number,
-  `
+  )}${when(
+    usage.number,
+    `
 export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType}): FieldHandle<string> => {
   const { name, value, error, change, blur } = useBinding(path);
   // The text as typed, honoured only while the form still holds what it
@@ -229,18 +239,18 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
   };
 };
 `,
-)}${when(
-  usage.boolean,
-  `
+  )}${when(
+    usage.boolean,
+    `
 export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType}): FieldHandle<boolean> => {
   const { name, value, error, change, blur } = useBinding(path);
 
   return { name, value: value === true, error, setValue: change, onBlur: blur };
 };
 `,
-)}${when(
-  usage.choice,
-  `
+  )}${when(
+    usage.choice,
+    `
 export const ${names.hooks.choice.name} = (
   path: ${names.hooks.choice.pathType},
   options: readonly ${names.optionType}[],
@@ -261,9 +271,9 @@ export const ${names.hooks.choice.name} = (
   };
 };
 `,
-)}${when(
-  usage.date,
-  `
+  )}${when(
+    usage.date,
+    `
 export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): FieldHandle<string> => {
   const { name, value, error, change, blur } = useBinding(path);
   const encoding = dateEncodings[patternOf(path)] ?? "iso-date";
@@ -278,9 +288,9 @@ export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.list,
-  `
+  )}${when(
+    usage.list,
+    `
 export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => {
   // Not \`useFieldArray\`. It drops falsy rows on every operation, so it cannot
   // hold a blank row of a list of plain values ("" or 0) or of a union with
@@ -336,9 +346,9 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
   };
 };
 `,
-)}${when(
-  usage.variant,
-  `
+  )}${when(
+    usage.variant,
+    `
 export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
   const union = unions[patternOf(path)];
   const tagPath = branchPath(path);
@@ -387,8 +397,41 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
   };
 };
 `,
-)}
-export const ${names.form} = (): FormHandle => {
+  )}${when(
+    gives,
+    `
+/** The fields the form is given, which it draws no control for. */
+const GIVEN: readonly string[] = ${givenNames(input)};
+
+// Takes what the form is given now. What the schema said of what it was given
+// before goes with that. What a server said of it is the form's own error, as
+// anything of the server's with no control to stand beside is, and stands
+// until the next submit.
+const ${HOLD_GIVEN} = (given: ${names.givenType}): void => {
+  held.given = given;
+  GIVEN.filter((name) => untyped.getFieldState(name).error !== undefined).forEach((name) =>
+    untyped.clearErrors(name),
+  );
+};
+
+// react-hook-form nests errors by path, so one inside a given group or list
+// is under its entry. Every name is walked, \`ref\` too: react-hook-form keeps a
+// control's element there, and a given field has no control, so what is there
+// is the error of a property called that.
+const firstUnder = (entry: unknown, path: string): string | undefined => {
+  const message = messageOf(entry);
+
+  return message !== undefined
+    ? ${OF_GIVEN}(path, message)
+    : typeof entry === "object" && entry !== null
+      ? Object.entries(entry)
+          .map(([name, under]) => firstUnder(under, \`\${path}.\${name}\`))
+          .find((said) => said !== undefined)
+      : undefined;
+};
+`,
+  )}
+export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect}
   // Connects the module's form to React while this component is mounted. The
   // options are repeated on purpose: \`useForm\` resets to its default any
   // option it is not handed, and that would drop the resolver.
@@ -398,8 +441,8 @@ export const ${names.form} = (): FormHandle => {
     mode: MODE,
   });
   // Named, so this component re-renders for a form-level error and not for
-  // every field's.
-  const { errors } = useFormState({ control: untyped.control, name: "root" });
+  // every field's.${when(gives, "\n  // A given field's are the form's, since no control is there to show them.")}
+  const { errors } = useFormState({ control: untyped.control, name: ${gives ? '["root", ...GIVEN]' : '"root"'} });
 
   return {
     submitting: formState.isSubmitting,
@@ -410,9 +453,13 @@ export const ${names.form} = (): FormHandle => {
     // empty key is where the resolver files an issue with no path (an
     // object-level refinement that names no field). That key is read
     // directly: react-hook-form's path lookup does not resolve an empty path.
-    error: messageOf(errors.root) ?? messageOf(errors[""]),
+    error: messageOf(errors.root) ?? messageOf(errors[""])${when(
+      gives,
+      ` ??
+      GIVEN.map((name) => firstUnder(get(errors, name), name)).find((said) => said !== undefined)`,
+    )},
     handleSubmit: (onValid) => (event) => {
-      event.preventDefault();
+      event.preventDefault();${given.submit}
       void ${names.instance}.handleSubmit(async (data) => {
         const placed = Object.entries(placedIssues(await onValid(data)));
 
@@ -436,24 +483,30 @@ export const ${names.form} = (): FormHandle => {
   };
 };
 `;
+};
 
 /** The state module's source. Unformatted; the CLI runs Prettier over it. */
 export const emitForm = (input: StateAdapterInput, names: FormNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
   const checked = checkedSchema(input, BLANKS);
+  const given = givenOf(input).length > 0;
+  const fromReact = [
+    ...(given ? ["useEffect"] : []),
+    ...(usage.number || usage.list ? ["useState"] : []),
+  ];
 
   return `import { zodResolver } from "@hookform/resolvers/zod";
-${when(usage.number || usage.list, `import { useState } from "react";\n`)}import {
-  ${libraryImports(usage)},
+${when(fromReact.length > 0, `import { ${fromReact.join(", ")} } from "react";\n`)}import {
+  ${libraryImports(usage, given)},
 } from "react-hook-form";
 import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
-${valuesSection(input, names, BLANKS)}${pathsSection(
+${valuesSection(input, names, BLANKS)}${givenSection(input, names)}${pathsSection(
     bindings,
     names,
     usage,
     `They are in the form; reach them with \`${names.instance}.getValues\` and \`${names.instance}.setValue\`.`,
-  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

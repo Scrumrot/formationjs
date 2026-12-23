@@ -1,3 +1,4 @@
+import { withArticle, startingWithArticle } from "@formationjs/core";
 import type { Operation, Resource } from "./resource.js";
 import {
   CALLER_SUBJECT_MAX,
@@ -563,7 +564,7 @@ const placeOf = (resource: Resource, name: string): Place => {
       kind: "unusable",
       because: name.includes(".")
         ? "a rule reads one of the record's own fields, and not one inside another"
-        : `a ${resource.name} has no field of that name`,
+        : `${withArticle(resource.name)} has no field of that name`,
     };
   }
 
@@ -662,7 +663,7 @@ const canName = (resource: Resource, rule: RecordRule): string => {
   const names = nameable(resource, rule);
 
   return names.length === 0
-    ? `A ${resource.name} has no field "${rule}" can name: one the server fills with who created the record ("x-formation-caller": "creator" on required, read-only text), or a required list of text${rule === "read" ? ", or a required field that points at another record" : ""}. Until it has, the rule is "${ALL_RECORDS}".`
+    ? `${startingWithArticle(resource.name)} has no field "${rule}" can name: one the server fills with who created the record ("x-formation-caller": "creator" on required, read-only text), or a required list of text${rule === "read" ? ", or a required field that points at another record" : ""}. Until it has, the rule is "${ALL_RECORDS}".`
     : `"${rule}" can be "${ALL_RECORDS}", or name ${quoted(names)}.`;
 };
 
@@ -831,8 +832,8 @@ export const resolveRecords = (
       if (place.kind === "unusable") return place.because;
       if (keyTells) {
         return resource.key.mintedBy === "client"
-          ? `a ${resource.name}'s key "${resource.key.name}" is chosen by whoever creates one, and a key that is taken would tell them of a record they may not see`
-          : `a ${resource.name}'s key "${resource.key.name}" is a whole number the server counts up, which tells how many there are`;
+          ? `${withArticle(resource.name)}'s key "${resource.key.name}" is chosen by whoever creates one, and a key that is taken would tell them of a record they may not see`
+          : `${withArticle(resource.name)}'s key "${resource.key.name}" is a whole number the server counts up, which tells how many there are`;
       }
       if (first.field === ALL_RECORDS) {
         return `a field called "${ALL_RECORDS}" cannot be told from the word for every record: rename it`;
@@ -848,7 +849,7 @@ export const resolveRecords = (
       // second step is the trouble, and the pointer can be the rule once
       // that rule is put right: said as `target-unusable` says it.
       return their?.kind === "reference"
-        ? `a ${first.to.name}'s own "read" is not a field of its own, and a rule follows one step and no further`
+        ? `${withArticle(first.to.name)}'s own "read" is not a field of its own, and a rule follows one step and no further`
         : `${first.to.name}'s own "read" rule cannot be used: see what is said of ${first.to.name}`;
     })();
 
@@ -862,11 +863,11 @@ export const resolveRecords = (
               // "Is given", and not "may see": the rule goes by the other
               // record's own rule. Who may ask for one at all is `access`,
               // which is held against this resource's own below.
-              message: `A ${resource.name} points at a ${first.to.name} ("${first.field}"), and not every ${first.to.name} is every caller's to see ("records" of ${first.to.name}). A resource that points at one says which of its own records a caller is given, and this one does not: add "records" to it, with "read" as ${
+              message: `${startingWithArticle(resource.name)} points at ${withArticle(first.to.name)} ("${first.field}"), and not every ${first.to.name} is every caller's to see ("records" of ${first.to.name}). A resource that points at one says which of its own records a caller is given, and this one does not: add "records" to it, with "read" as ${
                 offered === undefined
                   ? `"${ALL_RECORDS}", said aloud ("read" cannot be "${first.field}": ${unfit})`
                   : `"${offered.field}" (whoever is given the ${offered.to.name} is given the ${resource.name}) or as "${ALL_RECORDS}", said aloud`
-              }. Under "${ALL_RECORDS}" every caller is shown every ${resource.name} whole, the key in "${first.field}" with it: that a ${first.to.name} with that key is there, and whatever the ${resource.name} says of it, to callers who are not given the ${first.to.name}.`,
+              }. Under "${ALL_RECORDS}" every caller is shown every ${resource.name} whole, the key in "${first.field}" with it: that ${withArticle(first.to.name)} with that key is there, and whatever the ${resource.name} says of it, to callers who are not given the ${first.to.name}.`,
             },
           ],
         };
@@ -910,7 +911,7 @@ export const resolveRecords = (
             {
               kind: "all-ambiguous",
               rule,
-              message: `"${rule}" is "${ALL_RECORDS}", which means every record, and a ${resource.name} has a field called "${ALL_RECORDS}" that a rule could have meant. Which was meant cannot be told from the file, and one of the two gives every record to every caller. Rename the field.`,
+              message: `"${rule}" is "${ALL_RECORDS}", which means every record, and ${withArticle(resource.name)} has a field called "${ALL_RECORDS}" that a rule could have meant. Which was meant cannot be told from the file, and one of the two gives every record to every caller. Rename the field.`,
             },
           ],
         }
@@ -961,7 +962,7 @@ export const resolveRecords = (
         return refuse(
           "write-through",
           written,
-          `"${written}" names "${named}", which points at a ${place.to}. Only "read" can go through another record: who may change a record is said by a field of the record's own. ${canName(resource, written)}`,
+          `"${written}" names "${named}", which points at ${withArticle(place.to)}. Only "read" can go through another record: who may change a record is said by a field of the record's own. ${canName(resource, written)}`,
         );
     }
   };
@@ -978,7 +979,7 @@ export const resolveRecords = (
     if (place.kind !== "reference") return { scope: place, problems: [] };
 
     const target = statedOf(place.to);
-    const through = `"read" goes through "${named}" to a ${place.to}`;
+    const through = `"read" goes through "${named}" to ${withArticle(place.to)}`;
 
     if (target === undefined) {
       return refuse(
@@ -996,7 +997,7 @@ export const resolveRecords = (
         "read",
         `${through}, and ${
           theirs === undefined
-            ? `nothing says a ${place.to} is anybody's in particular (it states no "read" under "records")`
+            ? `nothing says ${withArticle(place.to)} is anybody's in particular (it states no "read" under "records")`
             : `every ${place.to} is every caller's to see (its own "read" is "${ALL_RECORDS}")`
         }. The rule would read as one that hides records and hide none. Give ${place.to} a "read" that names a field of its own, or say "${ALL_RECORDS}" here.`,
       );
@@ -1008,7 +1009,7 @@ export const resolveRecords = (
       return refuse(
         "target-through",
         "read",
-        `${through}, whose own "read" goes through "${theirs}" to ${their.to === place.to ? "another of them" : `a ${their.to}`}. A rule follows one step and no further: name a field of ${place.to}'s own in its "read", or a field of ${resource.name}'s own here.`,
+        `${through}, whose own "read" goes through "${theirs}" to ${their.to === place.to ? "another of them" : `${withArticle(their.to)}`}. A rule follows one step and no further: name a field of ${place.to}'s own in its "read", or a field of ${resource.name}'s own here.`,
       );
     }
 
@@ -1074,7 +1075,7 @@ export const resolveRecords = (
         : [
             {
               kind: "anonymous",
-              message: `A ${resource.name} points at a ${first.to.name} ("${first.field}"), not every one of which is every caller's to see, and "access" opens ${operations.join(", ")} to "anyone". Whether a caller may see the ${first.to.name} they name is asked of who they are, and nobody anonymous is anybody. Open ${operations.length === 1 ? "it" : "them"} to "signed-in" or to roles.`,
+              message: `${startingWithArticle(resource.name)} points at ${withArticle(first.to.name)} ("${first.field}"), not every one of which is every caller's to see, and "access" opens ${operations.join(", ")} to "anyone". Whether a caller may see the ${first.to.name} they name is asked of who they are, and nobody anonymous is anybody. Open ${operations.length === 1 ? "it" : "them"} to "signed-in" or to roles.`,
             },
           ];
     })(),
@@ -1153,8 +1154,8 @@ export const resolveRecords = (
                 ...(one.field === reached ? { rule: "read" as const } : {}),
                 message: `${
                   one.field === reached
-                    ? `"read" gives a ${resource.name} to whoever is given the ${one.to.name} it points at ("${one.field}")`
-                    : `A write of a ${resource.name} that names a ${one.to.name} ("${one.field}") is answered by whether its caller is given that ${one.to.name}`
+                    ? `"read" gives ${withArticle(resource.name)} to whoever is given the ${one.to.name} it points at ("${one.field}")`
+                    : `A write of ${withArticle(resource.name)} that names ${withArticle(one.to.name)} ("${one.field}") is answered by whether its caller is given that ${one.to.name}`
                 }, and not every ${one.to.name} is every caller's to see. That asks the "records" of ${one.to.name}, and ${one.to.name} has no "read" and no "list" among its operations: every caller is turned away from reading one, and nothing under its "access" says who may be told of one of its records. Whoever ${answering.join(", ")} of ${resource.name} ${answering.length === 1 ? "is" : "are"} open to would be told. Give ${one.to.name} a "read" or a "list", open to whoever may be told of one: what ${resource.name} opens is then held against it.`,
               },
             ];
@@ -1202,13 +1203,15 @@ export const resolveRecords = (
           ? [`by a write whether the ${one.to.name} it names is there`]
           : []),
         ...(has("delete")
-          ? [`by a delete whether the ${one.to.name} a ${resource.name} points at names them`]
+          ? [
+              `by a delete whether the ${one.to.name} ${withArticle(resource.name)} points at names them`,
+            ]
           : []),
       ];
       const told =
         one.field === reached
-          ? `"read" gives a ${resource.name} to whoever is given the ${one.to.name} it points at ("${one.field}"), which asks that ${one.to.name}'s "records" and not its "access": somebody "access" turns away from every ${one.to.name} would be handed what points at the ones that name them, with their keys${answers.length === 0 ? "" : `, and told ${answers.join(" and ")}`}`
-          : `a write of a ${resource.name} that names a ${one.to.name} ("${one.field}") is answered by whether its caller is given that ${one.to.name}, which asks its "records" and not its "access": somebody "access" would not let ${reading} a ${one.to.name} would be told that one is there`;
+          ? `"read" gives ${withArticle(resource.name)} to whoever is given the ${one.to.name} it points at ("${one.field}"), which asks that ${one.to.name}'s "records" and not its "access": somebody "access" turns away from every ${one.to.name} would be handed what points at the ones that name them, with their keys${answers.length === 0 ? "" : `, and told ${answers.join(" and ")}`}`
+          : `a write of ${withArticle(resource.name)} that names ${withArticle(one.to.name)} ("${one.field}") is answered by whether its caller is given that ${one.to.name}, which asks its "records" and not its "access": somebody "access" would not let ${reading} ${withArticle(one.to.name)} would be told that one is there`;
 
       return [
         {
@@ -1254,11 +1257,11 @@ export const resolveRecords = (
       return readOnly
         ? {
             kind: "reference-unasked",
-            message: `"${one.field}" of ${resource.name} points at a ${one.to.name}, not every one of which is every caller's to see, and it is read-only: what fills it is the app's own function, which is not told who is calling, so nothing asks whether whoever creates a ${resource.name} is given the ${one.to.name} it is filled with. The record shows them its key. Fill it only with a ${one.to.name} its caller is given, by something the body carries, or let the caller send it.`,
+            message: `"${one.field}" of ${resource.name} points at ${withArticle(one.to.name)}, not every one of which is every caller's to see, and it is read-only: what fills it is the app's own function, which is not told who is calling, so nothing asks whether whoever creates ${withArticle(resource.name)} is given the ${one.to.name} it is filled with. The record shows them its key. Fill it only with ${withArticle(one.to.name)} its caller is given, by something the body carries, or let the caller send it.`,
           }
         : {
             kind: "key-shown",
-            message: `A ${resource.name} shows whoever is given it the key in "${one.field}", and they may not be given the ${one.to.name} it names: whether a caller is given that ${one.to.name} is asked of whoever writes the field, and not of whoever reads it${everybody ? ` ("read" is "${ALL_RECORDS}", so that is every caller)` : ""}. They learn that a ${one.to.name} with that key is there, and whatever the ${resource.name} says of it. Nothing else of it is told them.`,
+            message: `${startingWithArticle(resource.name)} shows whoever is given it the key in "${one.field}", and they may not be given the ${one.to.name} it names: whether a caller is given that ${one.to.name} is asked of whoever writes the field, and not of whoever reads it${everybody ? ` ("read" is "${ALL_RECORDS}", so that is every caller)` : ""}. They learn that ${withArticle(one.to.name)} with that key is there, and whatever the ${resource.name} says of it. Nothing else of it is told them.`,
           };
     });
 

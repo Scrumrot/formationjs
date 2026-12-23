@@ -468,6 +468,102 @@ const objectFrom = (
     )
     .join(", ")} }`;
 
+/**
+ * One given field's value, read from `access`: what the record holds, as it
+ * holds it.
+ *
+ * Not `fromStored`, which fills what is missing with the blank a control
+ * needs. A given field has no control, so nobody sees that blank or chose it,
+ * and it would be sent: editing one field wrote `false` and `[]` into others
+ * the record never had. Here what is missing is `undefined` at every depth,
+ * which is no key by the time it is sent, and where the schema requires it
+ * validation says so.
+ *
+ * Two things are changed. A `null` the schema does not take is a storage's
+ * way to say "missing", and is read as that. A date the schema holds as a
+ * `Date` is made one, since a record off the wire has it as text.
+ *
+ * Fields are still named one by one, and a group is not handed on whole: a
+ * record's may hold what the server writes and no client may send.
+ *
+ * `access` is always something sure: a group, a row and a union's value are
+ * each asked for before anything in them is read.
+ */
+const passedOn = (field: FieldNode, access: string, depth: number): string => {
+  const asHeld = field.nullable ? access : `${access} ?? undefined`;
+  /** What is made of the value where there is one, and the empty it is where there is none. */
+  const whereThere = (made: string): string =>
+    field.nullable ? `${access} && ${made}` : `${access} ? ${made} : undefined`;
+
+  switch (field.shape.kind) {
+    case "string":
+    case "number":
+    case "boolean":
+    case "enum":
+      return asHeld;
+    case "date":
+      return field.shape.encoding !== "date-object"
+        ? asHeld
+        : field.nullable
+          ? `${access} === null ? null : ${DATE_FROM}(${access})`
+          : `${DATE_FROM}(${access})`;
+    case "array": {
+      const row = depth === 0 ? "row" : `row${depth + 1}`;
+
+      return isListField(field)
+        ? whereThere(`${access}.map((${row}) => (${passedOn(rowField(field), row, depth + 1)}))`)
+        : asHeld;
+    }
+    case "object":
+      return whereThere(passedObject(field.shape.fields, access, depth));
+    case "union": {
+      const union = variantFieldOf(field);
+      const alternative = alternativeFieldOf(field);
+      const held = depth === 0 ? "union" : `union${depth + 1}`;
+      const none = field.nullable ? held : `${held} ?? undefined`;
+
+      // A word goes on as it is, one the schema no longer lists too, for
+      // validation to name. Only the list is an object.
+      if (alternative !== undefined) {
+        const row = `row${depth + 2}`;
+
+        return `((${held}) => typeof ${held} === "object" && ${held} !== null ? ${held}.map((${row}) => (${passedOn(rowField(alternative.list), row, depth + 2)})) : ${none})(${access})`;
+      }
+
+      if (union === undefined) return access;
+
+      const branches = union.variants.map(
+        (variant) =>
+          `${reach(held, union.discriminator, true)} === ${literalType(variant.tag)} ? { ${key(union.discriminator)}: ${literalType(variant.tag)} as const, ${variant.fields
+            .map(
+              (child) =>
+                `${key(lastSegment(child))}: ${passedOn(child, reach(held, lastSegment(child), true), depth + 1)}`,
+            )
+            .join(", ")} }`,
+      );
+
+      // A branch the schema does not list goes on as it came, and validation
+      // says so. Left blank, an optional union would be taken off the record.
+      return `((${held}) => ${held} === undefined || ${held} === null ? ${none} : ${[...branches, held].join(" : ")})(${access})`;
+    }
+    case "file":
+    case "unsupported":
+      return access;
+  }
+};
+
+const passedObject = (fields: readonly FieldNode[], from: string, depth: number): string =>
+  `{ ${fields
+    .map(
+      (field) =>
+        `${key(lastSegment(field))}: ${passedOn(field, reach(from, lastSegment(field), true), depth)}`,
+    )
+    .join(", ")} }`;
+
+/** The body of the function that reads the given fields off a stored record, bound to `from`. */
+export const givenFromOf = (fields: readonly FieldNode[], from: string): string =>
+  passedObject(fields, from, 0);
+
 /** The body of the function that turns a stored record, bound to `from`, into working values. */
 export const valuesFromOf = (
   fields: readonly FieldNode[],

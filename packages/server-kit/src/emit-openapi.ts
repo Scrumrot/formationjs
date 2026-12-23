@@ -1,4 +1,4 @@
-import { jsonText, splitWords, tsString } from "@formationjs/core";
+import { jsonText, splitWords, tsString, startingWithArticle, article } from "@formationjs/core";
 import type {
   FilterKind,
   KeyType,
@@ -35,6 +35,7 @@ import {
   refusesRequests,
 } from "./emit-handlers.js";
 import { CSV_ISSUES_SHOWN, MAX_CSV_BYTES } from "./emit-import.js";
+import { EVENTS_MEDIA_TYPE, FOLLOW, UNFOLLOWED_PARAMETERS, follows } from "./emit-follow.js";
 import { defaulted } from "./emit-model.js";
 import { pinned } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
@@ -88,13 +89,13 @@ type PathItem = { readonly [key: string]: Json };
 
 const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
 
-const body = (description: string, schema: Json): Json => ({
+const body = (description: string, schema: Json): PathItem => ({
   description,
   content: { "application/json": { schema } },
 });
 
 /** What a failed request is answered with: `{ "error": "<code>" }`. */
-const problem = (description: string, code: string, extra: PathItem = {}): Json =>
+const problem = (description: string, code: string, extra: PathItem = {}): PathItem =>
   body(description, {
     type: "object",
     properties: { error: { const: code }, ...extra },
@@ -113,8 +114,6 @@ const pluralNoun = (resource: Resource): string =>
   splitWords(resource.plural)
     .map((word) => word.toLowerCase())
     .join(" ");
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 const capitalized = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
@@ -398,7 +397,7 @@ const requestBody = (names: ServerNames): Json => ({
  */
 const createBody = (resource: Resource, names: ServerNames): Json => ({
   required: true,
-  description: `A ${nounOf(resource)} as JSON; or, sent as \`${CSV_MEDIA_TYPE}\`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the \`'\` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to ${MAX_CSV_BYTES} bytes, and ${CSV_LIMIT} records.`,
+  description: `${startingWithArticle(nounOf(resource))} as JSON; or, sent as \`${CSV_MEDIA_TYPE}\`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the \`'\` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to ${MAX_CSV_BYTES} bytes, and ${CSV_LIMIT} records.`,
   content: {
     "application/json": { schema: ref(names.inputType) },
     [CSV_MEDIA_TYPE]: { schema: { type: "string" } },
@@ -485,6 +484,66 @@ const WATCH_NOTES: Readonly<Record<NewRecordPlace, string>> = {
  */
 const describesCursor = (resource: Resource): boolean => cursorOrders(resource).kind !== "none";
 
+/**
+ * What the description of a followed list says besides: the third answer its
+ * address has, and the two refusals only that answer has. Empty for any other
+ * list, whose document is then what it always was.
+ *
+ * The events are described in words. OpenAPI has no schema for a stream of
+ * them, and a schema of the record there would have a generated client wait for
+ * the end of an answer that has none and read it as one JSON value.
+ */
+const followedNotes = (
+  resource: Resource,
+  names: ServerNames,
+  guard: Guard | undefined,
+): Readonly<{ answer: string; after: string; content: PathItem; refusals: PathItem }> => {
+  const plural = pluralNoun(resource);
+  const later = {
+    headers: {
+      "Retry-After": {
+        description: "How many seconds to wait before asking to follow again.",
+        schema: { type: "integer", minimum: 0 },
+      },
+    },
+  };
+
+  return follows(resource)
+    ? {
+        answer: ` Or, where \`Accept\` names \`${EVENTS_MEDIA_TYPE}\`, the list followed: the ${plural} it has, oldest first, and then each new one, on a connection that stays open.`,
+        after: ` The \`id\` of an event of a followed list is such a place too, and with \`${EVENTS_MEDIA_TYPE}\` either is taken: following goes on from ${FOLLOW.late / 1000} seconds before it, so a few ${plural} are sent again.`,
+        content: {
+          [EVENTS_MEDIA_TYPE]: {
+            schema: {
+              type: "string",
+              description: `Server-sent events, in UTF-8. One with no \`event\` is one of the ${plural}: its \`data\` is that one as JSON (\`${names.recordType}\`), and its \`id\` is what to send as \`${AFTER_PARAMETER}\` to go on from there. One whose \`event\` is \`current\` comes once, when every one the list had has been sent. Lines that start with a colon are comments, sent so that the connection is seen to be alive. New ${plural} only: nothing says that one was changed or deleted. On one connection each is sent once, and one that took more than ${FOLLOW.late / 1000} seconds to be stored can be missed. The connection is closed after ${FOLLOW.life / 60_000} minutes at the most. The filters apply, and ${UNFOLLOWED_PARAMETERS.map((name) => `\`${name}\``).join(", ")} are refused.`,
+            },
+          },
+        },
+        refusals: {
+          ...(guard === undefined
+            ? {}
+            : {
+                "429": {
+                  ...problem(
+                    `Asked to follow the list, and the caller follows it ${FOLLOW.each} times already.`,
+                    "too_many",
+                  ),
+                  ...later,
+                },
+              }),
+          "503": {
+            ...problem(
+              "Asked to follow the list, and there is no room for another who does.",
+              "busy",
+            ),
+            ...later,
+          },
+        },
+      }
+    : { answer: "", after: "", content: {}, refusals: {} };
+};
+
 /** One operation as OpenAPI describes it. The statuses are the ones its handler answers with. */
 const operation = (
   resource: Resource,
@@ -494,6 +553,7 @@ const operation = (
 ): Readonly<Record<Operation, PathItem>> => {
   const noun = nounOf(resource);
   const tags = [resource.slug];
+  const followed = followedNotes(resource, names, guard);
 
   return {
     list: {
@@ -523,7 +583,7 @@ const operation = (
               {
                 name: AFTER_PARAMETER,
                 in: "query",
-                description: `Where to read on from: the \`next\` a page of this list answered, handed back as it came. The ${pluralNoun(resource)} returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the ${pluralNoun(resource)} that was there when the reading began and is still there. One written meanwhile may be shown or not. ${WATCH_NOTES[newRecordPlace(resource)]} A cursor is good for the order it was made under (the same \`${SORT_PARAMETER}\`, or none), and is refused with \`offset\`.${offsetOnlyNotes(resource).after}`,
+                description: `Where to read on from: the \`next\` a page of this list answered, handed back as it came. The ${pluralNoun(resource)} returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the ${pluralNoun(resource)} that was there when the reading began and is still there. One written meanwhile may be shown or not. ${WATCH_NOTES[newRecordPlace(resource)]} A cursor is good for the order it was made under (the same \`${SORT_PARAMETER}\`, or none), and is refused with \`offset\`.${offsetOnlyNotes(resource).after}${followed.after}`,
                 schema: { type: "string" },
               },
             ]
@@ -577,7 +637,7 @@ const operation = (
         // same records as a file. The file's headers are described with it,
         // since the total is in one of them and nowhere in the file.
         "200": {
-          description: `A page of ${pluralNoun(resource)}, or, where \`Accept\` names \`${CSV_MEDIA_TYPE}\`, the same list as CSV: up to ${CSV_LIMIT} of them, and that many where \`limit\` is not given. The file starts with a byte order mark and a row of the fields' names, and its rows end with CR LF. Text that would start a formula in a spreadsheet (\`=\`, \`+\`, \`-\`, \`@\`, a tab or a carriage return) has a \`'\` put before it.`,
+          description: `A page of ${pluralNoun(resource)}, or, where \`Accept\` names \`${CSV_MEDIA_TYPE}\`, the same list as CSV: up to ${CSV_LIMIT} of them, and that many where \`limit\` is not given. The file starts with a byte order mark and a row of the fields' names, and its rows end with CR LF. Text that would start a formula in a spreadsheet (\`=\`, \`+\`, \`-\`, \`@\`, a tab or a carriage return) has a \`'\` put before it.${followed.answer}`,
           headers: {
             "X-Total-Count": {
               description: `How many ${pluralNoun(resource)} the list has as it was narrowed. Sent with CSV.`,
@@ -591,10 +651,12 @@ const operation = (
           content: {
             "application/json": { schema: ref(names.pageType) },
             [CSV_MEDIA_TYPE]: { schema: { type: "string" } },
+            ...followed.content,
           },
         },
         ...refusals(resource, guard, "list"),
         "422": unreadable(names),
+        ...followed.refusals,
       },
     },
     read: {

@@ -1,7 +1,7 @@
 import type { StateAdapter } from "@formationjs/core";
 import { collectBindings } from "@formationjs/core";
 import type { BlankRule } from "@formationjs/state-kit";
-import { bindingOf, blankOf, branchConflicts } from "@formationjs/state-kit";
+import { bindingOf, blankOf, branchConflicts, givenOf } from "@formationjs/state-kit";
 
 import { emitForm } from "./emit-form.js";
 import { BLANKS, FORM_MODULE, formNames } from "./names.js";
@@ -35,7 +35,7 @@ export const formstandAdapter: StateAdapter = (input) => {
   const names = formNames(input.form.name);
 
   return {
-    binding: bindingOf(names, FORM_MODULE, names.instance),
+    binding: bindingOf(names, FORM_MODULE, names.instance, givenOf(input).length > 0),
     files: [{ path: `${FORM_MODULE}.ts`, content: emitForm(input, names) }],
     diagnostics: branchConflicts(collectBindings(input.form.fields), firstDeclared),
   };

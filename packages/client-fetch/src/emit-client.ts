@@ -21,8 +21,9 @@ import {
   namesCaller,
   nounOf,
 } from "@formationjs/server-kit";
-import { tsString } from "@formationjs/core";
+import { tsString, article } from "@formationjs/core";
 
+import { followMember, followMethod, followReaders, followTypes, followsList } from "./follow.js";
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
 
 /**
@@ -97,6 +98,9 @@ type ClientNames = Readonly<{
   csvReply: string;
   /** What `createFromCsv` is answered; only declared beside a create of formation's own. */
   importReply: string;
+  /** What `follow` tells and is answered; only declared beside a list that is followed. */
+  followEvent: string;
+  followReply: string;
 }>;
 
 const clientNames = (resource: Resource): ClientNames => {
@@ -121,6 +125,9 @@ const clientNames = (resource: Resource): ClientNames => {
     },
     csvReply: `${name}ListCsvReply`,
     importReply: `${name}ImportReply`,
+    // Not `…Event`: `MessageEvent` is the platform's.
+    followEvent: `${name}FollowEvent`,
+    followReply: `${name}FollowReply`,
   };
 };
 
@@ -178,7 +185,7 @@ const narrows = ({ resource, routes }: ClientAdapterInput): boolean =>
 
 /** Whether any reply can carry issues: a body the routes rejected, or a filter. */
 const carriesIssues = (input: ClientAdapterInput): boolean =>
-  writes(input.resource) || narrows(input);
+  writes(input.resource) || narrows(input) || followsList(input);
 
 /**
  * Whether a list takes an order, and an update has a `revise` beside it: both
@@ -217,8 +224,6 @@ const exportsCsv = (input: ClientAdapterInput): boolean =>
  */
 const importsCsv = (input: ClientAdapterInput): boolean =>
   supports(input.resource, "create") && isOurs(input);
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /**
  * Whether any reply carries a record or a page of them, and so whether the
@@ -272,6 +277,14 @@ const wireTypes = (names: ClientNames, record: string, noun: string): readonly s
   "",
 ];
 
+/** The names `follow` is written with, out of the client's. */
+const followNames = (names: ClientNames) => ({
+  eventType: names.followEvent,
+  replyType: names.followReply,
+  wireType: names.wireType,
+  failureType: names.failureType,
+});
+
 /** One way a method can answer: the word a caller switches on, and its type as it is written out. */
 type Reply = Readonly<{ kind: string; type: string }>;
 
@@ -280,6 +293,12 @@ const bare = (kind: string): Reply => ({ kind, type: `Readonly<{ kind: "${kind}"
 
 /** What a method was called for, and every other answer its route can choose. */
 type Replies = Readonly<{ done: Reply; others: readonly Reply[] }>;
+
+/** The reply that carries what is wrong with what was sent. */
+const issuesReply = (server: ServerBinding): Reply => ({
+  kind: "invalid",
+  type: `Readonly<{ kind: "invalid"; issues: readonly ${server.names.issueType}[] }>`,
+});
 
 /**
  * Each method's answers, as data. The reply types are written from this, and
@@ -298,10 +317,7 @@ const repliesOf = (
   const refused = (operation: Operation): readonly Reply[] =>
     isOurs(input) ? refusals(server, operation) : REFUSALS.role;
   const record = names.wireType;
-  const invalid: Reply = {
-    kind: "invalid",
-    type: `Readonly<{ kind: "invalid"; issues: readonly ${server.names.issueType}[] }>`,
-  };
+  const invalid = issuesReply(server);
   // Only a method that sends a body can be told it sent too much of one.
   const tooLarge = bare("too_large");
   // With the record, its version where the answer said it: what to hand back to
@@ -434,6 +450,13 @@ const replyTypes = (
             },
             others: replies.list.others,
           })
+        : []),
+      ...(followsList(input)
+        ? followTypes(followNames(names), [
+            ...refusals(input.server, "list").map((reply) => reply.type),
+            // Whether or not the list is narrowed: `after` can be no place of it.
+            issuesReply(input.server).type,
+          ])
         : []),
     ],
     read: union(names.replies.read, replies.read),
@@ -606,6 +629,9 @@ const members = (
             "   */",
             `listCsv: (${query}) => Promise<${names.csvReply}>;`,
           ]
+        : []),
+      ...(followsList(input)
+        ? [followMember(followNames(names), narrows(input) ? server.names.filterType : undefined)]
         : []),
     ].join("\n"),
     read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
@@ -962,6 +988,7 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
       "};",
       "",
     ]),
+    ...(followsList(input) ? followReaders(followNames(names)) : []),
   ];
 };
 
@@ -1111,6 +1138,9 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       "? unexpected(reply.response)",
       `: { kind: "ok", csv, rows: rowsIn(csv), total };`,
       "},",
+      ...(followsList(input)
+        ? followMethod([...refusalReplies(server, "list"), ...invalidReply])
+        : []),
     ],
     read: [
       "read: async (id) => {",
@@ -1327,7 +1357,9 @@ export const emitClient = (input: ClientAdapterInput): string => {
     ...resource.operations.flatMap((operation) => replies[operation]),
     "/**",
     ` * The ${noun} routes, called. Every method resolves to a reply to switch on;`,
-    " * none of them rejects.",
+    ...(followsList(input)
+      ? [" * none of them rejects, but for `follow` where what it was given to call throws."]
+      : [" * none of them rejects."]),
     " */",
     `export type ${names.clientType} = Readonly<{`,
     ...resource.operations.map((operation) => signatures[operation]),
@@ -1444,6 +1476,9 @@ export const emitClient = (input: ClientAdapterInput): string => {
           "  accept?: string,",
         ]
       : []),
+    ...(followsList(input)
+      ? ["  // What ends a request that would go on, for `follow`.", "  signal?: AbortSignal,"]
+      : []),
     "): Promise<",
     `  Readonly<{ kind: "answered"; response: Response }> | Readonly<{ kind: "unreachable"; cause: unknown }>`,
     "> => {",
@@ -1457,6 +1492,7 @@ export const emitClient = (input: ClientAdapterInput): string => {
     ...(exportsCsv(input) ? [`...(accept === undefined ? {} : { accept }),`] : []),
     "},",
     "...(body === undefined ? {} : { body: JSON.stringify(body) }),",
+    ...(followsList(input) ? ["...(signal === undefined ? {} : { signal }),"] : []),
     "});",
     "",
     `return { kind: "answered", response };`,
@@ -1605,7 +1641,11 @@ export const fetchAdapter: ClientAdapter = (input) => {
         operation === "update" && isOurs(input)
           ? [names.replies[operation], names.reviseReply]
           : operation === "list" && exportsCsv(input)
-            ? [names.replies[operation], names.csvReply]
+            ? [
+                names.replies[operation],
+                names.csvReply,
+                ...(followsList(input) ? [names.followEvent, names.followReply] : []),
+              ]
             : operation === "create" && importsCsv(input)
               ? [names.replies[operation], names.importReply]
               : [names.replies[operation]],

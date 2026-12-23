@@ -187,6 +187,8 @@ const said = (
     .filter((diagnostic) => diagnostic.severity === severity)
     .map((diagnostic) => [diagnostic.code, (diagnostic.path ?? []).join("."), diagnostic.message]);
 
+const HOOK = `${FOLDER}/useSupplierListPage.ts`;
+
 const written = (result: RunResult, path: string): string =>
   result.files.find((file) => file.path === path)?.content ?? "";
 
@@ -449,6 +451,84 @@ describe.each(LIBRARIES)("a resource's layout, drawn by %s", (ui) => {
     }));
 });
 
+// Under one library, where the tests above ask all four: what a kit draws of
+// these is rendered under each kit in `examples/golden` (`given-form.test.tsx`),
+// and what is held here is what a project's config makes of the whole resource.
+describe("a form that is given fields, and a record whose details are chosen", () => {
+  it("draws no control for a field the form is given, and a page with no New for want of its value", () =>
+    inProject(async ({ synced }) => {
+      const plain = sound(await synced(laidOut(undefined)));
+      const result = sound(
+        await synced(
+          laidOut({
+            form: [{ title: "Who", fields: ["name", "email"] }],
+            given: ["taxId", "address"],
+          }),
+        ),
+      );
+      const form = written(result, FORM);
+
+      expect(form).not.toContain('path="taxId"');
+      expect(form).not.toContain('path="address');
+      expect(form).toContain("  given: SupplierGiven;");
+      expect(form).toContain("useSupplierForm(given)");
+      // It has a place, and is not one that no section named.
+      expect(said(result, "info").filter(([code]) => code === "project/layout-unplaced")).toEqual([
+        [
+          "project/layout-unplaced",
+          "resources.1.layout.form",
+          'Supplier\'s form has fields that no section of its layout names: "status", "rating", "notes", "contacts". They are drawn after the sections, in the schema\'s order. Name each in a section to place them.',
+        ],
+      ]);
+      // What is read back is the schema's, whoever sent it.
+      expect(written(result, TABLE)).toBe(written(plain, TABLE));
+      expect(written(result, DETAILS)).toContain("record.taxId");
+      expect(written(result, DETAILS)).toContain("record.address.city");
+      // A list of every supplier has no value to give a new one. It edits
+      // still, since a record brings its own.
+      expect(written(plain, PAGE)).toContain("New supplier");
+      expect(written(result, PAGE)).not.toContain("New supplier");
+      expect(written(result, PAGE)).toContain("given={page.editing.given}");
+      expect(written(result, HOOK)).not.toContain("client.create(");
+      expect(written(result, HOOK)).toContain("supplierGivenFrom(record)");
+      expect(
+        said(result, "info")
+          .map(([, , message]) => message)
+          .filter((message) => message.includes("no New")),
+      ).toEqual([
+        'SupplierListPage was written with no New or Import button: "taxId", "address" are given to SupplierForm by the screen that draws it, and a page of the whole list has no value to give. Draw SupplierForm on a screen that knows them.',
+      ]);
+      expect(said(result, "warning")).toEqual([]);
+    }));
+
+  it("shows of a record the fields its details name, in that order, and no others", () =>
+    inProject(async ({ synced }) => {
+      const details = written(
+        sound(
+          await synced(
+            laidOut({ ...TWO_SECTIONS, details: ["contacts", "createdAt", "name", "address"] }),
+          ),
+        ),
+        DETAILS,
+      );
+
+      expect(
+        ascending(
+          placesOf(details, [
+            "record.contacts",
+            "record.createdAt",
+            "record.name",
+            "record.address.city",
+          ]),
+        ),
+      ).toBe(true);
+      // Nor the form's sections, which it stands in place of.
+      ["record.id", "record.taxId", "record.status", "record.email", "Company"].forEach((other) =>
+        expect(details).not.toContain(other),
+      );
+    }));
+});
+
 describe("a section's columns", () => {
   it("are a grid under Material UI that is one column on a narrow screen, with a wide field across it", () =>
     inProject(async ({ synced }) => {
@@ -523,6 +603,8 @@ describe("a layout that names what it cannot place", () => {
 
   const FORM_FIELDS =
     'The form\'s fields: "name", "taxId", "status", "rating", "email", "notes", "address", "contacts".';
+  const GIVEABLE =
+    'The fields that can be: "name", "taxId", "status", "rating", "email", "notes", "address", "contacts".';
   const COLUMNS =
     'The fields that can be: "id", "name", "taxId", "status", "rating", "email", "notes", "address", "createdAt".';
 
@@ -574,6 +656,37 @@ describe("a layout that names what it cannot place", () => {
         "project/config-invalid",
         "resources.1.layout.list.2",
         `"owner" cannot be a column of Supplier's table. Supplier has no field of that name. ${COLUMNS}`,
+      ],
+    ]);
+  });
+
+  it("refuses to give a field nothing sends, one inside a group and one that is no field's, and a detail that is none", async () => {
+    // A detail may be what a table has no cell for: `contacts` is not refused.
+    expect(
+      await refused({
+        given: ["createdAt", "address.city", "owner"],
+        details: ["contacts", "owner"],
+      }),
+    ).toEqual([
+      [
+        "project/config-invalid",
+        "resources.1.layout.given.0",
+        `"createdAt" cannot be given to Supplier's form. It is one the server fills in, so nothing sends it: leave it out. ${GIVEABLE}`,
+      ],
+      [
+        "project/config-invalid",
+        "resources.1.layout.given.1",
+        `"address.city" cannot be given to Supplier's form. Only a top-level field is given, by its own name: a group is given whole. ${GIVEABLE}`,
+      ],
+      [
+        "project/config-invalid",
+        "resources.1.layout.given.2",
+        `"owner" cannot be given to Supplier's form. Supplier has no field of that name. ${GIVEABLE}`,
+      ],
+      [
+        "project/config-invalid",
+        "resources.1.layout.details.1",
+        '"owner" cannot be among Supplier\'s details. Supplier has no field of that name. The fields that can be: "id", "name", "taxId", "status", "rating", "email", "notes", "address", "contacts", "createdAt".',
       ],
     ]);
   });
@@ -638,6 +751,27 @@ describe("a layout for something that is not written", () => {
         ],
       ],
     );
+  });
+
+  it("is said and not refused: what a form is given and what a record shows, with neither written", async () => {
+    expect(
+      await unused((config) => {
+        const base = laidOut({ given: ["taxId"], details: ["name"] })(config);
+
+        return { ...base, web: { ui: "mui", list: "table" } };
+      }),
+    ).toEqual([
+      [
+        "project/config-invalid",
+        "resources.1.layout.given",
+        '"layout" names what Supplier\'s form is given, and no form was written for it: that takes "state" under "web", and a resource that can be created or updated. The layout does nothing.',
+      ],
+      [
+        "project/config-invalid",
+        "resources.1.layout.details",
+        '"layout" names what a record of Supplier shows, and nothing that shows one was written for it: that takes "list" as "page" under "web", and a resource that can be listed. The layout does nothing.',
+      ],
+    ]);
   });
 
   it("is said of a resource that cannot be listed or written, whatever the project draws", async () => {
@@ -905,6 +1039,66 @@ describe("a project with a layout and a theme", () => {
         expect(complaintsOf(misused).map((line) => line.split(":")[0])).toEqual([`/${THEME}`]);
       }),
     180_000,
+  );
+});
+
+describe("a project with a form that is given its fields", () => {
+  // The four state choices are compiled in `examples/golden`, whose targets
+  // each hold such a form. What is held here is what one resource cannot
+  // show: a given field that points at another record, in an app's pages.
+  it(
+    "typechecks, whether the field that points is shown, picked, or neither",
+    () =>
+      inProject(async ({ root, synced }) => {
+        // Three resources of one shape in one project, so that the libraries'
+        // types are read once and not once for each layout.
+        const laid: readonly (readonly [title: string, layout: unknown])[] = [
+          // Shown in the table and not on the record's page, and the form
+          // given every field it has.
+          ["Contract", { given: ["supplierId", "title", "startsOn"], details: ["title"] }],
+          // In nothing: no page asks a supplier's name.
+          ["Lease", { given: ["supplierId"], list: ["title"], details: ["title"] }],
+          // Picked in the form, and in neither of the others.
+          ["Loan", { list: ["title"], details: ["startsOn", "title"] }],
+        ];
+        const schemaOf = (title: string): string => `schemas/${title.toLowerCase()}.json`;
+
+        await Promise.all(
+          laid.map(([title]) =>
+            writeFile(
+              join(root, schemaOf(title)),
+              JSON.stringify({ ...CONTRACT, title }, null, 2),
+              "utf8",
+            ),
+          ),
+        );
+
+        const result = sound(
+          await synced((config) => {
+            const base = laidOut(TWO_SECTIONS)(config);
+
+            return {
+              ...base,
+              resources: [
+                ...base.resources,
+                ...laid.map(([title, layout]) => ({ schema: schemaOf(title), layout })),
+              ],
+            };
+          }),
+        );
+        const files = forBrowser(result);
+
+        // Each is among what is compiled, or it was not asked about.
+        expect(files.map((file) => file.path)).toEqual(
+          expect.arrayContaining(
+            laid.map(
+              ([title]) => `src/resources/${title.toLowerCase()}s/${title}Form/${title}Form.tsx`,
+            ),
+          ),
+        );
+        expect(complaintsOf(files)).toEqual([]);
+      }),
+    300_000,
   );
 });
 

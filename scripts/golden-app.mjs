@@ -197,11 +197,13 @@ const message = `${JSON.stringify(
   {
     title: "Message",
     type: "object",
-    required: ["threadId", "body", "author"],
+    required: ["threadId", "body", "author", "createdAt"],
     properties: {
       threadId: { type: "string", format: "uuid", "x-formation-references": "Thread" },
       body: { type: "string", minLength: 1 },
       author: { type: "string", readOnly: true, "x-formation-caller": "creator" },
+      // What the list is in order of, so that it can be followed.
+      createdAt: { type: "string", format: "date-time", readOnly: true },
     },
   },
   null,
@@ -255,17 +257,18 @@ const draft = `${JSON.stringify(
 // key of a client's own is allowed only where every record is every
 // caller's to read, which is why this is a note's rules and not a thread's.
 //
-// The key has no longest length, on purpose. The address's key is written
+// The key is held to a length, on purpose. The address's key is written
 // into a body that replaces a record before the body is judged, so a key
-// held to a length answers 422 to a longer one, and the project's test of a
-// key 300 characters long expects the 404 of a record there is not.
+// longer than that is answered 422 at the key and not the 404 of a record
+// there is not. The project's test of a key 300 characters long has to
+// know the two apart, and this is the one resource that asks it to.
 const shelf = `${JSON.stringify(
   {
     title: "Shelf",
     type: "object",
     required: ["code", "keepers", "owner"],
     properties: {
-      code: { type: "string", minLength: 1 },
+      code: { type: "string", minLength: 1, maxLength: 40 },
       keepers: { type: "array", items: { type: "string" }, maxItems: 20 },
       owner: { type: "string", readOnly: true, "x-formation-caller": "creator" },
     },
@@ -287,6 +290,9 @@ const shelf = `${JSON.stringify(
  * whoever is given its thread, and a write of one is answered by whether its
  * caller is given the thread it names. Open to anybody a thread's own routes
  * turn away, it would tell them of threads, and `sync` refuses that.
+ *
+ * And the list of messages can be followed, which is a second way to be given
+ * records and has to be kept to the same rules for as long as it is open.
  */
 const MESSAGING = {
   "schemas/thread.json": {
@@ -296,6 +302,7 @@ const MESSAGING = {
   "schemas/message.json": {
     access: { read: ["reader"], write: ["reader"] },
     records: { read: "threadId", write: "author" },
+    follow: true,
   },
   "schemas/note.json": { records: { read: "all", update: "author", delete: "editors" } },
   "schemas/draft.json": { records: { read: "readers", update: "readers", delete: "all" } },
@@ -333,6 +340,10 @@ const addMessaging = (directory, formation) => {
   // project that asks who is calling, and then told whose each record is.
   rewriteJson(join(directory, "formation.config.json"), withRecordRules);
   formation("sync");
+  copyFileSync(
+    join(root, "scripts", "following-in-app.ts"),
+    join(directory, "test", "following.test.ts"),
+  );
 };
 
 const rewriteJson = (path, change) =>
@@ -1337,6 +1348,110 @@ const recordFaults = [
   },
 ];
 
+// ---- A list that is followed -----------------------------------------------------
+//
+// And ten in following one. A page is asked for once, and who asked, whether
+// they may, and what they are given are each asked once. A stream has to ask
+// them again at every turn, for a quarter of an hour, and a thing kept from the
+// turn before looks right for as long as nothing about its caller changes. The
+// rest are what a stream has that a page has not: how far back it looks for a
+// record that was written late, the place it can be gone on from, an entry that
+// has to be kept before the bytes go, and an end.
+//
+// What notices is `scripts/following-in-app.ts`, which `addMessaging` puts beside
+// the app's own tests.
+const MESSAGES_HANDLERS = "src/resources/messages/handlers.ts";
+const MESSAGES_MEMORY = "src/resources/messages/repository.ts";
+const MESSAGES_ROUTES = "src/resources/messages/routes.ts";
+
+const followFaults = [
+  {
+    name: "a followed list whose caller is kept from when it was opened",
+    file: MESSAGES_HANDLERS,
+    from: "              const caller = await who();\n\n",
+    to: "",
+  },
+  {
+    name: "a followed list that does not ask again whether its caller may",
+    file: MESSAGES_HANDLERS,
+    from: "                refusal(caller, MAY.list) !== undefined ||\n",
+    to: "",
+  },
+  {
+    name: "a followed list that is everybody's",
+    file: MESSAGES_MEMORY,
+    from: [
+      "    follow: async (subject, { limit, after, filter = {} }) => {",
+      "      // The list again, by the same three questions: whose, which, and what follows.",
+      "      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };",
+      "",
+      "      return [...records.values()]",
+      "        .filter((record) => shown(subject, record))",
+    ].join("\n"),
+    to: [
+      "    follow: async (_subject, { limit, after, filter = {} }) => {",
+      "      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };",
+      "",
+      "      return [...records.values()]",
+    ].join("\n"),
+  },
+  {
+    name: "a followed list that never looks back",
+    file: MESSAGES_HANDLERS,
+    from: "const FOLLOW_LATE = 30_000;",
+    to: "const FOLLOW_LATE = 0;",
+  },
+  {
+    // Right for as long as the two clocks agree.
+    name: "how far a followed list looks back worked out from this process's clock alone",
+    file: MESSAGES_HANDLERS,
+    from: "Math.floor(began + lead) - FOLLOW_LATE",
+    to: "Math.floor(began) - FOLLOW_LATE",
+  },
+  {
+    // The place is then as far on as the record, and what was written before it
+    // and seen after it is behind whoever goes on from there.
+    name: "the place of an event made from its record's stamp alone",
+    file: MESSAGES_HANDLERS,
+    from: "(stamp < floor ? stamp : floor - 1) + FOLLOW_LATE",
+    to: "stamp + FOLLOW_LATE",
+  },
+  {
+    name: "a batch sent and then put on record",
+    file: MESSAGES_HANDLERS,
+    from: [
+      "              if (fresh > 0) await recorded(caller, 200, fresh);",
+      "              if (stop.signal.aborted) return;",
+      "",
+      "              // Something every turn, so that whatever is between the two can tell a list",
+      "              // with nothing new from a connection that is gone.",
+      '              controller.enqueue(encoder.encode(text === "" ? ":\\n\\n" : text));',
+    ].join("\n"),
+    to: [
+      '              controller.enqueue(encoder.encode(text === "" ? ":\\n\\n" : text));',
+      "              if (fresh > 0) await recorded(caller, 200, fresh);",
+    ].join("\n"),
+  },
+  {
+    name: "a place that whoever hung up still has",
+    file: MESSAGES_HANDLERS,
+    from: "cancel: () => stop.abort(),",
+    to: "cancel: () => undefined,",
+  },
+  {
+    name: "a followed list that is never closed",
+    file: MESSAGES_HANDLERS,
+    from: "stop.signal).then(() =>\n              close(controller),\n            );",
+    to: "stop.signal);",
+  },
+  {
+    name: "a followed list opened by a HEAD",
+    file: MESSAGES_ROUTES,
+    from: 'c.req.method === "GET" && asksForEvents(',
+    to: "asksForEvents(",
+  },
+];
+
 // ---- The page a full-stack app draws for a resource ------------------------------
 //
 // And one in what the app does, and not what the service does: the page's own
@@ -1767,8 +1882,8 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
   ),
 );
 // And in the app that asks who is calling, with a thread and its messages
-// added: see the note over `recordFaults`.
-(chosen(IDENTIFYING) ? recordFaults : []).forEach((fault, position) =>
+// added: see the notes over `recordFaults` and `followFaults`.
+(chosen(IDENTIFYING) ? [...recordFaults, ...followFaults] : []).forEach((fault, position) =>
   checkFault(
     IDENTIFYING,
     fault,

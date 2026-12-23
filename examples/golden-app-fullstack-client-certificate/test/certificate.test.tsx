@@ -3,7 +3,7 @@ import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { Identify } from "../src/app";
@@ -127,7 +127,7 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
   it("is whoever the proxy says the certificate was, with no button to press", async () => {
     await staged(true);
 
-    const { App, pages } = await fresh();
+    const { App, pages, useSession } = await fresh();
 
     render(<App />);
 
@@ -138,6 +138,12 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
     );
     // As the service knows them: it is what the roles are written against.
     expect(screen.getByText(JANE)).toBeDefined();
+    // And every page is told who that is, by that same name.
+    const { result } = renderHook(useSession);
+
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ viewer: { kind: "signed-in", subject: JANE } }),
+    );
     // A page cannot take a certificate back, and does not offer to.
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { identityProvider } from "../dev/identity";
@@ -141,7 +141,7 @@ afterEach(() => {
 const RAN_OUT = "Your sign-in has run out.";
 
 /** Somebody who is signed in and holds no role, as the app is told of one. */
-const ROLELESS = { kind: "signed-in", roles: [] } as const;
+const ROLELESS = { kind: "signed-in", subject: SOMEBODY, roles: [] } as const;
 
 /**
  * The pages such a viewer is not shown: each is of a resource whose rules
@@ -184,6 +184,15 @@ describe.runIf(authentication !== undefined)("signing in", () => {
     // Signed in: the name the provider gave, and a way out.
     expect(await screen.findByText(SOMEBODY, undefined, SIGNS_IN_WITHIN)).toBeDefined();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+    // And every page is told who that is, by the name the service knows them by.
+    const { useSession } = await import("../src/web/session");
+    const { result } = renderHook(useSession);
+
+    await waitFor(
+      () =>
+        expect(result.current).toMatchObject({ viewer: { kind: "signed-in", subject: SOMEBODY } }),
+      SIGNS_IN_WITHIN,
+    );
     // Put back where they were, with the provider's answer gone from the
     // address: a reload must not offer the same code twice.
     expect(`${window.location.pathname}${window.location.search}`).toBe("/somewhere?kept=yes");
@@ -233,7 +242,9 @@ describe.runIf(authentication !== undefined)("signing in", () => {
       await screen.findByText(SOMEBODY, undefined, SIGNS_IN_WITHIN);
 
       const { pages: drawn } = await import("../src/web/pages");
-      const asking = drawn.find((page) => page.shownTo({ kind: "signed-in", roles: ROLES }));
+      const asking = drawn.find((page) =>
+        page.shownTo({ kind: "signed-in", subject: SOMEBODY, roles: ROLES }),
+      );
 
       // The project has pages, and whoever signed in holds every role its
       // rules name, so one of them is theirs to open. If none is, nothing

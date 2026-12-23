@@ -1040,6 +1040,29 @@ describe("what is refused, and said", () => {
     expect(refused(EVERY_RECORD).files).toEqual([]);
   });
 
+  // The same: a page answered to a client that asked to be sent each new record
+  // is a client that waits for ever.
+  it("refuses a list that can be followed", () => {
+    const outcome = resourceFromForm(
+      { name: "Notice", fields: [field("title", text)], diagnostics: [] },
+      {},
+    );
+
+    if (outcome.kind === "failed") throw new Error("Not a resource");
+
+    const plain = emitAxumResource({ resource: outcome.value, schemaOrigin: "generated" });
+    const output = emitAxumResource({
+      resource: { ...outcome.value, followed: true },
+      schemaOrigin: "generated",
+    });
+
+    expect(errorsOf(plain)).toEqual([]);
+    expect(output.files).toEqual([]);
+    expect(errorsOf(output)).toEqual([
+      'The axum target cannot yet generate a list that can be followed: "Notice" states "follow" in the project\'s config. It is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.',
+    ]);
+  });
+
   it("refuses a field the server fills with who is calling, and not as one the app fills", () => {
     const output = emit([
       field("body", text),

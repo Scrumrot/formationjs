@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { authentication, callerPath, pages } from "../src/web/pages";
@@ -96,7 +96,7 @@ afterEach(() => {
 const guarded = pages.find((page) => !page.shownTo({ kind: "anonymous" }));
 
 /** Somebody the service knows who holds no role, as the app is told of one. */
-const ROLELESS = { kind: "signed-in", roles: [] } as const;
+const ROLELESS = { kind: "signed-in", subject: JANE, roles: [] } as const;
 
 /**
  * The pages such a viewer is not shown: each is of a resource whose rules
@@ -122,7 +122,7 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
   it("is whoever the proxy says the certificate was, with no button to press", async () => {
     await staged(true);
 
-    const { App, pages: drawn } = await fresh();
+    const { App, pages: drawn, useSession } = await fresh();
 
     render(<App />);
 
@@ -133,6 +133,13 @@ describe.runIf(authentication !== undefined)("who the app takes somebody for", (
     ).toEqual(drawn.map((page) => page.title));
     // As the service knows them: it is what the roles are written against.
     expect(screen.getByText(JANE)).toBeDefined();
+    // And every page is told who that is, by that same name.
+    const { result } = renderHook(useSession);
+
+    await waitFor(
+      () => expect(result.current).toMatchObject({ viewer: { kind: "signed-in", subject: JANE } }),
+      KNOWN_WITHIN,
+    );
     // A page cannot take a certificate back, and does not offer to.
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();

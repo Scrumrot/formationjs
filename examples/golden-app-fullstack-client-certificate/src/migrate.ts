@@ -12,9 +12,11 @@ import {
 
 // `npm run migrate`: apply the migrations this database has not had. Run by a
 // person or a deploy step, on purpose, after reading what is pending. The
-// server itself only ever sets up a database with nothing in it; this script
-// does not ask, so it is also the way to bring in a database that has tables
-// and no record of what was applied to them.
+// server itself only ever sets up a database with nothing in it, and under
+// `npm run dev` keeps the embedded one up to date. This script does not ask, so
+// it is also the way to bring in a database that has tables and no record of
+// what was applied to them. The embedded database is one process's at a time:
+// stop `npm run dev` before running this on it.
 //
 // It fails, with a non-zero exit, when a migration does and when there is no
 // migrations directory where it was run: a deploy step that found nothing to

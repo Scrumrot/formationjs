@@ -1,5 +1,5 @@
 import type { Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
-import { patternFlags } from "@formationjs/core";
+import { patternFlags, article } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
 import { fieldName, inputFields, statedDefault, supports } from "@formationjs/resource";
 import {
@@ -736,8 +736,6 @@ const declared = (fields: readonly FieldPlan[]): readonly Declaration[] =>
           (other) => other.kind === declaration.kind && other.name === declaration.name,
         ) === index,
     );
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 export const emitModel = (resource: Resource, names: RustNames, plan: ModelPlan): string => {
   const reads = readsBody(resource);
