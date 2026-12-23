@@ -1257,6 +1257,22 @@ question the registry already asks, and is listed there as `planned` before it i
   reducers in place of routes, a repository and a database. It is a different shape from
   everything above, not another binding, so the first step is reading (what a resource
   would become there, its licence, where it can be hosted), not writing.
+- **GraphQL, then federated GraphQL** (asked for 2026-12-23). A second surface over the
+  same resources, beside the routes and not in place of them. A type for each resource
+  from the Resource IR, a query for one record and for a list with the filters, the sort
+  and the cursor a list has, a mutation for each write, and a field that follows a
+  reference to the record it points at, which the routes have no way to ask for. The
+  resolvers call the repositories the handlers call, so `access` and `records` are asked
+  in one place and answer the same on both surfaces. Federated is the step after: the
+  schema says which types a service owns and by what key (the resource's own), and
+  resolves one of its records from that key, so that a gateway can join the services of
+  several projects into one graph. It is not another answer to a question the registry
+  asks today: the registry has no seam for a second surface, and gains one with this.
+  The first step is reading, as with Spacetime: which server library (a dependency,
+  named to the owner before it is added), what a 422 with its issues by path and a
+  record that is not the caller's become among GraphQL's errors, how a query's depth and
+  cost are bounded where a request body's size is today, and whether the Rust service
+  gets it with the TypeScript one or after. Not begun.
 
 MongoDB and DynamoDB were raised and set aside for now. What would decide them is the
 list: narrowing by a value or a range and ordering by a column are one `WHERE` and one
