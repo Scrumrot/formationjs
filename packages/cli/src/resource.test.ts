@@ -1378,7 +1378,7 @@ describe("a resource's page", () => {
       client: { module: "client", factory: "createProductClient" },
       // And, for whatever routes an app, the page for one record and the
       // property an address for one is made from.
-      record: { componentName: "ProductDetailsPage", key: "sku" },
+      record: { componentName: "ProductDetailsPage", key: "sku", related: [] },
       // Nothing it points at: a resource generated alone points at nothing.
       related: [],
     });

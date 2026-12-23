@@ -1,6 +1,6 @@
 import type { StateAdapter } from "@formationjs/core";
 import { collectBindings } from "@formationjs/core";
-import { bindingOf, branchConflicts, tabledBlank } from "@formationjs/state-kit";
+import { bindingOf, branchConflicts, givenOf, tabledBlank } from "@formationjs/state-kit";
 
 import { emitStore } from "./emit-store.js";
 import { BLANKS, STORE_MODULE, storeNames } from "./names.js";
@@ -13,7 +13,7 @@ export const zustandAdapter: StateAdapter = (input) => {
   const names = storeNames(input.form.name);
 
   return {
-    binding: bindingOf(names, STORE_MODULE, names.store),
+    binding: bindingOf(names, STORE_MODULE, names.store, givenOf(input).length > 0),
     files: [{ path: `${STORE_MODULE}.ts`, content: emitStore(input, names) }],
     diagnostics: branchConflicts(collectBindings(input.form.fields), tabledBlank(BLANKS)),
   };

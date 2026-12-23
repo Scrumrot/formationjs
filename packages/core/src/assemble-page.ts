@@ -167,9 +167,11 @@ export type ListPageInput = Readonly<{
    * The resource's form: its component and its folder. Absent where nothing
    * on the page opens one, which `state.can` already says. `columns` is the
    * most columns its layout has, where that is more than one, for the dialog
-   * it is opened in to be wide enough for.
+   * it is opened in to be wide enough for. `given` is `true` for a form
+   * that takes the values of fields it has no control for: the state holds
+   * them beside the record the form is open on, and the form is handed them.
    */
-  form?: Readonly<{ component: string; from: string; columns?: 2 | 3 }>;
+  form?: Readonly<{ component: string; from: string; columns?: 2 | 3; given?: true }>;
   /**
    * The fields the list is narrowed by, in the order their controls are drawn.
    * The same fields the state was given, which `state.filters` names: one
@@ -189,9 +191,11 @@ export type ListPageInput = Readonly<{
    * The component that draws one record: its name, its module, and the
    * exported type of the record it is handed (the client's, which this page
    * already imports the client from). Absent where none was written, which
-   * `state.details` already says.
+   * `state.details` already says. `related` is `false` for one that takes
+   * no `related`, as it is for `table` and for the same reason: which fields
+   * it shows may have been chosen.
    */
-  details?: Readonly<{ component: string; from: string; record: string }>;
+  details?: Readonly<{ component: string; from: string; record: string; related?: false }>;
   state: ListPageBinding;
 }>;
 
@@ -468,7 +472,10 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
               // while the dialog is on its way shut.
               body: when(
                 isDefined(viewed),
-                element(viewer.component, [exprProp("record", viewed), ...relatedTo]),
+                element(viewer.component, [
+                  exprProp("record", viewed),
+                  ...(viewer.related === false ? [] : relatedTo),
+                ]),
               ),
             },
           }),
@@ -481,6 +488,9 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
               close: handle("close"),
               form: element(editor.component, [
                 exprProp("onSubmit", handle("save")),
+                ...(editor.given === true
+                  ? [exprProp("given", member(handle("editing"), "given"))]
+                  : []),
                 exprProp("submitLabel", either("Save", "Create")),
                 exprProp("onCancel", handle("close")),
                 ...(related?.choices === true ? [exprProp("choices", handle("choices"))] : []),

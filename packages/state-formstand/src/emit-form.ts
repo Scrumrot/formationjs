@@ -5,9 +5,15 @@ import {
   checkedSchema,
   DATE_HELPERS,
   DICT_TYPE,
+  FIRST_OF_GIVEN,
+  HOLD_GIVEN,
   PATTERN_OF,
   blankRowsTable,
   dateEncodingsTable,
+  givenHook,
+  givenNames,
+  givenOf,
+  givenSection,
   handlesSection,
   pathsSection,
   section,
@@ -44,13 +50,14 @@ import { BLANKS } from "./names.js";
  */
 
 /** Which of formstand's exports the module uses, so none is imported unused. */
-const formstandImports = (usage: Usage): string => {
+const formstandImports = (usage: Usage, given: boolean): string => {
   const values = [
     "createForm",
     ...(usage.control ? ["useField"] : []),
     ...(usage.list ? ["useFieldArray"] : []),
     "useFormError",
-    ...(usage.variant ? ["getAtPath", "useFormSelector"] : []),
+    ...(usage.variant ? ["getAtPath"] : []),
+    ...(usage.variant || given ? ["useFormSelector"] : []),
     "useIsDirty",
     "useIsSubmitting",
     ...(usage.number ? ["numberToInputText", "parseNumberText"] : []),
@@ -121,7 +128,11 @@ export const ${names.instance} = createForm(${checked.schema}, {
 const untyped: FieldFormApi${when(usage.list, " & FieldArrayFormApi")} = ${names.instance};
 `;
 
-const hooksSection = (names: FormNames, usage: Usage): string => `
+const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => {
+  const given = givenHook(input, names);
+  const gives = givenOf(input).length > 0;
+
+  return `
 ${section("Hooks")}
 ${when(
   usage.text,
@@ -142,8 +153,8 @@ export const ${names.hooks.text.name} = (path: ${names.hooks.text.pathType}): Fi
 };
 `,
 )}${when(
-  usage.number,
-  `
+    usage.number,
+    `
 export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType}): FieldHandle<string> => {
   const field = useField(untyped, path);
   const value = field.value;
@@ -183,9 +194,9 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
   };
 };
 `,
-)}${when(
-  usage.boolean,
-  `
+  )}${when(
+    usage.boolean,
+    `
 export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType}): FieldHandle<boolean> => {
   const field = useField(untyped, path);
 
@@ -198,9 +209,9 @@ export const ${names.hooks.boolean.name} = (path: ${names.hooks.boolean.pathType
   };
 };
 `,
-)}${when(
-  usage.choice,
-  `
+  )}${when(
+    usage.choice,
+    `
 export const ${names.hooks.choice.name} = (
   path: ${names.hooks.choice.pathType},
   options: readonly ${names.optionType}[],
@@ -225,9 +236,9 @@ export const ${names.hooks.choice.name} = (
   };
 };
 `,
-)}${when(
-  usage.date,
-  `
+  )}${when(
+    usage.date,
+    `
 export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): FieldHandle<string> => {
   const field = useField(untyped, path);
   const encoding = dateEncodings[patternOf(path)] ?? "iso-date";
@@ -241,9 +252,9 @@ export const ${names.hooks.date.name} = (path: ${names.hooks.date.pathType}): Fi
   };
 };
 `,
-)}${when(
-  usage.list,
-  `
+  )}${when(
+    usage.list,
+    `
 export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => {
   const list = useFieldArray(untyped, path);
 
@@ -257,9 +268,9 @@ export const ${names.list.name} = (path: ${names.list.pathType}): ListHandle => 
   };
 };
 `,
-)}${when(
-  usage.variant,
-  `
+  )}${when(
+    usage.variant,
+    `
 export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHandle<string> => {
   const union = unions[patternOf(path)];
   const tagPath = branchPath(path);
@@ -308,17 +319,41 @@ export const ${names.variant.name} = (path: ${names.variant.pathType}): FieldHan
   };
 };
 `,
-)}
-export const ${names.form} = (): FormHandle => {
+  )}${when(
+    gives,
+    `
+// Takes what the form is given now. What the schema said of what it was given
+// before goes with that. What a server said of it is the form's own error, as
+// anything of the server's with no control to stand beside is, and stands
+// until the next submit.
+const ${HOLD_GIVEN} = (given: ${names.givenType}): void => {
+  held.given = given;
+  ${givenNames(input)}.forEach((name) => untyped.clearErrors(name));
+};
+`,
+  )}
+export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect}
   const submitting = useIsSubmitting(${names.instance});
   const edited = useIsDirty(${names.instance});
-  const error = useFormError(${names.instance})?.[0];
+  ${
+    gives
+      ? `const ofForm = useFormError(${names.instance})?.[0];
+  // A given field has no control to stand beside, so what is wrong with one
+  // is said here.
+  const ofFields = useFormSelector(untyped, (state) =>
+    ${FIRST_OF_GIVEN}(state.errors, (error) =>
+      Array.isArray(error) && typeof error[0] === "string" ? error[0] : undefined,
+    ),
+  );
+  const error = ofForm ?? ofFields;`
+      : `const error = useFormError(${names.instance})?.[0];`
+  }
 
   return {
     submitting,
     edited,
     error,
-    handleSubmit: (onValid) => (event) => {
+    handleSubmit: (onValid) => (event) => {${given.submit}
       // formstand resolves rather than rejects when \`onValid\` throws, so that
       // its handler is safe to hand to a form. Rejecting here keeps a failed
       // save from passing in silence: it reaches the console and any error
@@ -352,23 +387,26 @@ export const ${names.form} = (): FormHandle => {
   };
 };
 `;
+};
 
 /** The state module's source. Unformatted; the CLI runs Prettier over it. */
 export const emitForm = (input: StateAdapterInput, names: FormNames): string => {
   const bindings = collectBindings(input.form.fields);
   const usage = usageOf(bindings);
   const checked = checkedSchema(input, BLANKS);
+  const given = givenOf(input).length > 0;
+  const fromReact = [...(given ? ["useEffect"] : []), ...(usage.number ? ["useState"] : [])];
 
   return `import {
-  ${formstandImports(usage)},
+  ${formstandImports(usage, given)},
 } from "formstand";
-${when(usage.number, `import { useState } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
+${when(fromReact.length > 0, `import { ${fromReact.join(", ")} } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
-${valuesSection(input, names, BLANKS)}${pathsSection(
+${valuesSection(input, names, BLANKS)}${givenSection(input, names, "dotted")}${pathsSection(
     bindings,
     names,
     usage,
     `They are in the form; bind them with formstand's own \`useField(${names.instance}, path)\`.`,
-  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings)}${hooksSection(names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

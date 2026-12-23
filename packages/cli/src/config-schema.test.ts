@@ -370,7 +370,9 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
             { title: "Task", columns: 2, fields: ["title", "notes"], wide: ["notes"] },
             { fields: ["done"] },
           ],
+          given: ["projectId"],
           list: ["title", "done"],
+          details: ["title", "notes"],
         },
       },
     ],
@@ -474,6 +476,13 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["no columns named for the table", laidOut({ list: [] })],
     ["a column named twice", laidOut({ list: ["title", "title"] })],
     ["columns as text for the table", laidOut({ list: "title" })],
+    ["nothing given", laidOut({ given: [] })],
+    ["a field given twice", laidOut({ given: ["projectId", "projectId"] })],
+    ["a given field that is not a name", laidOut({ given: [{ field: "projectId" }] })],
+    ["given as text", laidOut({ given: "projectId" })],
+    ["details of nothing", laidOut({ details: [] })],
+    ["a detail named twice", laidOut({ details: ["title", "title"] })],
+    ["details as text", laidOut({ details: "title" })],
   ])("%s", (_name, config) => {
     expect(takenByFormation(config)).toBe(false);
     expect(takenBySchema(config)).toBe(false);
@@ -489,6 +498,8 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["a font in another script", themed({ font: "Ελληνικά, sans-serif" })],
     ["a layout that says nothing", laidOut({})],
     ["a form of no sections", laidOut({ form: [] })],
+    ["what a form is given, and no form", laidOut({ given: ["projectId"] })],
+    ["what a record shows, and nothing else", laidOut({ details: ["title"] })],
     [
       "a section with none of its fields wide",
       laidOut({ form: [{ fields: ["title"], wide: [] }] }),

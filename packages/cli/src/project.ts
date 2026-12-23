@@ -1098,6 +1098,7 @@ const pagesOf = (
                 from: `${folder}/${page.record.componentName}`,
                 component: page.record.componentName,
                 key: page.record.key,
+                related: page.record.related,
               },
             }),
         ...(page.related.length === 0 ? {} : { related: page.related }),

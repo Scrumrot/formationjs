@@ -157,8 +157,8 @@ export type FormSectionConfig = Readonly<{
 }>;
 
 /**
- * Where a resource's fields go: in its form, and in the table of its records.
- * Structure and never position. See `layout.ts` in `@formationjs/core`.
+ * Where a resource's fields go: in its form, in the table of its records,
+ * and in one record read on its own. Structure and never position. See `layout.ts` in `@formationjs/core`.
  */
 export type ResourceLayout = Readonly<{
   /**
@@ -166,11 +166,18 @@ export type ResourceLayout = Readonly<{
    * names is not dropped: it comes after them, and the run says which.
    */
   form?: readonly FormSectionConfig[];
+  /**
+   * The top-level fields the form has no control for, because the screen that
+   * draws it knows their values and gives them to it.
+   */
+  given?: readonly string[];
   /** The top-level fields that are the table's columns, in order. One not named has no column. */
   list?: readonly string[];
+  /** The top-level fields one record read on its own shows, in order. One not named is not shown. */
+  details?: readonly string[];
 }>;
 
-export const LAYOUT_KEYS = ["form", "list"] as const;
+export const LAYOUT_KEYS = ["form", "given", "list", "details"] as const;
 export const FORM_SECTION_KEYS = ["title", "columns", "fields", "wide"] as const;
 
 /**
@@ -352,7 +359,7 @@ export const parseLayout = (
       value: undefined,
       problems: [
         invalid(
-          '"layout" must be an object: "form" for the sections of the resource\'s form, "list" for the columns of its table, or both.',
+          '"layout" must be an object: "form" for the sections of the resource\'s form, "given" for the fields its form is given and does not ask for, "list" for the columns of its table, "details" for what a record read on its own shows. Each may be left out.',
           path,
           source,
         ),
@@ -362,21 +369,46 @@ export const parseLayout = (
 
   const form =
     value["form"] === undefined ? undefined : parseForm(value["form"], [...path, "form"], source);
-  const list =
-    value["list"] === undefined
-      ? undefined
-      : names(value["list"], "list", [...path, "list"], source, 1);
+  const named = (key: "given" | "list" | "details"): Checked<readonly string[]> | undefined =>
+    value[key] === undefined ? undefined : names(value[key], key, [...path, key], source, 1);
+  const given = named("given");
+  const list = named("list");
+  const details = named("details");
   const problems = [
     ...unknownKeys(value, LAYOUT_KEYS, path, source),
     ...(form?.problems ?? []),
+    // Said at the section and not at `given`: a field is most often moved out
+    // of a form by naming it as given, and the section is what was forgotten.
+    // A section with nothing left once its given fields are out is refused in
+    // its turn, so for one of those the way out is to take out the section.
+    ...(form?.value ?? []).flatMap((section, at) =>
+      section.fields.flatMap((name, index) =>
+        given?.value?.includes(name) === true
+          ? [
+              invalid(
+                `"${name}" is in "given", so the form has no control for it to place. Take ${section.fields.every((one) => given.value?.includes(one)) ? "this section out" : "it out of this section"}, or take it out of "given" to have it asked for.`,
+                [...path, "form", String(at), "fields", String(index)],
+                source,
+              ),
+            ]
+          : [],
+      ),
+    ),
+    ...(given?.problems ?? []),
     ...(list?.problems ?? []),
+    ...(details?.problems ?? []),
   ];
 
   return {
     value:
       problems.length > 0
         ? undefined
-        : (defined({ form: form?.value, list: list?.value }) as ResourceLayout),
+        : (defined({
+            form: form?.value,
+            given: given?.value,
+            list: list?.value,
+            details: details?.value,
+          }) as ResourceLayout),
     problems,
   };
 };

@@ -51,6 +51,15 @@ export type DetailsInput = Readonly<{
    * in is in no form. Absent, every field is in the schema's order.
    */
   sections?: readonly Readonly<{ title?: string; fields: readonly string[] }>[];
+  /**
+   * The top-level fields that are shown, by name, in the order they are
+   * shown: a layout's choice. A field not named is not shown, and is not said
+   * to have been left out, since leaving it out is what naming the others
+   * means. Each named has to be one `detailFields` lists. It stands in place
+   * of `sections`: a record's own choice of fields is not the form's.
+   * Absent, every field is shown.
+   */
+  shown?: readonly string[];
 }>;
 
 export type AssembledDetails = Readonly<{
@@ -65,6 +74,11 @@ export type AssembledDetails = Readonly<{
    * otherwise read as a record that did not have it.
    */
   omitted: readonly Readonly<{ field: FieldNode; reason: string }>[];
+  /**
+   * The fields shown as the record they point at. Where there are none the
+   * component takes no `related`, and whatever draws it must hand it none.
+   */
+  related: readonly string[];
 }>;
 
 const RECORD = "record";
@@ -300,6 +314,25 @@ const walkSections = (
   return { ...walked, parts: merged(walked.parts) };
 };
 
+/**
+ * The top-level fields a record read on its own can show, by name, in the
+ * schema's order. For whoever reads a choice of them from a file, to refuse
+ * a name that is none of these and say which there are. A group is one of
+ * them whatever is in it: its name is drawn, and what is missing under it is
+ * reported.
+ */
+export const detailFields = (fields: readonly FieldNode[], wire: boolean): readonly string[] =>
+  fields.filter((field) => walk([field], ref(RECORD), wire, 0).parts.length > 0).map(lastSegment);
+
+/** `fields` as a choice of them has them: those named, in the order named. */
+const chosen = (
+  fields: readonly FieldNode[],
+  shown: readonly string[] | undefined,
+): readonly FieldNode[] =>
+  shown === undefined
+    ? fields
+    : shown.flatMap((name) => fields.filter((field) => lastSegment(field) === name));
+
 const docOf = (noun: string, omitted: readonly Omitted[]): string =>
   [
     `One ${noun}, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide.`,
@@ -315,15 +348,16 @@ const docOf = (noun: string, omitted: readonly Omitted[]): string =>
 export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDetails => {
   const componentName = `${input.name}Details`;
   const pointed = `${componentName}Related`;
-  const pointing = relatedFields(input.fields, input.related).filter(
+  const fields = chosen(input.fields, input.shown);
+  const pointing = relatedFields(fields, input.related).filter(
     // One with no line of its own is not shown at all, let alone as a record.
     (field) =>
       cellOf(field, member(ref(RECORD), lastSegment(field)), input.record.wire) !== undefined,
   );
   const shownAs: Pointing = { fields: pointing, component: pointed };
   const walked =
-    input.sections === undefined
-      ? walk(input.fields, ref(RECORD), input.record.wire, 0, shownAs)
+    input.sections === undefined || input.shown !== undefined
+      ? walk(fields, ref(RECORD), input.record.wire, 0, shownAs)
       : walkSections(input, input.sections, shownAs);
   const record = input.record.type;
   const related = pointing.length > 0;
@@ -357,5 +391,6 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
       ...(related ? { MouseEvent: { from: "react", typeOnly: true } } : {}),
     },
     omitted: walked.omitted,
+    related: pointing.map(lastSegment),
   };
 };

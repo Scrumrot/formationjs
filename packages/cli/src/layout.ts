@@ -1,5 +1,5 @@
 import type { Diagnostic, FieldNode, FormLayout, Outcome } from "@formationjs/core";
-import { columnFields, failed, laidOut, ok } from "@formationjs/core";
+import { columnFields, detailFields, failed, laidOut, ok } from "@formationjs/core";
 import type { FormSectionConfig, ResourceLayout } from "@formationjs/project";
 
 /**
@@ -35,19 +35,26 @@ const listed = (names: readonly string[]): string =>
 /**
  * Why a name is not one of `shown`, as far as can be told from the fields
  * there are: a field that is not shown here, a field inside a group, or no
- * field at all. `apart` is what to say of the first.
+ * field at all. `apart` is what to say of the first, and `inside` of the second.
  */
-const whyNot = (name: string, all: readonly FieldNode[], apart: string, of: string): string =>
+const whyNot = (
+  name: string,
+  all: readonly FieldNode[],
+  apart: string,
+  of: string,
+  inside = "Only a top-level field is placed, by its own name: a group is one unit, laid out inside as it always is.",
+): string =>
   all.some((field) => nameOf(field) === name)
     ? apart
     : name.includes(".")
-      ? `Only a top-level field is placed, by its own name: a group is one unit, laid out inside as it always is.`
+      ? inside
       : `${of} has no field of that name.`;
 
 /**
  * The form's layout, or what is wrong with it.
  *
- * `fields` are the form's: what a client may send. `all` are the resource's,
+ * `fields` are the form's: what a client may send, less what the form is
+ * given (`givenFieldsOf`). `all` are the resource's,
  * the server's own among them, so that a name the form does not have can be
  * told from one nothing has: `createdAt` is a field, and has no control
  * because nobody types it.
@@ -111,6 +118,41 @@ export const formLayoutOf = (
 };
 
 /**
+ * The fields the form is given and draws no control for, or what is wrong
+ * with the choice of them.
+ *
+ * Any field a client may send can be one, required or not. One the server
+ * fills in cannot: nothing sends it, so there is nothing to give it to.
+ */
+export const givenFieldsOf = (
+  given: readonly string[],
+  fields: readonly FieldNode[],
+  all: readonly FieldNode[],
+  resource: string,
+  at: readonly string[],
+): Outcome<readonly string[]> => {
+  const sent = fields.map(nameOf);
+  const problems = given.flatMap((name, place) =>
+    sent.includes(name)
+      ? []
+      : [
+          invalid(
+            `"${name}" cannot be given to ${resource}'s form. ${whyNot(
+              name,
+              all,
+              "It is one the server fills in, so nothing sends it: leave it out.",
+              resource,
+              "Only a top-level field is given, by its own name: a group is given whole.",
+            )} The fields that can be: ${listed(sent)}.`,
+            [...at, "given", String(place)],
+          ),
+        ],
+  );
+
+  return problems.length > 0 ? failed(problems) : ok(given);
+};
+
+/**
  * The table's columns, or what is wrong with the choice of them.
  *
  * A column is a field with a line of text to show, or a group that is always
@@ -145,6 +187,52 @@ export const listColumnsOf = (
 };
 
 /**
+ * The fields a record read on its own shows, or what is wrong with the
+ * choice of them. It shows what a table cannot (a list, a group that may be
+ * absent), so what is refused is what it has no way to draw either: a
+ * secret, a union, a file.
+ */
+export const detailsShownOf = (
+  details: readonly string[],
+  all: readonly FieldNode[],
+  resource: string,
+  at: readonly string[],
+): Outcome<readonly string[]> => {
+  // On the wire, as the table's rows are: it is handed one of them.
+  const shown = detailFields(all, true);
+  const problems = details.flatMap((name, place) =>
+    shown.includes(name)
+      ? []
+      : [
+          invalid(
+            `"${name}" cannot be among ${resource}'s details. ${whyNot(
+              name,
+              all,
+              "It holds nothing that can be shown as text.",
+              resource,
+            )} The fields that can be: ${listed(shown)}.`,
+            [...at, "details", String(place)],
+          ),
+        ],
+  );
+
+  return problems.length > 0 ? failed(problems) : ok(details);
+};
+
+const FORM_NEEDS =
+  'no form was written for it: that takes "state" under "web", and a resource that can be created or updated. The layout does nothing.';
+
+/** What is said of each part, of a resource by its name. A record, so that a new part has to say. */
+const UNUSED: Readonly<Record<keyof ResourceLayout, (resource: string) => string>> = {
+  form: (resource) => `"layout" lays out ${resource}'s form, and ${FORM_NEEDS}`,
+  given: (resource) => `"layout" names what ${resource}'s form is given, and ${FORM_NEEDS}`,
+  list: (resource) =>
+    `"layout" names the columns of ${resource}'s table, and no table was written for it: that takes "list" under "web", and a resource that can be listed. The layout does nothing.`,
+  details: (resource) =>
+    `"layout" names what a record of ${resource} shows, and nothing that shows one was written for it: that takes "list" as "page" under "web", and a resource that can be listed. The layout does nothing.`,
+};
+
+/**
  * What is said of a layout for something that was not written: a form's
  * sections where the resource got no form, a table's columns where it got no
  * table. Said and not refused, as a rule that covers no operation is: it is
@@ -152,15 +240,12 @@ export const listColumnsOf = (
  * wrong with what was generated.
  */
 export const layoutUnused = (
-  part: "form" | "list",
+  part: keyof ResourceLayout,
   resource: string,
   at: readonly string[],
 ): Diagnostic => ({
   severity: "warning",
   code: "project/config-invalid",
-  message:
-    part === "form"
-      ? `"layout" lays out ${resource}'s form, and no form was written for it: that takes "state" under "web", and a resource that can be created or updated. The layout does nothing.`
-      : `"layout" names the columns of ${resource}'s table, and no table was written for it: that takes "list" under "web", and a resource that can be listed. The layout does nothing.`,
+  message: UNUSED[part](resource),
   path: [...at, part],
 });

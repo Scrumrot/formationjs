@@ -311,8 +311,16 @@ const LAYOUT: Readonly<Record<(typeof LAYOUT_KEYS)[number], ConfigSchema>> = {
       required: ["fields"],
     },
   },
+  given: fieldNames(
+    "The top-level fields the form has no control for, because the screen that draws it knows their values: the thread an answer is in, the parent a child is added to. The generated form takes them as a required prop, `given`, and sends them with what is typed. The list page cannot know them, so it has no New button. A field is not named both here and in a section of `form`.",
+    { minItems: 1 },
+  ),
   list: fieldNames(
     "The top-level fields that are the columns of the resource's table, in order. One not named has no column.",
+    { minItems: 1 },
+  ),
+  details: fieldNames(
+    "The top-level fields one record read on its own shows, in order. One not named is not shown. Left out, every field is, in the form's sections.",
     { minItems: 1 },
   ),
 };
@@ -366,7 +374,7 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
   },
   layout: {
     description:
-      'Where the resource\'s fields go: the sections of its form, and the columns of its table. Top-level fields only, by name. It needs a "web" section that writes the form or the table it lays out.',
+      'Where the resource\'s fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, and what one record read on its own shows. Top-level fields only, by name. It needs a "web" section that writes what it lays out.',
     type: "object",
     additionalProperties: false,
     properties: LAYOUT,

@@ -3,6 +3,7 @@ import { jsonText, pathPattern, pathTypeText, tsString } from "@formationjs/core
 
 import { defaultBlank, effectiveBlank } from "./conflicts.js";
 import { section, table, tableKey, union, when } from "./emit.js";
+import { OF_GIVEN, givenOf } from "./given.js";
 import type { StateNames } from "./names.js";
 import { SUBMIT_ISSUE_TYPE, SUBMIT_OUTCOME_TYPE } from "./names.js";
 import type { Usage } from "./usage.js";
@@ -65,7 +66,8 @@ export const ${names.initialValues}: ${names.valuesType} = ${initialValuesOf(inp
  */
 export type ${names.storedType} = ${storedObjectType(input.form.fields)};
 ${when(
-  readsDates(input.form.fields),
+  // A given date is read off a record by the same helper, in the section after.
+  readsDates([...input.form.fields, ...givenOf(input)]),
   `
 /** A stored date as the form holds one. Text that is not a date is no date. */
 const ${DATE_FROM} = (value: Date | string | null | undefined): Date | undefined => {
@@ -444,7 +446,7 @@ const shownAt = (bindings: FormBindings): readonly string[] => [
  * It carries its own way of matching a row's index, and does not use the
  * tables' `patternOf`: every form has this, and only some have tables.
  */
-const placedIssuesHelper = (bindings: FormBindings): string => `
+const placedIssuesHelper = (bindings: FormBindings, given: boolean): string => `
 /** Every path this form shows an error at. "*" stands for any row. */
 const SHOWN_AT: readonly string[] = ${jsonText(shownAt(bindings))};
 
@@ -453,7 +455,7 @@ const SHOWN_AT: readonly string[] = ${jsonText(shownAt(bindings))};
  * each path, and under "" the form's own. The first issue at a path is the
  * one shown, as it is for the schema's own. An issue about something this
  * form has no control for is shown as the form's, with its path named, and is
- * never dropped. An answer that is no list of issues holds none.
+ * never dropped. An answer that is no list of issues holds none.${when(given, "\n * One about a field the form is given is named by the field's label.")}
  */
 const placedIssues = (outcome: ${SUBMIT_OUTCOME_TYPE}): Readonly<Record<string, string>> =>
   (Array.isArray(outcome) ? (outcome as readonly ${SUBMIT_ISSUE_TYPE}[]) : []).reduce<
@@ -469,11 +471,17 @@ const placedIssues = (outcome: ${SUBMIT_OUTCOME_TYPE}): Readonly<Record<string, 
     // Asked of the object's own keys: "constructor" is a path a server can name.
     return Object.hasOwn(placed, at)
       ? placed
-      : { ...placed, [at]: shown ? issue.message : \`\${issue.path}: \${issue.message}\` };
+      : { ...placed, [at]: shown ? issue.message : ${when(given, `${OF_GIVEN}(issue.path, issue.message) ?? `)}\`\${issue.path}: \${issue.message}\` };
   }, {});
 `;
 
-export const handlesSection = (names: StateNames, usage: Usage, bindings: FormBindings): string => `
+export const handlesSection = (
+  names: StateNames,
+  usage: Usage,
+  bindings: FormBindings,
+  /** Whether the form has fields whoever draws it gives the values of. */
+  given = false,
+): string => `
 ${section("Handles")}
 // What the hooks below return. The controls bind to these shapes and nothing
 // else, so swapping the UI kit never touches this file.
@@ -543,4 +551,4 @@ export type FormHandle = Readonly<{
    */
   reset: (values?: ${names.valuesType}) => void;
 }>;
-${placedIssuesHelper(bindings)}`;
+${placedIssuesHelper(bindings, given)}`;

@@ -235,9 +235,12 @@ describe("a resource's layout, in the config", () => {
       "resources.0.layout.form",
     ]);
     expect(refusedAt(laidOut({ form: ["title"] }))).toEqual(["resources.0.layout.form.0"]);
-    expect(problems(laidOut({ form: [], table: ["title"], details: [] }))).toEqual([
-      ["resources.0.layout.table", 'Unknown key "table". Known here: form, list.'],
-      ["resources.0.layout.details", 'Unknown key "details". Known here: form, list.'],
+    expect(problems(laidOut({ form: [], table: ["title"], filters: [] }))).toEqual([
+      ["resources.0.layout.table", 'Unknown key "table". Known here: form, given, list, details.'],
+      [
+        "resources.0.layout.filters",
+        'Unknown key "filters". Known here: form, given, list, details.',
+      ],
     ]);
     expect(problems(laidOut({ form: [{ fields: ["title"], span: 2, x: 0 }] }))).toEqual([
       [
@@ -314,6 +317,74 @@ describe("a resource's layout, in the config", () => {
     expect(problems(laidOut({ list: ["title", "done", "title"] }))).toEqual([
       ["resources.0.layout.list.2", '"title" is named twice in "list". A field is named once.'],
     ]);
+  });
+
+  it("reads what a form is given and what a record shows, and writes them back in one order", () => {
+    const layout = {
+      details: ["notes", "title"],
+      list: ["title"],
+      given: ["threadId", "questionId"],
+      form: [{ fields: ["title", "notes"] }],
+    };
+    const read = config(laidOut(layout));
+
+    expect(read.resources[0]?.layout).toEqual(layout);
+    expect(
+      Object.keys(
+        (JSON.parse(serializeConfig(read)) as { resources: readonly { layout: object }[] })
+          .resources[0]?.layout ?? {},
+      ),
+    ).toEqual(["form", "given", "list", "details"]);
+  });
+
+  it("holds both to a list of names, each once, and at least one", () => {
+    ["given", "details"].forEach((key) => {
+      expect(refusedAt(laidOut({ [key]: "title" }))).toEqual([`resources.0.layout.${key}`]);
+      expect(refusedAt(laidOut({ [key]: [] }))).toEqual([`resources.0.layout.${key}`]);
+      expect(refusedAt(laidOut({ [key]: ["title", 3] }))).toEqual([`resources.0.layout.${key}.1`]);
+      expect(problems(laidOut({ [key]: ["title", "title"] }))).toEqual([
+        [
+          `resources.0.layout.${key}.1`,
+          `"title" is named twice in "${key}". A field is named once.`,
+        ],
+      ]);
+    });
+  });
+
+  it("refuses a given field in a section, at the section, and lets the other lists name it", () => {
+    expect(
+      problems(
+        laidOut({
+          form: [{ fields: ["title"] }, { fields: ["notes", "threadId"] }],
+          given: ["threadId"],
+        }),
+      ),
+    ).toEqual([
+      [
+        "resources.0.layout.form.1.fields.1",
+        '"threadId" is in "given", so the form has no control for it to place. Take it out of this section, or take it out of "given" to have it asked for.',
+      ],
+    ]);
+
+    // One with nothing else in it: taking the name out would leave a section
+    // that names no field, which is refused in its turn.
+    expect(
+      problems(
+        laidOut({
+          form: [{ fields: ["title"] }, { fields: ["threadId", "questionId"] }],
+          given: ["threadId", "questionId"],
+        }),
+      ),
+    ).toEqual(
+      ["threadId", "questionId"].map((name, at) => [
+        `resources.0.layout.form.1.fields.${String(at)}`,
+        `"${name}" is in "given", so the form has no control for it to place. Take this section out, or take it out of "given" to have it asked for.`,
+      ]),
+    );
+
+    const elsewhere = { given: ["threadId"], list: ["threadId"], details: ["threadId"] };
+
+    expect(config(laidOut(elsewhere)).resources[0]?.layout).toEqual(elsewhere);
   });
 
   it('holds "wide" to the fields of its own section', () => {

@@ -1160,10 +1160,13 @@ then leaves alone for good):
   to three columns, the fields in order) and its table's columns. A field no section names
   is drawn after them and the run says which, so a field added to the schema is never
   lost to a layout written before it. Structured on purpose: sections and columns, and no
-  free placing. Layout is also built for shadcn/ui. Not built: a theme for shadcn/ui,
+  free placing. Layout is also built for shadcn/ui. A form can be given a field by the
+  screen that draws it (`given`, 2026-12-23), for a record that belongs to another: it is
+  a prop, sent and never asked for, and the list page then has no New. What one record
+  shows can be chosen (`details`). Not built: a theme for shadcn/ui,
   whose colours are the app's own stylesheet; a colour for a dark page given outright (it
   is worked out from the one colour, lightened until text in it reads); a layout for a
-  nested value's own fields; the order of a page's filters.
+  nested value's own fields; sections in `details`, which is one list; the order of a page's filters.
 - **Something to drag them with.** An editor that reads and writes those two keys and
   nothing else, so that what it makes is a diff of the config and every app it can draw is
   one the generators already write. Not begun. It would bring a dependency for the

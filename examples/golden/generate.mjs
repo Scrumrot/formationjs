@@ -2,9 +2,13 @@
 // The output under src/generated is committed: a diff there after a generator
 // change is that change's effect on real output, reviewable as code.
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const cli = fileURLToPath(new URL("../../packages/cli/dist/bin.js", import.meta.url));
+const prettier = fileURLToPath(
+  new URL("../../node_modules/prettier/bin/prettier.cjs", import.meta.url),
+);
 
 const forms = [
   ["schemas/profile.ts"],
@@ -85,6 +89,35 @@ targets.forEach(({ state, ui }) =>
     { stdio: "inherit" },
   ),
 );
+
+// And a resource whose form is given some of its fields by whoever draws it,
+// and whose details were chosen. That is said by a `layout`, which only a
+// project's config holds, so each target has a config of its own and is
+// synced. `given-form.test.tsx` renders and submits what comes of it.
+targets.forEach(({ state, ui }) => {
+  const folder = `src/generated/${state}-${ui.replace("@", "")}/given`;
+  const config = {
+    server: { api: "hono", client: "fetch", out: "resources" },
+    web: { state, ui, list: "page" },
+    resources: [
+      {
+        schema: "../../../../schemas/answer.json",
+        layout: {
+          form: [{ title: "Answer", columns: 2, fields: ["body", "confidence"], wide: ["body"] }],
+          given: ["threadId", "questionId", "source", "settings", "internal", "tags"],
+          details: ["body", "confidence", "source"],
+        },
+      },
+    ],
+  };
+
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(`${folder}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
+  // Committed, so held to the repository's format check, and `JSON.stringify`
+  // breaks a short list over lines where Prettier does not.
+  execFileSync(process.execPath, [prettier, "--write", `${folder}/formation.config.json`]);
+  execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
+});
 
 // A page is written to match what its resource can do, so it is not one file
 // but several, and the run above writes only the fullest of them. These are

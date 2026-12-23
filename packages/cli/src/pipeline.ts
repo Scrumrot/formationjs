@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type {
   DetailsInput,
   Diagnostic,
+  FieldNode,
   FormIR,
   FormLayout,
   GeneratedFile,
@@ -110,7 +111,16 @@ export type GeneratedForm = Readonly<{
    * returns its handle, the function that reads a stored record into its
    * values, and the type of what it hands `onSubmit`.
    */
-  names: Readonly<{ hook: string; valuesFrom: string; dataType: string }>;
+  names: Readonly<{
+    hook: string;
+    valuesFrom: string;
+    dataType: string;
+    /**
+     * Where the form is given the values of fields it has no control for: the
+     * type of its `given` and the function that reads them off a record.
+     */
+    given?: Readonly<{ type: string; from: string }>;
+  }>;
 }>;
 
 // Partial, not exhaustive: the registry also lists *planned* libraries, which
@@ -222,7 +232,14 @@ export type GeneratedListPage = Readonly<{
    * handed a key and asks for the record itself. For whatever routes an app,
    * which has an address to give it.
    */
-  record?: Readonly<{ componentName: string }>;
+  record?: Readonly<{
+    componentName: string;
+    /**
+     * The fields it shows as the record they point at. Where there are none
+     * it takes no `related`, which the list's page still may.
+     */
+    related: readonly string[];
+  }>;
   /** The fields the page has a control to narrow its list by, in the order they are drawn. */
   filters: readonly string[];
   /**
@@ -251,7 +268,10 @@ export type GeneratedListPage = Readonly<{
 export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "table"> &
   Pick<ListPageStateInput, "key" | "client" | "uncounted" | "exported" | "imported"> &
   Readonly<{
-    form?: NonNullable<ListPageInput["form"]> & NonNullable<ListPageStateInput["form"]>;
+    // `given` as the state is told of it, by its names. That it is there is
+    // all the markup needs to know.
+    form?: Omit<NonNullable<ListPageInput["form"]>, "given"> &
+      NonNullable<ListPageStateInput["form"]>;
     /**
      * What the client's list is narrowed by, and each field of it once: how
      * its control is drawn and how what the control holds is read. One list
@@ -298,7 +318,7 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      * What one record is drawn from. Given, a component that draws one is
      * written beside the page, and the page opens a row in it.
      */
-    details?: Pick<DetailsInput, "fields" | "record" | "sections">;
+    details?: Pick<DetailsInput, "fields" | "record" | "sections" | "shown">;
     /**
      * What a page for one record asks with: how the record's key is typed,
      * and what the client's `read` can answer. Given, and with `details` to
@@ -466,8 +486,13 @@ const detailsPageOf = (
   source: ListPageSource,
   record: NonNullable<ListPageSource["record"]>,
   details: string,
+  // The fields that component shows as the record they point at: what this
+  // page asks other resources about, and no more. A component whose fields
+  // were chosen may show fewer than the list's page knows of.
+  pointing: readonly string[],
   ui: UiAdapter,
-): Readonly<{ componentName: string; files: readonly GeneratedFile[] }> => {
+): NonNullable<GeneratedListPage["record"]> & Readonly<{ files: readonly GeneratedFile[] }> => {
+  const related = (source.related?.fields ?? []).filter(({ field }) => pointing.includes(field));
   const state = emitDetailsPageState({
     name: source.name,
     noun: source.noun,
@@ -478,7 +503,7 @@ const detailsPageOf = (
       record: source.client.record,
       read: record.read,
     },
-    ...(source.related === undefined ? {} : { related: source.related.fields }),
+    ...(related.length === 0 ? {} : { related }),
   });
   const assembled = assembleDetailsPage(
     {
@@ -496,6 +521,7 @@ const detailsPageOf = (
 
   return {
     componentName: assembled.componentName,
+    related: related.map(({ field }) => field),
     files: [
       {
         path: `${assembled.componentName}.${TSX}`,
@@ -582,7 +608,16 @@ export const listPageFrom = (
       noun: source.noun,
       client: { type: source.client.type, from: source.client.from },
       table: source.table,
-      ...(source.form === undefined ? {} : { form: source.form }),
+      ...(source.form === undefined
+        ? {}
+        : {
+            form: {
+              component: source.form.component,
+              from: source.form.from,
+              ...(source.form.columns === undefined ? {} : { columns: source.form.columns }),
+              ...(source.form.given === undefined ? {} : { given: true as const }),
+            },
+          }),
       ...(source.filter === undefined
         ? {}
         : {
@@ -603,6 +638,11 @@ export const listPageFrom = (
               component: detailed.componentName,
               from: `./${detailed.componentName}`,
               record: source.client.record,
+              // Only one whose fields were chosen can lack every field that
+              // points at another record, and so take nothing for them.
+              ...(source.related === undefined || detailed.related.length > 0
+                ? {}
+                : { related: false as const }),
             },
           }),
       state: state.binding,
@@ -612,7 +652,7 @@ export const listPageFrom = (
   const recorded =
     detailed === undefined || source.record === undefined
       ? undefined
-      : detailsPageOf(source, source.record, detailed.componentName, ui);
+      : detailsPageOf(source, source.record, detailed.componentName, detailed.related, ui);
   const files: readonly GeneratedFile[] = [
     {
       path: `${assembled.componentName}.${TSX}`,
@@ -636,7 +676,9 @@ export const listPageFrom = (
       componentName: assembled.componentName,
       files,
       ...(detailed === undefined ? {} : { details: { componentName: detailed.componentName } }),
-      ...(recorded === undefined ? {} : { record: { componentName: recorded.componentName } }),
+      ...(recorded === undefined
+        ? {}
+        : { record: { componentName: recorded.componentName, related: recorded.related } }),
       filters: state.binding.filters,
       ranges: state.binding.ranges.map(({ name }) => name),
       sorts: state.binding.sorts,
@@ -721,14 +763,25 @@ export const generateForm = async (request: GenerateRequest): Promise<Outcome<Ge
  * `layout`, where given, is the sections the form's fields are drawn in. It
  * is the caller's to have held against the fields: a name in it that is no
  * field's places nothing.
+ *
+ * `given` names the top-level fields whoever draws the form gives the values
+ * of. The form is then of the others: it holds no value for a given field and
+ * draws no control for it, and its validator is still the whole schema's.
  */
 export const formFrom = (
   source: FormSource,
   target: FormTarget,
   before: readonly Diagnostic[] = [],
   layout?: FormLayout,
+  given: readonly string[] = [],
 ): Outcome<GeneratedForm> => {
-  const { form, schemaExport, schemaFile } = source;
+  const { schemaExport, schemaFile } = source;
+  const isGiven = (field: FieldNode): boolean =>
+    given.includes(field.path[field.path.length - 1] ?? "");
+  const form: FormIR = {
+    ...source.form,
+    fields: source.form.fields.filter((field) => !isGiven(field)),
+  };
   const state = stateAdapters[target.stack.stateLibrary];
   const ui = uiAdapters[target.stack.uiLibrary]?.({
     major: target.stack.uiMajor,
@@ -743,7 +796,12 @@ export const formFrom = (
     ]);
   }
 
-  const stateOutput = state({ form, schemaModule: SCHEMA_MODULE, schemaExport });
+  const stateOutput = state({
+    form,
+    ...(given.length === 0 ? {} : { given: source.form.fields.filter(isGiven) }),
+    schemaModule: SCHEMA_MODULE,
+    schemaExport,
+  });
   const assembled = assembleForm(form, stateOutput.binding, ui, layout);
   const diagnostics = [...before, ...stateOutput.diagnostics, ...assembled.diagnostics];
 
@@ -773,6 +831,7 @@ export const formFrom = (
         hook: stateOutput.binding.form,
         valuesFrom: stateOutput.binding.valuesFrom,
         dataType: stateOutput.binding.dataType,
+        ...(stateOutput.binding.given === undefined ? {} : { given: stateOutput.binding.given }),
       },
     },
     diagnostics,

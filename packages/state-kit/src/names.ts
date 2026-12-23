@@ -25,6 +25,10 @@ export type StateNames = Readonly<{
   storedType: string;
   /** The function from such a record to the form's working values. */
   valuesFrom: string;
+  /** The type of the values of the fields the form is given (see `./given`). */
+  givenType: string;
+  /** The function from a stored record to those values. */
+  givenFrom: string;
 }>;
 
 /**
@@ -69,6 +73,8 @@ export const stateNames = (formName: string): StateNames => {
     initialValues: `${camelCase(formName)}InitialValues`,
     storedType: `${formName}Stored`,
     valuesFrom: `${camelCase(formName)}ValuesFrom`,
+    givenType: `${formName}Given`,
+    givenFrom: `${camelCase(formName)}GivenFrom`,
   };
 };
 
@@ -88,7 +94,13 @@ export const stateNames = (formName: string): StateNames => {
 export const SUBMIT_ISSUE_TYPE = "SubmitIssue";
 export const SUBMIT_OUTCOME_TYPE = "SubmitOutcome";
 
-export const bindingOf = (names: StateNames, module: string, instance: string): StateBinding => {
+export const bindingOf = (
+  names: StateNames,
+  module: string,
+  instance: string,
+  /** Whether the form has fields whoever draws it gives the values of. */
+  given = false,
+): StateBinding => {
   const from = `./${module}`;
   const value = (name: string): readonly [string, ImportMap[string]] => [
     name,
@@ -110,14 +122,28 @@ export const bindingOf = (names: StateNames, module: string, instance: string): 
     valuesFrom: names.valuesFrom,
     outcomeType: SUBMIT_OUTCOME_TYPE,
     optionType: names.optionType,
+    ...(given ? { given: { type: names.givenType, from: names.givenFrom } } : {}),
     imports: Object.fromEntries([
       ...hooks.flatMap((hook) => [value(hook.name), type(hook.pathType)]),
       value(names.form),
       type(names.dataType),
       type(SUBMIT_OUTCOME_TYPE),
       type(names.optionType),
+      ...(given ? [type(names.givenType)] : []),
     ]),
-    publicValues: [instance, names.form, names.initialValues, names.valuesFrom],
-    publicTypes: [names.valuesType, names.dataType, names.pathType, names.storedType],
+    publicValues: [
+      instance,
+      names.form,
+      names.initialValues,
+      names.valuesFrom,
+      ...(given ? [names.givenFrom] : []),
+    ],
+    publicTypes: [
+      names.valuesType,
+      names.dataType,
+      names.pathType,
+      names.storedType,
+      ...(given ? [names.givenType] : []),
+    ],
   };
 };

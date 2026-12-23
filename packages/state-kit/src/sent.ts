@@ -8,7 +8,8 @@ import {
   variantFieldOf,
 } from "@formationjs/core";
 
-import { section } from "./emit.js";
+import { section, when } from "./emit.js";
+import { WITH_GIVEN, givenOf } from "./given.js";
 import type { BlankPolicy } from "./values.js";
 import { emptyOf } from "./values.js";
 
@@ -206,15 +207,41 @@ export type Checked = Readonly<{
  *
  * A form with no part to leave out gets no source and is checked by the
  * schema as it is, so its module is the one it always was.
+ *
+ * A form that is given the values of some fields is checked with them put
+ * in, and this is the one place they are: every adapter validates with this
+ * schema and nothing else, and takes what it hands on from it. They are put
+ * in after the blank parts are left out, and none of theirs is. That rule is a
+ * guess at what somebody meant by a section they left alone, and nobody left
+ * these alone: whoever draws the form said `{ shared: false }`, and a record
+ * being edited holds it. Taken for blank, it was never sent, and an edit of
+ * another field took it off the record.
  */
 export const checkedSchema = (input: StateAdapterInput, policy: BlankPolicy): Checked => {
+  const given = givenOf(input);
   const parts = leftOutOf(input.form.fields, policy);
   const branched = branchLeftOutOf(input.form.fields, policy);
   const inBranch = branched.length > 0;
   const asNull = parts.filter((part) => part.as === null);
 
   return parts.length === 0 && !inBranch
-    ? { schema: input.schemaExport, source: "", callsZod: false }
+    ? given.length === 0
+      ? { schema: input.schemaExport, source: "", callsZod: false }
+      : {
+          schema: CHECKED,
+          callsZod: true,
+          source: `${section("What is checked")}
+/**
+ * The schema, as this form is checked by it: the same rules, asked of the
+ * form's values with the given ones put in. The cast says it is the same
+ * schema to everything that uses it, which it is but for what it is handed.
+ */
+const ${CHECKED} = z.preprocess(
+  ${WITH_GIVEN},
+  ${input.schemaExport},
+) as unknown as typeof ${input.schemaExport};
+`,
+        }
     : {
         schema: CHECKED,
         callsZod: true,
@@ -316,10 +343,13 @@ ${
 /**
  * The schema, as this form is checked by it: the same rules, asked of the
  * values with every blank part above left out. The cast says it is the same
- * schema to everything that uses it, which it is but for what it is handed.
+ * schema to everything that uses it, which it is but for what it is handed.${when(
+   given.length > 0,
+   "\n * The given values are put in after that, as they were given: a part of one\n * that holds only `false` was said, and is not one somebody left blank.",
+ )}
  */
 const ${CHECKED} = z.preprocess(
-  (values) => sentAt(values, ""),
+  (values) => ${given.length > 0 ? `${WITH_GIVEN}(sentAt(values, ""))` : 'sentAt(values, "")'},
   ${input.schemaExport},
 ) as unknown as typeof ${input.schemaExport};
 `,

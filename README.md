@@ -511,23 +511,41 @@ position: sections, columns and order, and no coordinates.
   top-level fields, in the order they are drawn) and may have a `title`, `columns` (1, 2
   or 3; left out, 1) and `wide` (those of its fields that take a whole row). Columns
   become one on a narrow screen.
+- `given` is the fields the form does not ask for, because the screen that draws it knows
+  them: the thread a message is in, the question an answer is to. See below.
 - `list` is the fields that are the columns of the table, in order. A field not named
   has no column.
+- `details` is the fields one record read on its own shows, in order, in place of the
+  form's sections. A field not named is not shown.
 
 A field the form's layout does not name is never dropped. It is drawn after the sections,
 in the schema's order, and the run says which fields those are (`project/layout-unplaced`,
 an `info`). So a field added to the schema later shows up in the form with nothing done.
-A record's own page is read in the same sections, and the dialog the form opens in is as
-wide as its widest section needs.
+With no `details`, a record's own page is read in the same sections. The dialog the form
+opens in is as wide as its widest section needs.
+
+**A form that is given a field** draws no control for it and takes its value as a prop,
+typed from the schema. With `"given": ["threadId", "questionId"]` on an answer:
+
+```tsx
+<AnswerForm given={{ threadId, questionId }} onSubmit={save} />
+```
+
+The given values are checked with what is typed and sent with it. What the schema or the
+server says of one is shown as the form's own error, under the field's label, since there
+is no control for it to stand beside. The resource's list page shows every record and
+knows no one thread, so it has no New button, and no Import. Edit stays: the record has
+the values. A field is in `given` or in a section of `form`, and not in both. The table
+and the details still show it, unless `list` and `details` say otherwise.
 
 Only a record's top-level fields are placed. A group or a list is one unit: it is placed
 by its name and laid out inside as it always is. A name that is not a field the form has
-(one the server fills in, say), or not one a table can show, is refused with
-`project/config-invalid` at its place in the config, with the fields that can be named.
-So is a field named twice, and an unknown key under either. A `layout` for a form or a
-table that is not written is said with a warning and does nothing. With no `layout` a
-resource is written exactly as it was before there was one. It is drawn under `mui`,
-`mui@7`, `mui@9` and `shadcn`.
+(one the server fills in, say), or not one a table or a record's page can show, is
+refused with `project/config-invalid` at its place in the config, with the fields that can
+be named. So is a field named twice, and an unknown key. A `layout` for a form, a table or
+a record's page that is not written is said with a warning and does nothing. With no
+`layout` a resource is written exactly as it was before there was one. It is drawn under
+`mui`, `mui@7`, `mui@9` and `shadcn`.
 
 **Beside a service in Rust** the section takes one key more, `out`, because a resource's
 folder there is a module of the crate and TypeScript does not go in it:

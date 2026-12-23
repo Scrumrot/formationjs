@@ -337,3 +337,80 @@ describe("whether anybody has typed since the form was opened", () => {
     expect(store).toMatch(/return \{[^}]*\bedited,/s);
   });
 });
+
+describe("a form that is given some of its fields", () => {
+  const given = [
+    field(["threadId"], { kind: "string" }),
+    field(
+      ["source"],
+      { kind: "object", fields: [field(["source", "channel"], { kind: "string" })] },
+      { optional: true },
+    ),
+    field(["internal"], { kind: "boolean" }, { optional: true }),
+    field(["tags"], { kind: "array", of: { kind: "string" } }, { optional: true }),
+  ];
+  const drawn: readonly FieldNode[] = [field(["body"], { kind: "string" })];
+  const written = (
+    more: Readonly<{ given?: readonly FieldNode[] }>,
+    fields: readonly FieldNode[] = drawn,
+  ) =>
+    zustandAdapter({
+      form: { name: "Sample", fields, diagnostics: [] },
+      ...more,
+      schemaModule: "schema",
+      schemaExport: "sampleSchema",
+    });
+  const output = written({ given });
+  const source = (output.files[0]?.content ?? "").replace(/\s+/g, " ");
+
+  it("says so in its binding, by the type and the function a page needs", () => {
+    expect(output.binding.given).toEqual({ type: "SampleGiven", from: "sampleGivenFrom" });
+  });
+
+  it("holds no value for them, and puts them in where the schema is asked", () => {
+    expect(source).toContain("export type SampleValues = Readonly<{ body: string; }>;");
+    expect(source).toContain(
+      'Pick<z.input<typeof sampleSchema>, "threadId" | "source" | "internal" | "tags">',
+    );
+    expect(source).toContain("z.preprocess( withGiven, sampleSchema");
+  });
+
+  it("puts them in after a blank section of the form's own is left out, so none of theirs is", () => {
+    const address = field(
+      ["address"],
+      { kind: "object", fields: [field(["address", "street"], { kind: "string" })] },
+      { optional: true },
+    );
+    const both = written({ given }, [...drawn, address]).files[0]?.content ?? "";
+
+    expect(both).toContain('withGiven(sentAt(values, ""))');
+    expect(both).toContain('const leftOutAt: readonly string[] = ["address"];');
+  });
+
+  it("reads them off a record as the record has them, with no blank for one it lacks", () => {
+    const reader = /export const sampleGivenFrom = .*?as unknown as SampleGiven;/.exec(source)?.[0];
+
+    expect(reader).toContain("internal: stored.internal ?? undefined");
+    expect(reader).toContain("source: stored.source ?");
+    expect(reader).not.toMatch(/\?\? (false|\[\]|""|null)/);
+  });
+
+  it("takes them where it is drawn and again where it is submitted", () => {
+    expect(source).toContain("export const useSampleForm = (given?: SampleGiven): FormHandle =>");
+    expect(source.split("if (given !== undefined) holdGiven(given);")).toHaveLength(3);
+    expect(source).toContain("[given?.threadId, given?.source, given?.internal, given?.tags]");
+  });
+
+  it("asks the schema again when what it is given changes, and keys what it says as the form's", () => {
+    expect(source).toContain(
+      "held.given = given; useSampleStore.setState((state) => ({ errors: errorsOf(state.values) }));",
+    );
+    expect(source).toContain('const key = ofForm === undefined ? path : "";');
+  });
+
+  it("is written as it always was where it is given none", () => {
+    expect(written({ given: [] })).toEqual(written({}));
+    expect(written({}).binding).not.toHaveProperty("given");
+    expect(written({}).files[0]?.content).not.toMatch(/given\b.*=>|holdGiven|withGiven/i);
+  });
+});

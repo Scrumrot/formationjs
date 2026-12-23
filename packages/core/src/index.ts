@@ -194,7 +194,7 @@ export { CONTROLS_MODULE, assembleForm } from "./assemble.js";
 export type { AssembledListTable, ListTableInput } from "./assemble-table.js";
 export { assembleListTable, columnFields } from "./assemble-table.js";
 export type { AssembledDetails, DetailsInput } from "./assemble-details.js";
-export { assembleDetails } from "./assemble-details.js";
+export { assembleDetails, detailFields } from "./assemble-details.js";
 export type {
   AssembledListPage,
   ListPageFilter,

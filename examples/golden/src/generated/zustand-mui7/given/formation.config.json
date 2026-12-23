@@ -1,0 +1,29 @@
+{
+  "server": {
+    "api": "hono",
+    "client": "fetch",
+    "out": "resources"
+  },
+  "web": {
+    "state": "zustand",
+    "ui": "mui@7",
+    "list": "page"
+  },
+  "resources": [
+    {
+      "schema": "../../../../schemas/answer.json",
+      "layout": {
+        "form": [
+          {
+            "title": "Answer",
+            "columns": 2,
+            "fields": ["body", "confidence"],
+            "wide": ["body"]
+          }
+        ],
+        "given": ["threadId", "questionId", "source", "settings", "internal", "tags"],
+        "details": ["body", "confidence", "source"]
+      }
+    }
+  ]
+}

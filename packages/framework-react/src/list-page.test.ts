@@ -182,6 +182,55 @@ describe("a list page's state", () => {
   });
 });
 
+describe("a list page whose form is given some of its fields", () => {
+  const given = { ...form, given: { type: "VisitGiven", from: "visitGivenFrom" } };
+  const state = emitListPageState(input(everything, { form: given }));
+  const source = flat(state.file.content);
+
+  it("creates nothing, having no values to give, and still edits", () => {
+    expect(state.binding.can).toEqual({
+      create: false,
+      edit: true,
+      remove: true,
+      export: false,
+      import: false,
+    });
+    expect(source).not.toContain("client.create(");
+    expect(syntaxErrors(state.file.content)).toEqual([]);
+  });
+
+  it("reads them off the record the form is opened on", () => {
+    expect(source).toContain(
+      "change({ editing: { open: true, record, given: visitGivenFrom(record) } });",
+    );
+    expect(source).toContain("type VisitGiven, visitGivenFrom");
+  });
+
+  it("takes them from the answer with the rest, where the form had not been edited", () => {
+    const answering = flat(
+      written(
+        {
+          ...everything,
+          read: call("read", "found", ["not_found"]),
+          update: call("update", "replaced", [
+            "invalid",
+            "too_large",
+            "not_found",
+            "conflict",
+            "changed",
+          ]),
+        },
+        { form: given },
+      ),
+    );
+
+    // Else a save would put back what somebody had moved.
+    expect(answering).toContain(
+      "...(behind && !form.edited ? { given: visitGivenFrom(answered.record) } : {}),",
+    );
+  });
+});
+
 describe("a list page that narrows its list", () => {
   const narrowing = flat(written(everything, { form, filter }));
 

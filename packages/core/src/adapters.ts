@@ -35,7 +35,10 @@ import type { LayoutColumns } from "./layout.js";
  *       `value` is the active branch's tag as text ("" when none is chosen),
  *       and `setValue` replaces the whole union with that branch's blank value.
  *   list hook                     (path) → { ids, error, append, remove }
- *   form hook                     ()     → { submitting, error, handleSubmit, reset }
+ *   form hook                     (given?) → { submitting, error, handleSubmit, reset }
+ *       `given` only where the form was generated with fields it draws no
+ *       control for (`StateAdapterInput.given`): their values, which the
+ *       adapter checks and hands over with the form's own.
  *       The handler given to `handleSubmit` may answer with what a server found
  *       wrong, as `{ path, message }` issues. The state adapter shows each
  *       through the handle of the field at that path, and through the form's
@@ -75,6 +78,13 @@ export type StateBinding = Readonly<{
   outcomeType: string;
   /** Type of one `{ value, label }` choice option. */
   optionType: string;
+  /**
+   * Set where the form has fields whoever draws it gives the values of: the
+   * exported type of those values, which the form hook then takes, and the
+   * exported function that reads them off a stored record. Absent, every
+   * field has a control and the hook takes nothing.
+   */
+  given?: Readonly<{ type: string; from: string }>;
   /** Where each of the names above is imported from. */
   imports: ImportMap;
   /** What the form folder's `index` re-exports from the state module. */
@@ -86,7 +96,17 @@ export type StateBinding = Readonly<{
 export type GeneratedFile = Readonly<{ path: string; content: string }>;
 
 export type StateAdapterInput = Readonly<{
+  /** The form, with the fields it holds values for: those that are typed or picked. */
   form: FormIR;
+  /**
+   * The top-level fields the schema has and `form` does not, because whoever
+   * draws the form gives their values. The adapter keeps them out of the
+   * working values, checks them with those, and hands them to `onSubmit`
+   * with those. What is wrong with one has no control to stand beside, so it
+   * is shown as the form's own error, under the field's label. Absent or
+   * empty, the module is the one it always was.
+   */
+  given?: readonly FieldNode[];
   /** Module holding the validator, relative to the form folder, without extension. */
   schemaModule: string;
   /** Exported name of the validator in that module. */

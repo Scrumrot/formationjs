@@ -54,6 +54,32 @@ describe("a page for one record beside a resource of that name", () => {
   });
 });
 
+describe("a page for one record that shows fewer of the fields that point at others", () => {
+  const pointing = (related?: readonly string[]): string => {
+    const supplier = page({
+      name: "Supplier",
+      slug: "suppliers",
+      client: { from: "../resources/suppliers/client", factory: "createSupplierClient" },
+    });
+    const order = page({
+      related: [{ field: "supplierId", to: "Supplier" }],
+      record: { ...record, ...(related === undefined ? {} : { related }) },
+    });
+    const source = emitAppPages({ pages: [order, supplier] });
+
+    return source.slice(source.indexOf("const PurchaseOrderRecordPage"));
+  };
+  const drawn = (source: string): string => source.slice(0, source.indexOf("\n};"));
+
+  it("is handed those it takes, and makes no client for the rest", () => {
+    expect(drawn(pointing())).toContain("createSupplierClient");
+    expect(drawn(pointing(["supplierId"]))).toBe(drawn(pointing()));
+    expect(drawn(pointing([]))).not.toContain("createSupplierClient");
+    expect(drawn(pointing([]))).not.toContain("related");
+    expect(drawn(pointing([]))).toContain("createPurchaseOrderClient");
+  });
+});
+
 /** Everything on one line with single spaces, so a pinned phrase does not depend on where a line breaks. */
 const flat = (source: string): string => source.replace(/\s+/g, " ");
 
