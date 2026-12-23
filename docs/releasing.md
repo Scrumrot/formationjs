@@ -259,6 +259,36 @@ What was different from the sixth:
    `rustfmt` lays code out, and every Rust example moved. `RUSTUP_TOOLCHAIN` has to name
    the toolchain CI uses before an example is recreated by hand, as it does for the scripts.
 
+## The eighth release
+
+Published on 23 December 2026 (UTC): 13 of the 26 packages, each by a patch.
+`@formationjs/cli` is 0.6.2, and `create-formation` is 0.1.7. It is a reviewer model's pass
+over 0.6.1, 25 findings with two of them judged decisions and said so where the code is, an
+entry on record for a request whose caller could not be found out, and a `500` on Fastify
+and Express that no longer says why.
+
+What was different from the seventh:
+
+1. Half the packages had not changed. The one command sent the 13 that had and passed over
+   the rest.
+2. `node scripts/check-base-images.mjs` was run before the versions were written, as in the
+   seventh, and found three images moved on in four days: `node:26-slim`, `rust:1-slim` and
+   `debian:stable-slim`. The pins moved on the release's branch, with the examples
+   recreated.
+3. `pnpm check:advisories` was run after the versions were written, and failed: an advisory
+   on `hono` before 4.13.26 that was not there when the last pull request was checked. The
+   floor moved on the release's branch, in the template, in `formation adopt` and in the
+   examples (a test holds those three together), and the lock file with it. With the
+   changesets already used up, the words were written by hand under `@formationjs/project`
+   0.5.2 and `@formationjs/cli` 0.6.2. Ask about advisories before `pnpm changeset version`,
+   beside the base images: a floor that has to move then comes with a changeset of its own.
+4. `npm whoami` was refused when the versions' pull request merged. The owner signed in
+   before publishing.
+5. The registry listed none of the 13 at 00:06 UTC, just after the terminal said they were
+   sent, and all of them at 00:10.
+6. The 13 tags were made at the commit published from, after the registry had all 13.
+7. The docs site moved with the first pull request after the publish, as before.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).
