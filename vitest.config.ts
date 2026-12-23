@@ -44,7 +44,14 @@ export const config = defineConfig({
     // Some of these tests start Postgres (PGlite, in process) to run what was
     // generated. The first start on a cold CI runner takes longer than the
     // default five seconds, and a timeout there says nothing about the code.
-    testTimeout: 30_000,
+    //
+    // Sixty seconds and not thirty since generated files are formatted until
+    // formatting them again changes nothing (`settled` in the CLI's
+    // `format.ts`), which is a second pass over every one. A test that creates
+    // a whole project or two went from 14 seconds to 26 on a CI runner with
+    // that, and the next feature that made a generated file longer took one
+    // past thirty. The cost to a person is about half a second a resource.
+    testTimeout: 60_000,
     hookTimeout: 60_000,
   },
 });
