@@ -78,7 +78,7 @@ export type ConfigSchema = Readonly<{
   $schema?: string;
   title?: string;
   description?: string;
-  type?: "object" | "array" | "string" | "integer";
+  type?: "object" | "array" | "string" | "integer" | "boolean";
   properties?: Readonly<Record<string, ConfigSchema>>;
   required?: readonly string[];
   additionalProperties?: false;
@@ -371,6 +371,11 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
     additionalProperties: false,
     properties: Object.fromEntries(recordRules.map((rule) => [rule, recordRule(rule)])),
     examples: [{ read: "members", write: "author" }],
+  },
+  follow: {
+    description:
+      'Whether a caller may follow the list: be sent its records on one connection, and then each new one as it is made. Left out, or false, no route offers it. The list has to be in the order its records were made (a required, read-only date and time such as "createdAt"), and "api" has to be hono, express or fastify.',
+    type: "boolean",
   },
   layout: {
     description:

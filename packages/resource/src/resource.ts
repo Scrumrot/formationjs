@@ -167,6 +167,13 @@ export type Resource = Readonly<{
    * is none, and then the key is shown.
    */
   label?: string;
+  /**
+   * Set where a caller may ask to follow the list: to be sent its records on
+   * one connection, and then each new one as it is made. Stated in a
+   * project's config (`ResourceOptions.follow`), never worked out: it is a
+   * request that stays open, which a deployment has to be ready for.
+   */
+  followed?: true;
   /** The fields that point at another record, in schema order. Empty for most. */
   references: readonly Reference[];
   /**
@@ -195,6 +202,12 @@ export type ResourceOptions = Readonly<{
    * is not there, or holds what is not text or a number, is refused.
    */
   label?: string;
+  /**
+   * Whether the list can be followed (`Resource.followed`). Refused where a
+   * new record does not come last in the list, or where the list has no
+   * cursor: see `unfollowable`.
+   */
+  follow?: boolean;
   /**
    * Set where an API formation did not write holds the records. What is said
    * below of filling a record in is then nobody's to act on: no repository is
@@ -1371,6 +1384,73 @@ export const targetFromForm = (
 const canonical = (asked: readonly Operation[] | undefined): readonly Operation[] =>
   operations.filter((operation) => (asked ?? operations).includes(operation));
 
+/**
+ * The names the modules of a followed resource use besides `RESERVED_NAMES`.
+ *
+ * Apart from that list, and refused only of a resource that is followed. A
+ * name every module uses has always been refused; these are new, and a project
+ * with a resource called `Following` was generated correctly yesterday and
+ * still is, for as long as nobody asks to follow it.
+ */
+export const FOLLOWED_NAMES: readonly string[] = [
+  "AbortController",
+  "AbortSignal",
+  "Followed",
+  "Following",
+  "Parameters",
+  "Readable",
+  "ReadableStream",
+  "ReadableStreamDefaultController",
+  "ReadableStreamDefaultReader",
+];
+
+const unfollowed = (message: string): Diagnostic => ({
+  severity: "error",
+  code: "resource/follow-unusable",
+  message,
+});
+
+/**
+ * Why a list cannot be followed: nothing where it can.
+ *
+ * What is sent to somebody following is what a statement finds after a place
+ * in the list's own order, so there has to be a list, a place has to fit in a
+ * cursor, and a new record has to come last. A new record comes last only
+ * where the first thing the order reads is a point in time the server filled
+ * in. By a day it lands anywhere among that day's, and with no stamp anywhere
+ * at all, and would never be found after a place. That is refused and not
+ * warned about: a stream that leaves records out says nothing when it does.
+ */
+const unfollowable = (resource: Resource): readonly Diagnostic[] => {
+  const first = ownOrderFields(resource)[0];
+
+  return FOLLOWED_NAMES.includes(resource.name)
+    ? [
+        unfollowed(
+          `"follow" cannot be set for a resource called "${resource.name}": the modules generated for a followed list already use that name for something else. Choose another "name" in the project's config, or leave "follow" out.`,
+        ),
+      ]
+    : !supports(resource, "list")
+      ? [
+          unfollowed(
+            `"follow" is set for "${resource.name}", which has no list to follow. Add "list" to its "operations", or leave "follow" out.`,
+          ),
+        ]
+      : first === undefined || first.kind !== "instant" || first.blank
+        ? [
+            unfollowed(
+              `"follow" is set for "${resource.name}", and a new one does not come last in its list. The list has to be in the order its records were made: give the schema a required, read-only date and time called "createdAt" that is never null, before any other stamp of when a record was made. Or leave "follow" out.`,
+            ),
+          ]
+        : cursorOrders(resource).kind === "none"
+          ? [
+              unfollowed(
+                `"follow" is set for "${resource.name}", and its list cannot be read on from a cursor: its key "${legible(resource.key.name)}" is text with no maximum length, or one over ${CURSOR_TEXT_MAX}. Give the key a maximum length of ${CURSOR_TEXT_MAX} or less, or leave "follow" out.`,
+              ),
+            ]
+          : [];
+};
+
 export const resourceFromForm = (
   form: FormIR,
   options: ResourceOptions = {},
@@ -1439,33 +1519,38 @@ export const resourceFromForm = (
     entry.reference === undefined ? [] : [entry.reference],
   );
 
-  return ok(
-    {
-      name: form.name,
-      plural,
-      slug: slugOf(plural),
-      ...(form.description === undefined ? {} : { description: form.description }),
-      ...(form.examples === undefined ? {} : { examples: form.examples }),
-      key,
-      fields: form.fields,
-      managed,
-      operations: canonical(options.operations),
-      ...(label === undefined ? {} : { label }),
-      references,
-      referencedBy: [
-        ...references
-          .filter((reference) => reference.to.name === form.name)
-          .map((reference) => ({ from: self, field: reference.field })),
-        ...(options.referrers ?? []).filter((referrer) => referrer.from.name !== form.name),
-      ],
-    },
-    [
-      ...pluralForm(options.plural),
-      ...(options.heldElsewhere === true ? [] : unfilled(managed)),
-      ...ignoredDefaults(form.fields),
-      ...nestedReadOnly(form.fields),
+  const resource: Resource = {
+    name: form.name,
+    plural,
+    slug: slugOf(plural),
+    ...(form.description === undefined ? {} : { description: form.description }),
+    ...(form.examples === undefined ? {} : { examples: form.examples }),
+    key,
+    fields: form.fields,
+    managed,
+    operations: canonical(options.operations),
+    ...(label === undefined ? {} : { label }),
+    references,
+    referencedBy: [
+      ...references
+        .filter((reference) => reference.to.name === form.name)
+        .map((reference) => ({ from: self, field: reference.field })),
+      ...(options.referrers ?? []).filter((referrer) => referrer.from.name !== form.name),
     ],
-  );
+    ...(options.follow === true ? { followed: true as const } : {}),
+  };
+  // Asked of the whole resource, since what decides it is the order of its
+  // list and its key, and both are read off a resource.
+  const unfollowedBecause = resource.followed === true ? unfollowable(resource) : [];
+
+  if (unfollowedBecause.length > 0) return failed(unfollowedBecause);
+
+  return ok(resource, [
+    ...pluralForm(options.plural),
+    ...(options.heldElsewhere === true ? [] : unfilled(managed)),
+    ...ignoredDefaults(form.fields),
+    ...nestedReadOnly(form.fields),
+  ]);
 };
 
 /** The fields a client sends on create and update: everything the server does not own. */

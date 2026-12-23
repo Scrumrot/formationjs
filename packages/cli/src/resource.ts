@@ -112,6 +112,7 @@ import {
   emitWebKit,
   mountedAsks,
   needsManaged,
+  follows,
   writes,
 } from "@formationjs/server-kit";
 
@@ -251,6 +252,8 @@ export type ResourceRequest = Readonly<{
   plural?: string;
   /** The top-level field a record is shown by where another points at it (`Resource.label`). */
   label?: string;
+  /** Whether the list can be followed (`Resource.followed`). Needs an API of formation's own. */
+  follow?: boolean;
   operations?: readonly Operation[];
   /** Also describe the routes, as part of an OpenAPI document. Needs an API. */
   openapi?: boolean;
@@ -694,6 +697,7 @@ const emitServed = (
       listable: supports(resource, "list"),
       writes: writes(resource),
       reads: readsRecords(resource),
+      ...(follows(resource) ? { followed: true as const } : {}),
       routes: api.routes,
       // The rules as resolved, whether or not any of them asks who is calling:
       // the app publishes every resource's, the open ones included.
@@ -1693,6 +1697,20 @@ export const generateResource = async (
 
   if (ingested.kind === "failed") return ingested;
 
+  // A list is followed over a route, and only one of formation's own answers
+  // that way: a client of somebody else's API would ask for what no document
+  // it was written from says is there.
+  if (request.follow === true && request.server.api === undefined) {
+    return failed([
+      ...ingested.diagnostics,
+      {
+        severity: "error",
+        code: "resource/follow-unusable",
+        message: `"follow" is set for "${legible(ingested.value.form.name)}", and this project generates no routes to follow it over. Set "api" under "server" to hono, express or fastify, or leave "follow" out.`,
+      },
+    ]);
+  }
+
   if (request.server.client !== undefined && request.server.api === undefined) {
     const called = generateCalled(request, ingested.value);
     const said = [...ingested.diagnostics, ...called.diagnostics];
@@ -1707,6 +1725,7 @@ export const generateResource = async (
     ...(request.operations === undefined ? {} : { operations: request.operations }),
     ...(request.others === undefined ? {} : { others: request.others }),
     ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
+    ...(request.follow === undefined ? {} : { follow: request.follow }),
   });
 
   if (derived.kind === "failed") {

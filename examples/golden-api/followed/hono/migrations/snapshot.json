@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "messages",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "messages_body_min_length",
+              "expression": "char_length(\"body\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "messages_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "messages_thread_id_idx",
+          "column": "thread_id"
+        }
+      ]
+    },
+    {
+      "name": "threads",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "subject",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "threads_subject_min_length",
+              "expression": "char_length(\"subject\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "members",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "threads_members_max_items",
+              "expression": "cardinality(\"members\") <= 20"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

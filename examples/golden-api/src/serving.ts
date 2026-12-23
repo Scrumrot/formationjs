@@ -42,7 +42,13 @@ export const registered = async (prefix: string, routes: FastifyPluginAsync): Pr
 
   void app.register(routes, { prefix });
   await app.listen({ port: 0, host: "127.0.0.1" });
-  onTestFinished(() => app.close());
+  onTestFinished(() => {
+    // A client can hold a connection open that it has asked nothing on yet, and
+    // closing in order would wait for that one until it timed out.
+    app.server.closeAllConnections();
+
+    return app.close();
+  });
 
   const { port } = app.server.address() as AddressInfo;
 

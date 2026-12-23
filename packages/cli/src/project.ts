@@ -1639,6 +1639,7 @@ const settleProject = async (
       ...(entry.key === undefined ? {} : { key: entry.key }),
       ...(entry.plural === undefined ? {} : { plural: entry.plural }),
       ...(entry.label === undefined ? {} : { label: entry.label }),
+      ...(entry.follow === undefined ? {} : { follow: entry.follow }),
       ...(entry.layout === undefined
         ? {}
         : { layout: { ...entry.layout, at: [...path, "layout"] } }),

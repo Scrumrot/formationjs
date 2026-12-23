@@ -1,0 +1,35 @@
+{
+  "server": {
+    "api": "fastify",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "openapi": "/openapi.json",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "../schemas/thread.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "members",
+        "write": "members"
+      }
+    },
+    {
+      "schema": "../schemas/message.json",
+      "operations": ["list", "create"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "follow": true
+    }
+  ]
+}

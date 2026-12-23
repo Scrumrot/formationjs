@@ -498,6 +498,10 @@
               }
             ]
           },
+          "follow": {
+            "description": "Whether a caller may follow the list: be sent its records on one connection, and then each new one as it is made. Left out, or false, no route offers it. The list has to be in the order its records were made (a required, read-only date and time such as \"createdAt\"), and \"api\" has to be hono, express or fastify.",
+            "type": "boolean"
+          },
           "layout": {
             "description": "Where the resource's fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, and what one record read on its own shows. Top-level fields only, by name. It needs a \"web\" section that writes what it lays out.",
             "type": "object",

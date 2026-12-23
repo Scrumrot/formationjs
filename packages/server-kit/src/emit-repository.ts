@@ -2039,6 +2039,56 @@ const updateMethod = (
 };
 
 /**
+ * What the repository's comment says of `follow`, and its two halves: the
+ * member of the type, and the method in memory. Only where the list can be
+ * followed (`Resource.followed`).
+ *
+ * A method of its own beside `list`, and not `list` with its total thrown away:
+ * a follower asks again every two seconds, and a total counts every record the
+ * list has each time. It is the same records in the same order by the same
+ * rules, and a database adapter runs the very statement its `list` does.
+ */
+const followMembers = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): Readonly<{ note: readonly string[]; member: readonly string[]; body: readonly string[] }> => {
+  if (resource.followed !== true) return { note: [], member: [], body: [] };
+
+  const asks = asksWho(kept).list;
+  const key = resource.key.name;
+
+  return {
+    note: [
+      " *",
+      " * `follow` is the list in its own order, from a place in it and with no total:",
+      " * what somebody following the list is asked for again and again. It reads what is",
+      " * stored each time it is called, and is handed nothing from the time before.",
+    ],
+    member: [
+      `follow: (${asks ? "subject: string, " : ""}query: Omit<${names.listQueryType}, "offset" | "sort">) => Promise<readonly ${names.recordType}[]>;`,
+    ],
+    body: [
+      `follow: async (${asks ? "subject, " : ""}{ limit, after${narrowsList(resource) ? ", filter = {}" : ""} }) => {`,
+      "// The list again, by the same three questions: whose, which, and what follows.",
+      ...(resource.key.type === "uuid"
+        ? [
+            `const from = after === undefined ? undefined : { ...after, ${keyText(key)}: ${access("after", key)}.toLowerCase() };`,
+          ]
+        : ["const from = after;"]),
+      "",
+      "return [...records.values()]",
+      ...(kept?.read === undefined ? [] : [".filter((record) => shown(subject, record))"]),
+      ...(narrowsList(resource) ? [".filter(holds(filter))"] : []),
+      ".filter((record) => from === undefined || inOrder(from, record) < 0)",
+      ".sort(inOrder)",
+      ".slice(0, limit);",
+      "},",
+    ],
+  };
+};
+
+/**
  * What a revise and a remove ask again once `change` or `parting` has
  * answered, where a record is seen through the one it points at: whether the
  * caller is still given it. The record is the same object, so a rule it
@@ -2167,6 +2217,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
   // told something only its caller knows.
   const required = managed || seenOfOthers(resource, kept).length > 0;
   const asks = asksWho(kept);
+  const followed = followMembers(resource, names, kept);
 
   return [
     `import type { ${modelImports(resource, names).join(", ")} } from "./${MODEL_MODULE}";`,
@@ -2335,9 +2386,11 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
           " * the record is its caller's to change.",
         ]
       : []),
+    ...followed.note,
     " */",
     `export type ${names.repositoryType} = Readonly<{`,
     ...resource.operations.map((operation) => members[operation]),
+    ...followed.member,
     "}>;",
     "",
     ...memoryType(resource, names, kept),
@@ -2386,6 +2439,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
           "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it.",
           `const repository: ${names.repositoryType} = {`,
           ...resource.operations.flatMap((operation) => bodies[operation]),
+          ...followed.body,
           "};",
           "",
           extras.length === 0
@@ -2395,6 +2449,7 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
       : [
           "return {",
           ...resource.operations.flatMap((operation) => bodies[operation]),
+          ...followed.body,
           ...extras,
           "};",
         ]),

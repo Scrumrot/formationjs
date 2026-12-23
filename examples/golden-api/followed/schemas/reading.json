@@ -1,0 +1,18 @@
+{
+  "title": "Reading",
+  "type": "object",
+  "required": ["number", "createdAt"],
+  "properties": {
+    "number": {
+      "type": "integer"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    },
+    "celsius": {
+      "type": "number"
+    }
+  }
+}

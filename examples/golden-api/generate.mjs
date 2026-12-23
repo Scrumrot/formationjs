@@ -96,3 +96,18 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
   stdio: "inherit",
   cwd: fileURLToPath(new URL("./linked", import.meta.url)),
 });
+
+// And lists that are followed (followed/). One project, made three times with
+// nothing different but `api`, so that the spec can hold the three frameworks
+// to the same bytes: messages in threads, for callers who hold a role, each
+// given the messages of their own threads, with reads on record. Only the one
+// on Hono has a database and a client, since neither changes with the
+// framework. And `open`, for everything the first is not: nobody has to be
+// known, a stamp is held as a `Date` with another after it in the list's
+// order, and a key is a number.
+["hono", "express", "fastify", "open"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(`./followed/${project}`, import.meta.url)),
+  }),
+);

@@ -1121,9 +1121,11 @@ the order they are worth doing:
 Left out, and why. Most of that list was one more adapter for a seam that has several:
 databases, UI kits, clouds, frameworks. Each is a thing to keep true for
 as long as it is offered, and the kit above is the better answer to wanting one. The third
-language stays Java and the next database SQLite. A live feed of changes, GraphQL's
-neighbours (tRPC, gRPC), desktop and mobile are each a different product until somebody
-needs one.
+language stays Java and the next database SQLite. GraphQL's neighbours (tRPC, gRPC),
+desktop and mobile are each a different product until somebody needs one. Of a live feed of
+changes, the new records are built (`"follow"`, §10). That a record was changed or deleted
+is still left out: it needs a number given to every write as it becomes visible, which is
+writes made to commit in turn and a column in every table.
 
 And for tests. A created project has them (every route of every resource against the
 example its schema gives, each way of signing in, the app against the running service),
@@ -1338,7 +1340,9 @@ decision that has not been made.
   count, a delete with no version that asks nobody, a reference to a hidden record let
   through, a body judged before whose the record is was asked, a write asked by the
   other write's rule, a list stored one longer than it may be, a row of a file not made
-  for its sender) to see each caught.
+  for its sender) to see each caught. The messages there are also a list that is
+  followed, with ten faults of its own, so that a stream that kept its first caller, or
+  forgot the rule, or looked back too little, is caught as well.
   `laws/keeping.test.ts` holds every statement of projects made at random to having the
   clause, and the rule inside every question a write asks of what it names. `sync`
   refuses `"access"` that would answer, about a hidden record, a caller its own
@@ -1459,7 +1463,8 @@ decision that has not been made.
   that is the order of arrival: a number given to a record as its write becomes visible,
   which a sequence alone is not (it is taken when the row is written, not when it is
   committed), or writes made to commit in turn. `clock_timestamp()` narrows the gap and
-  does not close it. Neither is built. Nor is a cursor for a list sorted by text with no
+  does not close it. Neither is built. A list that is followed (below) reads on from a
+  little before the last place and drops what was sent, so that no client has to. Nor is a cursor for a list sorted by text with no
   `maxLength`, or one over 256: a cursor holds the sort value and has to fit a request's
   head, so such a list is read on by `offset`, a page of it says no `next`, and `after`
   is a 422. A cursor that held the key alone there, with the repository reading the place
@@ -1471,6 +1476,23 @@ decision that has not been made.
   percent-encoded in its address at three characters a byte, and written in a cursor at
   up to twelve a character. What would give such a list a cursor is a `maxLength` on its
   key, which is the schema author's to add.
+- **A list that is followed sends new records and nothing else, and only from
+  TypeScript.** `"follow": true` on a resource whose records are stamped with the moment
+  they were made offers its list as server-sent events: what it has, then each new record.
+  There is no bus and no notification behind it. The service asks the repository again every
+  two seconds, as the caller, who is identified and asked for `"access"` afresh each time,
+  so a stream keeps `"records"` by the clause every list has, and works over any repository
+  and any number of processes. Every pass begins again thirty seconds before what the last
+  one had certainly seen, worked out from the stamps it read since the two clocks need not
+  agree, and what was sent already is dropped. `laws/following.test.ts` holds that to its
+  promise: every record seen within thirty seconds of its stamp is sent, once a connection.
+  What is not promised: edits, deletions and lost access; an older record a caller is newly
+  given; a write that takes longer than thirty seconds, which would need the number of
+  arrival above; and promptness after a burst of more than 10,000 records, when a connection
+  rests for about half a minute and does not remember them without end. Limits are per
+  process and not per service: 200 streams of a resource, 6 of a caller, four statements in
+  flight. The service a project is created with does not yet close its streams in order when
+  it stops. Under Rust, `sync` refuses the key. No page formation writes uses it.
 - **Rust takes less than TypeScript does.** `--api axum` takes a schema document and not
   an authored Zod schema, writes a client, a form, a table or a page only where it is told
   to put them (`--web-out`: they are TypeScript, and have no place in a Rust module's

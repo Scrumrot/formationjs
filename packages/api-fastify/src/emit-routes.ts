@@ -18,6 +18,10 @@ import {
   askedLines,
   arrivalOf,
   auditNote,
+  followArgument,
+  followNote,
+  follows,
+  FOLLOWING_TYPE,
   keyText,
   nounOf,
   onRecord,
@@ -132,6 +136,26 @@ const addressesOne = (resource: Resource): boolean =>
   supports(resource, "read") || supports(resource, "update") || supports(resource, "delete");
 
 /**
+ * A list that is followed: a body that goes on, handed to Fastify as the stream
+ * it is. Ahead of the rest, and with the one header a refusal to open one has.
+ */
+const eventsSent: readonly string[] = [
+  "// The list followed: events, for as long as it is.",
+  `if ("events" in answer) return reply.code(200).headers(EVENT_HEADERS).send(answer.events);`,
+  `if ("retryAfter" in answer) void reply.header("retry-after", String(answer.retryAfter));`,
+  "",
+];
+
+/** The route's own part of following a list: who asks for it, and for which requests. */
+const followed = (guarded: boolean): readonly string[] => [
+  "// Or as events that go on, where `Accept` asks to follow it. A GET alone: a HEAD",
+  "// has no body to wait for, and is answered as the page would be.",
+  `if (request.method === "GET" && asksForEvents(request.headers.accept))`,
+  `return send(request, reply, await handlers.follow(${guarded ? "() => caller(request), " : ""}request.url, arrival(request, reply)));`,
+  "",
+];
+
+/**
  * Turning an answer into a reply. Each branch is emitted only when the
  * resource has the operation that produces it: comparing a status the answer
  * type does not have is a compile error in the project the code lands in.
@@ -141,8 +165,9 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
   "const send = (",
   `${supports(resource, "create") ? "request" : "_request"}: FastifyRequest,`,
   "reply: FastifyReply,",
-  `answer: ${server.names.answerType},`,
+  `answer: ${follows(resource) ? server.names.followAnswerType : server.names.answerType},`,
   "): FastifyReply => {",
+  ...(follows(resource) ? eventsSent : []),
   ...(supports(resource, "list")
     ? [
         "// A list as a file: what to save it as, and how many records the list has in",
@@ -401,6 +426,7 @@ const routes = (
   key: string,
   who: CallerArgument,
   how: (operation: Operation) => string,
+  followed: readonly string[],
 ): Readonly<Record<Operation, readonly string[]>> => {
   const params = `{ Params: Readonly<{ ${keyText(key)}: string }> }`;
   const own = access("request.params", key);
@@ -416,6 +442,7 @@ const routes = (
       "",
       `void reply.header("vary", varies === undefined ? "Accept" : \`\${[varies].flat().join(", ")}, Accept\`);`,
       "",
+      ...followed,
       "return send(",
       "request,",
       "reply,",
@@ -506,17 +533,18 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     key,
     askedFor(guarded, server.audited, { request: "request", both: "request, reply" }),
     (operation) => (onRecord(operation, server.audited) ? ", arrival(request, reply)" : ""),
+    follows(resource) ? followed(guarded) : [],
   );
 
   return [
     // Node's own: the id a request is given is made with it (`arrivalOf`).
-    ...(recorded ? [arrivalImport] : []),
+    ...(recorded || follows(resource) ? [arrivalImport] : []),
     ...(readsBody(resource) ? [`import type { IncomingMessage } from "node:http";`] : []),
-    ...(recorded || readsBody(resource) ? [""] : []),
+    ...(recorded || follows(resource) || readsBody(resource) ? [""] : []),
     `import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
-    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : follows(resource) ? [ARRIVED_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(follows(resource) ? [FOLLOWING_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), follows(resource) ? server.names.followAnswerType : server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
@@ -524,8 +552,8 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     ...(supports(resource, "create") ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
     // on record what a request's headers said of where it came from.
-    ...(guarded || recorded ? sentOnce : []),
-    ...(recorded ? [...arrivalOf, ...arrival] : []),
+    ...(guarded || recorded || follows(resource) ? sentOnce : []),
+    ...(recorded || follows(resource) ? [...arrivalOf, ...arrival] : []),
     "/**",
     ` * The ${nounOf(resource)} routes, to register under the resource's own path:`,
     " *",
@@ -556,14 +584,15 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
         ]
       : []),
     ...auditNote(resource, guarded, server.audited),
+    ...(follows(resource) ? followNote : []),
     " */",
     `export const ${factory} =`,
-    `(${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : [])].join(", ")}): FastifyPluginAsync =>`,
+    `(${[`repository: ${server.names.repositoryType}`, ...(guarded ? [`identify: ${IDENTIFY_TYPE}`] : []), ...(recorded ? [`audit?: ${AUDIT_TYPE}`] : []), ...(follows(resource) ? [`following?: ${FOLLOWING_TYPE}`] : [])].join(", ")}): FastifyPluginAsync =>`,
     // `async`, with or without an `await` in it: a plugin that returns no
     // promise has to call a callback instead, and this one has nothing to
     // wait for.
     "async (app) => {",
-    `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""});`,
+    `const handlers = ${server.names.handlersFactory}(repository${recorded ? ", audit" : ""}${followArgument(resource)});`,
     ...(guarded
       ? [
           "// Who sent a request: the app's `identify`, handed a way of reading a header",

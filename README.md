@@ -1801,6 +1801,71 @@ picked as its bytes (a file past 5 MiB is not sent), and says how many records w
 or that none was and why: each issue by its row and column, the first 10 of them and how
 many there are. Stored, the list is read again from its start.
 
+A list can also be followed. A resource whose entry in `formation.config.json` says
+`"follow": true` offers its list as server-sent events: ask the list's own address with
+`Accept: text/event-stream` and the list's filters. The answer is the records the list has,
+oldest first, then an event that says it has caught up, then each new record, usually within
+about two seconds of its being stored, for as long as the connection is open. The client
+reads it with `fetch`, in a browser and in Node. One call is one connection, so whoever wants
+the list for longer calls again:
+
+```ts
+type Place = Readonly<{ after?: string }>;
+
+const following = async (place: Place, stop: AbortSignal): Promise<void> => {
+  const reply = await client.follow(
+    { ...place, filter: { threadId } },
+    // Kept by key: after a reconnect a record can be told again.
+    (event) => (event.kind === "record" ? keep(event.record) : caughtUp()),
+    stop,
+  );
+
+  switch (reply.kind) {
+    case "ended": // Closed in order, after a quarter of an hour at the most.
+      return following(reply, stop);
+    case "cut":
+      await pause(2_000);
+      return following(reply, stop);
+    case "busy":
+      await pause(reply.retryAfter * 1_000);
+      return following(place, stop);
+    case "unreachable":
+      await pause(5_000);
+      return following(place, stop);
+    default: // Stopped, refused, or not answered by these routes.
+      return;
+  }
+};
+```
+
+Every batch is read from the database for the caller as they are at that moment: they are
+identified again, `"access"` is asked again, and the rule under `"records"` is in the
+statement. So a stream gives nobody a record the list would not give them then, and it
+closes within a few seconds of a token running out, on a page nobody is touching too. What
+is already written to the connection cannot be taken back. Where reads are put on record
+(`"audit"`), each batch is an entry of its own, a `list` under the one request, and is kept
+before the batch is sent.
+
+It sends new records only. It does not say that a record was changed or deleted, that one
+stopped being the caller's, or that they were given an older one: read the list again for
+those. On one connection a record is sent once. After a reconnect it can be sent again. A
+record whose write took more than 30 seconds to become visible can be missed, and so can
+one stamped by something other than the database's clock. After a burst of more than 10,000
+new records, the next can be half a minute late.
+
+It needs a TypeScript API (`--api axum` is refused) and a list whose records carry a
+required `createdAt` the server fills, as a date and time. `sync` refuses the rest with
+`resource/follow-unusable`. Each open stream costs one statement every two seconds, and no
+index serves the list's order, so follow a list narrowed by a field that points at another
+record. All the followed lists of a process have at most four statements in flight. A process
+holds 200 streams of a resource (past that, a 503) and 6 of them for one caller (a 429),
+each with `Retry-After`. Each stream is a connection, and a browser gives a site six where
+nothing in front speaks HTTP/2. `createApp` takes a last argument, `following`, with the
+clock and the pause for tests, and `leaving`, a signal that closes every stream in order when
+the process is about to stop. The `src/server.ts` a project is created with does not pass it
+yet, so a stop waits for the streams and then cuts them, and the client goes on from its
+place.
+
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |
 | `--api <id>`    | what answers HTTP: `hono`, `express`, `fastify`, or `axum` for Rust (below)             |

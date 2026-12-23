@@ -30,6 +30,7 @@ export {
   AUDIT_TYPE,
   CALLER_TYPE,
   EXAMPLE_MODULE,
+  FOLLOWING_TYPE,
   HANDLERS_MODULE,
   IDENTIFY_TYPE,
   MODEL_MODULE,
@@ -91,6 +92,15 @@ export {
   csvSpelled,
 } from "./emit-handlers.js";
 export type { CallerArgument } from "./emit-handlers.js";
+export {
+  EVENTS_MEDIA_TYPE,
+  FOLLOW,
+  NOT_FOLLOWED,
+  UNFOLLOWED_PARAMETERS,
+  followArgument,
+  followNote,
+  follows,
+} from "./emit-follow.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";
 export {
   SECURITY_SCHEME,

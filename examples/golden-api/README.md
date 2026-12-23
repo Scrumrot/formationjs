@@ -90,6 +90,14 @@ OpenAPI 3.1 by the specification's own schema, and every answer the app gives is
 against the schema the document gives for that path, method and status. Every reference
 in it has to lead somewhere, and not to the document itself.
 
+**A list that is followed sends each new record once, and only to who may have it**
+(`src/followed.test.ts`). `followed/` is four small projects over one pair of schemas: one
+for each TypeScript framework, with record rules and reads put on record, and `open`, which
+asks nobody who is calling. `pnpm generate` syncs them. The three are served over real
+connections and have to send the same bytes. The clock and the pause are passed in, so
+nothing sleeps. Two writes that overlap need two connections, so that case runs only with
+`GOLDEN_DATABASE_URL` set; it works in a schema of its own, `golden_followed`, and drops it.
+
 **The client keeps its word** (`src/client.test.ts`). No method rejects, whatever throws
 on the way to a request, and no reply is typed as something it is not: a 422 or a 200
 from something other than these routes is `unexpected`.

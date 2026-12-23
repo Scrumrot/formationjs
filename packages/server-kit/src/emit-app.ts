@@ -7,8 +7,16 @@ import { arrivedType } from "./emit-arrival.js";
 import { auditEntryType } from "./emit-audit-entry.js";
 import { callerType } from "./emit-handlers.js";
 import { sentOnce } from "./emit-headers.js";
+import { FOLLOW, followingType, gateFunction } from "./emit-follow.js";
 import { SECURITY_SCHEME } from "./emit-openapi.js";
-import { ARRIVED_TYPE, AUDIT_ENTRY_TYPE, AUDIT_TYPE, CALLER_TYPE, IDENTIFY_TYPE } from "./names.js";
+import {
+  ARRIVED_TYPE,
+  AUDIT_ENTRY_TYPE,
+  AUDIT_TYPE,
+  CALLER_TYPE,
+  FOLLOWING_TYPE,
+  IDENTIFY_TYPE,
+} from "./names.js";
 
 /**
  * The module that puts a project's resources together: one app with each
@@ -762,6 +770,9 @@ export const composeAppWith =
     // Whether anything mounted has something to put on record: it changes a
     // record, or it is read in a project that keeps its reads.
     const records = mounted.some((entry) => takesAudit(entry, options.audited));
+    // Whether any list here can be followed. An app with none takes nothing to
+    // do with it and is the app it always was.
+    const followed = mounted.some((entry) => entry.followed === true);
     /** What an app is handed, as the function that reads it declares it. */
     const takes = [
       // An underscore is how a parameter says it is not read, which is what
@@ -773,15 +784,23 @@ export const composeAppWith =
         : `info: ApiInfo = { title: "API", version: "0.0.0" }`,
       identifies ? `identify: ${IDENTIFY_TYPE} = nobody` : `_identify?: ${IDENTIFY_TYPE}`,
       records ? `audit: ${AUDIT_TYPE} = toOutput` : `_audit?: ${AUDIT_TYPE}`,
+      ...(followed ? [`following: ${FOLLOWING_TYPE} = {}`] : []),
     ].join(", ");
     const routes = [
+      ...(followed
+        ? [
+            "// One gate for every list followed here, so that all of them together have no",
+            "// more than so many statements in flight.",
+            `const attended: ${FOLLOWING_TYPE} = { gate: atMost(${FOLLOW.atOnce}), ...following };`,
+          ]
+        : []),
       ...binding.json(HEALTH_PATH, "{ ok: true }"),
       ...(asks ? binding.caller(CALLER_PATH) : []),
       ...(described === undefined ? [] : binding.json(described, "openApi(info)")),
       ...mounted.map((entry) =>
         binding.mount(
           `/${entry.slug}`,
-          `${entry.routes}(${dot("repositories", entry.name)}${guarded(entry) ? ", identify" : ""}${takesAudit(entry, options.audited) ? ", audit" : ""})`,
+          `${entry.routes}(${dot("repositories", entry.name)}${guarded(entry) ? ", identify" : ""}${takesAudit(entry, options.audited) ? ", audit" : ""}${entry.followed === true ? ", attended" : ""})`,
         ),
       ),
     ];
@@ -871,6 +890,7 @@ export const composeAppWith =
       "",
       ...identity(mounted, options.auth?.id),
       ...recording(mounted, options.audited),
+      ...(followed ? [...followingType, ...gateFunction] : []),
       ...(described === undefined ? [] : description(mounted, options.auth?.securityScheme, asks)),
       ...(binding.declarations ?? []),
       // Only where `/whoami` is: it is the one route here that reads a header.
@@ -930,6 +950,14 @@ export const composeAppWith =
               " * either.",
               " *",
             ]),
+      ...(followed
+        ? [
+            " * And `following`, for the lists that can be followed: a signal that this",
+            " * process is about to stop, on which each of them is closed in order, and the",
+            " * time, for a test. All of it may be left out.",
+            " *",
+          ]
+        : []),
       ...(described === undefined
         ? [
             " * It serves no description of itself, so the name and version it is given",
@@ -956,10 +984,12 @@ export const composeAppWith =
         : [
             // All four are read here, whatever the routes make of them, so none
             // wears an underscore. What each is when left out is `appRoutes`'s to say.
-            `export const createApp = (repositories: Repositories, info?: ApiInfo, identify?: ${IDENTIFY_TYPE}, audit?: ${AUDIT_TYPE}): ${binding.appType} => {`,
+            `export const createApp = (repositories: Repositories, info?: ApiInfo, identify?: ${IDENTIFY_TYPE}, audit?: ${AUDIT_TYPE}${followed ? `, following?: ${FOLLOWING_TYPE}` : ""}): ${binding.appType} => {`,
             ...binding.create,
             "",
-            binding.apart.add("appRoutes(repositories, info, identify, audit)"),
+            binding.apart.add(
+              `appRoutes(repositories, info, identify, audit${followed ? ", following" : ""})`,
+            ),
             "",
             "return app;",
             "};",

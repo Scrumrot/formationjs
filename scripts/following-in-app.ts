@@ -1,0 +1,280 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+
+import type { Audit, Caller, Following, Identify, Repositories } from "../src/app";
+import { createApp, memoryRepositories } from "../src/app";
+
+// Whether a list that is followed is kept to its rules, asked of an app as it
+// was created and then given messages in threads. `scripts/golden-app.mjs` puts
+// this beside the app's own tests (`test/following.test.ts`) when it adds those
+// two, and plants the faults this is there to notice.
+//
+// Not one of the template's own tests, which are written once, when a project
+// is created, and are the same in every project: most have no list that is
+// followed, and one that comes to have some later would not be given them.
+
+type Message = Awaited<ReturnType<Repositories["messages"]["follow"]>>[number];
+
+const READER: Caller = { kind: "identified", subject: "a reader", roles: ["reader"] };
+const THREAD = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+const NOTHING = ":\n\n";
+
+// Whether reads are put on record is the config's to say, and the examples do not all
+// say the same.
+const { server } = JSON.parse(
+  readFileSync(new URL("../formation.config.json", import.meta.url), "utf8"),
+) as Readonly<{ server: Readonly<{ audit?: string }> }>;
+const READS_KEPT = server.audit === "reads-and-writes";
+
+/** A message made some seconds from a moment, under a key that sorts as it is numbered. */
+const message = (id: number, stamp: number): Message => ({
+  id: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
+  threadId: THREAD,
+  body: `Message ${id}`,
+  author: "a reader",
+  createdAt: new Date(stamp).toISOString(),
+});
+
+/** The first message after a place, as the list orders them. */
+const following = (
+  all: readonly Message[],
+  after?: Readonly<{ id: string; createdAt?: unknown }>,
+) =>
+  [...all]
+    .map((one) => ({ one, place: `${one.createdAt} ${one.id}` }))
+    .filter(({ place }) => after === undefined || place > `${String(after.createdAt)} ${after.id}`)
+    .sort((left, right) => (left.place < right.place ? -1 : 1))
+    .map(({ one }) => one);
+
+const started = (
+  given: Readonly<{ audit?: Audit; messages?: () => readonly Message[]; now?: () => number }> = {},
+) => {
+  const memory = memoryRepositories();
+  const { messages } = given;
+  const asked = vi.fn(
+    messages === undefined
+      ? memory.messages.follow
+      : async (
+          _subject: string,
+          { after }: Parameters<Repositories["messages"]["follow"]>[1],
+        ): Promise<readonly Message[]> => following(messages(), after),
+  );
+  const waits = new Set<Readonly<{ milliseconds: number; go: () => void }>>();
+  const allowed = { turns: 0 };
+  const isTurn = (milliseconds: number): boolean => milliseconds < 60_000;
+  const given_: Following = {
+    ...(given.now === undefined ? {} : { now: given.now }),
+    wait: (milliseconds, signal) =>
+      new Promise((resolve) => {
+        if (isTurn(milliseconds) && allowed.turns > 0) {
+          allowed.turns -= 1;
+
+          return resolve();
+        }
+
+        const one = {
+          milliseconds,
+          go: () => {
+            waits.delete(one);
+            resolve();
+          },
+        };
+
+        waits.add(one);
+        signal.addEventListener("abort", one.go);
+      }),
+  };
+  const caller = { now: READER };
+  const identify: Identify = async () => caller.now;
+  const app = createApp(
+    { ...memory, messages: { ...memory.messages, follow: asked } },
+    undefined,
+    identify,
+    given.audit ?? (() => undefined),
+    given_,
+  );
+  const open = async (query = "") => {
+    const answer = await app.request(`/messages${query}`, {
+      headers: { accept: "text/event-stream" },
+    });
+    const reader = answer.body?.getReader();
+    const decoder = new TextDecoder();
+
+    onTestFinished(async () => {
+      await reader?.cancel().catch(() => undefined);
+    });
+
+    return {
+      status: answer.status,
+      next: async (): Promise<string | undefined> => {
+        const chunk = await reader?.read();
+
+        return chunk === undefined || chunk.done ? undefined : decoder.decode(chunk.value);
+      },
+      hangUp: async () => {
+        await reader?.cancel();
+      },
+    };
+  };
+
+  return {
+    app,
+    memory,
+    asked,
+    caller,
+    open,
+    /** Lets the next turn be taken, now or when it is come to. */
+    turn: () => {
+      const next = [...waits].find(({ milliseconds }) => isTurn(milliseconds));
+
+      if (next === undefined) allowed.turns += 1;
+      else next.go();
+    },
+    /** Ends the life of every connection. */
+    end: () =>
+      [...waits].filter(({ milliseconds }) => !isTurn(milliseconds)).forEach(({ go }) => go()),
+  };
+};
+
+const placesIn = (text: string | undefined): readonly string[] =>
+  [...(text ?? "").matchAll(/^id: (.*)$/gm)].map(([, place]) => place ?? "");
+
+describe("a list that is followed", () => {
+  it("sends a caller the messages of their own threads and no other", async () => {
+    const { memory, open, turn } = started();
+    const threadOf = async (subject: string): Promise<string> => {
+      const created = await memory.threads.create(subject, {
+        subject: "A thread",
+        members: [subject],
+      });
+
+      if (created.kind !== "created") throw new Error(created.kind);
+
+      return created.record.id;
+    };
+    const [mine, theirs] = [await threadOf("a reader"), await threadOf("a stranger")];
+    const stream = await open();
+
+    expect(await stream.next()).toBe(": open\n\nevent: current\ndata: {}\n\n");
+    await memory.messages.create("a stranger", {
+      threadId: theirs,
+      body: "Hidden",
+    });
+    turn();
+    expect(await stream.next()).toBe(NOTHING);
+    await memory.messages.create("a reader", {
+      threadId: mine,
+      body: "Shown",
+    });
+    turn();
+    expect(await stream.next()).toContain('"body":"Shown"');
+  });
+
+  it.each([
+    { who: "a caller whose token has expired", then: { kind: "anonymous" } },
+    { who: "a caller who has lost the role", then: { ...READER, roles: [] } },
+    { who: "somebody else", then: { ...READER, subject: "a stranger" } },
+  ] satisfies readonly Readonly<{ who: string; then: Caller }>[])(
+    "closes on $who, and does not ask for them",
+    async ({ then }) => {
+      const { open, turn, caller, asked } = started();
+      const stream = await open();
+
+      await stream.next();
+      caller.now = then as typeof READER;
+      turn();
+      expect(await stream.next()).toBeUndefined();
+      expect(asked).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  // An hour ahead of the database's clock, as a service's can be: how far back to
+  // look is by the stamps that were read, and not by this process's own clock.
+  it.each([0, 3_600_000])(
+    "sends a message seen after a later one, by a clock %d milliseconds ahead",
+    async (ahead) => {
+      const AT = Date.UTC(2026, 0, 5, 12);
+      const all = { now: [message(2, AT)] };
+      const { open, turn } = started({ messages: () => all.now, now: () => AT + ahead });
+      const stream = await open();
+
+      expect(placesIn(await stream.next())).toHaveLength(1);
+      turn();
+      expect(await stream.next()).toBe(NOTHING);
+      all.now = [message(2, AT), message(1, AT - 10_000)];
+      turn();
+      expect(await stream.next()).toContain("Message 1");
+      turn();
+      expect(await stream.next()).toBe(NOTHING);
+    },
+  );
+
+  it("goes on from a place without passing over what was seen late meanwhile", async () => {
+    const AT = Date.UTC(2026, 0, 5, 12);
+    const all = { now: [message(2, AT)] };
+    const { open } = started({ messages: () => all.now, now: () => AT });
+    const first = await open();
+    const [place = ""] = placesIn(await first.next());
+
+    await first.hangUp();
+    all.now = [message(2, AT), message(1, AT - 10_000)];
+    expect(await (await open(`?after=${place}`)).next()).toContain("Message 1");
+  });
+
+  it("is cut off, with the message unsent, where reads are kept and this one cannot be", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const AT = Date.UTC(2026, 0, 5, 12);
+    const all: { now: readonly Message[] } = { now: [] };
+    const failing = { now: false };
+    const { open, turn } = started({
+      messages: () => all.now,
+      now: () => AT,
+      audit: async () => {
+        if (failing.now) throw new Error("The disk is full");
+      },
+    });
+    const stream = await open();
+
+    onTestFinished(() => said.mockRestore());
+    await stream.next();
+    all.now = [message(1, AT)];
+    failing.now = true;
+    turn();
+
+    const told = await stream.next().catch(() => "cut");
+
+    // Where reads are not kept nothing is put on record, so nothing can fail to be.
+    if (READS_KEPT) expect(told).toBe("cut");
+    else expect(told).toContain("Message 1");
+  });
+
+  it("holds six of a caller's, and gives up the place of one that hangs up", async () => {
+    const { open } = started();
+    const streams = await Promise.all(Array.from({ length: 6 }, () => open()));
+
+    expect((await open()).status).toBe(429);
+    await streams[0]?.hangUp();
+    expect((await open()).status).toBe(200);
+  });
+
+  it("is closed when its life is over", async () => {
+    const { open, end } = started();
+    const stream = await open();
+
+    await stream.next();
+    end();
+    expect(await stream.next()).toBeUndefined();
+  });
+
+  it("is not opened by a HEAD", async () => {
+    const { app, asked } = started();
+    const answer = await app.request("/messages", {
+      method: "HEAD",
+      headers: { accept: "text/event-stream" },
+    });
+
+    expect(answer.headers.get("content-type")).toContain("application/json");
+    expect(asked).not.toHaveBeenCalled();
+  });
+});

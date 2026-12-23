@@ -377,6 +377,11 @@ export type Mounted = Readonly<{
    * unrecorded in a project that asked for them, and nothing would say so.
    */
   reads: boolean;
+  /**
+   * Present where its list can be followed, and its routes then take the app's
+   * `following` last. Left out for any other, as the config leaves it out.
+   */
+  followed?: true;
   repositoryType: string;
   memoryRepository: string;
   /**

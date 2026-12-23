@@ -67,6 +67,7 @@ const GENERATED = {
     "examples/golden-api/src/generated",
     "examples/golden-api/src/express",
     "examples/golden-api/src/fastify",
+    "examples/golden-api/followed",
   ],
   "golden:app": [
     "examples/golden-app",

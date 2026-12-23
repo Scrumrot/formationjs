@@ -317,6 +317,16 @@ export const emitAxumResource = ({
             )}. Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.`,
           ),
         ]),
+    // Refused for the same reason: a config that says a list can be followed,
+    // beside a service that answers the request with an ordinary page, is a
+    // client that waits for records nobody will send it.
+    ...(resource.followed === true
+      ? [
+          unsupported(
+            `The axum target cannot yet generate a list that can be followed: "${resource.name}" states "follow" in the project's config. It is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.`,
+          ),
+        ]
+      : []),
     ...modelDiagnostics(plan),
   ];
   // The table is the one the TypeScript output has, statement for statement:
