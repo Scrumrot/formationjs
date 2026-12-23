@@ -3570,8 +3570,14 @@ describe("the record of who changed what", () => {
   // then no handler runs: nobody is told the record is not there, and nothing
   // is kept of the attempt to change it. So this is asked through the
   // framework, by a key that such a limit stops unless the app lifted it.
+  //
+  // One answer may be another than the 404, and is by the handler all the
+  // same: a replace under a key its client chooses. The address's key is
+  // written into the body before the body is judged, so where the schema
+  // holds that key to a length the body is refused for it (422, at the key),
+  // and that is what is on record.
   it.each(askedOfOne)(
-    "has what was tried on one of $resource by a key 300 characters long on record, as the 404 it was",
+    "has what was tried on one of $resource by a key 300 characters long on record, as it was answered",
     async (example) => {
       const audit = vi.fn<Audit>();
       const ask = await serving(memoryRepositories(), everyRole, audit);
@@ -3581,13 +3587,12 @@ describe("the record of who changed what", () => {
       const deletes = example.operations.includes("delete");
 
       const read = reads ? [(await send(ask, "GET", one)).status] : [];
-      const replaced = replaces
-        ? [
-            (await send(ask, "PUT", one, example.bodies.replace)).status,
-            (await send(ask, "PATCH", one, {})).status,
-          ]
-        : [];
+      const put = replaces ? await send(ask, "PUT", one, example.bodies.replace) : undefined;
+      const revised = replaces ? [(await send(ask, "PATCH", one, {})).status] : [];
       const deleted = deletes ? [(await send(ask, "DELETE", one)).status] : [];
+      // Only where the example's own body holds its key, which is where a
+      // client chooses it, and only as the refusal of that one field.
+      const judged = put?.status === 422 && example.key in ((example.bodies.create ?? {}) as Body);
 
       const entry = {
         resource: example.resource,
@@ -3600,12 +3605,17 @@ describe("the record of who changed what", () => {
 
       // Answered by the handlers, each of them: a router that gave up on the
       // key answers something else, in its own words.
-      expect([...read, ...replaced, ...deleted].filter((status) => status !== 404)).toEqual([]);
+      expect(put ?? { status: 404 }).toMatchObject(
+        judged
+          ? { status: 422, body: { error: "invalid", issues: [{ path: example.key }] } }
+          : { status: 404 },
+      );
+      expect([...read, ...revised, ...deleted].filter((status) => status !== 404)).toEqual([]);
       expect(audit.mock.calls.map(([recorded]) => asked(recorded))).toStrictEqual([
         ...(reads ? [{ ...entry, operation: "read" }] : []),
         ...(replaces
           ? [
-              { ...entry, operation: "update" },
+              { ...entry, operation: "update", status: judged ? 422 : 404 },
               { ...entry, operation: "revise" },
             ]
           : []),

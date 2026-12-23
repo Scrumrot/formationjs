@@ -255,17 +255,18 @@ const draft = `${JSON.stringify(
 // key of a client's own is allowed only where every record is every
 // caller's to read, which is why this is a note's rules and not a thread's.
 //
-// The key has no longest length, on purpose. The address's key is written
+// The key is held to a length, on purpose. The address's key is written
 // into a body that replaces a record before the body is judged, so a key
-// held to a length answers 422 to a longer one, and the project's test of a
-// key 300 characters long expects the 404 of a record there is not.
+// longer than that is answered 422 at the key and not the 404 of a record
+// there is not. The project's test of a key 300 characters long has to
+// know the two apart, and this is the one resource that asks it to.
 const shelf = `${JSON.stringify(
   {
     title: "Shelf",
     type: "object",
     required: ["code", "keepers", "owner"],
     properties: {
-      code: { type: "string", minLength: 1 },
+      code: { type: "string", minLength: 1, maxLength: 40 },
       keepers: { type: "array", items: { type: "string" }, maxItems: 20 },
       owner: { type: "string", readOnly: true, "x-formation-caller": "creator" },
     },
