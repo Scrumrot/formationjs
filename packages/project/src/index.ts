@@ -16,6 +16,9 @@ export {
   withStarterAccess,
 } from "./config.js";
 
+export type { FormSectionConfig, ResourceLayout, ThemeConfig } from "./shape.js";
+export { FORM_SECTION_KEYS, LAYOUT_KEYS } from "./shape.js";
+
 export { packageNameProblem } from "./package-name.js";
 
 export type {

@@ -725,6 +725,47 @@ const legend = (node: FieldNode, props: readonly PropBinding[] = []): readonly E
 const section: UiAdapter["section"] = ({ field: node, children }) =>
   element("FieldSet", [], [...legend(node), group(children)]);
 
+/**
+ * How many columns a section has at each width of the screen, as Tailwind's
+ * own classes: one on a phone, two from `sm`, and the third only from `lg`,
+ * where there is room for three controls somebody can type in. Whole class
+ * names, each written out: Tailwind finds the classes an app uses by reading
+ * its source for them, and one put together from parts is one it never sees.
+ *
+ * The gap down the section is a `FieldGroup`'s own between fields, so a
+ * section in columns and one in a single column are spaced alike.
+ */
+const SECTION_COLUMNS: Readonly<Record<2 | 3, string>> = {
+  2: "grid grid-cols-1 items-start gap-x-4 gap-y-7 sm:grid-cols-2",
+  3: "grid grid-cols-1 items-start gap-x-4 gap-y-7 sm:grid-cols-2 lg:grid-cols-3",
+};
+
+/**
+ * One section of a form that was given a layout: a `FieldSet` under its
+ * title, as a group of the schema's own is, and its fields in a grid. The
+ * grid is a plain `div` and not a `FieldGroup` handed other classes: that
+ * component is a column by its own, and which of the two would win is the
+ * app's `cn` to decide.
+ */
+const formSection: UiAdapter["formSection"] = ({ title, columns, cells }) => {
+  const fields =
+    columns === 1
+      ? group(cells.map((cell) => cell.node))
+      : element(
+          "div",
+          [staticProp("className", SECTION_COLUMNS[columns])],
+          cells.map((cell) =>
+            cell.wide
+              ? element("div", [staticProp("className", "col-span-full")], [cell.node])
+              : cell.node,
+          ),
+        );
+
+  return title === undefined
+    ? fields
+    : element("FieldSet", [], [element("FieldLegend", [], [text(title)]), fields]);
+};
+
 const list: UiAdapter["list"] = ({ field: node, rowLabel, handle, index, row }) =>
   element(
     "FieldSet",
@@ -879,6 +920,18 @@ const form: UiAdapter["form"] = ({ handle, onSubmit, submitLabel, onCancel, chil
       ]),
     ],
   );
+
+/**
+ * What the dialog a form is opened in is told of its width, by the most
+ * columns the form has: nothing for one, which leaves the kit's own, and two
+ * of Tailwind's wider sizes for two and three. After the kit's own class, so
+ * that the app's `cn` lets it win.
+ */
+const EDITOR_WIDTH: Readonly<Record<1 | 2 | 3, string>> = {
+  1: "",
+  2: " sm:max-w-2xl",
+  3: " sm:max-w-4xl",
+};
 
 /** The cell a button is drawn in for each action a caller was handed, or nothing. */
 const actionCells = (
@@ -1782,7 +1835,10 @@ const listPage: UiAdapter["listPage"] = ({
                   [
                     // A form can be taller than the window, and a dialog does
                     // not scroll unless it is told to.
-                    staticProp("className", "max-h-[85vh] overflow-y-auto"),
+                    staticProp(
+                      "className",
+                      `max-h-[85vh] overflow-y-auto${EDITOR_WIDTH[editor.columns ?? 1]}`,
+                    ),
                     // Said out loud that there is no description, which is
                     // otherwise taken for one that was forgotten.
                     exprProp("aria-describedby", undefinedExpr),
@@ -1862,6 +1918,7 @@ export const shadcnAdapter = (options: ShadcnOptions = { ui: DEFAULT_UI_ALIAS })
   pick: pickSite,
   pointed,
   section,
+  formSection,
   list,
   variantSetup: labelling,
   variants,

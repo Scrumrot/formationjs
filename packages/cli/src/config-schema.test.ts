@@ -122,12 +122,18 @@ describe("the config's schema: read by formation itself", () => {
     // What it still says is said of a grant's list: that no role is to be
     // there twice and none spelled as one of the two words, which are rules
     // no generated form checks. formation checks both when it reads the file.
+    // And of a layout's lists of field names, for the first of those reasons:
+    // a field is named once, which `parseLayout` holds.
     expect([...new Set(read.diagnostics.map((diagnostic) => diagnostic.code))]).toEqual([
       "schema/dialect-approximated",
     ]);
     expect(
       read.diagnostics
-        .filter((diagnostic) => !(diagnostic.path ?? []).includes("access"))
+        .filter(
+          (diagnostic) =>
+            !(diagnostic.path ?? []).includes("access") &&
+            !(diagnostic.path ?? []).includes("layout"),
+        )
         .map((diagnostic) => diagnostic.message),
     ).toEqual([]);
   });
@@ -292,7 +298,20 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
       openapi: "/openapi.json",
       audit: "writes",
     },
-    web: { state: "zustand", ui: "mui", list: "page", app: "src/web/pages.tsx" },
+    web: {
+      state: "zustand",
+      ui: "mui",
+      list: "page",
+      app: "src/web/pages.tsx",
+      theme: {
+        mode: "system",
+        primary: "#0b5fff",
+        secondary: "#7a2e8e",
+        radius: 8,
+        density: "compact",
+        font: '"Segoe UI", system-ui, sans-serif',
+      },
+    },
     resources: [
       {
         schema: "schemas/task.json",
@@ -303,10 +322,20 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
         plural: "Tasks",
         operations: ["list", "read"],
         access: { read: "signed-in" },
+        layout: {
+          form: [
+            { title: "Task", columns: 2, fields: ["title", "notes"], wide: ["notes"] },
+            { fields: ["done"] },
+          ],
+          list: ["title", "done"],
+        },
       },
     ],
   };
   const resource = whole.resources[0];
+  /** The whole config with its theme, or its one resource's layout, changed. */
+  const themed = (theme: unknown) => ({ ...whole, web: { ...whole.web, theme } });
+  const laidOut = (layout: unknown) => ({ ...whole, resources: [{ ...resource, layout }] });
 
   it("takes a config with every key", () => {
     expect(takenByFormation(whole)).toBe(true);
@@ -366,9 +395,74 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["operations of numbers", { ...whole, resources: [{ ...resource, operations: [1] }] }],
     ["access as a list", { ...whole, resources: [{ ...resource, access: ["admin"] }] }],
     ["a list in place of the file", []],
+    // What an app looks like: two closed sets, each value held to its rule
+    // by the reader, and so by the schema.
+    ["a theme as a list", themed([])],
+    ["a token the theme does not have", themed({ shadow: "soft" })],
+    ["a mode that is not one", themed({ mode: "auto" })],
+    ["a colour by name", themed({ primary: "teal" })],
+    ["a colour with an alpha", themed({ secondary: "#0b5fff80" })],
+    ["a corner that is not a whole number", themed({ radius: 2.5 })],
+    ["a corner as text", themed({ radius: "8" })],
+    ["a corner past the largest", themed({ radius: 33 })],
+    ["a corner below nothing", themed({ radius: -1 })],
+    ["a density that is not one", themed({ density: "dense" })],
+    ["a font that ends its declaration", themed({ font: "Inter; color: red" })],
+    ["a font that names nothing", themed({ font: ", ," })],
+    ["a layout as a list", laidOut([])],
+    ["a key a layout does not have", laidOut({ grid: [] })],
+    ["a form as one section", laidOut({ form: { fields: ["title"] } })],
+    ["a section as text", laidOut({ form: ["title"] })],
+    ["a key a section does not have", laidOut({ form: [{ fields: ["title"], span: 2 }] })],
+    ["a section with no fields", laidOut({ form: [{ title: "Empty" }] })],
+    ["a section of no fields", laidOut({ form: [{ fields: [] }] })],
+    ["four columns", laidOut({ form: [{ columns: 4, fields: ["title"] }] })],
+    ["no columns", laidOut({ form: [{ columns: 0, fields: ["title"] }] })],
+    ["columns as text", laidOut({ form: [{ columns: "2", fields: ["title"] }] })],
+    ["a title that says nothing", laidOut({ form: [{ title: "", fields: ["title"] }] })],
+    ["a field named twice in a section", laidOut({ form: [{ fields: ["title", "title"] }] })],
+    ["a field that is not a name", laidOut({ form: [{ fields: [{ field: "title" }] }] })],
+    ["a field with no name", laidOut({ form: [{ fields: [""] }] })],
+    ["wide as text", laidOut({ form: [{ fields: ["title"], wide: "title" }] })],
+    ["no columns named for the table", laidOut({ list: [] })],
+    ["a column named twice", laidOut({ list: ["title", "title"] })],
+    ["columns as text for the table", laidOut({ list: "title" })],
   ])("%s", (_name, config) => {
     expect(takenByFormation(config)).toBe(false);
     expect(takenBySchema(config)).toBe(false);
+  });
+
+  // The other way round, for the edges of each rule: what the reader takes,
+  // the schema takes, so that an editor does not underline a file that works.
+  it.each([
+    ["a theme of no tokens", themed({})],
+    ["a colour of three digits, in either case", themed({ primary: "#ABC", secondary: "#abc" })],
+    ["no corner, and the largest", themed({ radius: 0 })],
+    ["the largest corner", themed({ radius: 32 })],
+    ["a font in another script", themed({ font: "Ελληνικά, sans-serif" })],
+    ["a layout that says nothing", laidOut({})],
+    ["a form of no sections", laidOut({ form: [] })],
+    [
+      "a section with none of its fields wide",
+      laidOut({ form: [{ fields: ["title"], wide: [] }] }),
+    ],
+    ["three columns", laidOut({ form: [{ columns: 3, fields: ["title"] }] })],
+  ])("and takes %s", (_name, config) => {
+    expect(takenByFormation(config)).toBe(true);
+    expect(faults(schema, config)).toEqual([]);
+  });
+
+  // What a schema of this kind cannot say, and the reader does: a rule
+  // between two lists. An editor passes these and `formation sync` does not.
+  it.each([
+    ["a field in two sections", laidOut({ form: [{ fields: ["title"] }, { fields: ["title"] }] })],
+    [
+      "a wide field its section does not hold",
+      laidOut({ form: [{ fields: ["title"], wide: ["notes"] }] }),
+    ],
+  ])("leaves %s to the reader", (_name, config) => {
+    expect(takenByFormation(config)).toBe(false);
+    expect(takenBySchema(config)).toBe(true);
   });
 });
 

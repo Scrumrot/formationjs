@@ -163,6 +163,7 @@ newer.
 | `Cargo.toml`                | the crates the generated code uses, and why each feature is on             | you                                 |
 | `web/src/resources/<name>/` | a resource in the app: client, form, table, pages                          | generated, then you                 |
 | `web/src/web/pages.tsx`     | every resource's page, and who each is shown to                            | generated                           |
+| `web/src/web/theme.ts`      | what the app looks like, from `theme` in the config                        | generated                           |
 | `web/src/web/App.tsx`       | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
 | `web/src/web/session.ts`    | who is looking, and what requests are sent with                            | you                                 |
 | `web/src/web/router.ts`     | which page an address is: the browser's own history, no library            | you                                 |
@@ -231,7 +232,8 @@ What is drawn for a resource is in its folder under `web/src/resources/`:
     "ui": "mui",
     "list": "page",
     "out": "web/src/resources",
-    "app": "web/src/web/pages.tsx"
+    "app": "web/src/web/pages.tsx",
+    "theme": { "mode": "light" }
   }
 }
 ```
@@ -242,6 +244,39 @@ regenerated on every sync and lists a page for each resource that can be listed,
 config's order. `web/src/web/App.tsx` is yours: it draws the bar and a navigation tab for
 each page, and shows the page the address names. A page you write yourself goes in
 `App.tsx`, beside the generated ones, not in `pages.tsx`.
+
+**What it looks like is in the config as well.** `"theme"` under `"web"` is a few
+tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and
+`secondary` (a colour, as `#rrggbb`), `radius` (a corner, in pixels), `density`
+(`comfortable` or `compact`) and `font` (a font family as CSS writes one, and one the
+reader's machine has: none is fetched). `web/src/web/theme.ts` is written from them on every
+sync, and `main.tsx` hands it to the app. For what the tokens do not reach, make a theme
+of your own over that one in a file of yours, and hand `main.tsx` yours.
+
+`"layout"` on a resource says where its fields go: the sections of its form, how many
+columns each is drawn in, and which fields are the columns of its table.
+
+```json
+{
+  "schema": "schemas/task.json",
+  "layout": {
+    "form": [
+      {
+        "title": "Task",
+        "columns": 2,
+        "fields": ["title", "priority", "dueOn", "notes"],
+        "wide": ["notes"]
+      }
+    ],
+    "list": ["title", "priority", "dueOn"]
+  }
+}
+```
+
+A section has one, two or three columns, which become one on a narrow screen, and a field
+named in `"wide"` takes a whole row. A field no section names is not dropped: it is drawn
+after the sections, and the sync says which. A record is read in the same sections. Change
+either key and run `formation sync`: nothing generated is edited by hand for it.
 
 **A record has an address.** `/tasks` is the list, and `/tasks/<key>` is one task: a
 row's View goes there, the page asks the service for that record, and a link over it

@@ -11,6 +11,9 @@ import {
   withoutByteOrderMark,
 } from "@formationjs/core";
 
+import type { ResourceLayout, ThemeConfig } from "./shape.js";
+import { orderedLayout, orderedTheme, parseLayout, parseTheme } from "./shape.js";
+
 /**
  * The project file: which resources a project has, and what each is generated
  * for.
@@ -56,6 +59,13 @@ export type ResourceEntry = Readonly<{
    * `operations`, whose names this file does not judge either.
    */
   access?: Readonly<Record<string, unknown>>;
+  /**
+   * Where its fields go: the sections of its form, and the columns of its
+   * table. Unlike the rest of an entry it is held to its rules when the file
+   * is read (`parseLayout`), all but whether a field it names is one the
+   * schema has, which is asked once the schema is read.
+   */
+  layout?: ResourceLayout;
 }>;
 
 export type ServerConfig = Readonly<{
@@ -160,6 +170,14 @@ export type WebConfig = Readonly<{
    * It lists pages, so it needs `list` to be `page`.
    */
   app?: string;
+  /**
+   * What the app looks like, as a few tokens: light or dark, two colours, a
+   * corner, a density, a font. Given, a module that makes the UI library's
+   * theme from them is written beside `app`, which it therefore needs. Held
+   * to its rules when the file is read (`parseTheme`); whether the UI
+   * library is one a theme is written for is judged with the rest of `web`.
+   */
+  theme?: ThemeConfig;
 }>;
 
 export type ProjectConfig = Readonly<{
@@ -231,7 +249,10 @@ const optionalString = (
 export const ROOT_KEYS = ["$schema", "server", "web", "resources"] as const;
 // `out` before `app`, as under `server`: where each resource goes, then the
 // one module that is about all of them.
-export const WEB_KEYS = ["state", "ui", "list", "out", "app"] as const;
+const WEB_STRINGS = ["state", "ui", "list", "out", "app"] as const;
+// `theme` last, for the reason the keys under `server` are in the order
+// they came.
+export const WEB_KEYS = [...WEB_STRINGS, "theme"] as const;
 // `logs`, then `audit`, then `imports` last, in the order they came: a key added at the
 // end is one line added to a config written back, where anywhere else it
 // would move others.
@@ -249,7 +270,13 @@ export const SERVER_KEYS = [
   "imports",
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
-export const RESOURCE_KEYS = ["schema", ...RESOURCE_STRINGS, "operations", "access"] as const;
+export const RESOURCE_KEYS = [
+  "schema",
+  ...RESOURCE_STRINGS,
+  "operations",
+  "access",
+  "layout",
+] as const;
 
 /** What `auth` says when routes are open: the same as saying nothing. */
 export const NO_AUTH = "none";
@@ -317,10 +344,15 @@ const parseWeb = (value: unknown, source: string): Checked<WebConfig> => {
     };
   }
 
-  const fields = WEB_KEYS.map((key) => [key, optionalString(value, key, ["web"], source)] as const);
+  const fields = WEB_STRINGS.map(
+    (key) => [key, optionalString(value, key, ["web"], source)] as const,
+  );
+  const theme =
+    value["theme"] === undefined ? undefined : parseTheme(value["theme"], ["web", "theme"], source);
   const problems = [
     ...unknownKeys(value, WEB_KEYS, ["web"], source),
     ...fields.flatMap(([, checked]) => checked.problems),
+    ...(theme?.problems ?? []),
     // The one key every component needs. Which of the other two is there says
     // what to write, and a section with neither is judged where the project is
     // generated, beside everything else that is about what it asks for.
@@ -339,9 +371,10 @@ const parseWeb = (value: unknown, source: string): Checked<WebConfig> => {
     value:
       problems.length > 0
         ? undefined
-        : (defined(
-            Object.fromEntries(fields.map(([key, checked]) => [key, checked.value])),
-          ) as WebConfig),
+        : (defined({
+            ...Object.fromEntries(fields.map(([key, checked]) => [key, checked.value])),
+            theme: theme?.value,
+          }) as WebConfig),
     problems,
   };
 };
@@ -359,6 +392,10 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
   const schema = value["schema"];
   const operations = value["operations"];
   const access = value["access"];
+  const layout =
+    value["layout"] === undefined
+      ? undefined
+      : parseLayout(value["layout"], [...path, "layout"], source);
   const strings = RESOURCE_STRINGS.map(
     (key) => [key, optionalString(value, key, path, source)] as const,
   );
@@ -389,6 +426,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             source,
           ),
         ]),
+    ...(layout?.problems ?? []),
   ];
 
   return {
@@ -402,6 +440,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             ...(access === undefined
               ? {}
               : { access: access as Readonly<Record<string, unknown>> }),
+            layout: layout?.value,
           }) as ResourceEntry),
     problems,
   };
@@ -592,8 +631,28 @@ export const serializeConfig = (config: ProjectConfig): string =>
       // First, which is where an editor's own tooling writes it.
       ...(config.$schema === undefined ? {} : { $schema: config.$schema }),
       server: ordered(config.server, SERVER_KEYS),
-      ...(config.web === undefined ? {} : { web: ordered(config.web, WEB_KEYS) }),
-      resources: config.resources.map((entry) => ordered(entry, RESOURCE_KEYS)),
+      ...(config.web === undefined
+        ? {}
+        : {
+            web: ordered(
+              {
+                ...config.web,
+                ...(config.web.theme === undefined
+                  ? {}
+                  : { theme: orderedTheme(config.web.theme) }),
+              },
+              WEB_KEYS,
+            ),
+          }),
+      resources: config.resources.map((entry) =>
+        ordered(
+          {
+            ...entry,
+            ...(entry.layout === undefined ? {} : { layout: orderedLayout(entry.layout) }),
+          },
+          RESOURCE_KEYS,
+        ),
+      ),
     },
     2,
   )}\n`;
@@ -615,9 +674,16 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
           ? // Its rules are kept where the new entry states none. They are the one
             // part of an entry written by hand and never by a flag, and adding a
             // schema again to change its key must not reopen who may delete it.
-            entry.access === undefined && existing.access !== undefined
-            ? { ...entry, access: existing.access }
-            : entry
+            // Its layout is kept for the same reason: no flag writes one.
+            {
+              ...entry,
+              ...(entry.access === undefined && existing.access !== undefined
+                ? { access: existing.access }
+                : {}),
+              ...(entry.layout === undefined && existing.layout !== undefined
+                ? { layout: existing.layout }
+                : {}),
+            }
           : existing,
       )
     : [...config.resources, entry],

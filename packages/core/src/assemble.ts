@@ -28,6 +28,8 @@ import {
 import type { Diagnostic } from "./diagnostics.js";
 import type { FieldNode, FormIR } from "./form-ir.js";
 import { INDEX_SEGMENT } from "./form-ir.js";
+import type { FormLayout } from "./layout.js";
+import { laidOut } from "./layout.js";
 
 /**
  * FormIR + a state binding + a UI adapter → ComponentIR.
@@ -418,7 +420,58 @@ const nameComponents = (
     ]);
   }, new Map());
 
-export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): AssembledForm => {
+/**
+ * The form's fields as its layout places them: each section's in the kit's
+ * grid under the section's title, and the fields no section names after
+ * them. Every field is still drawn exactly once, by the walk that draws it
+ * with no layout: a layout moves a field and changes nothing inside one.
+ *
+ * A section with no title and one column is not handed to the kit. Its
+ * fields go where the form's own would, so a layout that says nothing (no
+ * sections, or one plain one) is the form with no layout, to the byte.
+ */
+const laidOutBody = (
+  form: FormIR,
+  layout: FormLayout,
+  context: Context,
+): ReturnType<typeof gather> => {
+  const sections = laidOut(form.fields, layout).sections.map((section) => ({
+    section,
+    cells: section.cells.map((cell) => ({
+      rendered: renderField(cell.field, [lastSegment(cell.field)], context),
+      wide: cell.wide,
+    })),
+  }));
+  const rendered = sections.flatMap(({ cells }) => cells.map((cell) => cell.rendered));
+
+  return {
+    nodes: sections.flatMap(({ section, cells }) =>
+      section.title === undefined && section.columns === 1
+        ? cells.map((cell) => cell.rendered.node)
+        : [
+            context.ui.formSection({
+              ...(section.title === undefined ? {} : { title: section.title }),
+              columns: section.columns,
+              cells: cells.map((cell) => ({ node: cell.rendered.node, wide: cell.wide })),
+            }),
+          ],
+    ),
+    components: rendered.flatMap((entry) => entry.components),
+    diagnostics: rendered.flatMap((entry) => entry.diagnostics),
+  };
+};
+
+/**
+ * `layout`, where given, says which sections the form's top-level fields
+ * are drawn in (see `laidOut`). Left out, they are drawn one under another
+ * in the schema's order, as they always were.
+ */
+export const assembleForm = (
+  form: FormIR,
+  state: StateBinding,
+  ui: UiAdapter,
+  layout?: FormLayout,
+): AssembledForm => {
   const bindings = collectBindings(form.fields);
   const componentName = `${form.name}Form`;
   const context: Context = {
@@ -445,9 +498,10 @@ export const assembleForm = (form: FormIR, state: StateBinding, ui: UiAdapter): 
   });
   const usedPicks = pickKinds.filter((kind) => picked.some((entry) => entry.kind === kind));
 
-  const body = gather(
-    form.fields.map((field) => renderField(field, [lastSegment(field)], context)),
-  );
+  const body =
+    layout === undefined
+      ? gather(form.fields.map((field) => renderField(field, [lastSegment(field)], context)))
+      : laidOutBody(form, layout, context);
 
   const root: ComponentIR = {
     name: componentName,

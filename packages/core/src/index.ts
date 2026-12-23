@@ -148,6 +148,7 @@ export type {
   DetailsPageSite,
   DetailsPart,
   DetailsSite,
+  FormSectionSite,
   ListFilterControl,
   ListPageBinding,
   ListPageRangeBinding,
@@ -166,12 +167,30 @@ export type {
 } from "./adapters.js";
 
 export { pickKinds } from "./adapters.js";
+
+export type {
+  FormLayout,
+  FormSectionLayout,
+  LaidOut,
+  LaidOutSection,
+  LayoutColumns,
+} from "./layout.js";
+export { LAYOUT_COLUMNS, laidOut, widestOf } from "./layout.js";
+export type { ThemeDensity, ThemeMode, ThemeTokens } from "./theme.js";
+export {
+  THEME_COLOR,
+  THEME_DENSITIES,
+  THEME_FONT,
+  THEME_KEYS,
+  THEME_MODES,
+  THEME_RADIUS_MAX,
+} from "./theme.js";
 export { RELATED, RELATED_SHOWN_TYPE } from "./related.js";
 
 export type { AssembledForm } from "./assemble.js";
 export { CONTROLS_MODULE, assembleForm } from "./assemble.js";
 export type { AssembledListTable, ListTableInput } from "./assemble-table.js";
-export { assembleListTable } from "./assemble-table.js";
+export { assembleListTable, columnFields } from "./assemble-table.js";
 export type { AssembledDetails, DetailsInput } from "./assemble-details.js";
 export { assembleDetails } from "./assemble-details.js";
 export type {

@@ -342,6 +342,81 @@ describe("carrying a template's changes into a project", () => {
     }));
 });
 
+describe("a template's entry that needs a key the project's config does not have", () => {
+  // The app's entry in a template imports `./theme`, which a sync writes
+  // from "theme" under "web" and only where that key is. The config is the
+  // project's, so an upgrade does not add the key: it says so.
+  const ENTRY = ['import { theme } from "./theme";', "", "export const entry = theme;", ""].join(
+    "\n",
+  );
+  const withWeb = async (project: Project, theme?: unknown): Promise<void> => {
+    const held = JSON.parse((await project.read("formation.config.json")) ?? "") as {
+      server: Readonly<Record<string, unknown>>;
+    };
+
+    await project.write({
+      "formation.config.json": JSON.stringify(
+        {
+          ...held,
+          server: { ...held.server, client: "fetch" },
+          web: {
+            ui: "mui",
+            list: "page",
+            app: "src/web/pages.tsx",
+            ...(theme === undefined ? {} : { theme }),
+          },
+        },
+        null,
+        2,
+      ),
+    });
+    project.commit();
+  };
+  const LEFT =
+    'src/web/main.tsx now imports ./theme, the module formation writes from "theme" under "web" in formation.config.json, and this project\'s config has no such key: there is no such module, and the app does not compile until there is. Add "theme": {} under "web" and run formation sync.';
+
+  it("is carried in and said, with the line to add, and is quiet once the key is there", () =>
+    inProject(async (project) => {
+      await withWeb(project);
+      await project.template({ ...SECOND, "base/src/web/main.tsx": ENTRY });
+
+      const run = await project.upgrade();
+
+      expect(run.ok, said(run)).toBe(true);
+      expect(await project.read("src/web/main.tsx")).toBe(ENTRY);
+      expect(await project.read("src/web/theme.ts")).toBeUndefined();
+      expect(
+        run.diagnostics
+          .filter((entry) => entry.code === "project/upgrade-left")
+          .map((entry) => [entry.severity, entry.message]),
+      ).toEqual([["warning", LEFT]]);
+
+      // The key added, as the message says: the module is written by the
+      // sync an upgrade ends with, and there is nothing left to say.
+      project.commit();
+      await withWeb(project, {});
+
+      const again = await project.upgrade();
+
+      expect(again.ok, said(again)).toBe(true);
+      expect(await project.read("src/web/theme.ts")).toContain("export const theme = createTheme(");
+      expect(said(again)).not.toContain("./theme");
+    }));
+
+  it("is not said of a project whose config has the key already", () =>
+    inProject(async (project) => {
+      await withWeb(project, { mode: "dark" });
+      await project.template({ ...SECOND, "base/src/web/main.tsx": ENTRY });
+
+      const run = await project.upgrade();
+
+      expect(run.ok, said(run)).toBe(true);
+      expect(await project.read("src/web/main.tsx")).toBe(ENTRY);
+      expect(await project.read("src/web/theme.ts")).toContain('palette: { mode: "dark" }');
+      expect(said(run)).not.toContain("./theme");
+    }));
+});
+
 describe("which template it is", () => {
   it("is on record where it is one of formation's own, and is asked for where nothing says", async () => {
     const folder = await mkdtemp(join(tmpdir(), "formation-upgrade-spec-"));

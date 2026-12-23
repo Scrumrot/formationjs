@@ -141,6 +141,70 @@
           "description": "A .tsx module that lists every resource's page, for an app to mount. It needs \"list\" to be \"page\".",
           "type": "string",
           "minLength": 1
+        },
+        "theme": {
+          "description": "What the app looks like, as a few tokens, each of which may be left out. Given, a module that makes the UI library's theme from them is written beside \"app\", as theme.ts. It needs \"app\", and \"ui\" to be mui.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "description": "Light, dark, or whichever of the two the reader's system asks for. Left out, it is the UI library's own, which is light.",
+              "type": "string",
+              "enum": [
+                "light",
+                "dark",
+                "system"
+              ]
+            },
+            "primary": {
+              "description": "The colour of what is pressed and what is on, as #rgb or #rrggbb.",
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+              "examples": [
+                "#0b5fff"
+              ]
+            },
+            "secondary": {
+              "description": "The colour that stands beside the primary one, as #rgb or #rrggbb.",
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$",
+              "examples": [
+                "#0b5fff"
+              ]
+            },
+            "radius": {
+              "description": "How round a corner is, in pixels.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "density": {
+              "description": "How much room controls take. Left out, it is \"comfortable\", the UI library as it comes.",
+              "type": "string",
+              "enum": [
+                "comfortable",
+                "compact"
+              ]
+            },
+            "font": {
+              "description": "A font family as CSS writes one. No font is fetched or bundled for it: it names what the reader's machine has.",
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?=.*\\p{L})[\\p{L}\\p{N} ,'\"_.-]+$",
+              "examples": [
+                "Inter, system-ui, sans-serif"
+              ]
+            }
+          },
+          "examples": [
+            {
+              "mode": "system",
+              "primary": "#0b5fff",
+              "radius": 8
+            }
+          ]
         }
       },
       "required": [
@@ -397,6 +461,88 @@
                 ],
                 "delete": [
                   "admin"
+                ]
+              }
+            ]
+          },
+          "layout": {
+            "description": "Where the resource's fields go: the sections of its form, and the columns of its table. Top-level fields only, by name. It needs a \"web\" section that writes the form or the table it lays out.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "form": {
+                "description": "The sections of the resource's form, in order. A field of the form that no section names is not dropped: it comes after them, and the run says which. A field is named once.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "title": {
+                      "description": "What stands over the section. Left out, nothing does.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "columns": {
+                      "description": "How many columns the section's fields are drawn in, where the screen has room. Left out, it is 1.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 3
+                    },
+                    "fields": {
+                      "description": "The top-level fields in the section, in the order they are drawn.",
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1
+                    },
+                    "wide": {
+                      "description": "Those of the section's fields that take a whole row of it.",
+                      "type": "array",
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "required": [
+                    "fields"
+                  ]
+                }
+              },
+              "list": {
+                "description": "The top-level fields that are the columns of the resource's table, in order. One not named has no column.",
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "examples": [
+              {
+                "form": [
+                  {
+                    "title": "Task",
+                    "columns": 2,
+                    "fields": [
+                      "title",
+                      "status",
+                      "notes"
+                    ],
+                    "wide": [
+                      "notes"
+                    ]
+                  }
+                ],
+                "list": [
+                  "title",
+                  "status"
                 ]
               }
             ]

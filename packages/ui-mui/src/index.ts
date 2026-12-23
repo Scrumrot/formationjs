@@ -59,6 +59,8 @@ import {
   unbound,
 } from "@formationjs/ui-kit";
 
+export { MUI_THEME_EXPORT, emitMuiTheme } from "./theme.js";
+
 /**
  * The Material UI adapter: which MUI component draws each kind of field, and
  * the chrome around sections, lists and the form itself.
@@ -446,6 +448,75 @@ const stack = (children: readonly ElementNode[], props: readonly PropBinding[] =
 const section: UiAdapter["section"] = ({ field: node, children }) =>
   stack([...heading(node), ...children]);
 
+/**
+ * How many columns a section has at each width of the screen: one on a
+ * phone, two from MUI's `sm`, and the third only from `md`, where there is
+ * room for three controls somebody can type in. `minmax(0, 1fr)` and not
+ * `1fr`: a column is then a share of the row whatever is in it, and one long
+ * value cannot push its neighbours off the form.
+ */
+const SECTION_COLUMNS: Readonly<Record<2 | 3, Expr>> = {
+  2: object({ xs: lit("minmax(0, 1fr)"), sm: lit("repeat(2, minmax(0, 1fr))") }),
+  3: object({
+    xs: lit("minmax(0, 1fr)"),
+    sm: lit("repeat(2, minmax(0, 1fr))"),
+    md: lit("repeat(3, minmax(0, 1fr))"),
+  }),
+};
+
+/** From the first column to the last, however many there are at this width. */
+const WHOLE_ROW = exprProp("sx", object({ gridColumn: lit("1 / -1") }));
+
+/**
+ * One section of a form that was given a layout. A CSS grid in `sx`, which
+ * both majors take alike, and not MUI's `Grid`: that component's props
+ * changed between majors, and all that is wanted of it here is columns that
+ * become fewer on a narrow screen.
+ *
+ * The title is a heading a size up from a group's own (`heading`), since a
+ * section may hold groups. Cells start at the top of their row, so that a
+ * line of help under one control does not stretch the one beside it.
+ */
+const formSection: UiAdapter["formSection"] = ({ title, columns, cells }) => {
+  const titled =
+    title === undefined
+      ? []
+      : [
+          element(
+            "Typography",
+            [staticProp("variant", "h6"), staticProp("component", "h3")],
+            [text(title)],
+          ),
+        ];
+  const fields =
+    columns === 1
+      ? cells.map((cell) => cell.node)
+      : [
+          element(
+            "Box",
+            [
+              exprProp(
+                "sx",
+                object({
+                  display: lit("grid"),
+                  gap: lit(2),
+                  alignItems: lit("start"),
+                  gridTemplateColumns: SECTION_COLUMNS[columns],
+                }),
+              ),
+            ],
+            cells.map((cell) => (cell.wide ? element("Box", [WHOLE_ROW], [cell.node]) : cell.node)),
+          ),
+        ];
+  const [only] = fields;
+
+  // The grid alone where nothing stands over it: a Stack round one child
+  // would be an element that does nothing.
+  return titled.length === 0 && fields.length === 1 && only !== undefined
+    ? only
+    : stack([...titled, ...fields]);
+};
+
 const list: UiAdapter["list"] = ({ field: node, rowLabel, handle, index, row }) =>
   stack([
     ...heading(node),
@@ -596,6 +667,13 @@ const form: UiAdapter["form"] = ({ handle, onSubmit, submitLabel, onCancel, chil
       ]),
     ],
   );
+
+/**
+ * How wide the dialog a form is opened in may be, by the most columns the
+ * form has: MUI's `sm` for one, as it was before a form had columns, and its
+ * next two sizes for two and three.
+ */
+const EDITOR_WIDTH: Readonly<Record<1 | 2 | 3, string>> = { 1: "sm", 2: "md", 3: "lg" };
 
 /** The cell a button is drawn in for each action a caller was handed, or nothing. */
 const actionCells = (
@@ -1360,7 +1438,7 @@ const listPage: UiAdapter["listPage"] = ({
               exprProp("open", editor.open),
               eventProp("close", editor.close),
               staticProp("fullWidth"),
-              staticProp("maxWidth", "sm"),
+              staticProp("maxWidth", EDITOR_WIDTH[editor.columns ?? 1]),
               // A Dialog is not named by its title unless it is told to be.
               staticProp("aria-labelledby", `${id}-editor-title`),
             ],
@@ -1484,6 +1562,7 @@ export const muiAdapter = (major: MuiMajor): UiAdapter => ({
   pick: pickSite,
   pointed,
   section,
+  formSection,
   list,
   // A TextField labels itself; the picker needs nothing declared for it.
   variantSetup: [],

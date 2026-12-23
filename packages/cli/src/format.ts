@@ -60,6 +60,35 @@ const formatRustFile = async (
   }
 };
 
+/** The most passes a file is given to settle. Two has been enough for everything seen. */
+const PASSES = 3;
+
+/**
+ * Text formatted until formatting it again changes nothing.
+ *
+ * Prettier does not always land where it would leave its own output alone. A
+ * union with a function type in it that returns a long object type was laid
+ * out one way from one line and another way from that, so a file written by
+ * one pass failed the project's own `prettier --check` the day it was
+ * written: the type of `related`, in every table and details view of a
+ * resource with a field that points at another. What is promised of
+ * generated code is that it is formatted as the project formats, and the
+ * project's check is what holds that, so the pass that counts is the one
+ * after which the check has nothing to say.
+ *
+ * Bounded, so that two layouts Prettier might swap between for ever are a
+ * file that is formatted and not a run that never ends.
+ */
+const settled = async (
+  content: string,
+  options: Parameters<typeof format>[1],
+  passes: number = PASSES,
+): Promise<string> => {
+  const once = await format(content, options);
+
+  return once === content || passes <= 1 ? once : settled(once, options, passes - 1);
+};
+
 const formatFile = async (
   file: GeneratedFile,
   destination: string,
@@ -91,7 +120,7 @@ const formatFile = async (
   // `filepath`, not a fixed parser: a `.ts` file formatted as TSX comes out
   // with `<T,>` on every generic arrow function.
   const styled = await attempt(() =>
-    format(file.content, { ...style.value, filepath: destination }),
+    settled(file.content, { ...style.value, filepath: destination }),
   );
 
   if (styled.kind === "returned") return { kind: "formatted", content: styled.value };

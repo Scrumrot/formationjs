@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, posix, resolve } from "node:path";
 
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, ok } from "@formationjs/core";
@@ -24,6 +24,7 @@ import {
 } from "./project.js";
 import type { RunResult } from "./run.js";
 import { deliveredRun, failedRun } from "./run.js";
+import { THEME_MODULE, themePath } from "./theme.js";
 import type { Step, TemplateFile } from "./upgrade-plan.js";
 import { mergeJson, stepFor } from "./upgrade-plan.js";
 import type { Manifest } from "./write.js";
@@ -316,6 +317,49 @@ const againWith = (manifest: Manifest, template: string, choices: TemplateChoice
   return `What formation first wrote is not in this project's git history, as when it was edited before its first commit. Make it again somewhere else with the version that created this project, and say where: npx @formationjs/cli@${version ?? "<that version>"} create ../as-created --template ${template}${flags}${name === undefined ? "" : ` --name ${name}`}, then formation upgrade --from ../as-created. A text is only used if it is exactly what was written here.`;
 };
 
+/**
+ * The one thing a template's file can need that an upgrade cannot carry: a
+ * key in the config, which is the project's and no template's.
+ *
+ * A template's entry point imports `./theme`, the module a sync writes from
+ * `theme` under `web`, and writes only where the key is. A project created
+ * before there was such a key has none, so the entry this run carried in
+ * imports a module the sync that follows does not write. The config is not
+ * changed for it (nothing here ever writes that file), so it is said, with
+ * the line to add: an app that stopped compiling and a run that said nothing
+ * of it would be the worst of the three.
+ *
+ * Said of the files this run wrote and of no others. One that already had
+ * the import is the project's own business, and so is a project that took
+ * the key out on purpose.
+ */
+const themeLeft = (
+  steps: readonly Settled[],
+  config: ProjectConfig,
+  template: ProjectConfig,
+): readonly Diagnostic[] => {
+  const app = config.web?.app;
+
+  if (app === undefined || config.web?.theme !== undefined) return [];
+
+  const beside = posix.dirname(themePath(app));
+  const importing = steps.flatMap((step) => {
+    const text = step.kind === "take" ? step.next : step.kind === "merged" ? step.content : "";
+
+    return posix.dirname(step.key) === beside && text.includes(`from "./${THEME_MODULE}"`)
+      ? [step.key]
+      : [];
+  });
+
+  return importing.length === 0
+    ? []
+    : [
+        warning(
+          `${importing.join(", ")} now ${importing.length === 1 ? "imports" : "import"} ./${THEME_MODULE}, the module formation writes from "theme" under "web" in formation.config.json, and this project's config has no such key: there is no such module, and the app does not compile until there is. Add "theme": ${JSON.stringify(template.web?.theme ?? {})} under "web" and run formation sync.`,
+        ),
+      ];
+};
+
 const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[] => {
   const merged = steps.flatMap((step) => (step.kind === "merged" ? [step] : []));
   const deleted = steps.flatMap((step) => (step.kind === "deleted" ? [step.key] : []));
@@ -564,14 +608,17 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       recorded,
     },
   });
-  const said = toldOf(
-    steps,
-    againWith(
-      manifest,
-      options.template ?? manifest.template?.id ?? source.value.name,
-      choices.value,
+  const said = [
+    ...toldOf(
+      steps,
+      againWith(
+        manifest,
+        options.template ?? manifest.template?.id ?? source.value.name,
+        choices.value,
+      ),
     ),
-  );
+    ...themeLeft(steps, config.value, source.value.template.config),
+  ];
   const written = deliveredRun(identity, delivery, said);
 
   if (!written.ok) return written;

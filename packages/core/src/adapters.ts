@@ -9,6 +9,7 @@ import type {
 } from "./component-ir.js";
 import type { Diagnostic } from "./diagnostics.js";
 import type { FieldNode, FormIR } from "./form-ir.js";
+import type { LayoutColumns } from "./layout.js";
 
 /**
  * The seam between "what holds the form's state" and "what draws it".
@@ -135,6 +136,28 @@ export type PickSite = Readonly<{
   from: Expr;
   clearable: boolean;
   noun: string;
+}>;
+
+/**
+ * One section of a form that was given a layout, as a UI adapter is asked to
+ * draw it: a title, where it has one, over its fields in so many columns.
+ * Which fields those are and in what order is decided before this (see
+ * `laidOut`); what is left for a kit is its own heading and its own grid.
+ *
+ * The columns are the most there are. On a screen too narrow for them a
+ * section has fewer, and on a phone one, by whatever the kit already has for
+ * that (a breakpoint in MUI's `sx`, Tailwind's prefixes): nothing is measured
+ * while the page runs. A cell that is `wide` takes the whole row at every
+ * width.
+ *
+ * A section with no title and one column is never asked for. Its fields are
+ * drawn where the form's own are, one under another, as a form with no layout
+ * draws all of them.
+ */
+export type FormSectionSite = Readonly<{
+  title?: string;
+  columns: LayoutColumns;
+  cells: readonly Readonly<{ node: ElementNode; wide: boolean }>[];
 }>;
 
 /**
@@ -569,8 +592,18 @@ export type ListPageSite = Readonly<{
    * The dialog the form is shown in. `form` is the form's element, with its
    * own submit and cancel buttons: the dialog draws a title and no buttons.
    * Absent where the resource can be neither created nor changed.
+   *
+   * `columns` is the most columns the form lays its fields out in, given
+   * where that is more than one: the dialog is then wider than the one a
+   * column of fields is read in, by the kit's own next sizes.
    */
-  editor?: Readonly<{ open: Expr; title: Expr; close: Expr; form: ElementNode }>;
+  editor?: Readonly<{
+    open: Expr;
+    title: Expr;
+    close: Expr;
+    form: ElementNode;
+    columns?: 2 | 3;
+  }>;
   /**
    * The dialog one record is read in. `body` is the record, already an
    * element, and is nothing while no record has been opened. `edit` is a
@@ -674,6 +707,8 @@ export type UiAdapter = Readonly<{
   pointed: (site: PointedSite) => ElementNode;
   /** Chrome around a nested object's fields. */
   section: (args: Readonly<{ field: FieldNode; children: readonly ElementNode[] }>) => ElementNode;
+  /** One section of a form that was given a layout: its title, and its fields in columns. */
+  formSection: (site: FormSectionSite) => ElementNode;
   /** Chrome around a list: heading, rows with a remove control, the add control. */
   list: (
     args: Readonly<{

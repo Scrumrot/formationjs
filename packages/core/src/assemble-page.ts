@@ -156,13 +156,20 @@ export type ListPageInput = Readonly<{
    * `state.sorts` holds it is handed `sort` and `onSort`, so that has to be a
    * table with a heading that sorts: whoever makes the two makes the state
    * hold an order only for such a table.
+   *
+   * `related` is `false` for a table that takes no `related`, which one
+   * whose columns were chosen may be: none of them need be a field that
+   * points at another record. It is then handed none, where the record in
+   * view still is.
    */
-  table: Readonly<{ component: string; from: string }>;
+  table: Readonly<{ component: string; from: string; related?: false }>;
   /**
    * The resource's form: its component and its folder. Absent where nothing
-   * on the page opens one, which `state.can` already says.
+   * on the page opens one, which `state.can` already says. `columns` is the
+   * most columns its layout has, where that is more than one, for the dialog
+   * it is opened in to be wide enough for.
    */
-  form?: Readonly<{ component: string; from: string }>;
+  form?: Readonly<{ component: string; from: string; columns?: 2 | 3 }>;
   /**
    * The fields the list is narrowed by, in the order their controls are drawn.
    * The same fields the state was given, which `state.filters` names: one
@@ -311,7 +318,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
     // a table draws no button for a callback it was not given.
     ...(can.edit ? [exprProp("onEdit", handle("edit"))] : []),
     ...(can.remove ? [exprProp("onRemove", handle("remove"))] : []),
-    ...relatedTo,
+    ...(input.table.related === false ? [] : relatedTo),
   ]);
 
   // Which of the two the dialog is open for is read off the record it was
@@ -478,6 +485,7 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
                 exprProp("onCancel", handle("close")),
                 ...(related?.choices === true ? [exprProp("choices", handle("choices"))] : []),
               ]),
+              ...(editor.columns === undefined ? {} : { columns: editor.columns }),
             },
           }),
       ...(can.remove
