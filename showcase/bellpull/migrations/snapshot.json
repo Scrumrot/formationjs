@@ -1,0 +1,705 @@
+{
+  "version": 1,
+  "migrations": ["0001_create_tables.sql"],
+  "tables": [
+    {
+      "name": "invoice_readings",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "question_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "supplier",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "invoice_readings_supplier_min_length",
+              "expression": "char_length(\"supplier\") >= 1"
+            },
+            {
+              "name": "invoice_readings_supplier_max_length",
+              "expression": "char_length(\"supplier\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "invoice_number",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "invoice_readings_invoice_number_min_length",
+              "expression": "char_length(\"invoice_number\") >= 1"
+            },
+            {
+              "name": "invoice_readings_invoice_number_max_length",
+              "expression": "char_length(\"invoice_number\") <= 40"
+            }
+          ]
+        },
+        {
+          "name": "issued_on",
+          "type": "date",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "due_on",
+          "type": "date",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "currency",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "invoice_readings_currency_in",
+              "expression": "\"currency\" in ('EUR', 'GBP', 'USD')"
+            }
+          ]
+        },
+        {
+          "name": "lines",
+          "type": "jsonb",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "invoice_readings_lines_min_items",
+              "expression": "jsonb_array_length(\"lines\") >= 1"
+            },
+            {
+              "name": "invoice_readings_lines_max_items",
+              "expression": "jsonb_array_length(\"lines\") <= 30"
+            }
+          ]
+        },
+        {
+          "name": "tax",
+          "type": "double precision",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "invoice_readings_tax_min",
+              "expression": "\"tax\" >= 0"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "invoice_readings_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        },
+        {
+          "name": "invoice_readings_question_id_fkey",
+          "column": "question_id",
+          "table": "questions",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "invoice_readings_thread_id_idx",
+          "column": "thread_id"
+        },
+        {
+          "name": "invoice_readings_question_id_idx",
+          "column": "question_id"
+        }
+      ]
+    },
+    {
+      "name": "late_order_choices",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "question_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "choice",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "late_order_choices_choice_in",
+              "expression": "\"choice\" in ('hold', 'split', 'reroute', 'refund')"
+            }
+          ]
+        },
+        {
+          "name": "tell_customer",
+          "type": "boolean",
+          "nullable": true,
+          "default": "true",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "note",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "late_order_choices_note_max_length",
+              "expression": "char_length(\"note\") <= 500"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "late_order_choices_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        },
+        {
+          "name": "late_order_choices_question_id_fkey",
+          "column": "question_id",
+          "table": "questions",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "late_order_choices_thread_id_idx",
+          "column": "thread_id"
+        },
+        {
+          "name": "late_order_choices_question_id_idx",
+          "column": "question_id"
+        }
+      ]
+    },
+    {
+      "name": "messages",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "text",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "messages_text_min_length",
+              "expression": "char_length(\"text\") >= 1"
+            },
+            {
+              "name": "messages_text_max_length",
+              "expression": "char_length(\"text\") <= 4000"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "messages_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "messages_thread_id_idx",
+          "column": "thread_id"
+        }
+      ]
+    },
+    {
+      "name": "pickups",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "question_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "answer_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "pickups_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        },
+        {
+          "name": "pickups_question_id_fkey",
+          "column": "question_id",
+          "table": "questions",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "pickups_thread_id_idx",
+          "column": "thread_id"
+        },
+        {
+          "name": "pickups_question_id_idx",
+          "column": "question_id"
+        }
+      ]
+    },
+    {
+      "name": "questions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "asks",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "questions_asks_max_length",
+              "expression": "char_length(\"asks\") <= 64"
+            }
+          ]
+        },
+        {
+          "name": "title",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "questions_title_min_length",
+              "expression": "char_length(\"title\") >= 1"
+            },
+            {
+              "name": "questions_title_max_length",
+              "expression": "char_length(\"title\") <= 200"
+            }
+          ]
+        },
+        {
+          "name": "details",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "questions_details_max_length",
+              "expression": "char_length(\"details\") <= 4000"
+            }
+          ]
+        },
+        {
+          "name": "facts",
+          "type": "jsonb",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "questions_facts_max_items",
+              "expression": "jsonb_array_length(\"facts\") <= 12"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "questions_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "questions_thread_id_idx",
+          "column": "thread_id"
+        }
+      ]
+    },
+    {
+      "name": "spend_decisions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "question_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "decision",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "spend_decisions_decision_in",
+              "expression": "\"decision\" in ('yes', 'no', 'not-yet')"
+            }
+          ]
+        },
+        {
+          "name": "limit",
+          "type": "double precision",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "spend_decisions_limit_min",
+              "expression": "\"limit\" >= 0"
+            }
+          ]
+        },
+        {
+          "name": "reason",
+          "type": "text",
+          "nullable": true,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "spend_decisions_reason_max_length",
+              "expression": "char_length(\"reason\") <= 1000"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "spend_decisions_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        },
+        {
+          "name": "spend_decisions_question_id_fkey",
+          "column": "question_id",
+          "table": "questions",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "spend_decisions_thread_id_idx",
+          "column": "thread_id"
+        },
+        {
+          "name": "spend_decisions_question_id_idx",
+          "column": "question_id"
+        }
+      ]
+    },
+    {
+      "name": "threads",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "subject",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "threads_subject_min_length",
+              "expression": "char_length(\"subject\") >= 1"
+            },
+            {
+              "name": "threads_subject_max_length",
+              "expression": "char_length(\"subject\") <= 120"
+            }
+          ]
+        },
+        {
+          "name": "members",
+          "type": "text[]",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "threads_members_max_items",
+              "expression": "cardinality(\"members\") <= 20"
+            }
+          ]
+        },
+        {
+          "name": "owner",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ]
+    }
+  ]
+}

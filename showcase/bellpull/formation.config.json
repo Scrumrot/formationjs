@@ -1,0 +1,188 @@
+{
+  "$schema": "./node_modules/@formationjs/cli/formation.config.schema.json",
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "client": "fetch",
+    "auth": "oidc",
+    "out": "src/resources",
+    "app": "src/app.ts",
+    "migrations": "migrations",
+    "openapi": "/openapi.json"
+  },
+  "web": {
+    "state": "zustand",
+    "ui": "mui",
+    "list": "page",
+    "app": "src/web/pages.tsx",
+    "theme": {
+      "mode": "system",
+      "primary": "#7a4a12",
+      "secondary": "#2f6b5e",
+      "radius": 10,
+      "density": "comfortable",
+      "font": "Seravek, 'Gill Sans', Calibri, 'Trebuchet MS', sans-serif"
+    }
+  },
+  "resources": [
+    {
+      "schema": "schemas/thread.json",
+      "label": "subject",
+      "operations": ["list", "read", "create", "update"],
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "members",
+        "write": "owner"
+      },
+      "layout": {
+        "form": [
+          {
+            "fields": ["subject", "members"]
+          }
+        ],
+        "list": ["subject", "owner", "createdAt"]
+      }
+    },
+    {
+      "schema": "schemas/message.json",
+      "follow": true,
+      "operations": ["list", "read", "create"],
+      "access": {
+        "read": "signed-in",
+        "create": "signed-in"
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "layout": {
+        "given": ["threadId"],
+        "form": [
+          {
+            "fields": ["text"]
+          }
+        ],
+        "details": ["text", "author", "createdAt"],
+        "list": ["createdAt", "author", "text"]
+      }
+    },
+    {
+      "schema": "schemas/question.json",
+      "follow": true,
+      "operations": ["list", "read", "create"],
+      "access": {
+        "read": "signed-in",
+        "create": ["agent"]
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "layout": {
+        "given": ["threadId"],
+        "form": [
+          {
+            "columns": 2,
+            "fields": ["title", "asks", "details", "facts"],
+            "wide": ["title", "details", "facts"]
+          }
+        ],
+        "details": ["title", "asks", "details", "facts", "author", "createdAt"],
+        "list": ["createdAt", "title", "asks", "author"]
+      }
+    },
+    {
+      "schema": "schemas/pickup.json",
+      "operations": ["list", "read", "create"],
+      "access": {
+        "read": "signed-in",
+        "create": ["agent"]
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "layout": {
+        "given": ["threadId", "questionId", "answerId"],
+        "details": ["questionId", "author", "createdAt"],
+        "list": ["createdAt", "author"]
+      }
+    },
+    {
+      "schema": "schemas/spend-decision.json",
+      "follow": true,
+      "operations": ["list", "read", "create"],
+      "access": {
+        "read": "signed-in",
+        "create": ["person"]
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "layout": {
+        "given": ["threadId", "questionId"],
+        "form": [
+          {
+            "columns": 2,
+            "fields": ["decision", "limit", "reason"],
+            "wide": ["reason"]
+          }
+        ],
+        "details": ["decision", "limit", "reason"],
+        "list": ["createdAt", "decision", "limit", "author"]
+      }
+    },
+    {
+      "schema": "schemas/late-order-choice.json",
+      "follow": true,
+      "operations": ["list", "read", "create"],
+      "access": {
+        "read": "signed-in",
+        "create": ["person"]
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "layout": {
+        "given": ["threadId", "questionId"],
+        "form": [
+          {
+            "fields": ["choice", "tellCustomer", "note"]
+          }
+        ],
+        "details": ["choice", "tellCustomer", "note"],
+        "list": ["createdAt", "choice", "tellCustomer", "author"]
+      }
+    },
+    {
+      "schema": "schemas/invoice-reading.json",
+      "follow": true,
+      "operations": ["list", "read", "create"],
+      "access": {
+        "read": "signed-in",
+        "create": "signed-in"
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "layout": {
+        "given": ["threadId", "questionId"],
+        "form": [
+          {
+            "title": "Invoice",
+            "columns": 2,
+            "fields": ["supplier", "invoiceNumber", "issuedOn", "dueOn"]
+          },
+          {
+            "title": "Amounts",
+            "columns": 2,
+            "fields": ["currency", "tax", "lines"],
+            "wide": ["lines"]
+          }
+        ],
+        "details": ["supplier", "invoiceNumber", "issuedOn", "dueOn", "currency", "tax", "lines"],
+        "list": ["createdAt", "supplier", "invoiceNumber", "author"]
+      }
+    }
+  ]
+}

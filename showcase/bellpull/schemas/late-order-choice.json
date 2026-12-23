@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LateOrderChoice",
+  "description": "What to do with an order that cannot leave on time.",
+  "type": "object",
+  "required": ["id", "threadId", "questionId", "choice", "author", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "questionId": {
+      "title": "Question",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Question"
+    },
+    "choice": {
+      "title": "What to do",
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "hold",
+          "title": "Hold it until everything is here"
+        },
+        {
+          "const": "split",
+          "title": "Send what we have now"
+        },
+        {
+          "const": "reroute",
+          "title": "Send it by another carrier"
+        },
+        {
+          "const": "refund",
+          "title": "Cancel it and refund"
+        }
+      ]
+    },
+    "tellCustomer": {
+      "title": "Write to the customer",
+      "type": "boolean",
+      "default": true
+    },
+    "note": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Anything the customer should be told."
+    },
+    "author": {
+      "title": "Answered by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Answered at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

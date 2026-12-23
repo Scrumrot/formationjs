@@ -5,6 +5,9 @@ packages:
   # the package pnpm installs for is the folder beside it
   # (examples/golden-app-axum-fullstack/web).
   - "examples/*/web"
+  # Apps made with formation and then written by hand on top. Not examples: an
+  # example is recreated, and these are only ever synced.
+  - "showcase/*"
 # esbuild ships prebuilt binaries and needs its install script to pick the right
 # one; it arrives via vitest, not as a direct dependency.
 allowBuilds:

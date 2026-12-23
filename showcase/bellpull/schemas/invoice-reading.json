@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "InvoiceReading",
+  "description": "What somebody read from an invoice an agent could not.",
+  "type": "object",
+  "required": [
+    "id",
+    "threadId",
+    "questionId",
+    "supplier",
+    "invoiceNumber",
+    "issuedOn",
+    "dueOn",
+    "currency",
+    "lines",
+    "tax",
+    "author",
+    "createdAt"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "questionId": {
+      "title": "Question",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Question"
+    },
+    "supplier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "invoiceNumber": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 40
+    },
+    "issuedOn": {
+      "title": "Issued",
+      "type": "string",
+      "format": "date"
+    },
+    "dueOn": {
+      "title": "Due",
+      "type": "string",
+      "format": "date"
+    },
+    "currency": {
+      "type": "string",
+      "enum": ["EUR", "GBP", "USD"]
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "required": ["what", "amount"],
+        "properties": {
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "tax": {
+      "type": "number",
+      "minimum": 0
+    },
+    "author": {
+      "title": "Answered by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Answered at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

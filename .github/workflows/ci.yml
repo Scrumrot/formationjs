@@ -216,6 +216,11 @@ jobs:
       - name: Golden apps are up to date
         run: git diff --exit-code -- examples/golden-app examples/golden-app-express examples/golden-app-fastify examples/golden-app-oidc examples/golden-app-fullstack examples/golden-app-fullstack-oidc examples/golden-app-fullstack-client-certificate
 
+      # The app in showcase/, which is created once and then only synced. It is
+      # held to what the generator writes today, its own tests and its build.
+      - name: Showcase
+        run: pnpm showcase:check
+
   # The Rust target, in a job of its own: it needs a toolchain the rest does
   # not, and compiling Rust is slow enough to be worth running beside the
   # golden projects above and not after them.

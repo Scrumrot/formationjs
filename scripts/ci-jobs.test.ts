@@ -232,6 +232,8 @@ describe("what a change reaches", () => {
   it("is the examples' job, for an example or what goes through it", () => {
     expect(jobsFor(["examples/golden-app-fullstack-oidc/src/app.ts"])).toEqual(["golden-apps"]);
     expect(jobsFor(["scripts/golden-app.mjs"])).toEqual(["golden-apps"]);
+    expect(jobsFor(["showcase/bellpull/src/web/App.tsx"])).toEqual(["golden-apps"]);
+    expect(jobsFor(["scripts/showcase-check.mjs"])).toEqual(["golden-apps"]);
     expect(jobsFor(["examples/golden-app-axum-oidc/src/main.rs"])).toEqual(["rust"]);
     expect(jobsFor(["examples/golden-rust/spec/recording.test.ts"])).toEqual(["rust"]);
     expect(jobsFor(["scripts/golden-app-rust.mjs"])).toEqual(["rust"]);

@@ -167,6 +167,14 @@ const RULES = [
     jobs: [TS_EXAMPLES],
   },
   {
+    // Made from the same template and by the same emitters as the examples
+    // above, and held in the same job. Its hand-written half reaches nothing
+    // else.
+    why: "the showcase app: it is the generator that wrote half of it that reaches further",
+    under: /^(showcase\/|scripts\/showcase(-kind|-check)?\.mjs$)/,
+    jobs: [TS_EXAMPLES],
+  },
+  {
     // `check` regenerates and tests these. The Rust golden project reads
     // them too: its spec holds the Rust output to the generated TypeScript
     // server, and its forms are written into the forms' example.
