@@ -1,8 +1,10 @@
 import type {
   ContainsField,
   FilterKind,
+  HiddenScope,
   KeyType,
   Operation,
+  OwnScope,
   RangeField,
   RangeKind,
   Resource,
@@ -23,16 +25,19 @@ import {
   suppliedFields,
   supports,
 } from "@formationjs/resource";
-import type { ServerBinding } from "@formationjs/server-kit";
+import type { Kept, ServerBinding } from "@formationjs/server-kit";
 import {
   REVISE_ATTEMPTS,
   access,
+  asksWho,
   dangles,
   keyText,
   needsManaged,
+  nounOf,
   pinned,
   pointingFields,
   refusesImport,
+  replaces,
 } from "@formationjs/server-kit";
 
 import type { MappedColumn } from "./emit-table.js";
@@ -680,6 +685,209 @@ export const listWhereBefore = (resource: Resource, columns: readonly MappedColu
 export const stampExpression = (mapped: MappedColumn): string =>
   mapped.field?.shape.kind === "date" && !isInstant(mapped.field.shape) ? UTC_TODAY : "now()";
 
+// ---- Whose a row is ---------------------------------------------------------
+
+/**
+ * What a statement calls a row of another table where it asks whose that row
+ * is: the record a field points at (`SEEN_ROW`), and the record a record is
+ * seen through (`THROUGH_ROW`). Names no table has, as `AT` and `ROW` below
+ * are and for their reason: a table's name is letters, digits and
+ * underscores, and a table of the same name would be what the statement read
+ * in its place. Two, because one is asked inside the other where a field
+ * points at a record that is itself seen through another.
+ */
+const SEEN_ROW = `"formation:seen"`;
+const THROUGH_ROW = `"formation:through"`;
+
+/** A resource's key column, as SQL names it. */
+const keyColumnOf = (resource: Resource): string =>
+  ident(mappedColumns(resource).find((mapped) => isKey(resource, mapped))?.column.name ?? "id");
+
+/**
+ * The caller's subject as a statement has it, in the parameter numbered `at`.
+ *
+ * Always a parameter of its own, cast where it stands, and never inside the
+ * `($n is null or ...)` a filter is written as. A blank there is how a filter
+ * says "not narrowed", and a subject that could be read that way would be
+ * every record handed to nobody in particular. Here a blank makes the test
+ * null, which no row passes.
+ */
+const subjectAt = (at: number): string => `$${at}::text`;
+
+/**
+ * Whether a row is a caller's by a field of its own, as a test. `row` is what
+ * the statement calls the row: the table's own name, or one of the two above.
+ * Never left unsaid, since the test may stand inside a question about another
+ * table that has a column of the same name.
+ *
+ * Text is compared as it is held, code point for code point, which is what
+ * `===` and `includes` do over the same values in memory: a subject is not
+ * folded, trimmed or normalised on its way in, and two that differ at all are
+ * two callers.
+ */
+const ownTerm = (scope: OwnScope, resource: Resource, row: string, subject: string): string => {
+  const column = `${row}.${columnOf(mappedColumns(resource), scope.field)}`;
+
+  // No `default`: a new kind of rule has to say what a database is asked for it.
+  switch (scope.kind) {
+    case "caller-field":
+      return `${column} = ${subject}`;
+    case "list-field":
+      return `${subject} = any(${column})`;
+  }
+};
+
+/**
+ * Whether a row is a caller's to see, as a test: by a field of its own, or by
+ * the row its field points at.
+ *
+ * That other row is asked about in the same statement, and not read first.
+ * Nothing here holds a transaction open (the module is handed a pool), so a
+ * rule read in one statement and acted on in the next would be acted on after
+ * it had changed: a caller taken off a thread between the two would be handed
+ * its messages once more. One statement asks and answers in one step.
+ */
+const scopeTerm = (
+  scope: HiddenScope,
+  resource: Resource,
+  row: string,
+  subject: string,
+): string => {
+  // No `default`: a new kind of rule has to say what a database is asked for it.
+  switch (scope.kind) {
+    case "caller-field":
+    case "list-field":
+      return ownTerm(scope, resource, row, subject);
+    case "through":
+      return `exists (select from ${ident(tableName(scope.to))} as ${THROUGH_ROW} where ${THROUGH_ROW}.${keyColumnOf(scope.to)} = ${row}.${columnOf(mappedColumns(resource), scope.field)} and ${ownTerm(scope.scope, scope.to, THROUGH_ROW, subject)})`;
+  }
+};
+
+/**
+ * Whether a value a write is about to store in a field names a record there
+ * is, as a test, and where `scoped` is given, one its caller is given too.
+ * `value` is the parameter the write stores, cast to its column's type. A
+ * blank names nothing and passes.
+ *
+ * One test for both, because the two must be one answer: a caller told
+ * "there is no such record" for a key that is free, and anything else for a
+ * key that is somebody's, has been told which keys are somebody's.
+ *
+ * `own` is the key of the record being written, where the field may hold
+ * it: a record may name itself, and is not there to be found until it is
+ * stored.
+ */
+const namesOne = (
+  target: Readonly<{ table: string; key: string }>,
+  value: string,
+  scoped?: string,
+  own?: string,
+): string =>
+  `(${value} is null or ${own === undefined ? "" : `${value} is not distinct from ${own} or `}exists (select from ${target.table} as ${SEEN_ROW} where ${SEEN_ROW}.${target.key} = ${value}${scoped === undefined ? "" : ` and ${scoped}`}))`;
+
+/** A field that holds the key of a record not every caller is given, as a test of a value: see `namesOne`. */
+const seenTerm = (
+  seen: Kept["seen"][number],
+  value: string,
+  subject: string,
+  own?: string,
+): string =>
+  namesOne(
+    { table: ident(tableName(seen.to)), key: keyColumnOf(seen.to) },
+    value,
+    scopeTerm(seen.scope, seen.to, SEEN_ROW, subject),
+    own,
+  );
+
+/**
+ * What a write is asked about before it is made, where a field of it names a
+ * record not every caller is given: every field a client writes that holds
+ * another record's key, in the order the resource has them, each with its
+ * column and with the rule for the records it points at where there is one.
+ *
+ * Every such field and not only the ones with a rule, so that the first field
+ * found wanting is the first in that order, which is the one the in-memory
+ * repository answers with. Asked only about the ones with a rule, a write
+ * wrong in two fields would name one of them in memory and the other here.
+ *
+ * One of them may name the record that is being written: a field that points
+ * at the resource's own records, where the key is the client's (`own`). That
+ * record is not there to be found until the write has stored it, so the
+ * question of such a field is also handed the key being written, and passes
+ * a value that is it. It was once left out and the foreign key left to answer
+ * for it, which put it last whatever the order was: a write wrong in it and
+ * in a later field named the later one here, and the earlier one in memory.
+ */
+const askedFields = (
+  resource: Resource,
+  kept: Kept,
+): readonly Readonly<{
+  mapped: MappedColumn;
+  target: Readonly<{ table: string; key: string }>;
+  seen: Kept["seen"][number] | undefined;
+  own: boolean;
+}>[] => {
+  const columns = mappedColumns(resource);
+  const written = pointingFields(resource).map((reference) => reference.field);
+
+  return pointingColumns(resource)
+    .filter((pointing) => written.includes(pointing.field))
+    .flatMap((pointing) => {
+      const mapped = columns.find((candidate) => candidate.column.field === pointing.field);
+
+      return mapped === undefined
+        ? []
+        : [
+            {
+              mapped,
+              target: { table: ident(pointing.table), key: ident(pointing.key) },
+              seen: kept.seen.find((reference) => reference.field === pointing.field),
+              own: pointing.table === tableName(resource) && resource.key.mintedBy === "client",
+            },
+          ];
+    });
+};
+
+/** Whether a write's question is handed the key being written: see `askedFields`. */
+const asksOwnKey = (resource: Resource, kept: Kept): boolean =>
+  askedFields(resource, kept).some(({ own }) => own);
+
+/**
+ * The statement that says, of a write that stored nothing or is about to be
+ * made, which field of it names a record there is not or one its caller is
+ * not given: a column for each of `askedFields`, numbered from 0 in their
+ * order, true where the field passes. One parameter for each, in the same
+ * order, then the key of the record being written where a field may hold it
+ * (`asksOwnKey`), and the caller's subject last.
+ */
+const seenSql = (resource: Resource, kept: Kept): string => {
+  const asked = askedFields(resource, kept);
+  const inward = asksOwnKey(resource, kept);
+  const key = mappedColumns(resource).find((mapped) => isKey(resource, mapped));
+  const ownKey = `$${asked.length + 1}::${key?.column.type ?? "text"}`;
+  const subject = subjectAt(asked.length + (inward ? 2 : 1));
+
+  return `select ${asked
+    .map(({ mapped, target, seen, own }, index) => {
+      const value = `$${index + 1}::${mapped.column.type}`;
+      const itself = own ? ownKey : undefined;
+
+      return `${seen === undefined ? namesOne(target, value, undefined, itself) : seenTerm(seen, value, subject, itself)} as "${index}"`;
+    })
+    .join(", ")}`;
+};
+
+/** The columns a create fills with who is calling, and what it fills them with. */
+const stampColumns = (
+  kept: Kept | undefined,
+  columns: readonly MappedColumn[],
+): readonly Written[] =>
+  (kept?.stamps ?? []).flatMap((stamp) =>
+    columns
+      .filter((mapped) => mapped.column.field === stamp.name)
+      .map((mapped) => ({ mapped, value: "subject" })),
+  );
+
 type Statements = Readonly<{
   /** Constant declarations, in the order they are emitted. */
   declarations: readonly string[];
@@ -690,11 +898,55 @@ type Statements = Readonly<{
   updates: boolean;
 }>;
 
-const statements = (resource: Resource, sortName: string): Statements => {
+const statements = (resource: Resource, sortName: string, kept?: Kept): Statements => {
   const columns = mappedColumns(resource);
   const table = ident(tableName(resource));
   const keyColumn = ident(columns.find((mapped) => isKey(resource, mapped))?.column.name ?? "id");
-  const created = [...inputColumns(resource, columns), ...suppliedColumns(resource, columns)];
+  const created = [
+    ...inputColumns(resource, columns),
+    ...suppliedColumns(resource, columns),
+    ...stampColumns(kept, columns),
+  ];
+  // Whose a row is, as one more test of a `where`, the caller's subject in the
+  // parameter numbered `at`: nothing where every row is every caller's, so
+  // that such a resource's statements are the text they always were. Each
+  // statement below that finds a row by its key, or many by a filter, says it
+  // again for itself. None of them leaves it to a statement that ran before.
+  const whose = (at: number): string | undefined =>
+    kept?.read === undefined ? undefined : scopeTerm(kept.read, resource, table, subjectAt(at));
+  const mine = (at: number): string => (kept?.read === undefined ? "" : ` and ${whose(at)}`);
+  const seen = kept?.seen ?? [];
+  // The same question of what a write is about to store in a field that names
+  // a record not every caller is given, the value in the parameter the write
+  // stores it from.
+  //
+  // `unmoved` is for a write over a row there is: a field the write leaves as
+  // the row has it passes unasked. Its caller was shown that key by the record
+  // itself, and is naming nothing: asked, somebody who had lost sight of what
+  // a record of theirs points at could change no other field of it either.
+  // The row a `where` reads is the row as it was, which the same statement
+  // pins by its version, so "as the row has it" cannot have changed.
+  const seenOf = (
+    written: readonly Written[],
+    first: number,
+    subject: number,
+    unmoved: boolean,
+  ): readonly string[] =>
+    seen.flatMap((reference) => {
+      const at = written.findIndex((entry) => entry.mapped.column.field === reference.field);
+      const entry = written[at];
+
+      if (entry === undefined) return [];
+
+      const value = `$${at + first}::${entry.mapped.column.type}`;
+      const term = seenTerm(reference, value, subjectAt(subject));
+
+      return [
+        unmoved
+          ? `(${table}.${ident(entry.mapped.column.name)} is not distinct from ${value} or ${term})`
+          : term,
+      ];
+    });
   // The address names the record, so a replace never rewrites the key, even
   // one the client minted and so sends as part of its input.
   const replaced = inputColumns(resource, columns).filter(
@@ -729,11 +981,27 @@ const statements = (resource: Resource, sortName: string): Statements => {
   // takes the same parameters under the same numbers.
   const paged = narrowingParameters(resource);
 
-  const picked = `select \${COLUMNS} from ${table}${listWhereBefore(resource, columns)}`;
+  // The caller's subject is a list's last parameter, after the place, and a
+  // count's last, after what narrows it: nothing that was numbered before
+  // there was a subject is numbered differently for one.
+  const listed = whose(placeParameter(resource) + 1);
+  const picked = `select \${COLUMNS} from ${table}${listWhereBefore(resource, columns)}${
+    listed === undefined ? "" : ` ${listed} and`
+  }`;
+  const counted = whose(paged + 1);
   const sliced = `limit $${paged + 1} offset $${paged + 2}`;
   const orders = sortOrders(resource, columns);
 
-  const held = `const HELD = ${template(`select \${COLUMNS}, xmin::text as "xmin" from ${table} where ${keyColumn} = $1`)};`;
+  const held = `const HELD = ${template(`select \${COLUMNS}, xmin::text as "xmin" from ${table} where ${keyColumn} = $1${mine(2)}`)};`;
+  // What a revise's statement asks besides the row's version: that the row is
+  // still its caller's, and that what it now points at is, where the write
+  // moves it. Asked by the statement that writes, so that neither can have
+  // changed between the asking and the writing.
+  const revising = [
+    mine(replaced.length + 3),
+    ...seenOf(replaced, 2, replaced.length + 3, true).map((term) => ` and ${term}`),
+  ].join("");
+  const creating = seenOf(created, 1, created.length + 1, false);
 
   const byOperation: Readonly<Record<Operation, readonly string[]>> = {
     list: [
@@ -751,7 +1019,22 @@ const statements = (resource: Resource, sortName: string): Statements => {
       "// comparison is what `order by` compares, the place's put through the same",
       "// expression as the column's, so a page starts where the order says it does.",
       `const LIST = ${template(`${picked} ${listAfter(resource, columns)} order by ${order} ${sliced}`)};`,
-      `const COUNT = ${template(`select count(*) as "total" from ${table}${where}`)};`,
+      ...(kept?.read === undefined
+        ? []
+        : [
+            "// Counted with whose a row is in the same `where` as the list's own: a total",
+            "// taken over every row would say how many there are that the caller is not",
+            "// given, and narrowed by a filter, whether one of them holds a value.",
+          ]),
+      `const COUNT = ${template(
+        `select count(*) as "total" from ${table}${
+          counted === undefined
+            ? where
+            : where === ""
+              ? ` where ${counted}`
+              : `${where} and ${counted}`
+        }`,
+      )};`,
       "",
       "// The list in an order that was asked for: the statement above, but for what",
       "// follows `order by` and the test for what follows a place in that order.",
@@ -777,26 +1060,49 @@ const statements = (resource: Resource, sortName: string): Statements => {
     ],
     read: [],
     create: [
+      ...(creating.length === 0
+        ? []
+        : [
+            "// The insert asks for itself whether its caller is given what the new row",
+            "// points at, and stores nothing where they are not: `select` in place of",
+            "// `values`, with the question as its `where`. Asked first and stored after,",
+            "// in two statements, a row could be stored pointing at a record the caller",
+            "// had been taken off in between.",
+          ]),
       `const CREATE = ${template(
         [
           created.length === 0
             ? `insert into ${table} default values`
-            : `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nvalues (${created.map((written, index) => placeholder(written.mapped, index + 1)).join(", ")})`,
+            : creating.length > 0
+              ? `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nselect ${created.map((written, index) => placeholder(written.mapped, index + 1)).join(", ")}\nwhere ${creating.join(" and ")}`
+              : `insert into ${table} (${created.map((written) => ident(written.mapped.column.name)).join(", ")})\nvalues (${created.map((written, index) => placeholder(written.mapped, index + 1)).join(", ")})`,
           // A key the client mints can already be taken. Doing nothing and
           // returning no row turns that into a result, with no error code to parse.
           ...(resource.key.mintedBy === "client" ? [`on conflict (${keyColumn}) do nothing`] : []),
           "returning ${COLUMNS}",
         ].join("\n"),
       )};`,
-      `const CREATE_ALL = ${template(createAllSql(resource))};`,
+      ...(creating.length > 0 && resource.key.mintedBy === "client"
+        ? [
+            "// Whether a key is held: asked where a create stored nothing, to say why.",
+            `const TAKEN = ${template(`select 1 as "taken" from ${table} where ${keyColumn} = $1`)};`,
+          ]
+        : []),
+      `const CREATE_ALL = ${template(createAllSql(resource, kept))};`,
     ],
     update:
       assignments.length === 0
         ? []
         : [
-            `const UPDATE = ${template(
-              `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1\nreturning \${COLUMNS}`,
-            )};`,
+            // No replace that is told a key and a body and shown nothing, where
+            // anything is asked of the record or of who writes it (`replaces`).
+            ...(replaces(kept)
+              ? [
+                  `const UPDATE = ${template(
+                    `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1\nreturning \${COLUMNS}`,
+                  )};`,
+                ]
+              : []),
             // A revise reads a row and writes over that row and no other. `xmin`
             // is the transaction that wrote the row as it stands, so it is the
             // row's version, kept by Postgres itself: any write gives the row a
@@ -808,16 +1114,24 @@ const statements = (resource: Resource, sortName: string): Statements => {
             // given another (see `SYSTEM_COLUMNS` where columns are named).
             held,
             `const REVISE = ${template(
-              `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1 and xmin::text = $${replaced.length + 2}\nreturning \${COLUMNS}`,
+              `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1 and xmin::text = $${replaced.length + 2}${revising}\nreturning \${COLUMNS}`,
             )};`,
           ],
     delete: [
-      `const REMOVE = ${template(`delete from ${table} where ${keyColumn} = $1 returning ${keyColumn}`)};`,
+      // The remove that is asked nothing. Not written where a rule says whose
+      // a record is to delete: that is asked in `parting`, which is then
+      // always handed over, and a statement nothing reaches would be a
+      // delete with no rule in it, waiting to be called.
+      ...(kept?.delete === undefined
+        ? [
+            `const REMOVE = ${template(`delete from ${table} where ${keyColumn} = $1${mine(2)} returning ${keyColumn}`)};`,
+          ]
+        : []),
       // A remove that is asked whether it may reads the row and removes that
       // row and no other, by the version a revise goes by. The statement that
       // reads is the revise's own where there is one.
       ...(supports(resource, "update") && assignments.length > 0 ? [] : [held]),
-      `const REMOVE_HELD = ${template(`delete from ${table} where ${keyColumn} = $1 and xmin::text = $2 returning ${keyColumn}`)};`,
+      `const REMOVE_HELD = ${template(`delete from ${table} where ${keyColumn} = $1 and xmin::text = $2${mine(3)} returning ${keyColumn}`)};`,
     ],
   };
   const reads =
@@ -834,7 +1148,18 @@ const statements = (resource: Resource, sortName: string): Statements => {
         : []),
       ...resource.operations.flatMap((operation) => byOperation[operation]),
       ...(reads
-        ? [`const READ = ${template(`select \${COLUMNS} from ${table} where ${keyColumn} = $1`)};`]
+        ? [
+            `const READ = ${template(`select \${COLUMNS} from ${table} where ${keyColumn} = $1${mine(2)}`)};`,
+          ]
+        : []),
+      ...(kept !== undefined && kept.seen.length > 0
+        ? [
+            "// Which field of a write names a record there is not, or one its caller is",
+            "// not given: a column for each field that holds another record's key, in",
+            "// their order and numbered from 0, true where the field passes. The two are",
+            "// one test, so that they are one answer.",
+            `const SEEN = ${template(seenSql(resource, kept))};`,
+          ]
         : []),
     ],
     createValues: created.map((written) => written.value),
@@ -889,15 +1214,27 @@ const freeOf = (tables: readonly string[], name: string): string =>
  * every key in a file refused as taken, by the file itself, and one that
  * pointed at such a table had every record refused as pointing at nothing.
  * So each is chosen against the tables the statement reads, the resource's
- * own and every one a field of it points at, and is made longer until it is
- * none of them.
+ * own, every one a field of it points at and every one a rule is asked
+ * through, and is made longer until it is none of them.
+ *
+ * The last are a step further off than any field points: a reaction names a
+ * message, and whether its caller is given the message is asked of the
+ * message's thread. A thread table called `sent` was read there as the file,
+ * and the file answered whether its own sender was on the thread.
  *
  * Exported for the Rust repository, whose statement takes the same steps.
  */
 export const createAllNames = (
   resource: Resource,
+  kept?: Kept,
 ): Readonly<{ sent: string; refused: string; stored: string }> => {
-  const tables = [tableName(resource), ...pointingColumns(resource).map(({ table }) => table)];
+  const tables = [
+    tableName(resource),
+    ...pointingColumns(resource).map(({ table }) => table),
+    ...(kept?.seen ?? []).flatMap((seen) =>
+      seen.scope.kind === "through" ? [tableName(seen.scope.to)] : [],
+    ),
+  ];
 
   return {
     sent: ident(freeOf(tables, "sent")),
@@ -955,19 +1292,42 @@ const refusal = (kind: keyof typeof IMPORT_REFUSALS, field?: string): string =>
  * the key taken, the record pointed at gone. The table then refuses the whole
  * statement, nothing is stored, and the repository asks again.
  *
+ * Handed what is kept of who is calling (`kept`), the statement takes the
+ * caller's subject as a second parameter. A field that names a record not
+ * every caller is given is asked whether this caller is given it, in the
+ * question that already asks whether there is one, so that the two are one
+ * refusal: a file is no way to learn which keys are somebody's. And a column
+ * a create fills with who is calling is among those it writes, the value in
+ * each row put there by the repository and by nothing a file said. Whether a
+ * key is taken is asked of every row whoever is calling: a key a client
+ * chooses is never one of a resource whose records are not everybody's.
+ *
  * Exported for the Rust repository, which runs the same statement.
  */
-export const createAllSql = (resource: Resource): string => {
+export const createAllSql = (resource: Resource, kept?: Kept): string => {
   const columns = mappedColumns(resource);
   const table = ident(tableName(resource));
   const keyColumn = ident(columns.find((mapped) => isKey(resource, mapped))?.column.name ?? "id");
-  const created = [...inputColumns(resource, columns), ...suppliedColumns(resource, columns)];
+  const created = [
+    ...inputColumns(resource, columns),
+    ...suppliedColumns(resource, columns),
+    ...stampColumns(kept, columns),
+  ];
+  // Whether the caller is given the row a field points at, where not every
+  // caller is: one more test of the row found, which the statement calls "held".
+  const givenBy = (field: string): string => {
+    const seen = kept?.seen.find((reference) => reference.field === field);
+
+    return seen === undefined
+      ? ""
+      : ` and ${scopeTerm(seen.scope, seen.to, `"held"`, subjectAt(2))}`;
+  };
   const written = pointingFields(resource).map((reference) => reference.field);
   // A record may point at itself, where its key is the client's: the row is
   // there by the time a foreign key looks.
   const own = (to: string): boolean =>
     to === tableName(resource) && resource.key.mintedBy === "client";
-  const { sent, refused, stored } = createAllNames(resource);
+  const { sent, refused, stored } = createAllNames(resource, kept);
   const reasons = [
     ...(resource.key.mintedBy === "client"
       ? [
@@ -979,7 +1339,7 @@ export const createAllSql = (resource: Resource): string => {
       .filter((pointing) => written.includes(pointing.field))
       .map(
         (pointing) =>
-          `when ${sent}.${ident(pointing.column)} is not null${own(pointing.table) ? ` and ${sent}.${ident(pointing.column)} is distinct from ${sent}.${keyColumn}` : ""} and not exists (select from ${ident(pointing.table)} as "held" where "held".${ident(pointing.key)} = ${sent}.${ident(pointing.column)}) then ${refusal("dangling", pointing.field)}`,
+          `when ${sent}.${ident(pointing.column)} is not null${own(pointing.table) ? ` and ${sent}.${ident(pointing.column)} is distinct from ${sent}.${keyColumn}` : ""} and not exists (select from ${ident(pointing.table)} as "held" where "held".${ident(pointing.key)} = ${sent}.${ident(pointing.column)}${givenBy(pointing.field)}) then ${refusal("dangling", pointing.field)}`,
       ),
   ];
   const names = created.map((entry) => ident(entry.mapped.column.name));
@@ -1012,18 +1372,24 @@ const sqlText = (text: string): string => `'${text.replace(/'/g, "''")}'`;
  * write. A document is its value and not its text, and a value left out is
  * left out, which the table reads as its blank.
  */
-const createAllObject = (resource: Resource): string => {
+const createAllObject = (resource: Resource, kept?: Kept): string => {
   const columns = mappedColumns(resource);
   const entries = [
-    ...inputColumns(resource, columns).map((entry) => ({ entry, source: "input" })),
-    ...suppliedColumns(resource, columns).map((entry) => ({ entry, source: "supplied" })),
+    ...inputColumns(resource, columns).map((entry) => ({
+      entry,
+      value: access("input", entry.mapped.column.field),
+    })),
+    ...suppliedColumns(resource, columns).map((entry) => ({
+      entry,
+      value: access("supplied", entry.mapped.column.field),
+    })),
+    // Who is calling, last, under a name no field a client writes has: the
+    // column of a field only the server fills.
+    ...stampColumns(kept, columns).map((entry) => ({ entry, value: entry.value })),
   ];
 
   return `{ ${entries
-    .map(
-      ({ entry, source }) =>
-        `${quote(entry.mapped.column.name)}: ${access(source, entry.mapped.column.field)}`,
-    )
+    .map(({ entry, value }) => `${quote(entry.mapped.column.name)}: ${value}`)
     .join(", ")} }`;
 };
 
@@ -1171,165 +1537,340 @@ const PLACE_BOUND: readonly string[] = [
 /** The statement a list runs: its own, or the one for the order that was asked for. */
 const LISTED = "sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0]";
 
+/**
+ * The lines that ask, inside the repository, which field of a write names a
+ * record there is not or one its caller is not given (`seenSql`): written
+ * where a field of the resource names a record not every caller is given.
+ */
+const unseenFunction = (resource: Resource, server: ServerBinding): readonly string[] => {
+  const kept = server.kept;
+
+  if (kept === undefined || kept.seen.length === 0) return [];
+
+  const asked = askedFields(resource, kept);
+  const inward = asksOwnKey(resource, kept);
+  const revised = supports(resource, "update");
+  // Whether a field holds what the record held: a uuid whatever case it was
+  // sent in, which is how the column compares one.
+  const unmoved = ({ mapped }: (typeof asked)[number]): string => {
+    const field = mapped.column.field;
+    const was = keyText(field) === field ? `held?.${field}` : `held?.[${quote(field)}]`;
+    const sent = access("input", field);
+
+    return mapped.column.type === "uuid"
+      ? `${was}?.toLowerCase() !== ${sent}?.toLowerCase()`
+      : `${was} !== ${sent}`;
+  };
+
+  return [
+    "/**",
+    " * The first field of a write, in the order a record has them, that names a",
+    " * record there is not or one this caller is not given. One answer for the two:",
+    " * a caller told apart which it was would have been told which keys are",
+    " * somebody's.",
+    ...(inward
+      ? [
+          " *",
+          " * `own` is the key of the record being written. A field may hold it: a",
+          " * record may name itself, and is not there to be found until it is stored.",
+        ]
+      : []),
+    ...(revised
+      ? [
+          " *",
+          " * `held` is the record a revise writes over. A field of a record not every",
+          " * caller is given that the write leaves as `held` has it is not asked about:",
+          " * the record showed its caller that key, and they are naming nothing new.",
+        ]
+      : []),
+    " */",
+    `const unseen = async (subject: string, input: ${server.names.inputType}${inward ? `, own: ${server.names.keyType}` : ""}${revised ? `, held?: ${server.names.recordType}` : ""}): Promise<${server.names.referenceType} | undefined> => {`,
+    `const [seen] = await rows(SEEN, [${[...asked.map(({ mapped }) => writeValue(mapped, "input")), ...(inward ? ["own"] : []), "subject"].join(", ")}]);`,
+    "",
+    `return ${asked
+      .map(
+        (entry, index) =>
+          `seen?.["${index}"] !== true${revised && entry.seen !== undefined ? ` && ${unmoved(entry)}` : ""} ? ${quote(entry.mapped.column.field)} :`,
+      )
+      .join(" ")} undefined;`,
+    "};",
+    "",
+  ];
+};
+
 const methods = (
   resource: Resource,
   built: Statements,
   server: ServerBinding,
-): Readonly<Record<Operation, readonly string[]>> => ({
-  list: !narrowsList(resource)
-    ? [
-        "list: async ({ limit, offset, after, sort }) => {",
-        ...PLACE_BOUND,
-        "const [items, counted] = await Promise.all([",
-        `rows(${LISTED}, [limit, offset, from]),`,
-        "rows(COUNT),",
-        "]);",
-        "",
-        `return { items: items.map(toRecord), total: Number(counted[0]?.["total"] ?? 0) };`,
-        "},",
-      ]
-    : [
-        "list: async ({ limit, offset, after, filter = {}, sort }) => {",
-        rangeFields(resource).length === 0 && containsFields(resource).length === 0
-          ? "// One value for each filter, and null where the list is not narrowed by it:"
-          : containsFields(resource).length === 0
-            ? "// One value for each filter and each end of a range, and null where the list is not narrowed by it:"
-            : rangeFields(resource).length === 0
-              ? "// One value for each filter and each `.contains`, and null where the list is not narrowed by it:"
-              : "// One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:",
-        "// the statement is the same text whatever was asked.",
-        `const narrowed = [${[
-          ...filterFields(resource).map(({ name }) => name),
-          ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
-          ...containsFields(resource).map(({ parameter }) => parameter),
+): Readonly<Record<Operation, readonly string[]>> => {
+  const kept = server.kept;
+  const asks = asksWho(kept);
+  const points = (kept?.seen.length ?? 0) > 0;
+  // A method asked as somebody takes the caller's subject first, and a
+  // statement that asks whose a row is takes it last. Both are nothing where
+  // every record is every caller's, and the lines below are then the lines
+  // they were.
+  const who = (asked: boolean, rest: string): string =>
+    asked ? ["subject", ...(rest === "" ? [] : [rest])].join(", ") : rest;
+  const typedWho = (asked: boolean): string => (asked ? "subject: string, " : "");
+  const whose = kept?.read === undefined ? "" : ", subject";
+  const hides = kept?.read !== undefined;
+  // What a create binds besides who is calling: the input's values and the
+  // app's own. `input` is named only where one of them is read.
+  const takesInput =
+    built.createValues.length > (kept?.stamps.length ?? 0) || needsManaged(resource);
+  const firstSeen = kept?.seen[0]?.field;
+  // The key of the record being written, where the question of a write is
+  // handed it (`asksOwnKey`): what a create was sent, and what a revise is of.
+  const inward = kept !== undefined && points && asksOwnKey(resource, kept);
+  const sentKey = inward ? `, ${access("input", resource.key.name)}` : "";
+
+  return {
+    list: !narrowsList(resource)
+      ? [
+          `list: async (${who(asks.list, "{ limit, offset, after, sort }")}) => {`,
+          ...PLACE_BOUND,
+          "const [items, counted] = await Promise.all([",
+          `rows(${LISTED}, [limit, offset, from${whose}]),`,
+          hides ? "rows(COUNT, [subject])," : "rows(COUNT),",
+          "]);",
+          "",
+          `return { items: items.map(toRecord), total: Number(counted[0]?.["total"] ?? 0) };`,
+          "},",
         ]
-          .map((name) => `${access("filter", name)} ?? null`)
-          .join(", ")}];`,
-        ...PLACE_BOUND,
-        "const [items, counted] = await Promise.all([",
-        `rows(${LISTED}, [...narrowed, limit, offset, from]),`,
-        "rows(COUNT, narrowed),",
-        "]);",
-        "",
-        `return { items: items.map(toRecord), total: Number(counted[0]?.["total"] ?? 0) };`,
-        "},",
-      ],
-  read: [
-    "read: async (id) => {",
-    "const [row] = await rows(READ, [id]);",
-    "",
-    "return row === undefined ? undefined : toRecord(row);",
-    "},",
-  ],
-  create: guarded(
-    // The input is named only where it is read. Where every field is the
-    // server's, the insert is `default values` and takes nothing from it, and
-    // a parameter nothing reads does not compile under `noUnusedParameters`.
-    // A value is the input's or the app's own function's, and that function is
-    // handed the input, so one value of either kind means it is read.
-    `create: async (${built.createValues.length > 0 || needsManaged(resource) ? "input" : ""})`,
-    [
-      ...(needsManaged(resource) ? ["const supplied = options.managed(input);"] : []),
-      `const [row] = await rows(CREATE, [${built.createValues.join(", ")}]);`,
+      : [
+          `list: async (${who(asks.list, "{ limit, offset, after, filter = {}, sort }")}) => {`,
+          rangeFields(resource).length === 0 && containsFields(resource).length === 0
+            ? "// One value for each filter, and null where the list is not narrowed by it:"
+            : containsFields(resource).length === 0
+              ? "// One value for each filter and each end of a range, and null where the list is not narrowed by it:"
+              : rangeFields(resource).length === 0
+                ? "// One value for each filter and each `.contains`, and null where the list is not narrowed by it:"
+                : "// One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:",
+          "// the statement is the same text whatever was asked.",
+          `const narrowed = [${[
+            ...filterFields(resource).map(({ name }) => name),
+            ...rangeFields(resource).flatMap(({ from, to }) => [from, to]),
+            ...containsFields(resource).map(({ parameter }) => parameter),
+          ]
+            .map((name) => `${access("filter", name)} ?? null`)
+            .join(", ")}];`,
+          ...PLACE_BOUND,
+          "const [items, counted] = await Promise.all([",
+          `rows(${LISTED}, [...narrowed, limit, offset, from${whose}]),`,
+          hides ? "rows(COUNT, [...narrowed, subject])," : "rows(COUNT, narrowed),",
+          "]);",
+          "",
+          `return { items: items.map(toRecord), total: Number(counted[0]?.["total"] ?? 0) };`,
+          "},",
+        ],
+    read: [
+      `read: async (${who(asks.read, "id")}) => {`,
+      `const [row] = await rows(READ, [id${whose}]);`,
       "",
-      `return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };`,
+      "return row === undefined ? undefined : toRecord(row);",
+      "},",
     ],
-    dangles(resource) ? { by: "pointing", result: server.names.createResultType } : undefined,
-  ).concat(createAllMethod(resource, server)),
-  update: built.updates
-    ? [
-        // The same, for a replace that sets a stamp and nothing a client sent.
-        ...guarded(
-          `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")})`,
-          [
-            `const [row] = await rows(UPDATE, [${["id", ...built.updateValues].join(", ")}]);`,
-            "",
-            `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
-          ],
-          dangles(resource) ? { by: "pointing", result: server.names.updateResultType } : undefined,
-        ),
-        `revise: async <Refusal>(id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => ${
-          dangles(resource) ? `pointing<${server.names.revisionType}<Refusal>>(async () => {` : "{"
-        }`,
-        `const attempt = async (left: number): Promise<${server.names.revisionType}<Refusal>> => {`,
-        "const [held] = await rows(HELD, [id]);",
+    create: guarded(
+      // The input is named only where it is read. Where every field is the
+      // server's, the insert is `default values` and takes nothing from it, and
+      // a parameter nothing reads does not compile under `noUnusedParameters`.
+      // A value is the input's or the app's own function's, and that function is
+      // handed the input, so one value of either kind means it is read.
+      `create: async (${who(asks.create, takesInput ? "input" : "")})`,
+      [
+        ...(needsManaged(resource) ? ["const supplied = options.managed(input);"] : []),
+        `const [row] = await rows(CREATE, [${[...built.createValues, ...(points ? ["subject"] : [])].join(", ")}]);`,
         "",
-        `if (held === undefined) return { kind: "missing" };`,
-        "",
-        "const changed = await change(toRecord(held));",
-        "",
-        `if (changed.kind === "refuse") return { kind: "refused", refusal: changed.refusal };`,
-        "",
-        ...(built.updateValues.length > 0 ? ["const input = changed.input;"] : []),
-        "// Written only over the row `change` was shown: the update asks for the",
-        "// version that was read, and finds no row when another write came between.",
-        `const [row] = await rows(REVISE, [${["id", ...built.updateValues, `held["xmin"]`].join(", ")}]);`,
-        "",
-        `if (row !== undefined) return { kind: "revised", record: toRecord(row) };`,
-        "",
-        "// The row changed or went while `change` was deciding. It is asked again,",
-        "// about what is held now; a row that went is then missing.",
-        `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
-        "};",
-        "",
-        "return attempt(ATTEMPTS);",
-        dangles(resource) ? "})," : "},",
-      ]
-    : [
-        // Nothing in this resource is a client's to change, so replacing a
-        // record changes nothing and answers with the record as it stands.
-        "update: async (id) => {",
-        "const [row] = await rows(READ, [id]);",
-        "",
-        `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
-        "},",
-        // And a revise has nothing to write over, so nothing can come between:
-        // `change` is still asked, because what it refuses is still refused.
-        `revise: async <Refusal>(id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => {`,
-        "const [row] = await rows(READ, [id]);",
-        "",
-        `if (row === undefined) return { kind: "missing" };`,
-        "",
-        "const record = toRecord(row);",
-        "const changed = await change(record);",
-        "",
-        `return changed.kind === "refuse"`,
-        `? { kind: "refused", refusal: changed.refusal }`,
-        `: { kind: "revised", record };`,
-        "},",
+        ...(!points
+          ? [
+              `return row === undefined ? { kind: "conflict" } : { kind: "created", record: toRecord(row) };`,
+            ]
+          : [
+              `if (row !== undefined) return { kind: "created", record: toRecord(row) };`,
+              "",
+              ...(resource.key.mintedBy === "client"
+                ? [
+                    "// Nothing was stored: the key is taken, or a field names a record this",
+                    "// caller is not given. The key is asked about first, which is the order the",
+                    "// in-memory repository asks in.",
+                    `if ((await rows(TAKEN, [${access("input", resource.key.name)}])).length > 0) return { kind: "conflict" };`,
+                    "",
+                    `const astray = await unseen(subject, input${sentKey});`,
+                    "",
+                    "// Neither, by now: a write of somebody else's came and went between the two",
+                    "// statements. Answered as the key's doing, which is what storing nothing",
+                    "// has always meant here.",
+                    `return astray === undefined ? { kind: "conflict" } : { kind: "dangling", field: astray };`,
+                  ]
+                : [
+                    "// Nothing was stored, and the key is the table's own: a field names a",
+                    "// record there is not, or one this caller is not given. Which field is",
+                    "// asked now. Where every field passes by now, somebody else's write came",
+                    "// between, and the answer is still what the insert met.",
+                    `return { kind: "dangling", field: (await unseen(subject, input${sentKey})) ?? ${quote(firstSeen ?? "")} };`,
+                  ]),
+            ]),
       ],
-  delete: [
-    `remove: async <Refusal>(id: ${server.names.keyType}, parting?: ${server.names.partingType}<Refusal>) => ${
-      pinned(resource) ? `releasing<${server.names.removalType}<Refusal>>(async () => {` : "{"
-    }`,
-    "// With nothing to ask, one statement: it finds the row or it does not.",
-    "if (parting === undefined)",
-    `return (await rows(REMOVE, [id])).length > 0 ? { kind: "removed" } : { kind: "missing" };`,
-    "",
-    `const attempt = async (left: number): Promise<${server.names.removalType}<Refusal>> => {`,
-    "const [held] = await rows(HELD, [id]);",
-    "",
-    `if (held === undefined) return { kind: "missing" };`,
-    "",
-    "const parted = await parting(toRecord(held));",
-    "",
-    `if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };`,
-    "",
-    "// Removed only if it is still the row `parting` was shown: the delete asks for",
-    "// the version that was read, and finds no row when another write came between.",
-    `const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]]);`,
-    "",
-    `if (gone !== undefined) return { kind: "removed" };`,
-    "",
-    "// The row changed or went while `parting` was deciding. It is asked again,",
-    "// about what is held now; a row that went is then missing.",
-    `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
-    "};",
-    "",
-    "return attempt(ATTEMPTS);",
-    pinned(resource) ? "})," : "},",
-  ],
-});
+      dangles(resource) ? { by: "pointing", result: server.names.createResultType } : undefined,
+    ).concat(createAllMethod(resource, server)),
+    update: built.updates
+      ? [
+          // The same, for a replace that sets a stamp and nothing a client sent.
+          ...(replaces(kept)
+            ? guarded(
+                `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")})`,
+                [
+                  `const [row] = await rows(UPDATE, [${["id", ...built.updateValues].join(", ")}]);`,
+                  "",
+                  `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
+                ],
+                dangles(resource)
+                  ? { by: "pointing", result: server.names.updateResultType }
+                  : undefined,
+              )
+            : []),
+          `revise: async <Refusal>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => ${
+            dangles(resource)
+              ? `pointing<${server.names.revisionType}<Refusal>>(async () => {`
+              : "{"
+          }`,
+          `const attempt = async (left: number): Promise<${server.names.revisionType}<Refusal>> => {`,
+          ...(hides
+            ? [
+                "// Found only as its caller's: one they are not given is one there is not,",
+                "// and `change` is never shown it.",
+              ]
+            : []),
+          `const [held] = await rows(HELD, [id${whose}]);`,
+          "",
+          `if (held === undefined) return { kind: "missing" };`,
+          "",
+          "const changed = await change(toRecord(held));",
+          "",
+          `if (changed.kind === "refuse") return { kind: "refused", refusal: changed.refusal };`,
+          "",
+          ...(built.updateValues.length > 0 ? ["const input = changed.input;"] : []),
+          ...(points
+            ? [
+                "// Which field names a record its caller is not given is asked first, since",
+                "// the statement that writes can only say that it wrote nothing. It asks",
+                "// again for itself, so that nothing can have changed in between. A field",
+                "// left as the record has it is not asked about, by either.",
+                `const astray = await unseen(subject, input, ${inward ? "id, " : ""}toRecord(held));`,
+                "",
+                "if (astray !== undefined) {",
+                "// Told so only of the row `change` was shown. One that went while it was",
+                hides
+                  ? "// deciding, or is no longer its caller's, is a record there is not, and one"
+                  : "// deciding is a record there is not, and one",
+                "// that was written over is asked about again: the order the in-memory",
+                "// repository answers in, which looks for the record before it looks at what",
+                "// the write names.",
+                `const [still] = await rows(HELD, [id${whose}]);`,
+                "",
+                `if (still === undefined) return { kind: "missing" };`,
+                `if (still["xmin"] !== held["xmin"]) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+                "",
+                `return { kind: "dangling", field: astray };`,
+                "}",
+                "",
+              ]
+            : []),
+          "// Written only over the row `change` was shown: the update asks for the",
+          "// version that was read, and finds no row when another write came between.",
+          ...(asks.revise
+            ? [
+                hides && points
+                  ? "// And only while the row is still its caller's, and what it now names is."
+                  : hides
+                    ? "// And only while the row is still its caller's."
+                    : "// And only while what it now names is its caller's to see.",
+              ]
+            : []),
+          `const [row] = await rows(REVISE, [${["id", ...built.updateValues, `held["xmin"]`, ...(asks.revise ? ["subject"] : [])].join(", ")}]);`,
+          "",
+          `if (row !== undefined) return { kind: "revised", record: toRecord(row) };`,
+          "",
+          "// The row changed or went while `change` was deciding. It is asked again,",
+          "// about what is held now; a row that went is then missing.",
+          `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+          "};",
+          "",
+          "return attempt(ATTEMPTS);",
+          dangles(resource) ? "})," : "},",
+        ]
+      : [
+          // Nothing in this resource is a client's to change, so replacing a
+          // record changes nothing and answers with the record as it stands.
+          ...(replaces(kept)
+            ? [
+                "update: async (id) => {",
+                "const [row] = await rows(READ, [id]);",
+                "",
+                `return row === undefined ? { kind: "missing" } : { kind: "updated", record: toRecord(row) };`,
+                "},",
+              ]
+            : []),
+          // And a revise has nothing to write over, so nothing can come between:
+          // `change` is still asked, because what it refuses is still refused.
+          `revise: async <Refusal>(${typedWho(asks.revise)}id: ${server.names.keyType}, change: ${server.names.changeType}<Refusal>) => {`,
+          `const [row] = await rows(READ, [id${whose}]);`,
+          "",
+          `if (row === undefined) return { kind: "missing" };`,
+          "",
+          "const record = toRecord(row);",
+          "const changed = await change(record);",
+          "",
+          `return changed.kind === "refuse"`,
+          `? { kind: "refused", refusal: changed.refusal }`,
+          `: { kind: "revised", record };`,
+          "},",
+        ],
+    delete: [
+      `remove: async <Refusal>(${typedWho(asks.remove)}id: ${server.names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${server.names.partingType}<Refusal>) => ${
+        pinned(resource) ? `releasing<${server.names.removalType}<Refusal>>(async () => {` : "{"
+      }`,
+      ...(kept?.delete === undefined
+        ? [
+            "// With nothing to ask, one statement: it finds the row or it does not.",
+            ...(hides ? ["// One its caller is not given is one it does not find."] : []),
+            "if (parting === undefined)",
+            `return (await rows(REMOVE, [id${whose}])).length > 0 ? { kind: "removed" } : { kind: "missing" };`,
+            "",
+          ]
+        : [
+            "// Always asked: whose a record is to delete is asked in `parting`, of the",
+            "// row as it is held, and `removed` takes the leave it gives.",
+          ]),
+      `const attempt = async (left: number): Promise<${server.names.removalType}<Refusal>> => {`,
+      `const [held] = await rows(HELD, [id${whose}]);`,
+      "",
+      `if (held === undefined) return { kind: "missing" };`,
+      "",
+      "const parted = await parting(toRecord(held));",
+      "",
+      `if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };`,
+      "",
+      "// Removed only if it is still the row `parting` was shown: the delete asks for",
+      "// the version that was read, and finds no row when another write came between.",
+      ...(hides ? ["// And only while the row is still its caller's."] : []),
+      `const [gone] = await rows(REMOVE_HELD, [id, held["xmin"]${whose}]);`,
+      "",
+      kept?.delete === undefined
+        ? `if (gone !== undefined) return { kind: "removed" };`
+        : `if (gone !== undefined) return { kind: "removed", leave: parted.leave };`,
+      "",
+      "// The row changed or went while `parting` was deciding. It is asked again,",
+      "// about what is held now; a row that went is then missing.",
+      `return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+      "};",
+      "",
+      "return attempt(ATTEMPTS);",
+      pinned(resource) ? "})," : "},",
+    ],
+  };
+};
 
 /**
  * Storing a file of records: one statement (`createAllSql`), asked again
@@ -1338,7 +1879,15 @@ const methods = (
  */
 const createAllMethod = (resource: Resource, server: ServerBinding): readonly string[] => {
   const managed = needsManaged(resource);
-  const object = createAllObject(resource);
+  const kept = server.kept;
+  const object = createAllObject(resource, kept);
+  // Asked as somebody where a create is. The statement takes the subject
+  // only where it asks whose a record is; a field filled with who is calling
+  // is filled in each row above, before the statement is handed any.
+  const head = asksWho(kept).create
+    ? "createAll: async (subject, inputs) => {"
+    : "createAll: async (inputs) => {";
+  const bound = (kept?.seen.length ?? 0) > 0 ? "[sent, subject]" : "[sent]";
   const sent = [
     "// The records as one JSON array, each keyed by the columns a create writes.",
     managed
@@ -1350,11 +1899,11 @@ const createAllMethod = (resource: Resource, server: ServerBinding): readonly st
 
   return refusesImport(resource)
     ? [
-        "createAll: async (inputs) => {",
+        head,
         ...sent,
         `const attempt = async (left: number): Promise<${server.names.importResultType}> => {`,
         "try {",
-        "const [row] = await rows(CREATE_ALL, [sent]);",
+        `const [row] = await rows(CREATE_ALL, ${bound});`,
         // Each as its place in the file, why, and the field where it is a field's
         // doing. Why is read from the second and from nothing else: a field may be
         // called what a kind is called.
@@ -1400,9 +1949,9 @@ const createAllMethod = (resource: Resource, server: ServerBinding): readonly st
         "},",
       ]
     : [
-        "createAll: async (inputs) => {",
+        head,
         ...sent,
-        "const [row] = await rows(CREATE_ALL, [sent]);",
+        `const [row] = await rows(CREATE_ALL, ${bound});`,
         "",
         `return { kind: "created", count: Number(row?.["created"] ?? 0) };`,
         "},",
@@ -1411,8 +1960,10 @@ const createAllMethod = (resource: Resource, server: ServerBinding): readonly st
 
 export const emitPostgresRepository = (resource: Resource, server: ServerBinding): string => {
   const columns = mappedColumns(resource);
-  const built = statements(resource, server.names.sortType);
+  const kept = server.kept;
+  const built = statements(resource, server.names.sortType, kept);
   const managed = needsManaged(resource);
+  const points = (kept?.seen.length ?? 0) > 0;
   const bodies = methods(resource, built, server);
   const written = supports(resource, "create") || (supports(resource, "update") && built.updates);
   const writesDocument =
@@ -1430,7 +1981,9 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
   const removes = supports(resource, "delete");
   const modelTypes = [
     ...(reads ? [server.names.recordType] : []),
-    ...(managed ? [server.names.inputType] : []),
+    // The input's type is named where the app's own function is handed one, and
+    // where a write is asked what it points at.
+    ...(managed || points ? [server.names.inputType] : []),
     ...(revises || removes ? [server.names.keyType] : []),
   ];
 
@@ -1440,7 +1993,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
       : []),
     // The revision is named only where a revise tries again, and has to say
     // what each try comes to.
-    `import type { ${[...(revises ? [server.names.changeType] : []), ...(refusesImport(resource) ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(refusesImport(resource) ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates && replaces(kept) ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
     "",
     "/**",
     " * All this module asks of a Postgres client: run one statement with its",
@@ -1515,6 +2068,22 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
     " * minted key, stamped timestamps) is filled by the table's own defaults and read",
     " * back, so a row written here and a row written by a script are filled the",
     " * same way.",
+    ...(kept?.read === undefined
+      ? []
+      : [
+          " *",
+          ` * Not every ${nounOf(resource)} is every caller's, and each statement that finds one`,
+          " * says whose it is in its own `where`, beside the key or the filter: the list",
+          " * and its count, a read, and the statement that writes or deletes as well as",
+          " * the one that read the row for it. Nothing is found first and checked after.",
+        ]),
+    ...((kept?.stamps.length ?? 0) === 0
+      ? []
+      : [
+          " *",
+          " * Who made a record is written by the insert, from the caller it was handed,",
+          " * and no statement here sets that column again.",
+        ]),
     " */",
     `export const ${names(resource).factory} = (`,
     "  client: SqlClient,",
@@ -1527,6 +2096,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
     "const rows = async (text: string, values: unknown[] = []): Promise<readonly Row[]> =>",
     "  (await client.query(text, values)).rows as readonly Row[];",
     "",
+    ...unseenFunction(resource, server),
     "return {",
     ...resource.operations.flatMap((operation) => bodies[operation]),
     "};",

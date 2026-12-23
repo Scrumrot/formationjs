@@ -376,6 +376,29 @@ In TypeScript (`src/app.ts`):
   there were any still passes; the template's tests make the records needed, put their
   keys in, and then ask what a foreign key keeps: that a write naming no record is
   refused at its field, and a delete of what is pointed at is refused with what points.
+- `records`, and the type `RecordRule`: which of each resource's records a caller is
+  given, as the config spells it under `"records"` (`{ read: "members", write: "author" }`),
+  and empty where no resource states any. The template's tests are driven by it as they
+  are by `grants`: for each resource with a rule that a record can be created in through
+  the API (one that is only listed and read, or publishes no example, is asked nothing
+  and counted in the run as skipped, named under `--reporter verbose`) they make a record
+  as one caller and
+  hold every answer another caller gets (a list each way it can be asked for, as JSON
+  and as CSV, and a read, a replace, a revise and a delete under each `If-Match`) equal
+  to the answer for a record that does not exist; then that a write is refused to
+  whoever the rule says it is not for (and, where an update and a delete go by different
+  rules, that a caller who passes one of the two, where one can be found, is held to
+  exactly that one), that the
+  server signs a record with who made it and puts them in the list it is read by, as a
+  body and as a row of a file, that such a list is not stored longer than it may be
+  (asked where it may hold a hundred names at most),
+  and that no write hands a record to somebody else or takes it from its writer. A
+  resource keyed by a field its client writes has one record to its example, so the two
+  cases that make several (the two rules told apart, and who a record says made it) are
+  skipped for it, by name. They
+  call as three subjects (`a test`, `somebody else`, `a friend`) through the `identify`
+  the tests hand `createApp`, so a template whose tests identify callers some other way
+  has to be able to call as more than one.
 
 With a `web` section, the module its `app` names (`src/web/pages.tsx`) exports `pages`,
 `authentication` and `callerPath`, and the types `Api`, `AppPage`, `Navigation`, `Viewer`,
@@ -423,6 +446,15 @@ language:
   for the caller, where the layer holds callers to that. `/whoami` answers with it and
   the audit entry carries it. In Rust it is a field every construction names
   (`issuer: None` where there is nothing to say).
+- A caller's `subject` is the whole of who they are to a rule about records (`"records"`
+  in the config, TypeScript only): a record is its maker's, or for the callers a list
+  names, by that text compared as it is spelled, and `issuer` is not asked. A layer that
+  believes more than one authority therefore has to hand over subjects that cannot meet:
+  two authorities vouching for one subject are one caller. A subject that is empty, is
+  longer than 512 characters, holds U+0000 or half a surrogate pair, or begins with
+  U+FEFF (the mark of a byte order, which the embedded Postgres leaves off text it reads
+  back) is refused (`403`) wherever a rule would look for it, so a layer should not hand
+  one over.
 
 What that module exports follows the config. An app generated with no `db` has no
 `postgresRepositories`. So an entry point is written for a stack, and a manifest that

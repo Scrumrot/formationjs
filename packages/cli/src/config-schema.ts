@@ -33,7 +33,7 @@ import {
   uiLibraries,
   uiLibraryIds,
 } from "@formationjs/registry";
-import { AUDITED, accessRules, operations } from "@formationjs/resource";
+import { ALL_RECORDS, AUDITED, accessRules, operations, recordRules } from "@formationjs/resource";
 
 import { IMPORT_ENDINGS } from "./relative-imports.js";
 import { listKinds } from "./resource.js";
@@ -317,6 +317,18 @@ const LAYOUT: Readonly<Record<(typeof LAYOUT_KEYS)[number], ConfigSchema>> = {
   ),
 };
 
+/**
+ * Which records a rule is about: the word for all of them, or the name of a
+ * field. Some text that is not blank, which is all `readRecords` asks of it:
+ * whether the name is a field, and one a rule can go by, is known where the
+ * schema is and is said when the project is generated.
+ */
+const recordRule = (rule: string): ConfigSchema => ({
+  description: `Which records "${rule}" is about: "${ALL_RECORDS}", or the name of the field that says whose a record is.`,
+  type: "string",
+  pattern: "\\S",
+});
+
 const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> = {
   schema: text("The schema file, relative to this file.", { examples: ["schemas/task.json"] }),
   library: oneOf(
@@ -343,6 +355,14 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
     additionalProperties: false,
     properties: Object.fromEntries(accessRules.map((rule) => [rule, grant(rule)])),
     examples: [{ read: "signed-in", write: ["maintainer"], delete: ["admin"] }],
+  },
+  records: {
+    description:
+      'Which of its records a caller is given, among those "access" lets them ask for: "read" for seeing one, and "write" for changing one, or "update" and "delete" apart. Each is "all", or the name of one of the record\'s own fields: one the server fills with who created the record ("x-formation-caller"), a list of callers\' names, or for "read" a field that points at another record. It needs "auth", and can only narrow what "access" opens.',
+    type: "object",
+    additionalProperties: false,
+    properties: Object.fromEntries(recordRules.map((rule) => [rule, recordRule(rule)])),
+    examples: [{ read: "members", write: "author" }],
   },
   layout: {
     description:

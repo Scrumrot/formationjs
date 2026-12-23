@@ -45,6 +45,7 @@ export type {
   DateEncoding,
   EnumOption,
   AskValidator,
+  FieldCaller,
   FieldNode,
   FieldReference,
   FieldShape,
@@ -54,6 +55,7 @@ export type {
   StringFormat,
 } from "./form-ir.js";
 export {
+  FIELD_CALLERS,
   INDEX_SEGMENT,
   INHERITED_NAMES,
   flattenFields,

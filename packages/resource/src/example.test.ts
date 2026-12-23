@@ -2,7 +2,7 @@ import type { FieldNode, FieldShape, FormIR, ValidatorIssue } from "@formationjs
 import { describe, expect, it } from "vitest";
 
 import type { ExampleBodies } from "./example.js";
-import { exampleOf } from "./example.js";
+import { EXAMPLE_SUBJECT, exampleOf } from "./example.js";
 import type { Resource, ResourceOptions } from "./resource.js";
 import { resourceFromForm } from "./resource.js";
 
@@ -938,5 +938,73 @@ describe("putting the example to the schema's own validator", () => {
     });
 
     expect(asked).toEqual([]);
+  });
+});
+
+describe("an example of a record that is for the callers a list names", () => {
+  // `readers` is the lists a rule reads (`records` in a project's config). A
+  // project's tests make the example, read it back, replace it and delete it
+  // as one caller, so that caller is in each list, in both bodies.
+  const names = (max?: number): FieldShape => ({
+    kind: "array",
+    of: text,
+    ...(max === undefined ? {} : { max: { value: max } }),
+  });
+  const listsOf = (
+    shape: FieldShape,
+    extra: Parameters<typeof field>[2] = {},
+    readers: readonly string[] = ["members"],
+  ): readonly unknown[] => {
+    const exampled = exampleOf(
+      resource([field("title", text), field("members", shape, extra)]),
+      undefined,
+      readers,
+    );
+
+    return exampled.kind === "none"
+      ? []
+      : [exampled.bodies.create["members"], exampled.bodies.replace["members"]];
+  };
+
+  /** The two lists as they are made up with nobody to name. */
+  const bodiesListed = (): readonly unknown[] => {
+    const bodies = bodiesOf([field("title", text), field("members", names())]);
+
+    return [bodies.create["members"], bodies.replace["members"]];
+  };
+
+  it("has the caller the tests call as in the list, in the body that creates and the one that replaces", () => {
+    expect(EXAMPLE_SUBJECT).toBe("a test");
+    expect(
+      listsOf(names()).map((list) => (list as readonly string[]).includes(EXAMPLE_SUBJECT)),
+    ).toEqual([true, true]);
+  });
+
+  it("is as it always was where no rule reads a list", () => {
+    expect(listsOf(names(), {}, [])).toEqual(bodiesListed());
+    expect(
+      listsOf(names(), {}, []).flatMap((list) =>
+        (list as readonly string[]).includes(EXAMPLE_SUBJECT),
+      ),
+    ).toEqual([false, false]);
+  });
+
+  it("puts the caller in place of the last name where the list is as long as it may be", () => {
+    const [create, replace] = listsOf(names(1));
+
+    expect(create).toEqual([EXAMPLE_SUBJECT]);
+    expect(replace).toEqual([EXAMPLE_SUBJECT]);
+  });
+
+  it("adds to a list the schema's author gave as an example, and leaves one that names the caller already", () => {
+    expect(listsOf(names(), { examples: [["ada", "grace"]] })[0]).toEqual([
+      "ada",
+      "grace",
+      EXAMPLE_SUBJECT,
+    ]);
+    expect(listsOf(names(), { examples: [[EXAMPLE_SUBJECT, "grace"]] })[0]).toEqual([
+      EXAMPLE_SUBJECT,
+      "grace",
+    ]);
   });
 });

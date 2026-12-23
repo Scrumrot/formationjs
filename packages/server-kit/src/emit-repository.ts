@@ -36,6 +36,8 @@ import {
 import type { Mounted } from "./adapters.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, access, keyText, keyTypeText, nounOf } from "./names.js";
+import type { Kept } from "./records.js";
+import { asksWho, ownHolds, replaces, ruleInWords } from "./records.js";
 
 /**
  * The repository module: the type the routes call, and an in-memory
@@ -118,19 +120,42 @@ export const asked = (resource: Resource): boolean =>
  */
 export const asksOthers = (
   resource: Resource,
+  kept?: Kept,
 ): Readonly<{ holds: Resource["references"]; pointedAt: boolean }> => ({
   holds: dangles(resource)
-    ? pointingFields(resource).filter((reference) => reference.to.name !== resource.name)
+    ? pointingFields(resource).filter(
+        (reference) =>
+          reference.to.name !== resource.name &&
+          // Asked as somebody instead (`seenOfOthers`): whether there is such
+          // a record is the one thing its caller must not be told apart from
+          // whether they are given it.
+          !(kept?.seen ?? []).some((seen) => seen.field === reference.field),
+      )
     : [],
   pointedAt: pinned(resource) && pointedAtByOthers(resource),
 });
 
 /**
+ * The fields that hold the key of another resource's record which not every
+ * caller is given, each with that resource: what this one's memory repository
+ * has to be able to ask as somebody. The fields a write is asked about
+ * (`Kept.seen`), and the one field its own records are seen through, where
+ * they are. One list, in the schema's order, each field once.
+ */
+const seenOfOthers = (resource: Resource, kept: Kept | undefined): Resource["references"] =>
+  resource.references.filter(
+    (reference) =>
+      reference.to.name !== resource.name &&
+      ((kept?.seen ?? []).some((seen) => seen.field === reference.field) ||
+        (kept?.read?.kind === "through" && kept.read.field === reference.field)),
+  );
+
+/**
  * The same, as the app module is told it (`Mounted.asks`): each other
  * resource by the path it is mounted under. Nothing where nothing is asked.
  */
-export const mountedAsks = (resource: Resource): Pick<Mounted, "asks"> => {
-  const asking = asksOthers(resource);
+export const mountedAsks = (resource: Resource, kept?: Kept): Pick<Mounted, "asks"> => {
+  const asking = asksOthers(resource, kept);
   const holds = asking.holds.map((reference) => ({
     field: reference.field,
     of: reference.to.slug,
@@ -144,8 +169,16 @@ export const mountedAsks = (resource: Resource): Pick<Mounted, "asks"> => {
           field: referrer.field,
         }))
     : [];
+  const seen = seenOfOthers(resource, kept).map((reference) => ({
+    field: reference.field,
+    of: reference.to.slug,
+  }));
 
-  return holds.length + pointedAt.length === 0 ? {} : { asks: { holds, pointedAt } };
+  return holds.length + pointedAt.length + seen.length === 0
+    ? {}
+    : // `seen` only where there is one, so that what an app is told of a
+      // resource with no record rules is what it was always told.
+      { asks: { holds, pointedAt, ...(seen.length === 0 ? {} : { seen }) } };
 };
 
 /** A union's variants, the last ended: the statement they are the end of. */
@@ -271,33 +304,149 @@ const asHeld = (key: Resource["key"], value: string): string =>
  * write that points at nothing, in the schema's order: the order a database
  * checks a new table's foreign keys in, which is the order they were added.
  */
-const danglingFunction = (resource: Resource, names: ServerNames): readonly string[] => {
+const danglingFunction = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
   // The record's own key is one a write can name only where the client
   // chooses it: a key the server mints is not known until the record is made.
   const own = pointsInward(resource) && resource.key.mintedBy === "client";
+  // A write over a record there is hands that record over, where a rule asks
+  // about what a field names: only a revise does, so only where there is one.
+  const revised = (kept?.seen.length ?? 0) > 0 && supports(resource, "update");
+  const hidden = (reference: Resource["references"][number]): boolean =>
+    (kept?.seen ?? []).some((seen) => seen.field === reference.field);
+  // Whether a key is the one the record being written over holds in a field:
+  // a uuid whatever case it was sent in, which is how a database compares one.
+  const unmoved = (reference: Resource["references"][number]): string => {
+    const was =
+      keyText(reference.field) === reference.field
+        ? `held?.${reference.field}`
+        : `held?.[${quote(reference.field)}]`;
+
+    return reference.to.key.type === "uuid"
+      ? `${was}?.toLowerCase() === key.toLowerCase()`
+      : `${was} === key`;
+  };
+  // Not asked of a field a write leaves as the record has it, where there is
+  // a record (`held`): see the comment the function is written under.
+  const moved = (reference: Resource["references"][number]): string =>
+    revised ? `${unmoved(reference)} || ` : "";
   const asks = (reference: Resource["references"][number]): string =>
-    reference.to.name !== resource.name
-      ? `options.holds?.${keyText(reference.field)}`
-      : own
-        ? // A record may point at itself, which a database allows too: the row
-          // is there by the time the key is looked for.
-          `(key) => ${asHeld(resource.key, "key")} === own || records.has(${asHeld(resource.key, "key")})`
-        : `(key) => records.has(${asHeld(resource.key, "key")})`;
+    hidden(reference)
+      ? // Asked as the caller, and required: a record they are not given is
+        // one there is not, to them, and nothing here can tell the two apart.
+        reference.to.name !== resource.name
+        ? `(key) => ${moved(reference)}${access("options.seen", reference.field)}(subject, key)`
+        : `(key) => ${moved(reference)}given(subject, key)`
+      : reference.to.name !== resource.name
+        ? // A name that is no identifier is read in brackets, and after `?.` the
+          // brackets keep the dot: `holds?["a-b"]` is the start of a conditional.
+          keyText(reference.field) === reference.field
+          ? `options.holds?.${reference.field}`
+          : `options.holds?.[${quote(reference.field)}]`
+        : own
+          ? // A record may point at itself, which a database allows too: the row
+            // is there by the time the key is looked for.
+            `(key) => ${asHeld(resource.key, "key")} === own || records.has(${asHeld(resource.key, "key")})`
+          : `(key) => records.has(${asHeld(resource.key, "key")})`;
   const chain = pointingFields(resource).reduceRight(
     (rest, reference) =>
       `absent(${access("input", reference.field)}, ${asks(reference)}) ? ${quote(reference.field)} : ${rest}`,
     "undefined",
   );
+  const asked = (kept?.seen.length ?? 0) > 0;
 
   return dangles(resource)
     ? [
         "// What a database's foreign keys ask of a write: that each field which holds",
         "// another record's key holds one there is. Answers the first that does not.",
-        `const dangling = (input: ${names.inputType}${own ? `, own?: ${names.keyType}` : ""}): ${names.referenceType} | undefined =>`,
+        ...(asked
+          ? [
+              "// And what no foreign key asks: that a field which names a record not every",
+              "// caller is given names one this caller is. One they are not given is",
+              "// answered as one there is not, in the same order and the same words, or the",
+              "// answer would say that it is there.",
+            ]
+          : []),
+        ...(revised
+          ? [
+              "//",
+              "// But not of a field a write leaves as the record has it (`held`, the record",
+              "// a revise writes over). Its caller was shown that key by the record itself",
+              "// and is naming nothing: asked, somebody who had lost sight of what a record",
+              "// of theirs points at could change no other field of it either.",
+            ]
+          : []),
+        `const dangling = (${asked ? "subject: string, " : ""}input: ${names.inputType}${own ? `, own?: ${names.keyType}` : ""}${revised ? `, held?: ${names.recordType}` : ""}): ${names.referenceType} | undefined =>`,
         `  ${chain};`,
         "",
       ]
     : [];
+};
+
+/**
+ * Whether the memory repository can be asked, by key, whether a caller is
+ * given one of its records: by the app's other repositories (`seenBy`), or by
+ * its own writes, where a record may point at another of its kind.
+ */
+const givesByKey = (resource: Resource, kept: Kept | undefined): boolean =>
+  kept?.read !== undefined &&
+  (pointedAtByOthers(resource) ||
+    kept.seen.some((reference) => reference.to.name === resource.name));
+
+/**
+ * The two functions inside a memory repository that say whether a caller is
+ * given a record: of a record it holds (`shown`), and of a key (`given`).
+ *
+ * Every method that reads asks `shown`, and before anything is counted: a
+ * record a caller is not given is, to them, a record there is not, and a
+ * list that counted it would say there is.
+ */
+const shownFunctions = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
+  const scope = kept?.read;
+  // A resource that can only be created reads nothing back, and a function
+  // nothing calls does not compile in a generated project.
+  const reads =
+    (["list", "read", "update", "delete"] as const).some((operation) =>
+      supports(resource, operation),
+    ) || givesByKey(resource, kept);
+
+  if (scope === undefined || !reads) return [];
+
+  const held = (field: string): string => access("record", field);
+
+  return [
+    `// Whether a caller is given a record: it is for ${ruleInWords(scope, nounOf(resource))}.`,
+    ...(scope.kind === "through"
+      ? [
+          "// Asked of the repository that holds that record, each time: who is given",
+          "// it can change while this one does not.",
+        ]
+      : []),
+    `const shown = (subject: string, record: ${names.recordType}): boolean =>`,
+    scope.kind === "through"
+      ? `  ${access("options.seen", scope.field)}(subject, ${held(scope.field)});`
+      : `  ${ownHolds(scope, held, "subject")};`,
+    "",
+    ...(givesByKey(resource, kept)
+      ? [
+          "// The same, of a key: no record with it and a record that is not theirs are",
+          "// one answer.",
+          `const given = (subject: string, key: ${names.keyType}): boolean => {`,
+          `const record = records.get(${asHeld(resource.key, "key")});`,
+          "",
+          "return record !== undefined && shown(subject, record);",
+          "};",
+          "",
+        ]
+      : []),
+  ];
 };
 
 /**
@@ -330,9 +479,13 @@ const referrerFunction = (resource: Resource, names: ServerNames): readonly stri
 };
 
 /** What the app's other in-memory repositories ask of this one, as members. */
-const askedMembers = (resource: Resource): readonly string[] => [
+const askedMembers = (resource: Resource, kept: Kept | undefined): readonly string[] => [
   ...(pointedAtByOthers(resource)
-    ? [`has: (key) => records.has(${asHeld(resource.key, "key")}),`]
+    ? // One or the other, never both: beside `seenBy`, a `has` would answer
+      // anybody what `seenBy` is there to keep from them.
+      kept?.read !== undefined
+      ? ["seenBy: given,"]
+      : [`has: (key) => records.has(${asHeld(resource.key, "key")}),`]
     : []),
   ...(outward(resource).length > 0
     ? ["pointing: (field, key) => [...records.values()].some((record) => record[field] === key),"]
@@ -340,7 +493,11 @@ const askedMembers = (resource: Resource): readonly string[] => [
 ];
 
 /** The type of the in-memory repository where the app's other ones ask it anything. */
-const memoryType = (resource: Resource, names: ServerNames): readonly string[] =>
+const memoryType = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] =>
   asked(resource)
     ? [
         "/**",
@@ -351,10 +508,19 @@ const memoryType = (resource: Resource, names: ServerNames): readonly string[] =
         `export type ${names.memoryRepositoryType} = ${names.repositoryType} &`,
         "  Readonly<{",
         ...(pointedAtByOthers(resource)
-          ? [
-              `/** Whether there is ${article(nounOf(resource))} with this key. */`,
-              `has: (key: ${names.keyType}) => boolean;`,
-            ]
+          ? kept?.read !== undefined
+            ? [
+                "/**",
+                ` * Whether there is ${article(nounOf(resource))} with this key that the caller is given. There is`,
+                " * no asking whether there is one at all: to a caller who is not given it,",
+                " * there is not.",
+                " */",
+                `seenBy: (subject: string, key: ${names.keyType}) => boolean;`,
+              ]
+            : [
+                `/** Whether there is ${article(nounOf(resource))} with this key. */`,
+                `has: (key: ${names.keyType}) => boolean;`,
+              ]
           : []),
         ...(outward(resource).length > 0
           ? [
@@ -370,10 +536,32 @@ const memoryType = (resource: Resource, names: ServerNames): readonly string[] =
     : [];
 
 /** The members of the memory repository's options that ask the app's other repositories. */
-const askingOptions = (resource: Resource, names: ServerNames): readonly string[] => {
-  const asking = asksOthers(resource);
+const askingOptions = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
+  const asking = asksOthers(resource, kept);
+  const seen = seenOfOthers(resource, kept);
 
   return [
+    ...(seen.length > 0
+      ? [
+          "/**",
+          " * Whether a caller is given the record with a key, for each field that holds",
+          " * the key of a record not every caller is given. Not optional, and neither is",
+          " * any field of it: left out, every caller would be given every record these",
+          " * fields name, and nothing would say so. A repository made by itself hands",
+          " * in the answer it wants, and `() => false` gives nobody anything.",
+          " */",
+          `seen: Readonly<{ ${seen
+            .map(
+              (reference) =>
+                `${keyText(reference.field)}: (subject: string, key: ${keyTypeText(reference.to)}) => boolean;`,
+            )
+            .join(" ")} }>;`,
+        ]
+      : []),
     ...(asking.holds.length > 0
       ? [
           "/**",
@@ -1399,9 +1587,45 @@ const reviseTypes = (resource: Resource, names: ServerNames): readonly string[] 
  * read, say) has to be asked about the record that is then removed, and only
  * the repository can make those one step.
  */
-const removeTypes = (resource: Resource, names: ServerNames): readonly string[] =>
-  supports(resource, "delete")
+const removeTypes = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
+  // Where a rule says whose a record is to delete, the rule is asked in
+  // `parting` and nowhere else: of the record as it is held, which only the
+  // repository has. A repository that never called it would delete for
+  // anybody, and the type has to be one such a repository cannot be written
+  // to. Taking the `?` off the parameter is not that: a function of fewer
+  // parameters is still one of the type. So `removed` carries something only
+  // `parting` hands out.
+  const ruled = kept?.delete !== undefined;
+
+  return supports(resource, "delete")
     ? [
+        ...(ruled
+          ? [
+              "declare const leave: unique symbol;",
+              "",
+              "/**",
+              ` * Leave for ${article(nounOf(resource))} to go: what \`parting\` answers with when the record is its`,
+              " * caller's to delete, and what a remove has to hand back to say the record is",
+              " * gone. Whose a record is to delete is asked in `parting` and nowhere else, so",
+              " * a remove that never asked has nothing to answer `removed` with, and does not",
+              " * compile. The handlers make the one there is; a repository passes on what it",
+              " * was given.",
+              " *",
+              " * That is all the type holds. A leave says that `parting` agreed, and not about",
+              " * which record or when. To ask about the record as it is held, before anything",
+              " * is deleted, to delete only the version that was shown, to delete nothing",
+              " * where the answer is anything but `removed`, and to answer with the leave",
+              " * given for that record and not one kept from another, are the repository's",
+              " * to get right.",
+              " */",
+              `export type ${names.leaveType} = Readonly<{ [leave]: true }>;`,
+              "",
+            ]
+          : []),
         "/**",
         " * What a remove may be handed to decide with: a function from the record as it",
         " * is held to whether it goes, or to why it stays. It can be asked more than",
@@ -1410,7 +1634,9 @@ const removeTypes = (resource: Resource, names: ServerNames): readonly string[] 
         `export type ${names.partingType}<Refusal> = (`,
         `  current: ${names.recordType},`,
         ") => Promise<",
-        `  Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>`,
+        ruled
+          ? `  Readonly<{ kind: "remove"; leave: ${names.leaveType} }> | Readonly<{ kind: "refuse"; refusal: Refusal }>`
+          : `  Readonly<{ kind: "remove" }> | Readonly<{ kind: "refuse"; refusal: Refusal }>`,
         ">;",
         "",
         "/**",
@@ -1419,7 +1645,9 @@ const removeTypes = (resource: Resource, names: ServerNames): readonly string[] 
         " */",
         `export type ${names.removalType}<Refusal> =`,
         ...closed([
-          `  | Readonly<{ kind: "removed" }>`,
+          ruled
+            ? `  | Readonly<{ kind: "removed"; leave: ${names.leaveType} }>`
+            : `  | Readonly<{ kind: "removed" }>`,
           `  | Readonly<{ kind: "refused"; refusal: Refusal }>`,
           `  | Readonly<{ kind: "missing" }>`,
           `  | Readonly<{ kind: "contended" }>`,
@@ -1430,27 +1658,41 @@ const removeTypes = (resource: Resource, names: ServerNames): readonly string[] 
         "",
       ]
     : [];
+};
 
 /**
  * The in-memory remove. With nothing to ask, it removes. Asked, it is the
  * revise below over again: the record goes only if the map still holds the
  * very one `parting` was shown.
+ *
+ * Under a rule that says whose a record is to delete it is always asked, and
+ * answers `removed` with the leave `parting` gave: see `removeTypes`.
  */
-const removeMethod = (resource: Resource, names: ServerNames): readonly string[] => [
-  `remove: async <Refusal>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => {`,
+const removeMethod = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => [
+  `remove: async <Refusal>(${asksWho(kept).remove ? "subject: string, " : ""}id: ${names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${names.partingType}<Refusal>) => {`,
   `const attempt = async (left: number): Promise<${names.removalType}<Refusal>> => {`,
   "const current = records.get(id);",
   "",
-  `if (current === undefined) return { kind: "missing" };`,
+  ...(kept?.read === undefined
+    ? [`if (current === undefined) return { kind: "missing" };`]
+    : [
+        "// One the caller is not given is one there is not: `parting` is never shown it.",
+        `if (current === undefined || !shown(subject, current)) return { kind: "missing" };`,
+      ]),
   "",
-  "if (parting !== undefined) {",
+  ...(kept?.delete === undefined ? ["if (parting !== undefined) {"] : []),
   "const parted = await parting(current);",
   "",
   `if (parted.kind === "refuse") return { kind: "refused", refusal: parted.refusal };`,
   "// Removed only if it is still the record `parting` was shown. Another write",
   "// while it was deciding put a different object here: it is asked again.",
   `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
-  "}",
+  ...stillShown(kept),
+  ...(kept?.delete === undefined ? ["}"] : []),
   "",
   ...(pinned(resource)
     ? [
@@ -1463,7 +1705,9 @@ const removeMethod = (resource: Resource, names: ServerNames): readonly string[]
       ]
     : []),
   "records.delete(id);",
-  `return { kind: "removed" };`,
+  kept?.delete === undefined
+    ? `return { kind: "removed" };`
+    : `return { kind: "removed", leave: parted.leave };`,
   "};",
   "",
   "return attempt(ATTEMPTS);",
@@ -1476,12 +1720,17 @@ const removeMethod = (resource: Resource, names: ServerNames): readonly string[]
  * the write happens only if the map still holds the very record that was
  * shown, which is one comparison: a replace puts a new object in its place.
  */
-const reviseMethod = (names: ServerNames): readonly string[] => [
-  `revise: async <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => {`,
+const reviseMethod = (names: ServerNames, kept: Kept | undefined): readonly string[] => [
+  `revise: async <Refusal>(${asksWho(kept).revise ? "subject: string, " : ""}id: ${names.keyType}, change: ${names.changeType}<Refusal>) => {`,
   `const attempt = async (left: number): Promise<${names.revisionType}<Refusal>> => {`,
   "const current = records.get(id);",
   "",
-  `if (current === undefined) return { kind: "missing" };`,
+  ...(kept?.read === undefined
+    ? [`if (current === undefined) return { kind: "missing" };`]
+    : [
+        "// One the caller is not given is one there is not: `change` is never shown it.",
+        `if (current === undefined || !shown(subject, current)) return { kind: "missing" };`,
+      ]),
   "",
   "const changed = await change(current);",
   "",
@@ -1490,8 +1739,13 @@ const reviseMethod = (names: ServerNames): readonly string[] => [
   "// deciding put a different object here, and what it decided is then about a",
   "// record that is gone: it is asked again, about the one held now.",
   `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
+  ...stillShown(kept),
   "",
-  "const written = await repository.update(id, changed.input);",
+  replaces(kept)
+    ? "const written = await repository.update(id, changed.input);"
+    : // Nothing is awaited between the comparison above and the write: no other
+      // request is served in between, so what was asked about is what is written over.
+      `const written = replace(${asksWho(kept).revise && (kept?.seen.length ?? 0) > 0 ? "subject, " : ""}id, changed.input);`,
   "",
   "// Whatever else a replace came to, a revise came to as well.",
   `return written.kind === "updated" ? { kind: "revised", record: written.record } : written;`,
@@ -1504,19 +1758,32 @@ const reviseMethod = (names: ServerNames): readonly string[] => [
 const typeMembers = (
   resource: Resource,
   names: ServerNames,
-): Readonly<Record<Operation, string>> => ({
-  list: `list: (query: ${names.listQueryType}) => Promise<${names.pageType}>;`,
-  read: `read: (id: ${names.keyType}) => Promise<${names.recordType} | undefined>;`,
-  create: [
-    `create: (input: ${names.inputType}) => Promise<${names.createResultType}>;`,
-    `createAll: (inputs: readonly ${names.inputType}[]) => Promise<${names.importResultType}>;`,
-  ].join("\n"),
-  update: [
-    `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.updateResultType}>;`,
-    `revise: <Refusal>(id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
-  ].join("\n"),
-  delete: `remove: <Refusal = never>(id: ${names.keyType}, parting?: ${names.partingType}<Refusal>) => Promise<${names.removalType}<Refusal>>;`,
-});
+  kept: Kept | undefined,
+): Readonly<Record<Operation, string>> => {
+  const asks = asksWho(kept);
+  // The caller's subject, first and required, in each method that is asked as
+  // somebody (`asksWho`). Nothing, and the line as it always was, in the rest.
+  const who = (asked: boolean): string => (asked ? "subject: string, " : "");
+
+  return {
+    list: `list: (${who(asks.list)}query: ${names.listQueryType}) => Promise<${names.pageType}>;`,
+    read: `read: (${who(asks.read)}id: ${names.keyType}) => Promise<${names.recordType} | undefined>;`,
+    create: [
+      `create: (${who(asks.create)}input: ${names.inputType}) => Promise<${names.createResultType}>;`,
+      `createAll: (${who(asks.create)}inputs: readonly ${names.inputType}[]) => Promise<${names.importResultType}>;`,
+    ].join("\n"),
+    update: [
+      ...(replaces(kept)
+        ? [
+            `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.updateResultType}>;`,
+          ]
+        : []),
+      `revise: <Refusal>(${who(asks.revise)}id: ${names.keyType}, change: ${names.changeType}<Refusal>) => Promise<${names.revisionType}<Refusal>>;`,
+    ].join("\n"),
+    // Required where a rule says whose a record is to delete: see `removeTypes`.
+    delete: `remove: <Refusal = never>(${who(asks.remove)}id: ${names.keyType}, parting${kept?.delete === undefined ? "?" : ""}: ${names.partingType}<Refusal>) => Promise<${names.removalType}<Refusal>>;`,
+  };
+};
 
 /**
  * The record a create stores, made and not stored: `made`, declared in the
@@ -1533,9 +1800,14 @@ const typeMembers = (
  * It awaits nothing, as `create` awaited nothing before it stored: no other
  * request is served between a check and the store that follows it.
  */
-const madeFunction = (resource: Resource, names: ServerNames): readonly string[] => {
+const madeFunction = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
   const key = resource.key;
   const stamped = [...managedWith(resource, "created-at"), ...managedWith(resource, "updated-at")];
+  const signed = kept?.stamps ?? [];
 
   return [
     "/**",
@@ -1543,7 +1815,7 @@ const madeFunction = (resource: Resource, names: ServerNames): readonly string[]
     " * one fails here, before anything is kept: a file of records is all made",
     " * before any of it is stored.",
     " */",
-    `const made = (input: ${names.inputType}): ${names.recordType} => {`,
+    `const made = (${signed.length > 0 ? "subject: string, " : ""}input: ${names.inputType}): ${names.recordType} => {`,
     ...(numbers(resource)
       ? [
           "// Moved on whether or not the record is then stored, as a database's",
@@ -1565,18 +1837,30 @@ const madeFunction = (resource: Resource, names: ServerNames): readonly string[]
       : []),
     ...defaults(resource),
     ...stamps(stamped),
+    ...(signed.length > 0
+      ? [
+          "// Who made it, from who was calling and from nothing a body held. After",
+          "// everything above, so that nothing spread in before it can be what is kept.",
+          ...signed.map((entry) => `${keyText(entry.name)}: subject,`),
+        ]
+      : []),
     "};",
     "};",
     "",
   ];
 };
 
-const createMethod = (resource: Resource): readonly string[] => {
+/** The arguments a create hands on to what it calls, the caller first where that is asked as somebody. */
+const asSubject = (asked: boolean, rest: string): string => (asked ? `subject, ${rest}` : rest);
+
+const createMethod = (resource: Resource, kept: Kept | undefined): readonly string[] => {
   const key = resource.key;
   const sent = access("input", key.name);
+  const points = (kept?.seen.length ?? 0) > 0;
+  const signed = (kept?.stamps.length ?? 0) > 0;
 
   return [
-    "create: async (input) => {",
+    asksWho(kept).create ? "create: async (subject, input) => {" : "create: async (input) => {",
     ...(mintsUuid(resource)
       ? [
           "// In lower case, as a database holds a uuid: sent again in another case, it",
@@ -1593,7 +1877,7 @@ const createMethod = (resource: Resource): readonly string[] => {
       ? [
           // The record's own key, where the client names it: a record may
           // point at itself, and is then the record its field is the key of.
-          `const astray = dangling(input${
+          `const astray = dangling(${points ? "subject, " : ""}input${
             !pointsInward(resource) || key.mintedBy !== "client"
               ? ""
               : mintsUuid(resource)
@@ -1605,7 +1889,7 @@ const createMethod = (resource: Resource): readonly string[] => {
           "",
         ]
       : []),
-    "const record = made(input);",
+    `const record = made(${asSubject(signed, "input")});`,
     "",
     `records.set(${access("record", key.name)}, record);`,
     `return { kind: "created", record };`,
@@ -1628,14 +1912,22 @@ const createMethod = (resource: Resource): readonly string[] => {
  * before it and after it were already kept and the file was answered as
  * failed. What each row is asked above is all `create` would have asked it.
  */
-const createAllMethod = (resource: Resource, names: ServerNames): readonly string[] => {
+const createAllMethod = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
   const key = resource.key;
   const sent = access("input", key.name);
   // The record's own key, where a record may point at itself: see `dangling`.
   const own = pointsInward(resource) && key.mintedBy === "client";
+  const points = (kept?.seen.length ?? 0) > 0;
+  const signed = (kept?.stamps.length ?? 0) > 0;
 
   return [
-    "createAll: async (inputs) => {",
+    asksWho(kept).create
+      ? "createAll: async (subject, inputs) => {"
+      : "createAll: async (inputs) => {",
     ...(refusesImport(resource)
       ? [
           ...(key.mintedBy === "client"
@@ -1651,7 +1943,10 @@ const createAllMethod = (resource: Resource, names: ServerNames): readonly strin
             : ["const keyed = inputs.map((input) => ({ input }));"]),
           `const refusals = keyed.flatMap((entry, index): readonly ${names.importRefusalType}[] => {`,
           ...(dangles(resource)
-            ? [`const astray = dangling(entry.input${own ? ", entry.key" : ""});`, ""]
+            ? [
+                `const astray = dangling(${points ? "subject, " : ""}entry.input${own ? ", entry.key" : ""});`,
+                "",
+              ]
             : []),
           "return [",
           ...(key.mintedBy === "client"
@@ -1677,7 +1972,7 @@ const createAllMethod = (resource: Resource, names: ServerNames): readonly strin
     "// Every record is made before any is stored: one that cannot be made throws",
     "// here, with nothing kept. Nothing is awaited, so they are all stored before",
     "// another request is served.",
-    "const file = inputs.map((input) => made(input));",
+    `const file = inputs.map((input) => made(${asSubject(signed, "input")}));`,
     "",
     "file.forEach((record) => {",
     `records.set(${access("record", key.name)}, record);`,
@@ -1688,19 +1983,42 @@ const createAllMethod = (resource: Resource, names: ServerNames): readonly strin
   ];
 };
 
-const updateMethod = (resource: Resource, names: ServerNames): readonly string[] => {
+const updateMethod = (
+  resource: Resource,
+  names: ServerNames,
+  scoped: Kept | undefined,
+): readonly string[] => {
   const touched = managedWith(resource, "updated-at");
-  const kept = [...managedWith(resource, "created-at"), ...managedWith(resource, "other")];
+  const kept = [
+    ...managedWith(resource, "created-at"),
+    // Who made it is as fixed as when: a replace carries both over.
+    ...managedWith(resource, "created-by"),
+    ...managedWith(resource, "other"),
+  ];
+  const points = (scoped?.seen.length ?? 0) > 0;
 
   return [
-    "update: async (id, input) => {",
+    replaces(scoped)
+      ? "update: async (id, input) => {"
+      : // Not a method, where a replace is not something a caller may ask for: what
+        // a revise ends in, and nothing else can reach.
+        `const replace = (${points ? "subject: string, " : ""}id: ${names.keyType}, input: ${names.inputType}): ${names.updateResultType} => {`,
     "const existing = records.get(id);",
     "",
     `if (existing === undefined) return { kind: "missing" };`,
     "",
     ...(dangles(resource)
       ? [
-          "const astray = dangling(input);",
+          // The record written over, where a rule asks about what a field names:
+          // a field left as it is is not asked about. And with it the key, where
+          // the function takes one: a record may name itself.
+          `const astray = dangling(${points ? "subject, " : ""}input${
+            !points
+              ? ""
+              : pointsInward(resource) && resource.key.mintedBy === "client"
+                ? ", id, existing"
+                : ", existing"
+          });`,
           "",
           `if (astray !== undefined) return { kind: "dangling", field: astray };`,
           "",
@@ -1718,26 +2036,57 @@ const updateMethod = (resource: Resource, names: ServerNames): readonly string[]
     "",
     "records.set(id, record);",
     `return { kind: "updated", record };`,
-    "},",
+    replaces(scoped) ? "}," : "};",
+    ...(replaces(scoped) ? [] : [""]),
   ];
 };
+
+/**
+ * What a revise and a remove ask again once `change` or `parting` has
+ * answered, where a record is seen through the one it points at: whether the
+ * caller is still given it. The record is the same object, so a rule it
+ * answers from a field of its own cannot have changed. Who is given the
+ * record it points at can have, in the time the callback took.
+ */
+const stillShown = (kept: Kept | undefined): readonly string[] =>
+  kept?.read?.kind === "through"
+    ? [
+        "// And only if the caller is still given it: who is given the record it points",
+        "// at may have changed while that was decided.",
+        `if (!shown(subject, current)) return { kind: "missing" };`,
+      ]
+    : [];
 
 const methods = (
   resource: Resource,
   names: ServerNames,
+  kept: Kept | undefined,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
-    ...(!narrowsList(resource)
+    ...(kept?.read !== undefined
       ? [
-          "list: async ({ limit, offset, after, sort }) => {",
+          !narrowsList(resource)
+            ? "list: async (subject, { limit, offset, after, sort }) => {"
+            : "list: async (subject, { limit, offset, after, filter = {}, sort }) => {",
           "const order = sort === undefined ? inOrder : sortedBy(sort);",
-          "const all = [...records.values()].sort(order);",
+          "// Only what the caller is given, before anything is narrowed, put in order or",
+          "// counted: a record they are not given is in no page, and in no total.",
+          "const all = [...records.values()]",
+          "  .filter((record) => shown(subject, record))",
+          ...(narrowsList(resource) ? ["  .filter(holds(filter))"] : []),
+          "  .sort(order);",
         ]
-      : [
-          "list: async ({ limit, offset, after, filter = {}, sort }) => {",
-          "const order = sort === undefined ? inOrder : sortedBy(sort);",
-          "const all = [...records.values()].filter(holds(filter)).sort(order);",
-        ]),
+      : !narrowsList(resource)
+        ? [
+            "list: async ({ limit, offset, after, sort }) => {",
+            "const order = sort === undefined ? inOrder : sortedBy(sort);",
+            "const all = [...records.values()].sort(order);",
+          ]
+        : [
+            "list: async ({ limit, offset, after, filter = {}, sort }) => {",
+            "const order = sort === undefined ? inOrder : sortedBy(sort);",
+            "const all = [...records.values()].filter(holds(filter)).sort(order);",
+          ]),
     "// What follows a place is what the list's own comparison puts after it, the",
     "// place standing where a record would: where a page starts cannot then",
     "// disagree with the order the pages are in.",
@@ -1758,10 +2107,25 @@ const methods = (
     "return { items: rest.slice(offset, offset + limit), total: all.length };",
     "},",
   ],
-  read: ["read: async (id) => records.get(id),"],
-  create: [...createMethod(resource), ...createAllMethod(resource, names)],
-  update: [...updateMethod(resource, names), ...reviseMethod(names)],
-  delete: removeMethod(resource, names),
+  read:
+    kept?.read === undefined
+      ? ["read: async (id) => records.get(id),"]
+      : [
+          "read: async (subject, id) => {",
+          "const record = records.get(id);",
+          "",
+          "// One the caller is not given is answered as one there is not.",
+          "return record !== undefined && shown(subject, record) ? record : undefined;",
+          "},",
+        ],
+  create: [...createMethod(resource, kept), ...createAllMethod(resource, names, kept)],
+  update: [
+    // Where a replace is no method it is a function of the factory's, written
+    // above the methods (`emitRepository`), and only the revise is one.
+    ...(replaces(kept) ? updateMethod(resource, names, kept) : []),
+    ...reviseMethod(names, kept),
+  ],
+  delete: removeMethod(resource, names, kept),
 });
 
 const modelImports = (resource: Resource, names: ServerNames): readonly string[] => [
@@ -1788,20 +2152,24 @@ const seeded = (resource: Resource): readonly string[] => {
     : [`  (options.seed ?? []).map((record) => [${key}, record]),`];
 };
 
-export const emitRepository = (resource: Resource, names: ServerNames): string => {
+export const emitRepository = (resource: Resource, names: ServerNames, kept?: Kept): string => {
   const noun = nounOf(resource);
   const supplied = suppliedFields(resource);
   const managed = needsManaged(resource);
-  const members = typeMembers(resource, names);
-  const bodies = methods(resource, names);
+  const members = typeMembers(resource, names, kept);
+  const bodies = methods(resource, names, kept);
   const optionsType = [
     `seed?: readonly ${names.recordType}[];`,
     ...(managed ? [`managed: (input: ${names.inputType}) => ${names.managedType};`] : []),
-    ...askingOptions(resource, names),
+    ...askingOptions(resource, names, kept),
     // On one line where nothing is asked of another repository, as it always
     // was: the members that ask carry comments, which need lines of their own.
-  ].join(askingOptions(resource, names).length === 0 ? " " : "\n");
-  const extras = askedMembers(resource);
+  ].join(askingOptions(resource, names, kept).length === 0 ? " " : "\n");
+  const extras = askedMembers(resource, kept);
+  // Whether the factory can be called with nothing: not where it has to be
+  // told something only its caller knows.
+  const required = managed || seenOfOthers(resource, kept).length > 0;
+  const asks = asksWho(kept);
 
   return [
     `import type { ${modelImports(resource, names).join(", ")} } from "./${MODEL_MODULE}";`,
@@ -1886,7 +2254,7 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
         ]
       : []),
     ...reviseTypes(resource, names),
-    ...removeTypes(resource, names),
+    ...removeTypes(resource, names, kept),
     ...absentFunction(resource),
     ...instantFunctions(resource),
     ...uuidFunctions(resource),
@@ -1911,6 +2279,12 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           " *",
           " * `remove` removes the record with that key. Handed `parting`, it asks it first,",
           " * about the record as it is held, and removes that record and no other.",
+          ...(kept?.delete === undefined
+            ? []
+            : [
+                " * It is always handed one here, and has to ask it: whose a record is to delete",
+                ` * is asked there and nowhere else, and \`removed\` takes the leave it gives (\`${names.leaveType}\`).`,
+              ]),
         ]
       : []),
     ...(dangles(resource)
@@ -1927,18 +2301,55 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           " * `referenced`, with what points.",
         ]
       : []),
+    ...(kept !== undefined && Object.values(asks).some((asked) => asked)
+      ? [
+          " *",
+          " * `subject` is who is calling: the name the caller was identified by. A method",
+          " * that takes one is asked as that caller, and it is not optional. There is no",
+          " * asking as nobody, and no asking as everybody.",
+          ...(kept.read === undefined
+            ? []
+            : [
+                " *",
+                ` * Not every ${noun} is every caller's. One is for ${ruleInWords(kept.read, noun)}.`,
+                ` * To anybody else it is ${article(noun)} there is not: it is in no list and no total, a`,
+                " * read of it finds nothing, and a revise or a remove of it ends `missing`.",
+              ]),
+          ...(kept.stamps.length === 0
+            ? []
+            : [
+                " *",
+                ` * A create writes its caller into ${kept.stamps.map((entry) => `\`${entry.name}\``).join(" and ")}, and nothing changes it after.`,
+              ]),
+          ...(kept.seen.length === 0
+            ? []
+            : [
+                " *",
+                ` * ${kept.seen.map((reference) => `\`${reference.field}\``).join(" and ")} ${kept.seen.length === 1 ? "names" : "name"} a record not every caller is given. A write that names one`,
+                " * its caller is not given ends `dangling`, as one that names nothing does.",
+              ]),
+        ]
+      : []),
+    ...(supports(resource, "update") && !replaces(kept)
+      ? [
+          " *",
+          " * There is no `update` here. A replace is a `revise` that writes every field:",
+          " * it is shown the record as it is held, which is where it is asked whether",
+          " * the record is its caller's to change.",
+        ]
+      : []),
     " */",
     `export type ${names.repositoryType} = Readonly<{`,
     ...resource.operations.map((operation) => members[operation]),
     "}>;",
     "",
-    ...memoryType(resource, names),
+    ...memoryType(resource, names, kept),
     "/**",
     ` * ${resource.plural} held in memory: for tests, and for running the routes before a`,
     " * database is chosen. Nothing here survives a restart.",
     " */",
     `export const ${names.memoryRepository} = (`,
-    `  options: Readonly<{ ${optionsType} }>${managed ? "" : " = {}"},`,
+    `  options: Readonly<{ ${optionsType} }>${required ? "" : " = {}"},`,
     `): ${asked(resource) ? names.memoryRepositoryType : names.repositoryType} => {`,
     numbers(resource)
       ? "// One of the two mutable things in this module, on purpose: this map is the storage."
@@ -1966,12 +2377,14 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
           "",
         ]
       : []),
-    ...danglingFunction(resource, names),
+    ...shownFunctions(resource, names, kept),
+    ...danglingFunction(resource, names, kept),
     ...referrerFunction(resource, names),
-    ...(supports(resource, "create") ? madeFunction(resource, names) : []),
+    ...(supports(resource, "create") ? madeFunction(resource, names, kept) : []),
+    ...(supports(resource, "update") && !replaces(kept) ? updateMethod(resource, names, kept) : []),
     // Only a revise asks the repository for one of its own methods. A file of
     // records did too, when it was stored a create at a time; it is not now.
-    ...(supports(resource, "update")
+    ...(supports(resource, "update") && replaces(kept)
       ? [
           "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it.",
           `const repository: ${names.repositoryType} = {`,

@@ -68,6 +68,8 @@ import type {
   AccessRules,
   Audited,
   Operation,
+  RecordRules,
+  RecordsStated,
   ReferenceTarget,
 } from "@formationjs/resource";
 import { AUDITED, operations as allOperations, isAudited, readAccess } from "@formationjs/resource";
@@ -89,6 +91,7 @@ import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { ViewTarget } from "./pipeline.js";
+import { grantsOf, settleRecords, statedRecords } from "./records.js";
 import type { ImportEnding } from "./relative-imports.js";
 import { IMPORT_ENDINGS, isImportEnding, withImportsEnded } from "./relative-imports.js";
 import type { GeneratedResource, ListKind, ResourceRequest } from "./resource.js";
@@ -97,6 +100,7 @@ import {
   generateResource,
   knownAs,
   pointingFrom,
+  readAs,
   holds,
   listKindOf,
   listKinds,
@@ -1435,6 +1439,19 @@ const webRequest = (
   });
 };
 
+/**
+ * What the resources of a project are to one another, before any is
+ * generated: what a field can point at, and which records of each a caller
+ * is given, as its config states it. The second because a rule of one
+ * resource may go through a field that points at another, and because a
+ * resource that points at records not everybody may see has to say so of its
+ * own.
+ */
+type Known = Readonly<{
+  targets: readonly ReferenceTarget[];
+  records: readonly RecordsStated[];
+}>;
+
 /** What a config settles before any schema is read, and how one entry is then generated. */
 type SettledProject = Readonly<{
   server: ServerStack;
@@ -1451,15 +1468,15 @@ type SettledProject = Readonly<{
    */
   resources: (entries: readonly ResourceEntry[]) => Promise<readonly Outcome<GeneratedResource>[]>;
   /**
-   * What each of a list of entries is to a field that points at it. One that
-   * reads as no resource is left out, and generating it says why.
+   * What each of a list of entries is to the others. One that reads as no
+   * resource is left out, and generating it says why.
    */
-  known: (entries: readonly ResourceEntry[]) => Promise<readonly ReferenceTarget[]>;
+  known: (entries: readonly ResourceEntry[]) => Promise<Known>;
   /** One entry, generated as a resource beside the ones it is told of. */
   resource: (
     entry: ResourceEntry,
     index: number,
-    others: readonly ReferenceTarget[],
+    others: Known,
   ) => Promise<Outcome<GeneratedResource>>;
 }>;
 
@@ -1473,6 +1490,13 @@ type Asked = Readonly<{
   request: Outcome<ResourceRequest>;
   /** Absent where the request was refused: a schema nothing will be asked of is not read. */
   ingested?: Outcome<IngestedSchema>;
+  /**
+   * Which records a caller is given, as the entry states it and before it is
+   * held against any schema: that takes every resource of the project, read.
+   */
+  records?: RecordRules;
+  /** Where the entry is in the config, for what is said of it once the others are known. */
+  path: readonly string[];
 }>;
 
 /**
@@ -1632,40 +1656,108 @@ const settleProject = async (
     });
   };
   const asked = async (entry: ResourceEntry, index: number): Promise<Asked> => {
+    const path = ["resources", String(index)];
     const request = await requested(entry, index);
+    const records = statedRecords(entry, auth, path);
+
+    // Both said where both are wrong: they are two keys of one entry, and
+    // neither is fixed by fixing the other.
+    if (records.kind === "refused") {
+      return {
+        request: failed<never>([
+          ...(request.kind === "failed" ? request.diagnostics : []),
+          ...records.diagnostics,
+        ]),
+        path,
+      };
+    }
 
     return request.kind === "failed"
-      ? { request }
-      : { request, ingested: await ingestSchema(request.value) };
+      ? { request, path }
+      : {
+          request,
+          ingested: await ingestSchema(request.value),
+          ...(records.rules === undefined ? {} : { records: records.rules }),
+          path,
+        };
   };
   const targetOf = (read: Asked): readonly ReferenceTarget[] =>
     read.request.kind === "failed" || read.ingested === undefined
       ? []
       : knownAs(read.request.value, read.ingested);
+  /**
+   * One entry as the resource it will be generated as, with the record rules
+   * its config states. Nothing where it reads as no resource: generating it
+   * says why, and a rule of another that goes through to it is told to look
+   * there.
+   */
+  const statedOf = (read: Asked, others: readonly ReferenceTarget[]): readonly RecordsStated[] => {
+    const resource =
+      read.request.kind === "failed" || read.ingested === undefined
+        ? undefined
+        : readAs(read.request.value, read.ingested, others);
+
+    if (resource === undefined || read.request.kind === "failed") return [];
+
+    // With who may ask it anything, since a rule of another resource that
+    // reaches this one is held against that too.
+    const access = grantsOf(read.request.value.guard?.rules, resource);
+
+    return [{ resource, rules: read.records, ...(access === undefined ? {} : { access }) }];
+  };
   /** Every field of one entry that points at a record, with the name of the resource pointed at. */
   const pointing = (read: Asked, others: readonly ReferenceTarget[]) =>
     read.request.kind === "failed" || read.ingested === undefined
       ? []
       : pointingFrom(read.request.value, read.ingested, others);
-  const generated = (
+  const generated = async (
     read: Asked,
-    others: readonly ReferenceTarget[],
+    others: Known,
     pointed: ReturnType<typeof pointing>,
   ): Promise<Outcome<GeneratedResource>> => {
-    if (read.request.kind === "failed") {
-      return Promise.resolve(failed<never>(read.request.diagnostics));
-    }
+    if (read.request.kind === "failed") return failed<never>(read.request.diagnostics);
 
+    const request = read.request.value;
     // What this one is known as, to find what points at it. By name, which
     // is how a field says what it points at.
     const [self] = targetOf(read);
+    const [own] = statedOf(read, others.targets);
+    // Held against the others before anything is generated, and nothing is
+    // where they cannot be kept: a resource written without its rules gives
+    // every record to every caller, which is the one thing they are there to
+    // stop. A schema that reads as no resource has no rules to hold, and
+    // generating it says what is wrong with it.
+    const records =
+      own === undefined
+        ? undefined
+        : settleRecords(own, request.guard?.rules, others.records, read.path);
 
-    return generateResource({
-      ...read.request.value,
+    if (records?.kind === "refused") return failed<never>(records.diagnostics);
+
+    const outcome = await generateResource({
+      ...request,
       ...(read.ingested === undefined ? {} : { ingested: read.ingested }),
-      others,
+      ...(request.guard === undefined || records?.records === undefined
+        ? {}
+        : {
+            guard: {
+              ...request.guard,
+              records: records.records,
+              // Settled means stated: `records` is there exactly where the entry has the key.
+              ...(read.records === undefined ? {} : { stated: read.records }),
+            },
+          }),
+      others: others.targets,
       referrers: pointed.filter((one) => one.to === self?.name).map((one) => one.referrer),
     });
+    const said = [...(records?.diagnostics ?? []), ...outcome.diagnostics];
+
+    return outcome.kind === "failed" ? failed<never>(said) : ok(outcome.value, said);
+  };
+  const knownOf = (read: readonly Asked[]): Known => {
+    const targets = read.flatMap(targetOf);
+
+    return { targets, records: read.flatMap((one) => statedOf(one, targets)) };
   };
 
   return ok({
@@ -1678,12 +1770,12 @@ const settleProject = async (
     webOut,
     resources: async (entries) => {
       const read = await Promise.all(entries.map(asked));
-      const others = read.flatMap(targetOf);
-      const pointed = read.flatMap((one) => pointing(one, others));
+      const others = knownOf(read);
+      const pointed = read.flatMap((one) => pointing(one, others.targets));
 
       return Promise.all(read.map((one) => generated(one, others, pointed)));
     },
-    known: async (entries) => (await Promise.all(entries.map(asked))).flatMap(targetOf),
+    known: async (entries) => knownOf(await Promise.all(entries.map(asked))),
     // Tried alone, to learn whether it can be a resource of this project:
     // what points at it from the others is nothing that could stop it.
     resource: async (entry, index, others) => generated(await asked(entry, index), others, []),
@@ -2010,11 +2102,16 @@ export const missingConfig = (command: RunResult["command"]): RunResult =>
  * Why a project could not be generated, as the caller has to act on it. A
  * config that parses can still be wrong (a framework that does not exist, two
  * resources in one folder), and that is the config's to fix, as much as when
- * it does not parse at all. Anything else is about a schema.
+ * it does not parse at all. So is what it says of which records a caller is
+ * given: the rule is a line of the config, whichever of the two files is
+ * changed to make it one that can be kept. Anything else is about a schema.
  */
 const generationProblem = (diagnostics: readonly Diagnostic[]): RunProblem =>
   diagnostics.some(
-    (diagnostic) => diagnostic.severity === "error" && diagnostic.code === "project/config-invalid",
+    (diagnostic) =>
+      diagnostic.severity === "error" &&
+      (diagnostic.code === "project/config-invalid" ||
+        diagnostic.code === "project/records-unusable"),
   )
     ? "usage"
     : "input";

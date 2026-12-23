@@ -1,8 +1,9 @@
 import type { Diagnostic, GeneratedFile } from "@formationjs/core";
 import { TABLE_FILE, emitTable } from "@formationjs/db-postgres";
-import type { Audited, Resource } from "@formationjs/resource";
+import type { Audited, RecordScopes, Resource } from "@formationjs/resource";
 import {
   exampleOf,
+  managedWith,
   readsRecords,
   refusedOf,
   suppliedFields,
@@ -100,6 +101,11 @@ export type AxumInput = Readonly<{
    * module. A resource generated on its own has no rules. See `emit-access.ts`.
    */
   access?: AccessSource;
+  /**
+   * Which of its records a caller is given, where the project's config says
+   * (`records`). Read only to be refused, for now: see the refusals below.
+   */
+  records?: RecordScopes;
   /** Also write the module that describes the routes as part of an OpenAPI document. */
   openapi?: boolean;
   /**
@@ -220,6 +226,7 @@ export const emitAxumResource = ({
   library = false,
   audit,
   access,
+  records,
   openapi = false,
   logs = DEFAULT_AXUM_LOGS,
   audited,
@@ -229,6 +236,7 @@ export const emitAxumResource = ({
   const example = readsBody(resource) ? exampleOf(resource) : undefined;
   const nesting = typeDepth(resource);
   const halves = halfPairs(resource);
+  const stamped = managedWith(resource, "created-by");
   const refusals = [
     ...(schemaOrigin === "authored"
       ? [
@@ -287,6 +295,28 @@ export const emitAxumResource = ({
           ),
         ]
       : []),
+    // Refused and not written without them. A Rust service generated from a
+    // config that says "only its members" and serving every record to every
+    // caller is the one outcome these rules exist to prevent, and a stamp
+    // nothing fills is a column no insert satisfies.
+    ...(records === undefined && stamped.length === 0
+      ? []
+      : [
+          unsupported(
+            `The axum target cannot yet generate a resource whose records are not every caller's alike: "${resource.name}" ${[
+              ...(records === undefined ? [] : ['states "records" in the project\'s config']),
+              ...(stamped.length === 0
+                ? []
+                : [
+                    `has ${stamped.length === 1 ? "a field" : "fields"} the server fills with who is calling (${stamped
+                      .map((entry) => `"${entry.name}"`)
+                      .join(", ")}, "x-formation-caller")`,
+                  ]),
+            ].join(
+              " and ",
+            )}. Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.`,
+          ),
+        ]),
     ...modelDiagnostics(plan),
   ];
   // The table is the one the TypeScript output has, statement for statement:

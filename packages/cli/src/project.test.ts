@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { TEMPLATE_FILE, builtIn, partIds } from "@formationjs/project";
 import { apiFrameworkIds, apiFrameworks } from "@formationjs/registry";
+import { EXAMPLE_SUBJECT } from "@formationjs/resource";
 import { describe, expect, it } from "vitest";
 
 import { appComposers, executeAdd, executeCreate, executeSync } from "./project.js";
@@ -5774,4 +5775,650 @@ describe("what a project puts on record", () => {
 
       expect(errors(ran)).toEqual([]);
     }));
+});
+
+describe("which of its records a caller is given", () => {
+  // The rules themselves, case by case, are held in
+  // `packages/resource/src/access.test.ts`. Here it is what a project does
+  // with them: each refusal reaches whoever ran the command, with a code and
+  // at its place in the config, and nothing is written.
+  type Entry = Readonly<Record<string, unknown>>;
+
+  const text = { type: "string" };
+  const names = { type: "array", items: text };
+  const stamp = { type: "string", readOnly: true, "x-formation-caller": "creator" };
+  const schema = (title: string, properties: Entry, optional: readonly string[] = []): Entry => ({
+    title,
+    type: "object",
+    properties,
+    required: Object.keys(properties).filter((name) => !optional.includes(name)),
+  });
+  const thread = schema("Thread", { title: text, members: names });
+  const authored = schema("Thread", { title: text, members: names, author: stamp });
+  const pointer = { type: "string", format: "uuid", "x-formation-references": "Thread" };
+  const message = schema("Message", { body: text, threadId: pointer });
+  const signedIn = { read: "signed-in", write: "signed-in" };
+  const members = { read: "members", write: "members" };
+
+  /**
+   * A project that is a config and its schemas and nothing else, synced. No
+   * template is laid down first: every case here stops before a file is
+   * written, and the one thing asked is what the run said.
+   */
+  const synced = async (
+    resources: readonly Readonly<{ schema: Entry; entry?: Entry }>[],
+    server: Entry = {},
+  ): Promise<RunResult> => {
+    const root = await mkdtemp(join(tmpdir(), "formation-records-"));
+
+    try {
+      await mkdir(join(root, "schemas"));
+      await Promise.all(
+        resources.map((one, index) =>
+          writeFile(join(root, "schemas", `${index}.json`), JSON.stringify(one.schema), "utf8"),
+        ),
+      );
+      await writeFile(
+        join(root, "formation.config.json"),
+        JSON.stringify({
+          server: { api: "hono", auth: "oidc", out: "src/resources", ...server },
+          resources: resources.map((one, index) => ({
+            schema: `schemas/${index}.json`,
+            access: signedIn,
+            ...one.entry,
+          })),
+        }),
+        "utf8",
+      );
+
+      return await executeSync(run, root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  };
+  const refusals = (result: RunResult): readonly (readonly [string, string])[] =>
+    errors(result).map((diagnostic) => [diagnostic.code, (diagnostic.path ?? []).join(".")]);
+  const messages = (result: RunResult): readonly string[] =>
+    errors(result).map((diagnostic) => diagnostic.message);
+  /** One file of what a run wrote, by its path from the project. */
+  const written = (result: RunResult, path: string): string =>
+    result.files.find((file) => file.path === path)?.content ?? "";
+  /** Every file a run wrote under one resource's folder, path and content. */
+  const folder = (result: RunResult, name: string): readonly (readonly [string, string])[] =>
+    result.files
+      .filter((file) => file.path.startsWith(`src/resources/${name}/`))
+      .map((file) => [file.path, file.content]);
+
+  it("generates rules that hold: a repository that is asked who is calling, in memory and in Postgres", async () => {
+    const ran = await synced([{ schema: thread, entry: { records: members } }], {
+      db: "postgres",
+    });
+
+    expect(errors(ran)).toEqual([]);
+    expect(ran.ok).toBe(true);
+
+    const memory = written(ran, "src/resources/threads/repository.ts");
+    const postgres = written(ran, "src/resources/threads/repository.postgres.ts");
+
+    // The one type both repositories are written to, and the rule in each.
+    expect(memory).toContain(
+      "list: (subject: string, query: ThreadListQuery) => Promise<ThreadPage>;",
+    );
+    expect(memory).toContain("record.members.includes(subject)");
+    expect(postgres).toContain('::text = any("threads"."members")');
+    // Nothing replaces a record without reading it: see `replaces` in server-kit.
+    expect(memory).not.toMatch(/^ {2}update: /m);
+    expect(postgres).not.toContain("const UPDATE =");
+  });
+
+  it("generates a rule that goes through another resource, and writes one whose every record is said aloud as it always was", async () => {
+    const note = schema("Note", { body: text });
+    const ran = await synced([
+      { schema: thread, entry: { records: members } },
+      { schema: message, entry: { records: { read: "threadId", write: "all" } } },
+      { schema: note, entry: { records: { read: "all", write: "all" } } },
+      // Stated nowhere, and pointing at nothing hidden: written as it always was.
+      { schema: schema("Tag", { label: text }) },
+    ]);
+    const unstated = await synced([{ schema: note }]);
+
+    expect(errors(ran)).toEqual([]);
+    // A message is whoever's its thread is, asked of the repository that holds the thread.
+    expect(written(ran, "src/resources/messages/repository.ts")).toContain(
+      "options.seen.threadId(subject, record.threadId)",
+    );
+    // "all" twice keeps nothing, and what keeps nothing is not generated differently.
+    expect(folder(ran, "notes")).toEqual(folder(unstated, "notes"));
+    expect(folder(ran, "notes").length).toBeGreaterThan(0);
+    expect(written(ran, "src/resources/tags/repository.ts")).not.toContain("subject");
+  });
+
+  it("generates a field the server fills with who is calling, with rules or without", async () => {
+    const stamped = await synced([{ schema: authored }]);
+    const both = await synced([
+      { schema: authored, entry: { records: { read: "members", write: "author" } } },
+    ]);
+
+    expect(errors(stamped)).toEqual([]);
+    expect(errors(both)).toEqual([]);
+
+    const alone = written(stamped, "src/resources/threads/repository.ts");
+
+    // Written from the caller, and by nothing a body can say: with no rule to
+    // hide a record, only the methods that write are asked who is calling.
+    expect(alone).toContain("create: (subject: string, input: ThreadInput) =>");
+    expect(alone).toContain("author: subject,");
+    expect(alone).toContain("list: (query: ThreadListQuery) => Promise<ThreadPage>;");
+    expect(written(both, "src/resources/threads/repository.ts")).toContain(
+      "list: (subject: string, query: ThreadListQuery) => Promise<ThreadPage>;",
+    );
+    // A caller no record can be kept under is refused before anything is stored.
+    expect(written(stamped, "src/resources/threads/handlers.ts")).toContain(
+      "if (subject === undefined) return FORBIDDEN;",
+    );
+  });
+
+  it("gives an example to the one caller a created project's tests call as", async () => {
+    // An example with a list a rule reads names `EXAMPLE_SUBJECT` in it, and
+    // a project's tests make that example and read it back as one caller. The
+    // two are in different packages and are one name: were they two, every
+    // project with such a rule would make a record its own tests cannot read.
+    const tests = await readFile(
+      fileURLToPath(
+        new URL("../../project/templates/service/base/test/app.test.ts", import.meta.url),
+      ),
+      "utf8",
+    );
+    const ran = await synced([{ schema: thread, entry: { records: members } }]);
+
+    expect(tests).toContain(
+      `const everyRole: Identify = () => Promise.resolve({ kind: "identified", subject: ${JSON.stringify(EXAMPLE_SUBJECT)}, roles });`,
+    );
+    expect(tests).toContain(`const CALLER = ${JSON.stringify(EXAMPLE_SUBJECT)};`);
+    expect(written(ran, "src/resources/threads/example.ts")).toContain(EXAMPLE_SUBJECT);
+  });
+
+  it("says a rule that covers no operation does nothing, as a warning beside the rest", async () => {
+    const ran = await synced([
+      {
+        schema: thread,
+        entry: {
+          operations: ["list", "read", "create"],
+          records: { ...members, delete: "members" },
+        },
+      },
+    ]);
+
+    expect(
+      ran.diagnostics
+        .filter((diagnostic) => diagnostic.severity === "warning")
+        .map((diagnostic) => [
+          diagnostic.code,
+          (diagnostic.path ?? []).join("."),
+          diagnostic.message,
+        ]),
+    ).toEqual([
+      [
+        "project/records-unusable",
+        "resources.0.records.write",
+        'The record rule "write" for Thread covers no operation it has, and does nothing.',
+      ],
+      [
+        "project/records-unusable",
+        "resources.0.records.delete",
+        'The record rule "delete" for Thread covers no operation it has, and does nothing.',
+      ],
+    ]);
+  });
+
+  it("refuses rules in a project that asks nobody who they are", async () => {
+    const ran = await synced([{ schema: thread, entry: { access: undefined, records: members } }], {
+      auth: "none",
+    });
+
+    expect(ran).toMatchObject({ ok: false, problem: "usage", files: [] });
+    expect(refusals(ran)).toEqual([["project/records-unusable", "resources.0.records"]]);
+    expect(messages(ran)).toEqual([
+      '"records" says which of this resource\'s records a caller is given, and nothing asks who is calling: the server\'s "auth" is "none" or not set. Set "auth" (oidc, client-certificate), or take "records" out.',
+    ]);
+  });
+
+  it("refuses rules that are not rules: what is not an object, a name no rule has, a rule that names nothing", async () => {
+    const list = await synced([{ schema: thread, entry: { records: ["members"] } }]);
+    const unknown = await synced([
+      { schema: thread, entry: { records: { ...members, list: "members", update: 3 } } },
+    ]);
+
+    // The file's own shape, with the file's own code.
+    expect(refusals(list)).toEqual([["project/config-invalid", "resources.0.records"]]);
+    expect(unknown).toMatchObject({ ok: false, files: [] });
+    expect(refusals(unknown)).toEqual([
+      ["project/records-unusable", "resources.0.records.list"],
+      ["project/records-unusable", "resources.0.records.update"],
+    ]);
+    expect(messages(unknown)[0]).toContain('so "read" is the rule for it.');
+  });
+
+  it("refuses rules that leave out read, or a write the resource has", async () => {
+    const ran = await synced([{ schema: thread, entry: { records: { update: "members" } } }]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["project/records-unusable", "resources.0.records"]]);
+    expect(messages(ran)).toEqual([
+      'The record rules for Thread leave out "read", "delete". Nothing is settled by leaving it out, in either direction: say "all" where every record is meant, or name the field that says whose a record is.',
+    ]);
+  });
+
+  it("refuses a field that is not there, is nested, may be blank or is of no kind a rule goes by, and lists the ones that are", async () => {
+    const loose = schema(
+      "Thread",
+      {
+        title: text,
+        members: names,
+        watchers: names,
+        done: { type: "boolean" },
+        team: schema("Team", { members: names }),
+      },
+      ["watchers"],
+    );
+    const said = async (read: string): Promise<readonly string[]> => {
+      const ran = await synced([{ schema: loose, entry: { records: { read, write: "members" } } }]);
+
+      expect(refusals(ran)).toEqual([["project/records-unusable", "resources.0.records.read"]]);
+
+      return messages(ran);
+    };
+    const can = '"read" can be "all", or name "members".';
+
+    expect(await said("memberz")).toEqual([
+      `"read" names "memberz", and a Thread has no field of that name. ${can}`,
+    ]);
+    expect(await said("team.members")).toEqual([
+      `"read" names "team.members", and a rule reads one of the record's own fields, and not one inside another. ${can}`,
+    ]);
+    expect(await said("watchers")).toEqual([
+      `"read" names "watchers", and a record may hold nothing in it, and a record with no list would be nobody's. ${can}`,
+    ]);
+    expect(await said("done")).toEqual([
+      `"read" names "done", and it holds true or false, which does not say whose a record is. ${can}`,
+    ]);
+  });
+
+  it("refuses text a client sends: a field that names one caller is the server's to fill", async () => {
+    const ran = await synced([
+      {
+        schema: schema("Note", { body: text, owner: text }),
+        entry: { records: { read: "owner", write: "owner" } },
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([
+      ["project/records-unusable", "resources.0.records.read"],
+      ["project/records-unusable", "resources.0.records.write"],
+    ]);
+    expect(messages(ran)[0]).toContain(
+      '"read" names "owner", which is text a client sends: whoever writes a record could write somebody else\'s name there, and the rule would take their word for it.',
+    );
+    expect(messages(ran)[0]).toContain('say "x-formation-caller": "creator" of it.');
+  });
+
+  it("refuses a write that goes through another record", async () => {
+    const ran = await synced([
+      { schema: thread, entry: { records: members } },
+      { schema: message, entry: { records: { read: "threadId", write: "threadId" } } },
+    ]);
+
+    expect(refusals(ran)).toEqual([["project/records-unusable", "resources.1.records.write"]]);
+    expect(messages(ran).find((said) => said.startsWith('"write" names'))).toBe(
+      '"write" names "threadId", which points at a Thread. Only "read" can go through another record: who may change a record is said by a field of the record\'s own. A Message has no field "write" can name: one the server fills with who created the record ("x-formation-caller": "creator" on required, read-only text), or a required list of text. Until it has, the rule is "all".',
+    );
+  });
+
+  it("refuses a read that goes through to records that are everybody's, said aloud or not said", async () => {
+    const through = { records: { read: "threadId", write: "all" } };
+    const aloud = await synced([
+      { schema: thread, entry: { records: { read: "all", write: "members" } } },
+      { schema: message, entry: through },
+    ]);
+    const unsaid = await synced([{ schema: thread }, { schema: message, entry: through }]);
+
+    expect(refusals(aloud)).toContainEqual([
+      "project/records-unusable",
+      "resources.1.records.read",
+    ]);
+    expect(messages(aloud)).toContain(
+      '"read" goes through "threadId" to a Thread, and every Thread is every caller\'s to see (its own "read" is "all"). The rule would read as one that hides records and hide none. Give Thread a "read" that names a field of its own, or say "all" here.',
+    );
+    // Nothing else is wrong with this project, and nothing was written.
+    expect(unsaid).toMatchObject({ ok: false, files: [] });
+    expect(refusals(unsaid)).toEqual([["project/records-unusable", "resources.1.records.read"]]);
+    expect(messages(unsaid)).toEqual([
+      '"read" goes through "threadId" to a Thread, and nothing says a Thread is anybody\'s in particular (it states no "read" under "records"). The rule would read as one that hides records and hide none. Give Thread a "read" that names a field of its own, or say "all" here.',
+    ]);
+  });
+
+  it("refuses a read that goes through two records", async () => {
+    const reaction = schema("Reaction", {
+      emoji: text,
+      messageId: { type: "string", format: "uuid", "x-formation-references": "Message" },
+    });
+    const ran = await synced([
+      { schema: thread, entry: { records: members } },
+      { schema: message, entry: { records: { read: "threadId", write: "all" } } },
+      { schema: reaction, entry: { records: { read: "messageId", write: "all" } } },
+    ]);
+
+    expect(refusals(ran)).toContainEqual(["project/records-unusable", "resources.2.records.read"]);
+    expect(messages(ran)).toContain(
+      '"read" goes through "messageId" to a Message, whose own "read" goes through "threadId" to a Thread. A rule follows one step and no further: name a field of Message\'s own in its "read", or a field of Reaction\'s own here.',
+    );
+  });
+
+  it("refuses a rule over an operation that is open to anyone", async () => {
+    const ran = await synced([
+      {
+        schema: thread,
+        entry: { access: { read: "anyone", write: "signed-in" }, records: members },
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["project/records-unusable", "resources.0.records.read"]]);
+    expect(messages(ran)).toEqual([
+      '"read" says not every Thread is every caller\'s to see, and "access" opens list, read to "anyone". Nobody anonymous has a name to be looked for, so those operations would be closed to them by a file that says they are open. Open them to "signed-in" or to roles, or make the rule "all".',
+    ]);
+  });
+
+  it("refuses records that are not everybody's under a key a client chooses, or one that counts", async () => {
+    const bySlug = await synced([
+      {
+        schema: schema("Thread", { slug: text, members: names }),
+        entry: { key: "slug", records: members },
+      },
+    ]);
+    const byNumber = await synced([
+      {
+        schema: schema("Thread", { id: { type: "integer", readOnly: true }, members: names }),
+        entry: { records: members },
+      },
+    ]);
+
+    expect(bySlug).toMatchObject({ ok: false, files: [] });
+    expect(refusals(bySlug)).toEqual([["project/records-unusable", "resources.0.records.read"]]);
+    expect(messages(bySlug)[0]).toContain(
+      'its key "slug" is chosen by whoever creates one: a key that is taken is refused, which tells them of a record they may not see.',
+    );
+    expect(refusals(byNumber)).toEqual([["project/records-unusable", "resources.0.records.read"]]);
+    expect(messages(byNumber)[0]).toContain(
+      'its key "id" is a whole number the server counts up: the next one made tells how many there are.',
+    );
+  });
+
+  it("refuses a resource that points at a hidden one and states no rules of its own", async () => {
+    const ran = await synced([
+      { schema: thread, entry: { records: members } },
+      { schema: message },
+    ]);
+
+    expect(refusals(ran)).toContainEqual(["project/records-unusable", "resources.1.records"]);
+    expect(messages(ran)).toContain(
+      'A Message points at a Thread ("threadId"), and not every Thread is every caller\'s to see ("records" of Thread). A resource that points at one says which of its own records a caller is given, and this one does not: add "records" to it, with "read" as "threadId" (whoever is given the Thread is given the Message) or as "all", said aloud. Under "all" every caller is shown every Message whole, the key in "threadId" with it: that a Thread with that key is there, and whatever the Message says of it, to callers who are not given the Thread.',
+    );
+  });
+
+  it("refuses access that would answer, about a hidden record, a caller its own access turns away", async () => {
+    const readers = { read: ["reader"], write: ["reader"] };
+    const through = { records: { read: "threadId", write: "all" } };
+    // A thread only a reader may ask for, and messages anybody signed in may:
+    // read through the thread, and written with its key.
+    const wider = await synced([
+      { schema: thread, entry: { access: readers, records: members } },
+      { schema: message, entry: through },
+    ]);
+    // The same with the messages held to the readers too.
+    const agreed = await synced([
+      { schema: thread, entry: { access: readers, records: members } },
+      { schema: message, entry: { access: readers, ...through } },
+    ]);
+    const removing = await synced([
+      { schema: thread, entry: { access: readers, records: members } },
+      {
+        schema: message,
+        entry: {
+          access: { ...readers, delete: ["moderator"] },
+          records: { read: "threadId", update: "all", delete: "all" },
+        },
+      },
+    ]);
+    // And a resource every record of which is everybody's, that names a thread.
+    const naming = await synced([
+      { schema: thread, entry: { access: readers, records: members } },
+      { schema: message, entry: { records: { read: "all", write: "all" } } },
+    ]);
+
+    expect(wider).toMatchObject({ ok: false, files: [] });
+    expect(refusals(wider)).toEqual([["project/records-unusable", "resources.1.records.read"]]);
+    expect(messages(wider)[0]).toContain(
+      '"access" opens list, read, create, update, delete of Message to "signed-in", and read of Thread only to the role "reader".',
+    );
+    expect(agreed.ok).toBe(true);
+    // A delete alone, open to somebody the thread's access turns away: it is
+    // answered 204 or 412 against 404 by whether the thread names them.
+    expect(refusals(removing)).toEqual([["project/records-unusable", "resources.1.records.read"]]);
+    expect(messages(removing)[0]).toContain(
+      '"access" opens delete of Message to the role "moderator", and read of Thread only to the role "reader".',
+    );
+    // Not a rule's doing, so it is at "records" and not at one rule of it.
+    expect(refusals(naming)).toEqual([["project/records-unusable", "resources.1.records"]]);
+    expect(messages(naming)[0]).toContain(
+      '"access" opens create, update of Message to "signed-in", and read of Thread only to the role "reader".',
+    );
+  });
+
+  it("warns, and goes on, where a record shows the key of one its reader is not given", async () => {
+    const ran = await synced([
+      { schema: thread, entry: { records: members } },
+      { schema: message, entry: { records: { read: "all", write: "all" } } },
+    ]);
+
+    expect(ran.ok).toBe(true);
+    expect(
+      ran.diagnostics
+        .filter((diagnostic) => diagnostic.severity === "warning")
+        .map((diagnostic) => [diagnostic.code, (diagnostic.path ?? []).join(".")]),
+    ).toContainEqual(["project/records-unusable", "resources.1.records"]);
+    expect(
+      ran.diagnostics
+        .filter((diagnostic) => diagnostic.code === "project/records-unusable")
+        .map((diagnostic) => diagnostic.message)
+        .join(" "),
+    ).toContain('"read" is "all", so that is every caller');
+  });
+
+  it("passes over a schema of a document that points at a hidden resource, where every one is added", () =>
+    inDirectory(async (root) => {
+      await mkdir(join(root, "schemas"));
+      await writeFile(join(root, "schemas", "thread.json"), JSON.stringify(thread), "utf8");
+      await writeFile(
+        join(root, "schemas", "chat.json"),
+        JSON.stringify({
+          openapi: "3.1.0",
+          info: { title: "Chat", version: "1" },
+          paths: {},
+          components: { schemas: { Message: message, Tag: schema("Tag", { label: text }) } },
+        }),
+        "utf8",
+      );
+
+      const config = {
+        server: { api: "hono", auth: "oidc", out: "src/resources" },
+        resources: [{ schema: "schemas/thread.json", access: signedIn, records: members }],
+      };
+
+      await writeFile(join(root, "formation.config.json"), JSON.stringify(config), "utf8");
+
+      const added = await executeAdd(
+        "schemas/chat.json",
+        { ...run, dryRun: true, operations: [], all: true },
+        root,
+      );
+
+      // Tried alone, and still told what it points at. Added without rules
+      // of its own, it would be in the project the run then generates, and
+      // that would refuse a Message for stating no "records". So it is
+      // passed over and said to be, and the run goes on with the one that
+      // points at nothing hidden.
+      expect(messages(added)).toEqual([]);
+      expect(
+        added.diagnostics
+          .filter((diagnostic) => diagnostic.severity === "warning")
+          .map((diagnostic) => diagnostic.message),
+      ).toEqual([
+        '"Message" was not added. A Message points at a Thread ("threadId"), and not every Thread is every caller\'s to see ("records" of Thread). A resource that points at one says which of its own records a caller is given, and this one does not: add "records" to it, with "read" as "threadId" (whoever is given the Thread is given the Message) or as "all", said aloud. Under "all" every caller is shown every Message whole, the key in "threadId" with it: that a Thread with that key is there, and whatever the Message says of it, to callers who are not given the Thread.',
+      ]);
+      expect(added.files.some((file) => file.path.startsWith("src/resources/tags/"))).toBe(true);
+      expect(added.files.some((file) => file.path.startsWith("src/resources/messages/"))).toBe(
+        false,
+      );
+    }));
+
+  it("refuses the keyword on a field the server could not fill", async () => {
+    const ran = await synced([
+      {
+        schema: schema(
+          "Note",
+          { body: text, owner: { type: "string", "x-formation-caller": "creator" } },
+          ["owner"],
+        ),
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["resource/caller-unusable", "owner"]]);
+    expect(messages(ran)).toEqual([
+      '"owner" is said to be filled by the server with who is calling ("x-formation-caller"), and it cannot be: it is not read-only, so a client may send it; a record may leave it out. Such a field is one of the record\'s own, required, read-only, and plain text with no rule of its own: `"type": "string", "readOnly": true` and listed in "required" in a document, `z.string().readonly()` in Zod.',
+    ]);
+  });
+
+  it("refuses the keyword where it says anything but the one word", async () => {
+    const ran = await synced([
+      {
+        schema: schema("Note", {
+          body: text,
+          owner: { type: "string", readOnly: true, "x-formation-caller": "owner" },
+        }),
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["schema/keyword-unusable", "owner"]]);
+  });
+
+  it("refuses the keyword in a project that asks nobody who they are", async () => {
+    const ran = await synced([{ schema: authored, entry: { access: undefined } }], {
+      auth: "none",
+    });
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["resource/caller-unusable", "author"]]);
+    expect(messages(ran)).toEqual([
+      '"author" is filled by the server with who is calling ("x-formation-caller"), and nothing asks who is calling: the server\'s "auth" is "none" or not set. Set "auth" (oidc, client-certificate), or take the keyword off the field.',
+    ]);
+  });
+
+  it("refuses the keyword where anyone may create a record", async () => {
+    const ran = await synced([
+      {
+        schema: authored,
+        entry: { access: { read: "signed-in", create: "anyone", write: "signed-in" } },
+      },
+    ]);
+
+    expect(ran).toMatchObject({ ok: false, files: [] });
+    expect(refusals(ran)).toEqual([["resource/caller-unusable", "author"]]);
+    expect(messages(ran)).toEqual([
+      '"author" is filled by the server with who is calling ("x-formation-caller"), and "access" opens create to "anyone": a record made by nobody in particular has nobody to be filled with. Open create to "signed-in" or to roles, or take the keyword off the field.',
+    ]);
+  });
+
+  it("refuses the keyword for a schema read alone, which has no project to say who is calling", () =>
+    inDirectory(async (directory) => {
+      await writeFile(join(directory, "thread.json"), JSON.stringify(authored), "utf8");
+
+      const ran = await executeResource(
+        join(directory, "thread.json"),
+        { api: "hono", operations: [], out: "src/resources", force: false, dryRun: true },
+        directory,
+      );
+
+      expect(ran).toMatchObject({ ok: false, files: [] });
+      expect(messages(ran)).toEqual([
+        '"author" is filled by the server with who is calling ("x-formation-caller"), and nothing asks who is calling: this schema was read alone, and how a caller is identified is a project\'s to say ("auth" under "server" in formation.config.json). List the schema in such a project and run `formation sync`, or take the keyword off the field.',
+      ]);
+    }));
+
+  it("lets the keyword be where the records are kept by an API formation did not write", async () => {
+    // A client and nothing else: the schema describes what that API answers
+    // with, and nothing here fills the field or decides who sees a record.
+    const one = { $ref: "#/components/schemas/Thread" };
+    const answers = (held: unknown) => ({
+      content: { "application/json": { schema: held } },
+    });
+    const ran = await synced(
+      [
+        {
+          schema: {
+            openapi: "3.1.0",
+            info: { title: "Chat", version: "1" },
+            paths: {
+              "/threads": {
+                get: { responses: { 200: answers({ type: "array", items: one }) } },
+              },
+              "/threads/{id}": {
+                get: {
+                  parameters: [{ name: "id", in: "path", required: true, schema: text }],
+                  responses: { 200: answers(one) },
+                },
+              },
+            },
+            components: {
+              schemas: {
+                Thread: schema("Thread", {
+                  id: { type: "string", format: "uuid" },
+                  title: text,
+                  // As that API describes it, which is not as one formation
+                  // fills has to be.
+                  author: { type: "string", format: "email", "x-formation-caller": "creator" },
+                }),
+              },
+            },
+          },
+          entry: { access: undefined, select: "Thread" },
+        },
+      ],
+      { api: undefined, auth: undefined, client: "fetch" },
+    );
+
+    expect(errors(ran)).toEqual([]);
+    expect(paths(ran)).toContain("src/resources/threads/client.ts");
+  });
+
+  it("refuses both in a Rust project, in the Rust emitter's own words", async () => {
+    const rust = { api: "axum", app: "src/app.rs" };
+    const stated = await synced([{ schema: thread, entry: { records: members } }], rust);
+    const stamped = await synced([{ schema: authored }], rust);
+
+    expect(stated).toMatchObject({ ok: false, files: [] });
+    expect(errors(stated).map((diagnostic) => [diagnostic.code, diagnostic.message])).toEqual([
+      [
+        "emit/capability-unsupported",
+        'The axum target cannot yet generate a resource whose records are not every caller\'s alike: "Thread" states "records" in the project\'s config. Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.',
+      ],
+    ]);
+    expect(stamped).toMatchObject({ ok: false, files: [] });
+    expect(messages(stamped)).toEqual([
+      'The axum target cannot yet generate a resource whose records are not every caller\'s alike: "Thread" has a field the server fills with who is calling ("author", "x-formation-caller"). Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.',
+    ]);
+  });
 });

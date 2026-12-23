@@ -6,15 +6,33 @@ export type {
   AccessRules,
   Grant,
   GrantText,
+  OwnScope,
+  RecordProblem,
+  RecordProblemKind,
+  RecordRule,
+  RecordRules,
+  RecordScope,
+  RecordScopes,
+  RecordsReading,
+  RecordsStated,
   ResolvedAccess,
+  ResolvedRecords,
+  HiddenScope,
+  SeenReference,
+  WriteScope,
 } from "./access.js";
 export {
+  ALL_RECORDS,
+  EVERY_RECORD,
   NO_ONE,
   accessRules,
   closedWhereUnstated,
   isGuarded,
   readAccess,
+  readRecords,
+  recordRules,
   resolveAccess,
+  resolveRecords,
   rolesNamed,
 } from "./access.js";
 export type { Audited } from "./audit.js";
@@ -43,6 +61,7 @@ export type {
 } from "./resource.js";
 export {
   AFTER_PARAMETER,
+  CALLER_SUBJECT_MAX,
   CONTAINS,
   CONTAINS_MAX,
   CURSOR_MESSAGES,
@@ -84,7 +103,7 @@ export {
   targetFromForm,
 } from "./resource.js";
 export type { ExampleBodies, ExampleNeed, Exampled, JsonValue } from "./example.js";
-export { exampleOf } from "./example.js";
+export { EXAMPLE_SUBJECT, exampleOf } from "./example.js";
 export type { Refused } from "./refused.js";
 export { changedBy, refusedOf } from "./refused.js";
 export { RESERVED_NAMES, isReservedName } from "./reserved.js";

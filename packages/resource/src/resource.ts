@@ -1,5 +1,6 @@
 import type {
   Diagnostic,
+  FieldCaller,
   FieldNode,
   FieldShape,
   FormIR,
@@ -61,13 +62,20 @@ export type ResourceKey = Readonly<{
 }>;
 
 /**
- * Why the server owns a field, which decides what fills it: the key is minted
- * and the two timestamps are stamped. Anything else is filled from the default
+ * Why the server owns a field, which decides what fills it: the key is minted,
+ * the two timestamps are stamped, and `created-by` is the subject of the
+ * caller who made the record, written at create and never changed (a field
+ * that says so: `FieldNode.caller`). Anything else is filled from the default
  * the schema states for it (see `defaultedFields`), or, when every record must
  * have it and there is no such default, has no source the generator can know
  * (see `suppliedFields` and `resource/managed-unfilled`).
+ *
+ * `created-by` is not `other` on purpose. The app is not asked for it, so it
+ * is not among `suppliedFields` and nothing warns that it is unfilled, and
+ * no default fills it either: a default is the same for everybody, and this
+ * is the one field that is not.
  */
-export type ManagedRole = "key" | "created-at" | "updated-at" | "other";
+export type ManagedRole = "key" | "created-at" | "updated-at" | "created-by" | "other";
 
 export type ManagedField = Readonly<{
   name: string;
@@ -426,10 +434,22 @@ const resolveKey = (
 const CREATED = /^created(at|on)?$/;
 const UPDATED = /^(updated|modified)(at|on)?$/;
 
+/**
+ * The role each word of `x-formation-caller` gives a field. Exhaustive on
+ * purpose: a word added to `FieldCaller` has to say here what fills the
+ * field, or it would be read as `other` and the app asked for it.
+ */
+const CALLER_ROLES: Readonly<Record<FieldCaller, ManagedRole>> = {
+  creator: "created-by",
+};
+
 const roleOf = (field: FieldNode, key: ResourceKey): ManagedRole => {
   const name = nameOf(field);
 
   if (name === key.name) return "key";
+  // Said by the schema, and so asked before any name is read: a field called
+  // `createdBy` is whatever its schema makes it until it says this.
+  if (field.caller !== undefined) return CALLER_ROLES[field.caller];
   if (field.shape.kind !== "date") return "other";
 
   // Compared with separators and case folded away, so `created_at`,
@@ -1150,6 +1170,139 @@ const nestedReferences = (fields: readonly FieldNode[]): readonly Diagnostic[] =
       ),
     );
 
+// ---- A field the server writes the caller into ------------------------------------
+//
+// A schema says of a field that the server fills it with who is calling
+// (`FieldNode.caller`). What that takes of the field is decided here. What it
+// takes of the project (that anything knows who is calling) is decided where
+// the project is known, in the commands.
+
+const unfillable = (message: string, path: readonly string[]): Diagnostic => ({
+  severity: "error",
+  code: "resource/caller-unusable",
+  message,
+  path,
+});
+
+/**
+ * The most code points a caller's subject may have and still be written into
+ * a record. Past it a caller is identified and owns nothing: the generated
+ * handlers answer 403 before any repository is asked. Long enough for a
+ * certificate's distinguished name, and short enough that an index entry of
+ * one always fits.
+ *
+ * Declared here because two things have to agree with it: the handlers, and
+ * what a schema may say of a field a subject is written into (`refusesNames`).
+ */
+export const CALLER_SUBJECT_MAX = 512;
+
+/**
+ * The rules a text states that some caller's subject would break, in the
+ * schema author's words: `beyondUuid`, for a name in place of a uuid.
+ *
+ * A subject is whatever an identity provider or a certificate says it is:
+ * any text of one character or more, up to `CALLER_SUBJECT_MAX`. The server
+ * writes it into a field without asking the validator, which never sees a
+ * field the client does not send, so a rule the subject broke would be found
+ * by a table's check (an unexplained 500) or by nothing (a record its own
+ * schema calls invalid). Every format is listed, the two that only pick a
+ * control among them: a secret is left out of lists and filters, and a
+ * caller's name is the opposite of one.
+ */
+export const refusesNames = (shape: TextShape): readonly string[] => [
+  ...(shape.format === undefined ? [] : [`the format "${shape.format}"`]),
+  ...(shape.max !== undefined && shape.max.value < CALLER_SUBJECT_MAX
+    ? [`at most ${shape.max.value} characters`]
+    : []),
+  ...(shape.min !== undefined && shape.min.value > 1
+    ? [`at least ${shape.min.value} characters`]
+    : []),
+  ...(shape.pattern === undefined ? [] : [`the pattern ${shape.pattern.value}`]),
+];
+
+/**
+ * What a field holds, in a few words, for a message about a field that had
+ * to hold something else.
+ */
+// No `default` arm: a new shape has to say what it is called.
+export const kindNamed = (shape: FieldShape): string => {
+  switch (shape.kind) {
+    case "string":
+      return "text";
+    case "number":
+      return "a number";
+    case "boolean":
+      return "true or false";
+    case "enum":
+      return "one of a list of options";
+    case "date":
+      return "a date";
+    case "file":
+      return "a file";
+    case "array":
+      return "a list";
+    case "object":
+      return "a group of fields";
+    case "union":
+      return "one of several kinds of value";
+    case "unsupported":
+      return "something formation could not read";
+  }
+};
+
+/** Everything that keeps the server from writing a caller into one top-level field. */
+const unfillableBecause = (field: FieldNode, key: ResourceKey): readonly string[] => [
+  ...(nameOf(field) === key.name
+    ? ["it is the record's key, which says which record and not whose"]
+    : []),
+  ...(field.readOnly === true ? [] : ["it is not read-only, so a client may send it"]),
+  ...(field.optional ? ["a record may leave it out"] : []),
+  ...(field.nullable ? ["it may be null"] : []),
+  ...(field.shape.kind === "string"
+    ? refusesNames(field.shape).length === 0
+      ? []
+      : [
+          `its own rules refuse some callers' names (${refusesNames(field.shape).join(", ")}; a name is any text of up to ${CALLER_SUBJECT_MAX} characters)`,
+        ]
+    : [`it holds ${kindNamed(field.shape)} and not text`]),
+];
+
+/**
+ * The fields said to be filled with who is calling that cannot be.
+ *
+ * Refused and not passed over, as a reference is: a stamp that was dropped
+ * would be an author its schema's own writer believes the server vouches
+ * for. A field inside a nested value is refused for the reason a read-only
+ * one there is only warned of (`nestedReadOnly`): a nested value is stored
+ * whole and accepted whole, so whoever sends the record writes that field.
+ */
+const callerFields = (fields: readonly FieldNode[], key: ResourceKey): readonly Diagnostic[] =>
+  flattenFields(fields)
+    .filter((field) => field.caller !== undefined)
+    .flatMap((field) => {
+      const name = legible(field.path.join("."));
+
+      if (field.path.length > 1) {
+        return [
+          unfillable(
+            `"${name}" is said to be filled by the server with who is calling ("x-formation-caller"), from inside a nested value. Only a record's own fields can be: a nested value is stored whole and taken whole from whoever sends it, so nothing in it is the server's alone to write. Move the field to the top of the schema, or take "x-formation-caller" off it.`,
+            field.path,
+          ),
+        ];
+      }
+
+      const reasons = unfillableBecause(field, key);
+
+      return reasons.length === 0
+        ? []
+        : [
+            unfillable(
+              `"${name}" is said to be filled by the server with who is calling ("x-formation-caller"), and it cannot be: ${reasons.join("; ")}. Such a field is one of the record's own, required, read-only, and plain text with no rule of its own: \`"type": "string", "readOnly": true\` and listed in "required" in a document, \`z.string().readonly()\` in Zod.`,
+              field.path,
+            ),
+          ];
+    });
+
 /**
  * Every field among a project's resources that points at a record, as the
  * resource pointed at is told of it: read off the resources once each is
@@ -1274,6 +1427,9 @@ export const resourceFromForm = (
   const unpointable = [
     ...pointed.flatMap((entry) => entry.diagnostics),
     ...nestedReferences(form.fields),
+    // Not asked of records an API formation did not write holds: there the
+    // keyword says what that API does, and nothing here fills the field.
+    ...(options.heldElsewhere === true ? [] : callerFields(form.fields, key)),
   ];
 
   if (unpointable.length > 0) return failed(unpointable);

@@ -1267,11 +1267,43 @@ list: narrowing by a value or a range and ordering by a column are one `WHERE` a
 Stated here so nobody discovers them in production. Each is either a later milestone or a
 decision that has not been made.
 
-- **Authorization stops at the operation.** A project says how its callers are identified
-  (`"auth"`) and, per resource, who may list, read, create, update and delete (`"access"`:
-  anyone, whoever is signed in, or a list of roles), and the generated handlers enforce it
-  (decision 3). What is not there: a rule about _which_ records a caller may touch (their
-  own, their unit's), which needs to know what in a record names its owner; any way of
+- **Authorization reaches the record in TypeScript, and stops at the operation in Rust.**
+  A project says how its callers are identified (`"auth"`) and, per resource, who may
+  list, read, create, update and delete (`"access"`: anyone, whoever is signed in, or a
+  list of roles), and the generated handlers enforce it (decision 3). A project with a
+  TypeScript API also says _which_ records a caller is given (`"records"`, beside
+  `"access"`): the ones they made (`"x-formation-caller": "creator"` on a field the server
+  signs), the ones a list of the record's own names them in, or the ones that point at a
+  record they are given, one step and no further. It is kept by the repositories, in
+  every statement in Postgres and by the same test in memory, and a record that is not a
+  caller's to read is answered in every way as one that does not exist (README, "Who may
+  call it"). A created project's tests are driven by the rules its app publishes, and
+  `scripts/golden-app.mjs` adds a thread, its messages, a note, a draft and a shelf to
+  each example that identifies callers (between them every shape of rule a handler is
+  written differently for, and in the shelf a key its client chooses, which the tests
+  can make one record of), runs those tests, and plants seven faults (the rule left out of a
+  count, a delete with no version that asks nobody, a reference to a hidden record let
+  through, a body judged before whose the record is was asked, a write asked by the
+  other write's rule, a list stored one longer than it may be, a row of a file not made
+  for its sender) to see each caught.
+  `laws/keeping.test.ts` holds every statement of projects made at random to having the
+  clause, and the rule inside every question a write asks of what it names. `sync`
+  refuses `"access"` that would answer, about a hidden record, a caller its own
+  `"access"` turns away (a delete among them, and a resource reached that nobody may
+  read at all), and warns where a record shows the key of one its reader is not
+  given. In a repository of a project's own the compiler holds one thing of a delete
+  under a rule: a remove cannot say `removed` without the leave only `parting` gives.
+  Asking first, of the record held, and deleting only that version stay the author's. What is not there: the same in Rust (`"api": "axum"`
+  refuses a project that states a rule or marks a field for the caller); pages that go
+  by a rule (buttons are drawn by `"access"` alone, and a write a rule refuses is the
+  `403` the page reports); a rule that goes
+  by anything but the caller's subject (a role, a unit, a group the provider vouches
+  for), or by more than one step through another record; two issuers that vouch for one
+  subject told apart (to a rule they are one caller); an answer that tells a shared
+  cache it is one caller's (no `Cache-Control` is sent); answers held to take the same
+  time for a hidden record and a missing one; a delete that does not say what still
+  points at a record (`409`, to a caller who may not be given the record that points);
+  a test of a signed field that no rule names; any way of
   identifying a caller but a token from an OpenID Connect provider or a client certificate
   checked by a proxy in front; and an identity provider to develop against, which a
   created project does not start for you unless it is an app that signs people in (the
@@ -1718,7 +1750,8 @@ These are product decisions, not engineering ones, and each blocks a milestone a
    at most, read from the end because that is where a proxy writes, so that nothing a
    caller sends, ahead on the line or on a line of its own, takes them off the record.
    Still open: rules about which
-   records, whether roles are ever more than names (a hierarchy, a scope), an entry
+   records in Rust, and by anything but the caller's subject (in TypeScript they are
+   built: §10), whether roles are ever more than names (a hierarchy, a scope), an entry
    written in the change's own transaction, and what a proxy said being worth anything:
    nothing is told which proxies stand in front of it, so nothing in `claimed` is ever
    more than a claim. The Rust output keeps the same record, entry for entry (held to

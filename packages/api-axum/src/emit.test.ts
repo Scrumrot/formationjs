@@ -1,7 +1,7 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
-import type { Audited, ResourceOptions } from "@formationjs/resource";
-import { resourceFromForm } from "@formationjs/resource";
+import type { Audited, RecordScopes, ResourceOptions } from "@formationjs/resource";
+import { EVERY_RECORD, resourceFromForm } from "@formationjs/resource";
 import { DECIMAL_PATTERN } from "@formationjs/server-kit";
 import { describe, expect, it } from "vitest";
 
@@ -26,7 +26,9 @@ import {
 const field = (
   name: string,
   shape: FieldShape,
-  extra: Partial<Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue">> = {},
+  extra: Partial<
+    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "defaultValue" | "caller">
+  > = {},
 ): FieldNode => ({ path: [name], label: name, optional: false, nullable: false, ...extra, shape });
 
 const text: FieldShape = { kind: "string" };
@@ -1003,6 +1005,51 @@ describe("what is refused, and said", () => {
 
     expect(output.files).toEqual([]);
     expect(errorsOf(output).join(" ")).toContain('a field only the app can fill ("status")');
+  });
+
+  // Until the Rust handlers and repositories keep them. Written without
+  // them, the service would give every record to every caller under a config
+  // that says otherwise, which is worse than not being written.
+  it("refuses a resource whose config says which records a caller is given", () => {
+    const outcome = resourceFromForm(
+      {
+        name: "Thread",
+        fields: [field("title", text), field("members", { kind: "array", of: text })],
+        diagnostics: [],
+      },
+      {},
+    );
+    const refused = (records: RecordScopes): AxumOutput =>
+      outcome.kind === "failed"
+        ? { folder: "", files: [], diagnostics: outcome.diagnostics }
+        : emitAxumResource({ resource: outcome.value, schemaOrigin: "generated", records });
+    const output = refused({
+      read: { kind: "list-field", field: "members" },
+      update: { kind: "list-field", field: "members" },
+      delete: { kind: "all" },
+      seen: [],
+    });
+
+    expect(output.files).toEqual([]);
+    expect(errorsOf(output)).toEqual([
+      'The axum target cannot yet generate a resource whose records are not every caller\'s alike: "Thread" states "records" in the project\'s config. Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.',
+    ]);
+    // Stated, and every record: still refused. What a rule says is the
+    // TypeScript side's to read until this side reads any, and a config is
+    // not to mean one thing in one language and nothing in the other.
+    expect(refused(EVERY_RECORD).files).toEqual([]);
+  });
+
+  it("refuses a field the server fills with who is calling, and not as one the app fills", () => {
+    const output = emit([
+      field("body", text),
+      field("author", text, { readOnly: true, caller: "creator" }),
+    ]);
+
+    expect(output.files).toEqual([]);
+    expect(errorsOf(output)).toEqual([
+      'The axum target cannot yet generate a resource whose records are not every caller\'s alike: "Order" has a field the server fills with who is calling ("author", "x-formation-caller"). Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.',
+    ]);
   });
 
   it("refuses a union rather than hold it as something it is not", () => {

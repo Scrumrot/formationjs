@@ -76,6 +76,10 @@ export type DiagnosticCode =
   | "resource/example-missing"
   | "resource/example-ignored"
   | "resource/reference-unusable"
+  // A field said to be filled with who is calling (`x-formation-caller`)
+  // that cannot be: it is not a record's own required, read-only, plain
+  // text, or nothing in the project knows who is calling.
+  | "resource/caller-unusable"
   // The field a record is known by where another points at it, stated and
   // not one that can be shown as a line of text.
   | "resource/label-unusable"
@@ -95,6 +99,11 @@ export type DiagnosticCode =
   | "project/upgrade-left"
   | "project/resource-unguarded"
   | "project/resource-unrecorded"
+  // What a config says under "records", of which records a caller is given,
+  // held against the schemas and the access rules and found to be something
+  // no generated code could keep. It stops a run, as a rule that is passed
+  // over is one its author believes is enforced.
+  | "project/records-unusable"
   // A note, beside a form that was written: the fields its layout names in no
   // section, which are drawn after the sections and never dropped.
   | "project/layout-unplaced"

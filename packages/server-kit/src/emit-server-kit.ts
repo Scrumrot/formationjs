@@ -16,6 +16,8 @@ import { emitOpenApi } from "./emit-openapi.js";
 import { asked, dangles, emitRepository, needsManaged, pinned } from "./emit-repository.js";
 import { emitTypes, typesExports } from "./emit-types.js";
 import type { ServerNames } from "./names.js";
+import type { Kept } from "./records.js";
+import { keptOf } from "./records.js";
 import {
   EXAMPLE_MODULE,
   HANDLERS_MODULE,
@@ -27,7 +29,11 @@ import {
 } from "./names.js";
 
 /** Only the types the repository module actually declares for this resource. */
-const repositoryTypes = (resource: Resource, names: ServerNames): readonly string[] => [
+const repositoryTypes = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => [
   ...(narrowsList(resource) ? [names.filterType] : []),
   ...(supports(resource, "list")
     ? [names.sortType, names.placeType, names.listQueryType, names.pageType]
@@ -38,6 +44,7 @@ const repositoryTypes = (resource: Resource, names: ServerNames): readonly strin
     : []),
   ...(dangles(resource) ? [names.referenceType] : []),
   ...(supports(resource, "delete") ? [names.partingType, names.removalType] : []),
+  ...(supports(resource, "delete") && kept?.delete !== undefined ? [names.leaveType] : []),
   ...(pinned(resource) ? [names.referrerType] : []),
   ...(asked(resource) ? [names.memoryRepositoryType] : []),
   ...(needsManaged(resource) ? [names.managedType] : []),
@@ -51,9 +58,11 @@ export const bindingOf = (
   example = false,
   guard?: Guard,
   audited?: Audited,
+  kept: Kept | undefined = keptFor(resource, guard),
 ): ServerBinding => ({
   names,
   ...(guard === undefined ? {} : { guard }),
+  ...(kept === undefined ? {} : { kept }),
   ...(audited === undefined ? {} : { audited }),
   modelModule: MODEL_MODULE,
   repositoryModule: REPOSITORY_MODULE,
@@ -69,10 +78,25 @@ export const bindingOf = (
   },
   publicTypes: {
     [MODEL_MODULE]: [names.recordType, names.inputType, names.keyType],
-    [REPOSITORY_MODULE]: repositoryTypes(resource, names),
+    [REPOSITORY_MODULE]: repositoryTypes(resource, names, kept),
     [HANDLERS_MODULE]: handlersExports(resource, names, guard, audited).types,
   },
 });
+
+/**
+ * What a resource's code keeps of who is calling, of the guard it is
+ * generated with. Nothing without one: a rule about a caller means something
+ * only where callers are asked who they are, and whatever generates a
+ * resource refuses the config that would have it otherwise.
+ */
+const keptFor = (resource: Resource, guard: Guard | undefined): Kept | undefined =>
+  guard === undefined ? undefined : keptOf(resource, guard.records);
+
+/** The lists of text a rule names, each once: the fields that say who a record is for. */
+const listsRead = (kept: Kept | undefined): readonly string[] =>
+  [kept?.read, kept?.update, kept?.delete]
+    .flatMap((scope) => (scope?.kind === "list-field" ? [scope.field] : []))
+    .filter((field, at, all) => all.indexOf(field) === at);
 
 /**
  * The modules every API and database adapter builds against, and the binding
@@ -106,8 +130,12 @@ const settledGuard = (input: Pick<ServerKitInput, "resource" | "guard">): Guard 
 
 export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
   const names = serverNames(input.resource);
-  const exampled = exampleOf(input.resource, input.askValidator);
   const guard = settledGuard(input);
+  const kept = keptFor(input.resource, guard);
+  // Every list a rule reads holds whoever a project's tests call as: see
+  // `exampleOf`. A record made from the example is then its maker's to read,
+  // to replace and to delete, which is what those tests go on to do.
+  const exampled = exampleOf(input.resource, input.askValidator, listsRead(kept));
 
   return {
     binding: {
@@ -130,10 +158,10 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
     },
     files: [
       { path: `${MODEL_MODULE}.ts`, content: emitModel(input, names) },
-      { path: `${REPOSITORY_MODULE}.ts`, content: emitRepository(input.resource, names) },
+      { path: `${REPOSITORY_MODULE}.ts`, content: emitRepository(input.resource, names, kept) },
       {
         path: `${HANDLERS_MODULE}.ts`,
-        content: emitHandlers(input.resource, names, guard, input.audited),
+        content: emitHandlers(input.resource, names, guard, input.audited, kept),
       },
       ...(input.openapi === true
         ? [{ path: `${OPENAPI_MODULE}.ts`, content: emitOpenApi(input, names, guard) }]
@@ -192,11 +220,15 @@ export const emitWebKit = (
   const names = serverNames(input.resource);
   const guard = settledGuard(input);
   const types = emitTypes(input.resource, names, input.adopted === true ? "adopted" : "ours");
+  // Read as the whole kit reads it, so that a client written beside routes in
+  // another language knows of a 403 where one written beside these would.
+  const kept = keptFor(input.resource, guard);
 
   return {
     binding: {
       names,
       ...(guard === undefined ? {} : { guard }),
+      ...(kept === undefined ? {} : { kept }),
       modelModule: MODEL_MODULE,
       repositoryModule: TYPES_MODULE,
       handlersModule: TYPES_MODULE,

@@ -1,3 +1,5 @@
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { FieldNode, FormIR } from "@formationjs/core";
@@ -204,4 +206,84 @@ describe("the record a field of a Zod schema points at", () => {
     });
     expect("references" in fieldOf(member, "name")).toBe(false);
   });
+});
+
+describe("which caller the server writes into a field of a Zod schema", () => {
+  // Written for the length of a test into a directory git ignores, inside the
+  // golden project because that is where `zod` resolves from: the fixtures
+  // there are that project's own resources, and a schema with this keyword is
+  // not one any project can generate from yet.
+  const inScratch = async <T>(source: string, body: (file: string) => Promise<T>): Promise<T> => {
+    const scratch = fileURLToPath(
+      new URL(
+        `../../../examples/golden-api/.formation/caller-test-${process.pid}`,
+        import.meta.url,
+      ),
+    );
+
+    await mkdir(scratch, { recursive: true });
+    await writeFile(join(scratch, "message.ts"), source, "utf8");
+
+    try {
+      return await body(join(scratch, "message.ts"));
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  };
+
+  const message = (word: string): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      "export const Message = z.object({",
+      '  threadId: z.uuid().meta({ "x-formation-references": "Thread" }),',
+      `  author: z.string().readonly().meta({ "x-formation-caller": ${word} }),`,
+      // Said before the field is made read-only, which is the other order a
+      // person writes the two in.
+      `  editor: z.string().meta({ "x-formation-caller": ${word} }).readonly(),`,
+      "  body: z.string().max(20000),",
+      "});",
+      "",
+    ].join("\n");
+
+  it("is read from its metadata, beside the record another field points at", () =>
+    inScratch(message('"creator"'), async (file) => {
+      const read = await fromZodModule(file);
+
+      if (read.kind === "failed") {
+        throw new Error(read.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+      }
+
+      const said = (name: string) => {
+        const { optional, nullable, readOnly, caller, references } = fieldOf(read.value.form, name);
+
+        return { optional, nullable, readOnly, caller, references };
+      };
+
+      expect(said("author")).toEqual({
+        optional: false,
+        nullable: false,
+        readOnly: true,
+        caller: "creator",
+        references: undefined,
+      });
+      expect(said("editor")).toMatchObject({ readOnly: true, caller: "creator" });
+      expect(said("threadId")).toMatchObject({ references: { resource: "Thread" } });
+      expect("caller" in fieldOf(read.value.form, "body")).toBe(false);
+      expect("caller" in fieldOf(read.value.form, "threadId")).toBe(false);
+    }));
+
+  it("is refused where it is a word nothing reads, as it is in a document", () =>
+    inScratch(message('"owner"'), async (file) => {
+      const read = await fromZodModule(file);
+
+      expect(read.kind).toBe("failed");
+      expect(read.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+        "schema/keyword-unusable",
+        "schema/keyword-unusable",
+      ]);
+      expect(read.diagnostics[0]?.message).toBe(
+        '"x-formation-caller" says which caller the server writes into a field, in one word ("creator"), and here it is "owner".',
+      );
+    }));
 });

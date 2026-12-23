@@ -22,7 +22,7 @@ import {
   stateLibraryIds,
   uiLibraryIds,
 } from "@formationjs/registry";
-import { accessRules, readAccess } from "@formationjs/resource";
+import { accessRules, readAccess, readRecords, recordRules } from "@formationjs/resource";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
@@ -284,6 +284,48 @@ describe("the config's schema: a rule is what readAccess reads", () => {
   });
 });
 
+describe("the config's schema: a record rule is what readRecords reads", () => {
+  const records = section("resources").items?.properties?.["records"] ?? {};
+  const readByFormation = (rules: unknown): boolean => readRecords(rules).kind === "read";
+  const readBySchema = (rules: unknown): boolean => faults(records, rules).length === 0;
+
+  it.each([
+    ["every record", "all"],
+    ["a field", "members"],
+    ["a field whose name has a space in it", "team members"],
+    ["no name", ""],
+    ["a name that is a space", " "],
+    ["a list of fields", ["members"]],
+    ["a number", 3],
+    ["true", true],
+    ["nothing", null],
+    ["an object", { field: "members" }],
+  ])("a rule that is %s", (_name, rule) => {
+    expect(readBySchema({ read: rule })).toBe(readByFormation({ read: rule }));
+  });
+
+  it("every name a record rule can be written for, and no other", () => {
+    expect(Object.keys(records.properties ?? {})).toEqual([...recordRules]);
+    expect(
+      recordRules.filter(
+        (rule) => readBySchema({ [rule]: "all" }) !== readByFormation({ [rule]: "all" }),
+      ),
+    ).toEqual([]);
+    // The two `access` has a rule for and this has not.
+    expect(["list", "create", "remove"].filter((rule) => readBySchema({ [rule]: "all" }))).toEqual(
+      [],
+    );
+    expect(
+      ["list", "create", "remove"].filter((rule) => readByFormation({ [rule]: "all" })),
+    ).toEqual([]);
+  });
+
+  it("anything but an object", () => {
+    expect(["all", ["members"], 3, null].filter(readBySchema)).toEqual([]);
+    expect(["all", ["members"], 3, null].filter(readByFormation)).toEqual([]);
+  });
+});
+
 describe("the config's schema: what parseConfig refuses, it refuses", () => {
   const whole = {
     $schema: "./node_modules/@formationjs/cli/formation.config.schema.json",
@@ -322,6 +364,7 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
         plural: "Tasks",
         operations: ["list", "read"],
         access: { read: "signed-in" },
+        records: { read: "all" },
         layout: {
           form: [
             { title: "Task", columns: 2, fields: ["title", "notes"], wide: ["notes"] },
@@ -361,7 +404,9 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
           (value: unknown) => ({ ...whole, web: { ...whole.web, [key]: value } }),
         ] as const,
     ),
-    ...RESOURCE_KEYS.filter((key) => key !== "operations" && key !== "access").map(
+    ...RESOURCE_KEYS.filter(
+      (key) => key !== "operations" && key !== "access" && key !== "records",
+    ).map(
       (key) =>
         [
           `resources.0.${key}`,
@@ -394,6 +439,8 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["operations as text", { ...whole, resources: [{ ...resource, operations: "list" }] }],
     ["operations of numbers", { ...whole, resources: [{ ...resource, operations: [1] }] }],
     ["access as a list", { ...whole, resources: [{ ...resource, access: ["admin"] }] }],
+    ["records as a list", { ...whole, resources: [{ ...resource, records: ["members"] }] }],
+    ["records as text", { ...whole, resources: [{ ...resource, records: "all" }] }],
     ["a list in place of the file", []],
     // What an app looks like: two closed sets, each value held to its rule
     // by the reader, and so by the schema.

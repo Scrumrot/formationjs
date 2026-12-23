@@ -141,6 +141,20 @@ export const INDEX_SEGMENT = "*";
  */
 export type FieldReference = Readonly<{ resource: string }>;
 
+/**
+ * Which caller the server writes into a field: the one word a schema may say
+ * under `x-formation-caller`. `creator` is whoever made the record, written
+ * once and never changed.
+ *
+ * A closed word and not `true`, because there is more a schema will come to
+ * say here (whoever changed it last), and a flag would have had to become a
+ * word then, in every schema that already said it.
+ */
+export type FieldCaller = "creator";
+
+/** Every word `x-formation-caller` may hold, as a message lists them. */
+export const FIELD_CALLERS: readonly FieldCaller[] = ["creator"];
+
 export type FieldNode = Readonly<{
   /**
    * Path as segments, never a joined string. `address.street` vs
@@ -206,6 +220,16 @@ export type FieldNode = Readonly<{
    * what there is to pick from is a resource's to know.
    */
   references?: FieldReference;
+  /**
+   * The server fills this field with who is calling
+   * (`x-formation-caller` in JSON Schema and OpenAPI, and the same key in a
+   * Zod `.meta()`): the subject of the caller, as the project identifies
+   * callers. Carried as written. What it takes to be true (a record's own
+   * required, read-only, plain text, in a project that knows who is calling)
+   * is decided where a resource is read, and a form generated straight from
+   * the schema draws the control its shape asks for.
+   */
+  caller?: FieldCaller;
   shape: FieldShape;
 }>;
 

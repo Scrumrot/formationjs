@@ -14,6 +14,7 @@ import type {
 } from "@formationjs/resource";
 import {
   AFTER_PARAMETER,
+  CALLER_SUBJECT_MAX,
   CONTAINS,
   CONTAINS_MAX,
   CURSOR_MESSAGES,
@@ -57,6 +58,15 @@ import {
 } from "./emit-import.js";
 import { dangles, pinned, pointingFields, refusesImport } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
+import type { Kept } from "./records.js";
+import {
+  asksWho,
+  forbidsByRecord,
+  namesCaller,
+  ownHolds,
+  replaces,
+  ruleInWords,
+} from "./records.js";
 import {
   ARRIVED_TYPE,
   AUDIT_ENTRY_TYPE,
@@ -268,6 +278,17 @@ export const forbids = (guard: Guard | undefined): boolean =>
   guard !== undefined && Object.values(guard.access).some((grant) => grant.kind === "roles");
 
 /**
+ * Whether anything the handlers do can answer 403: a role somebody lacks
+ * (`forbids`), or a rule about whose a record is (`forbidsByRecord`). The
+ * second is the same answer in the same words, given in more places, so the
+ * answer type, the problem type and the one constant are declared for either.
+ * How `refusal` reads a grant is still `forbids`'s alone to say: a record rule
+ * adds no kind of grant.
+ */
+const answersForbidden = (guard: Guard | undefined, kept: Kept | undefined): boolean =>
+  forbids(guard) || (guard !== undefined && forbidsByRecord(kept));
+
+/**
  * An issue's declaration, where any operation can answer with one.
  *
  * On its own, and exported, for the types module (`emit-types.ts`): a client
@@ -291,13 +312,14 @@ const problemType = (
   resource: Resource,
   names: ServerNames,
   guard: Guard | undefined,
+  kept: Kept | undefined,
 ): readonly string[] => [
   ...issueType(resource, names),
   "/** What an answer that is not a success carries. */",
   `export type ${names.problemType} =`,
   ...[
     ...(guard === undefined ? [] : [`Readonly<{ error: "unauthenticated" }>`]),
-    ...(forbids(guard) ? [`Readonly<{ error: "forbidden" }>`] : []),
+    ...(answersForbidden(guard, kept) ? [`Readonly<{ error: "forbidden" }>`] : []),
     ...(readsBody(resource)
       ? [
           `Readonly<{ error: "malformed" }>`,
@@ -335,9 +357,13 @@ const problemType = (
  * resource has. A 401 is not among them: it carries a challenge too, and is a
  * variant of its own (see `answerType`).
  */
-const problemStatuses = (resource: Resource, guard: Guard | undefined): readonly number[] => [
+const problemStatuses = (
+  resource: Resource,
+  guard: Guard | undefined,
+  kept: Kept | undefined,
+): readonly number[] => [
   ...(readsBody(resource) ? [400] : []),
-  ...(forbids(guard) ? [403] : []),
+  ...(answersForbidden(guard, kept) ? [403] : []),
   ...(addressesOne(resource) ? [404] : []),
   ...(readsBody(resource) ? [408] : []),
   ...(conflicts(resource) ? [409] : []),
@@ -361,6 +387,7 @@ const answerType = (
   resource: Resource,
   names: ServerNames,
   guard: Guard | undefined,
+  kept: Kept | undefined,
 ): readonly string[] => [
   "/**",
   " * An HTTP answer, as data. A binding for a web framework turns this into that",
@@ -414,9 +441,9 @@ const answerType = (
         "  | Readonly<{ status: 201; body: Readonly<{ created: number }> }>",
       ]
     : []),
-  ...(problemStatuses(resource, guard).length > 0
+  ...(problemStatuses(resource, guard, kept).length > 0
     ? [
-        `  | Readonly<{ status: ${problemStatuses(resource, guard).join(" | ")}; body: ${names.problemType} }>`,
+        `  | Readonly<{ status: ${problemStatuses(resource, guard, kept).join(" | ")}; body: ${names.problemType} }>`,
       ]
     : []),
   ...(supports(resource, "delete")
@@ -1992,7 +2019,12 @@ const grantText = (grant: Guard["access"][Operation]): string =>
  * who can reach what reads one table per resource, and it is the same table
  * the config file holds.
  */
-const guarding = (resource: Resource, names: ServerNames, guard: Guard): readonly string[] => [
+const guarding = (
+  resource: Resource,
+  names: ServerNames,
+  guard: Guard,
+  kept: Kept | undefined,
+): readonly string[] => [
   "/**",
   ` * Who may do each thing to ${article(nounOf(resource))} ${nounOf(resource)}, as formation.config.json says: \`"anyone"\`,`,
   ` * \`"signed-in"\` for whoever the app could identify, or the roles any one of`,
@@ -2010,7 +2042,7 @@ const guarding = (resource: Resource, names: ServerNames, guard: Guard): readonl
   `  body: { error: "unauthenticated" },`,
   `  challenge: ${tsString(guard.challenge)},`,
   "};",
-  ...(forbids(guard)
+  ...(answersForbidden(guard, kept)
     ? [`const FORBIDDEN: ${names.answerType} = { status: 403, body: { error: "forbidden" } };`]
     : []),
   "",
@@ -2592,14 +2624,22 @@ const refuse = (resource: Resource, withKey: boolean): readonly string[] => [
   "",
 ];
 
-/** The checks `refuse` makes, as one expression: the issues they find. */
-const storageChecks = (resource: Resource, withKey: boolean): string => {
+/**
+ * The checks `refuse` makes, as one expression: the issues they find. `more`
+ * is what a create asks besides, of the input it is about to hand over.
+ */
+const storageChecks = (
+  resource: Resource,
+  withKey: boolean,
+  more: readonly string[] = [],
+): string => {
   const checks = [
     ...(withKey && checksKey(resource)
       ? [`unaddressable(${access("parsed.data", resource.key.name)})`]
       : []),
     "unstorable(parsed.data)",
     ...(storedDates(resource).length > 0 ? ["undatable(parsed.data)"] : []),
+    ...more,
   ];
 
   return checks.length === 1
@@ -2689,6 +2729,314 @@ const mayOrRefuse = (guarded: boolean, operation: Operation): readonly string[] 
       ]
     : [];
 
+// ---- Whose a record is --------------------------------------------------------
+//
+// What the handlers do about the rules a project's config states under
+// `records` (`Kept`). Most of it is not here: a record its caller is not given
+// is one the repository does not find, and the handlers answer that as they
+// answer any record there is not, with the constant they always used. What is
+// here is what only a handler can do. It knows who is calling, so it hands
+// the repository their name. It answers, so it says 403 to a caller who sees
+// a record that is not theirs to change. And it reads the body, so it is what
+// keeps a write from leaving a record its own writer could not read.
+
+/**
+ * Whether a create puts its caller in a list: the one the `read` rule names,
+ * where it names a list. A record is always for whoever made it.
+ */
+const joins = (resource: Resource, kept: Kept | undefined): boolean =>
+  supports(resource, "create") && kept?.read?.kind === "list-field";
+
+/** The most items the list a `read` rule names may hold, where its schema says. */
+const mostNamed = (resource: Resource, kept: Kept | undefined): number | undefined => {
+  const shape =
+    kept?.read?.kind === "list-field"
+      ? resource.fields.find((field) => fieldName(field) === kept.read?.field)?.shape
+      : undefined;
+
+  return shape?.kind === "array" ? shape.max?.value : undefined;
+};
+
+/** What a write is told that would take its writer out of the list that says who may read it. */
+const STAYS = "Has to go on naming whoever writes it";
+
+/** What a write is told that would point a record somewhere else, where that says who may read it. */
+const FIXED = "Cannot be changed: it says who this record is for";
+
+/**
+ * Binds `subject` from the caller, answering 403 first where they have no
+ * name a record could be theirs under. After `mayOrRefuse` and before the key
+ * and the body are looked at, so no repository is asked anything as a caller
+ * it could not tell from another.
+ */
+const asSomebody = (named: boolean): readonly string[] =>
+  named
+    ? ["const subject = subjectOf(caller);", "", "if (subject === undefined) return FORBIDDEN;", ""]
+    : [];
+
+/** `subject, ` before a repository method's own arguments, where it is asked as somebody. */
+const who = (asked: boolean): string => (asked ? "subject, " : "");
+
+/**
+ * The lines of a `change` or a `parting` that ask whether the record is the
+ * caller's to change, first: before its version, and before anything a body
+ * holds is said to be wrong.
+ */
+const theirs = (scope: Kept["update"], asked: string): readonly string[] =>
+  scope === undefined
+    ? []
+    : [
+        "// Seen, and not theirs to change. Asked first: of the record as it is held,",
+        "// and before anything else is said about the request.",
+        `if (!${asked}(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };`,
+        "",
+      ];
+
+/** A key as it is compared: a uuid's letters have no case. */
+const foldedKey = (uuid: boolean, value: string): string =>
+  uuid ? `${value}.toLowerCase()` : value;
+
+/**
+ * The lines of a `change` that keep a write from leaving a record its writer
+ * could not read, once `parsed.data` is what would be written.
+ *
+ * A record that is for the callers a list names has to go on naming whoever
+ * writes it. One that is seen through the record it points at has to go on
+ * pointing there: moved, it would be for whoever is given the other one, and
+ * a write could hand a record to anybody or take one from everybody. One that
+ * is its maker's needs nothing here, because no body can write that field.
+ */
+const staying = (kept: Kept | undefined): readonly string[] => {
+  const scope = kept?.read;
+  const refused = (field: string, message: string): string =>
+    `return { kind: "refuse", refusal: rejected([{ path: ${tsString(field)}, message: ${tsString(message)} }]) };`;
+
+  if (scope === undefined) return [];
+
+  // No `default`: a new kind of rule has to say what a write may not do to it.
+  switch (scope.kind) {
+    case "caller-field":
+      return [];
+    case "list-field":
+      return [
+        "// A write leaves a record its writer can still read: nobody takes themselves",
+        "// out of the list that says who it is for.",
+        `if (!${access("parsed.data", scope.field)}.includes(subject))`,
+        refused(scope.field, STAYS),
+        "",
+      ];
+    case "through":
+      return [
+        "// Who may read this record is who may read the one it points at, so where it",
+        "// points does not change: moved, it would be somebody else's.",
+        `if (${foldedKey(scope.to.key.type === "uuid", access("parsed.data", scope.field))} !== ${foldedKey(scope.to.key.type === "uuid", access("current", scope.field))})`,
+        refused(scope.field, FIXED),
+        "",
+      ];
+  }
+};
+
+/**
+ * What the handlers module declares for the rules: how a caller's name is
+ * read, what a caller is told who sees a record that is not theirs, and whose
+ * a record is to change. Each only where a rule asks for it.
+ */
+const keeping = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
+  const noun = nounOf(resource);
+  const held = (field: string): string => access("record", field);
+  const most = mostNamed(resource, kept);
+  const list = kept?.read?.kind === "list-field" ? kept.read.field : undefined;
+  // Who the caller rule for reading is asked of: `read`, or `list` for a
+  // resource that can only be listed. With neither, nobody reads one at all.
+  const reading = (["read", "list"] as const).find((operation) => supports(resource, operation));
+  const changes = (scope: Kept["update"], name: string, verb: string): readonly string[] =>
+    scope === undefined
+      ? []
+      : [
+          "/**",
+          ` * Whether ${article(noun)} ${noun} is the caller's to ${verb}, as formation.config.json says under`,
+          ` * \`records\`: it is for ${ruleInWords(scope, noun)}. Asked of the record as`,
+          " * it is held, by the repository, at the moment it is written over or removed.",
+          " */",
+          `const ${name} = (record: ${names.recordType}, subject: string): boolean =>`,
+          `  ${ownHolds(scope, held, "subject")};`,
+          "",
+        ];
+
+  return !forbidsByRecord(kept)
+    ? []
+    : [
+        "/**",
+        " * The name a caller is looked for by where a rule says whose a record is, or",
+        " * `undefined` for a caller with no name a record could be theirs under: nobody",
+        " * the app identified, and somebody whose name no storage holds as it is (it",
+        " * is empty, or has U+0000 or half a surrogate pair in it, or is longer than a",
+        ` * name a record can be filled with, ${CALLER_SUBJECT_MAX} characters). A database would store`,
+        " * some other text in its place or refuse it, and a record would be found",
+        " * under a name that is not quite its caller's. Such a caller is told they",
+        " * may not (403), before a repository is asked anything.",
+        " *",
+        " * So is one whose name begins with U+FEFF. That is the mark of a byte order,",
+        " * and a reader of text may take it for one and leave it out: the embedded",
+        " * Postgres does, of a column it reads back. The table holds the name whole",
+        " * and hands back the rest of it, so whose a record is to change, which is",
+        " * asked of the record as it is read, would be asked of somebody else's name.",
+        " *",
+        " * The name is the subject alone. Two authorities that vouch for one subject",
+        " * (`issuer`) are, to these rules, vouching for one caller.",
+        " */",
+        `const subjectOf = (caller: ${CALLER_TYPE}): string | undefined =>`,
+        `  caller.kind === "identified" &&`,
+        `  caller.subject !== "" &&`,
+        // Asked first, and of the text's length as it is held: a name of that
+        // many units is over whatever it holds, and is not spread to be counted.
+        `  caller.subject.length <= ${CALLER_SUBJECT_MAX * 2} &&`,
+        `  [...caller.subject].length <= ${CALLER_SUBJECT_MAX} &&`,
+        "  !/^\\uFEFF|\\u0000|\\p{Cs}/u.test(caller.subject)",
+        "    ? caller.subject",
+        "    : undefined;",
+        "",
+        ...(kept?.update !== undefined || kept?.delete !== undefined
+          ? [
+              "/**",
+              " * What a caller is answered who sees a record that is not theirs to change:",
+              " * that they may not (403). A record they are not given at all is another",
+              " * matter, and never gets this far: the repository does not find it.",
+              ...(reading === undefined
+                ? [
+                    " *",
+                    ` * No caller can read ${article(noun)} ${noun} here, so none is told that one is there: it is`,
+                    " * answered as a record there is not.",
+                  ]
+                : [
+                    " *",
+                    ` * Unless the rules would not let them ${reading} one. Then "you may not" would say`,
+                    " * that the record is there, which is more than they could have found out",
+                    " * by asking for it, and they are answered as for a record there is not.",
+                  ]),
+              " */",
+              `const notTheirs = (${reading === undefined ? "_" : ""}caller: ${CALLER_TYPE}): ${names.answerType} =>`,
+              reading === undefined
+                ? "  NOT_FOUND;"
+                : `  refusal(caller, ${access("MAY", reading)}) === undefined ? FORBIDDEN : NOT_FOUND;`,
+              "",
+            ]
+          : []),
+        ...changes(kept?.update, "writableBy", "replace or revise"),
+        ...changes(kept?.delete, "removableBy", "delete"),
+        ...(kept?.delete !== undefined && supports(resource, "delete")
+          ? [
+              "/**",
+              ` * Leave for ${article(noun)} ${noun} to go: what the repository is handed by a \`parting\` that found`,
+              " * the record its caller's to delete, and hands back to say it is gone. Made",
+              " * here and nowhere else, of a type nothing can be written as, so a repository",
+              " * that answered `removed` had to ask first.",
+              " */",
+              `const MAY_GO = {} as ${names.leaveType};`,
+              "",
+            ]
+          : []),
+        ...(joins(resource, kept) && list !== undefined
+          ? [
+              "/**",
+              ` * What a create stores: the body, with whoever is creating in ${"`"}${list}${"`"}, where`,
+              ` * the body did not name them. ${capital(article(noun))} ${noun} is for the callers that list names, and`,
+              " * one made by somebody it did not name would be made and then not be theirs",
+              " * to read.",
+              " */",
+              `const withCaller = (input: ${names.inputType}, subject: string): ${names.inputType} =>`,
+              `  ${access("input", list)}.includes(subject)`,
+              "    ? input",
+              `    : { ...input, ${keyText(list)}: [...${access("input", list)}, subject] };`,
+              "",
+              ...(most === undefined
+                ? []
+                : [
+                    "/**",
+                    " * What is wrong with that list once its creator is in it: more names than it",
+                    " * may hold. The validator passed the body as it was sent, one shorter.",
+                    " */",
+                    `const overfull = (input: ${names.inputType}): readonly ${names.issueType}[] =>`,
+                    `  ${access("input", list)}.length > ${most}`,
+                    `    ? [{ path: ${tsString(list)}, message: ${tsString(`Holds at most ${most}, whoever creates it among them`)} }]`,
+                    "    : [];",
+                    "",
+                  ]),
+            ]
+          : []),
+      ];
+};
+
+/** A sentence's first letter, as a capital: generated comments are read by people. */
+const capital = (text: string): string => text.slice(0, 1).toUpperCase() + text.slice(1);
+
+/**
+ * The paragraphs of the handlers' own comment that say whose a record is, for
+ * the rules this resource has and no others: whoever reviews a generated
+ * service for who can reach what reads them here, beside `MAY`.
+ */
+const keptInWords = (resource: Resource, kept: Kept): readonly string[] => {
+  const noun = nounOf(resource);
+  const narrowed = (scope: Kept["update"], verb: string): readonly string[] =>
+    scope === undefined
+      ? []
+      : [
+          " *",
+          ` * To ${verb} ${article(noun)} ${noun} it has to be the caller's: for ${ruleInWords(scope, noun)}.`,
+          " * Anybody else who sees it is answered 403, with nothing changed, or 404",
+          " * where the rules would not have let them read it.",
+        ];
+
+  return [
+    " *",
+    " * And it is asked whose a record is, as formation.config.json says under",
+    " * `records`. A caller is looked for by their subject and by nothing else.",
+    ...(kept.read === undefined
+      ? []
+      : [
+          " *",
+          ` * Not every ${noun} is every caller's: one is for ${ruleInWords(kept.read, noun)}.`,
+          " * To anybody else it is a record there is not, answered in the words and with",
+          " * the status any such record is: it is in no list and no total, and a read, a",
+          " * write and a remove of it are a 404. Never a 403, which would say it is there.",
+        ]),
+    ...narrowed(kept.update, "replace or revise"),
+    ...narrowed(kept.delete, "delete"),
+    ...(kept.stamps.length === 0
+      ? []
+      : [
+          " *",
+          ` * ${kept.stamps.map((entry) => `\`${entry.name}\``).join(" and ")} ${kept.stamps.length === 1 ? "is" : "are"} filled with whoever created the record, by the server and from`,
+          " * nothing a body holds, and no write changes it.",
+        ]),
+    ...(joins(resource, kept) && kept.read !== undefined
+      ? [
+          " *",
+          ` * A create puts its caller in \`${kept.read.field}\` where the body left them out, and a`,
+          " * write that would take its own writer out of it is a 422 at that field.",
+        ]
+      : []),
+    ...(kept.read?.kind === "through"
+      ? [
+          " *",
+          ` * A write that would point \`${kept.read.field}\` at another record is a 422 at that field.`,
+        ]
+      : []),
+    ...(kept.seen.length === 0
+      ? []
+      : [
+          " *",
+          ` * A write that names, in ${kept.seen.map((reference) => `\`${reference.field}\``).join(" or ")}, a record its caller is not given is`,
+          " * answered as one that names a record there is not: the same 422, in the",
+          " * same words.",
+        ]),
+  ];
+};
+
 /**
  * Why a record of a file was not stored, as the issue of its row: the key a
  * client minted, taken or in the file before, or a field that names a record
@@ -2719,10 +3067,16 @@ const refusedAs = (resource: Resource): string => {
  * once: the first hundred, by row and then as the validator says them, with
  * how many there were.
  */
-const importing = (resource: Resource, names: ServerNames, guarded: boolean): readonly string[] => [
+const importing = (
+  resource: Resource,
+  names: ServerNames,
+  guarded: boolean,
+  kept: Kept | undefined,
+): readonly string[] => [
   `createFromCsv: async (${taking(guarded, ["sent"])}) => {`,
   // Whoever may create may take in a file, and is asked the same way: first.
   ...mayOrRefuse(guarded, "create"),
+  ...asSomebody(namesCaller(kept).create),
   "const file = await sent();",
   "",
   "if (file === TIMED_OUT) return OUT_OF_TIME;",
@@ -2769,11 +3123,17 @@ const importing = (resource: Resource, names: ServerNames, guarded: boolean): re
   "})),",
   "};",
   "",
-  `const refused = ${storageChecks(resource, true)};`,
+  ...(joins(resource, kept)
+    ? [
+        "// Each row is a create, and is made for whoever sent the file as a create is.",
+        "const input = withCaller(parsed.data, subject);",
+      ]
+    : []),
+  `const refused = ${storageChecks(resource, true, mostNamed(resource, kept) === undefined ? [] : ["overfull(input)"])};`,
   "",
   "return refused.length > 0",
   "? { issues: refused.map((issue) => ({ row: row.row, ...issue })) }",
-  ": { input: parsed.data };",
+  joins(resource, kept) ? ": { input };" : ": { input: parsed.data };",
   "}),",
   ");",
   `const issues = checked.flatMap((entry) => ("issues" in entry ? entry.issues : []));`,
@@ -2781,6 +3141,9 @@ const importing = (resource: Resource, names: ServerNames, guarded: boolean): re
   "if (issues.length > 0) return fileRejected(issues);",
   "",
   "const result = await repository.createAll(",
+  // As the caller, where a create is: every row is filled with them, and
+  // asked what a create is asked about what it points at.
+  ...(asksWho(kept).create ? ["subject,"] : []),
   `checked.flatMap((entry) => ("input" in entry ? [entry.input] : [])),`,
   ");",
   "",
@@ -2892,10 +3255,12 @@ const bodies = (
   resource: Resource,
   names: ServerNames,
   guarded: boolean,
+  kept: Kept | undefined,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
     `list: async (${taking(guarded, ["url", "accept"])}) => {`,
     ...mayOrRefuse(guarded, "list"),
+    ...asSomebody(namesCaller(kept).list),
     "// Behind an `&`, which is an empty pair and read as nothing. Handed the query",
     "// bare, the reader drops a `?` it starts with: a URL that ends `??limit=1`",
     "// would be read as `limit`, where its first parameter is named `?limit` and is",
@@ -2923,7 +3288,7 @@ const bodies = (
     "// long it may be differs: see `CSV_LIMIT`.",
     "const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];",
     `const limit = Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most);`,
-    "const page = await repository.list({",
+    `const page = await repository.list(${who(asksWho(kept).list)}{`,
     ...(cursored(resource)
       ? [
           ...limitAsked(resource),
@@ -2965,8 +3330,9 @@ const bodies = (
   read: [
     `read: async (${taking(guarded, ["raw"])}) => {`,
     ...mayOrRefuse(guarded, "read"),
+    ...asSomebody(namesCaller(kept).read),
     ...readKey,
-    "const record = await repository.read(id);",
+    `const record = await repository.read(${who(asksWho(kept).read)}id);`,
     "",
     "return record === undefined",
     "  ? NOT_FOUND",
@@ -2976,13 +3342,25 @@ const bodies = (
   create: [
     `create: async (${taking(guarded, ["sent"])}) => {`,
     ...mayOrRefuse(guarded, "create"),
+    ...asSomebody(namesCaller(kept).create),
     ...readBody,
     `const parsed = await ${names.inputSchema}.safeParseAsync(body);`,
     "",
     "if (!parsed.success) return invalid(parsed.error);",
     "",
-    ...refuse(resource, true),
-    "const result = await repository.create(parsed.data);",
+    ...(joins(resource, kept)
+      ? [
+          "// Whoever makes a record is among those it is for, whatever the body said.",
+          "// After the validator, so what is stored is still held to what the list may",
+          "// hold, and before the repository, which is told nothing it has to check.",
+          "const input = withCaller(parsed.data, subject);",
+          `const refused = ${storageChecks(resource, true, mostNamed(resource, kept) === undefined ? [] : ["overfull(input)"])};`,
+          "",
+          "if (refused.length > 0) return rejected(refused);",
+          "",
+        ]
+      : refuse(resource, true)),
+    `const result = await repository.create(${who(asksWho(kept).create)}${joins(resource, kept) ? "input" : "parsed.data"});`,
     "",
     ...(dangles(resource)
       ? [`if (result.kind === "dangling") return astray(result.field);`, ""]
@@ -2999,11 +3377,12 @@ const bodies = (
     `      location: encodeURIComponent(String(${access("result.record", resource.key.name)})),`,
     "    };",
     "},",
-    ...importing(resource, names, guarded),
+    ...importing(resource, names, guarded, kept),
   ],
   update: [
     `update: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
     ...mayOrRefuse(guarded, "update"),
+    ...asSomebody(namesCaller(kept).update),
     // The key first: text that cannot be a key names no record, whatever was
     // sent to it, and is answered with the body unread. A key that can be one
     // is not looked up before the body is read, so a body over the limit is a
@@ -3025,32 +3404,51 @@ const bodies = (
     // The key came from the URL, so it addressed something: only the body's
     // values are left to check.
     ...refuse(resource, false),
-    "// Told which record it may write over, a replace is a revise of every field:",
-    "// the repository shows it the record as it is held, and writes over that one",
-    "// and no other.",
-    "if (ifMatch !== undefined)",
-    "return revisedAs(",
-    "await repository.revise(id, async (current) =>",
-    "matches(ifMatch, current)",
-    `? { kind: "write", input: parsed.data }`,
-    `: { kind: "refuse", refusal: CHANGED },`,
-    "),",
-    ");",
-    "",
-    "const result = await repository.update(id, parsed.data);",
-    "",
-    "// No `default`: a new way for a replace to end has to be answered here.",
-    "switch (result.kind) {",
-    `case "updated":`,
-    "return { status: 200, body: result.record, etag: versionOf(result.record) };",
-    `case "missing":`,
-    "return NOT_FOUND;",
-    ...(dangles(resource) ? [`case "dangling":`, "return astray(result.field);"] : []),
-    "}",
+    ...(replaces(kept)
+      ? [
+          "// Told which record it may write over, a replace is a revise of every field:",
+          "// the repository shows it the record as it is held, and writes over that one",
+          "// and no other.",
+          "if (ifMatch !== undefined)",
+          "return revisedAs(",
+          `await repository.revise(${who(asksWho(kept).revise)}id, async (current) =>`,
+          "matches(ifMatch, current)",
+          `? { kind: "write", input: parsed.data }`,
+          `: { kind: "refuse", refusal: CHANGED },`,
+          "),",
+          ");",
+          "",
+          "const result = await repository.update(id, parsed.data);",
+          "",
+          "// No `default`: a new way for a replace to end has to be answered here.",
+          "switch (result.kind) {",
+          `case "updated":`,
+          "return { status: 200, body: result.record, etag: versionOf(result.record) };",
+          `case "missing":`,
+          "return NOT_FOUND;",
+          ...(dangles(resource) ? [`case "dangling":`, "return astray(result.field);"] : []),
+          "}",
+        ]
+      : [
+          "// A replace is a revise of every field, whether or not it names a version:",
+          "// the repository shows it the record as it is held, which is where a write is",
+          "// asked what only the record can answer, and writes over that one and no",
+          "// other. There is no replace that is told a key and shown nothing.",
+          "return revisedAs(",
+          `await repository.revise(${who(asksWho(kept).revise)}id, async (current) => {`,
+          ...theirs(kept?.update, "writableBy"),
+          `if (ifMatch !== undefined && !matches(ifMatch, current)) return { kind: "refuse", refusal: CHANGED };`,
+          "",
+          ...staying(kept),
+          `return { kind: "write", input: parsed.data };`,
+          "}),",
+          ");",
+        ]),
     "},",
     `revise: async (${taking(guarded, ["raw", "sent", "ifMatch"])}) => {`,
     // A revise is an update, to whoever wrote the rules: one rule covers both.
     ...mayOrRefuse(guarded, "update"),
+    ...asSomebody(namesCaller(kept).update),
     // The same order as a replace, and for the same reason: what can be said
     // of the request alone is said before the record is asked for.
     ...readKey,
@@ -3058,7 +3456,8 @@ const bodies = (
     "// The repository shows this the record as it is held, and writes what it",
     "// makes over that record and no other. It may be asked more than once.",
     "return revisedAs(",
-    "await repository.revise(id, async (current) => {",
+    `await repository.revise(${who(asksWho(kept).revise)}id, async (current) => {`,
+    ...theirs(kept?.update, "writableBy"),
     "// The version first: a body that would be refused for what it holds is not",
     "// looked at when it was written for a record that has since changed.",
     `if (ifMatch !== undefined && !matches(ifMatch, current)) return { kind: "refuse", refusal: CHANGED };`,
@@ -3073,6 +3472,7 @@ const bodies = (
     "",
     `if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };`,
     "",
+    ...staying(kept),
     `const refused = ${unheld(resource)};`,
     "",
     "return refused.length > 0",
@@ -3085,15 +3485,31 @@ const bodies = (
   delete: [
     `remove: async (${taking(guarded, ["raw", "ifMatch"])}) => {`,
     ...mayOrRefuse(guarded, "delete"),
+    ...asSomebody(namesCaller(kept).delete),
     ...readKey,
     "// Told which record it may remove, the repository shows this the record as it",
     "// is held, and removes that one and no other.",
     "const removal = await repository.remove(",
+    ...(asksWho(kept).remove ? ["subject,"] : []),
     "id,",
-    "ifMatch === undefined",
-    "? undefined",
-    ": async (current) =>",
-    `matches(ifMatch, current) ? { kind: "remove" } : { kind: "refuse", refusal: CHANGED },`,
+    ...(kept?.delete === undefined
+      ? [
+          "ifMatch === undefined",
+          "? undefined",
+          ": async (current) =>",
+          `matches(ifMatch, current) ? { kind: "remove" } : { kind: "refuse", refusal: CHANGED },`,
+        ]
+      : [
+          "// Shown the record whether or not a version was named: whether it is the",
+          "// caller's to delete is asked of the record as it is held, and a remove",
+          "// that was shown nothing would ask nobody.",
+          "async (current) =>",
+          "!removableBy(current, subject)",
+          `? { kind: "refuse", refusal: notTheirs(caller) }`,
+          ": ifMatch === undefined || matches(ifMatch, current)",
+          `? { kind: "remove", leave: MAY_GO }`,
+          `: { kind: "refuse", refusal: CHANGED },`,
+        ]),
     ");",
     "",
     "// No `default`: a new way for a remove to end has to be answered here.",
@@ -3257,16 +3673,29 @@ export const emitHandlers = (
   names: ServerNames,
   guard?: Guard,
   audited?: Audited,
+  scoped?: Kept,
 ): string => {
   const guarded = guard !== undefined;
+  // Nothing is kept of a caller where nobody is asked who they are: see
+  // `ServerBinding.kept`.
+  const kept = guarded ? scoped : undefined;
   const records = putsOnRecord(resource, audited);
   const signature = signatures(names, guarded, (operation) => onRecord(operation, audited));
-  const body = bodies(resource, names, guarded);
+  const body = bodies(resource, names, guarded, kept);
   const modelTypes = [
-    // A list answered as CSV writes records, and names their type to.
-    ...(versions(resource) || supports(resource, "list") ? [names.recordType] : []),
-    // Only the year check is written in terms of the input's own type.
-    ...(readsBody(resource) && storedDates(resource).length > 0 ? [names.inputType] : []),
+    // A list answered as CSV writes records, and names their type to. So does
+    // what says whose a record is to change.
+    ...(versions(resource) ||
+    supports(resource, "list") ||
+    kept?.update !== undefined ||
+    kept?.delete !== undefined
+      ? [names.recordType]
+      : []),
+    // Only the year check is written in terms of the input's own type, and
+    // what puts a create's caller in the list that says who a record is for.
+    ...(readsBody(resource) && (storedDates(resource).length > 0 || joins(resource, kept))
+      ? [names.inputType]
+      : []),
     ...(addressesOne(resource) ? [names.keyType] : []),
   ];
   const repositoryTypes = [
@@ -3277,6 +3706,7 @@ export const emitHandlers = (
     ...(supports(resource, "list") ? [names.sortType] : []),
     names.repositoryType,
     ...(supports(resource, "update") ? [names.revisionType] : []),
+    ...(supports(resource, "delete") && kept?.delete !== undefined ? [names.leaveType] : []),
     ...(dangles(resource) ? [names.referenceType] : []),
     ...(pinned(resource) ? [names.referrerType] : []),
   ];
@@ -3289,8 +3719,8 @@ export const emitHandlers = (
       : []),
     `import type { ${repositoryTypes.join(", ")} } from "./${REPOSITORY_MODULE}";`,
     "",
-    ...problemType(resource, names, guard),
-    ...answerType(resource, names, guard),
+    ...problemType(resource, names, guard, kept),
+    ...answerType(resource, names, guard, kept),
     ...(guarded ? callerTypes : []),
     ...(records ? auditTypes(resource, guarded, audited) : []),
     "/**",
@@ -3320,6 +3750,7 @@ export const emitHandlers = (
             : " * operation is not open to anyone.",
           " * A caller who may not is told nothing else about the request or the record.",
         ]),
+    ...(kept === undefined || !forbidsByRecord(kept) ? [] : keptInWords(resource, kept)),
     ...(!records
       ? []
       : keepsReads(audited)
@@ -3410,8 +3841,9 @@ export const emitHandlers = (
     ...resource.operations.map((operation) => signature[operation]),
     "}>;",
     "",
-    ...(guard === undefined ? [] : guarding(resource, names, guard)),
+    ...(guard === undefined ? [] : guarding(resource, names, guard, kept)),
     ...helpers(resource, names),
+    ...(guard === undefined ? [] : keeping(resource, names, kept)),
     ...(records
       ? [
           "/** What each operation answers, with nothing put on record of it. */",
