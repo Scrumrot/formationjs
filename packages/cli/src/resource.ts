@@ -45,6 +45,8 @@ import {
   apiClients,
   apiFrameworkIds,
   apiFrameworks,
+  authIds,
+  auths,
   databases,
   resolveServer,
   resolveStack,
@@ -62,6 +64,8 @@ import type {
   Audited,
   FilterKind,
   Operation,
+  RecordRules,
+  RecordScopes,
   ReferenceTarget,
   Referrer,
   Resource,
@@ -76,6 +80,7 @@ import {
   filterFields,
   inputFields,
   isAudited,
+  managedWith,
   rangeFields,
   readsRecords,
   resolveAccess,
@@ -175,6 +180,7 @@ type ResourceEmitter = (
     openapi?: boolean;
     logs?: AxumLogs;
     audited?: Audited;
+    records?: RecordScopes;
   }>,
 ) => Readonly<{
   folder: string;
@@ -281,8 +287,21 @@ export type ResourceRequest = Readonly<{
    * as its config states them, already read, and the scheme a 401 names. The
    * rules are held against the resource's operations here, where those are
    * first known: an operation no rule covers stops the run.
+   *
+   * `records` is which of its records a caller is given, where the config
+   * says. Unlike the rules it comes already settled: it is held against the
+   * project's other resources as well as this one (a rule may go through a
+   * field that points at one of them), and they are only side by side where
+   * the project is read (`settleRecords` in `records.ts`). `stated` is the
+   * same rules as the config spells them, which nothing is generated from: the
+   * app module publishes them, for a project's own tests to hold to the file.
    */
-  guard?: Readonly<{ rules: AccessRules; challenge: string }>;
+  guard?: Readonly<{
+    rules: AccessRules;
+    challenge: string;
+    records?: RecordScopes;
+    stated?: RecordRules;
+  }>;
   /**
    * The resource is one of a project's, and is mounted by the project's own
    * app module. Only a language whose output depends on that reads it: a Rust
@@ -519,7 +538,12 @@ const guardOf = (request: ResourceRequest["guard"], resource: Resource): Guarded
     case "resolved":
       return {
         kind: "settled",
-        guard: { access: resolved.access, challenge: request.challenge },
+        guard: {
+          access: resolved.access,
+          challenge: request.challenge,
+          ...(request.records === undefined ? {} : { records: request.records }),
+          ...(request.stated === undefined ? {} : { stated: request.stated }),
+        },
         diagnostics: resolved.unused.map((rule) => ({
           severity: "warning",
           code: "project/config-invalid",
@@ -528,6 +552,46 @@ const guardOf = (request: ResourceRequest["guard"], resource: Resource): Guarded
       };
   }
 };
+
+/**
+ * The fields the server is to fill with who is calling, where nothing could
+ * tell it who that is.
+ *
+ * What the field itself has to be was asked where the schema was read as a
+ * resource (`resource/caller-unusable` there). This is the other half, which
+ * takes knowing the project: that anything asks who is calling at all, and
+ * that a record cannot be made by somebody who was never asked. Each is
+ * refused and not passed over, for the reason a reference to a resource the
+ * project does not have is: the field would be generated as one the server
+ * vouches for, holding nothing, or whatever was sent.
+ */
+const callerUnknown = (
+  resource: Resource,
+  request: Pick<ResourceRequest, "project">,
+  guard: Guard | undefined,
+): readonly Diagnostic[] =>
+  managedWith(resource, "created-by").flatMap((entry): readonly Diagnostic[] => {
+    const said = `"${legible(entry.name)}" is filled by the server with who is calling ("x-formation-caller")`;
+    const refuse = (message: string): readonly Diagnostic[] => [
+      { severity: "error", code: "resource/caller-unusable", message, path: entry.field.path },
+    ];
+
+    if (guard === undefined) {
+      return refuse(
+        request.project === true
+          ? `${said}, and nothing asks who is calling: the server's "auth" is "none" or not set. Set "auth" (${authIds
+              .filter((id) => id !== "none" && auths[id].status === "available")
+              .join(", ")}), or take the keyword off the field.`
+          : `${said}, and nothing asks who is calling: this schema was read alone, and how a caller is identified is a project's to say ("auth" under "server" in ${CONFIG_FILE}). List the schema in such a project and run \`formation sync\`, or take the keyword off the field.`,
+      );
+    }
+
+    return supports(resource, "create") && guard.access.create?.kind === "anyone"
+      ? refuse(
+          `${said}, and "access" opens create to "anyone": a record made by nobody in particular has nobody to be filled with. Open create to "signed-in" or to roles, or take the keyword off the field.`,
+        )
+      : [];
+  });
 
 type Emitted = Readonly<{
   files: readonly GeneratedFile[];
@@ -624,7 +688,9 @@ const emitServed = (
       ...(guard === undefined ? {} : { access: guard.access }),
       repositoryType: kit.binding.names.repositoryType,
       memoryRepository: kit.binding.names.memoryRepository,
-      ...mountedAsks(resource),
+      ...mountedAsks(resource, kit.binding.kept),
+      // As the config spells them, for the app to publish beside the grants.
+      ...(guard?.stated === undefined ? {} : { records: guard.stated }),
       ...(kit.binding.openapiModule === undefined
         ? {}
         : { openapi: kit.binding.names.openApiFactory }),
@@ -1466,6 +1532,51 @@ const usable = (
 });
 
 /**
+ * The options a request reads its schema as a resource with, apart from what
+ * the other resources are: the one list of them, so that every reading of
+ * one schema before it is generated is the reading it is generated from.
+ */
+const readingOf = (
+  request: Pick<ResourceRequest, "key" | "plural" | "server" | "label" | "operations">,
+): Pick<
+  Parameters<typeof resourceFromForm>[1] & object,
+  "key" | "plural" | "label" | "operations" | "heldElsewhere"
+> => ({
+  ...(request.key === undefined ? {} : { key: request.key }),
+  ...(request.plural === undefined ? {} : { plural: request.plural }),
+  ...(request.label === undefined ? {} : { label: request.label }),
+  ...(request.operations === undefined ? {} : { operations: request.operations }),
+  // As `generateCalled` reads it: an API formation did not write mints
+  // whatever keys it likes.
+  ...(request.server.client !== undefined && request.server.api === undefined
+    ? { heldElsewhere: true }
+    : {}),
+});
+
+/**
+ * A request's schema read as the resource it will be generated as, once every
+ * resource of the project is known and before any is generated. Nothing where
+ * the schema reads as no resource, or points at what is not there: generating
+ * it says so.
+ *
+ * Whole, and not only what points at it (`knownAs`): a rule about which
+ * records a caller is given may go through a field that points at another
+ * resource, and what is generated for it then needs that resource's own
+ * fields, which is where its table's columns are named from.
+ */
+export const readAs = (
+  request: Pick<ResourceRequest, "key" | "plural" | "server" | "label" | "operations">,
+  ingested: Outcome<IngestedSchema>,
+  others: readonly ReferenceTarget[],
+): Resource | undefined => {
+  if (ingested.kind === "failed") return undefined;
+
+  const read = resourceFromForm(ingested.value.form, { ...readingOf(request), others });
+
+  return read.kind === "failed" ? undefined : read.value;
+};
+
+/**
  * What a resource is to another one's field that points at it, known from its
  * schema and what was asked of it, before anything is generated. Nothing
  * where the schema reads as no resource: generating it says why.
@@ -1474,19 +1585,7 @@ export const knownAs = (
   request: Pick<ResourceRequest, "key" | "plural" | "server" | "label" | "operations">,
   ingested: Outcome<IngestedSchema>,
 ): readonly ReferenceTarget[] =>
-  ingested.kind === "failed"
-    ? []
-    : targetFromForm(ingested.value.form, {
-        ...(request.key === undefined ? {} : { key: request.key }),
-        ...(request.plural === undefined ? {} : { plural: request.plural }),
-        ...(request.label === undefined ? {} : { label: request.label }),
-        ...(request.operations === undefined ? {} : { operations: request.operations }),
-        // As `generateCalled` reads it: an API formation did not write mints
-        // whatever keys it likes.
-        ...(request.server.client !== undefined && request.server.api === undefined
-          ? { heldElsewhere: true }
-          : {}),
-      });
+  ingested.kind === "failed" ? [] : targetFromForm(ingested.value.form, readingOf(request));
 
 /**
  * The fields of a resource that point at a record, as the resources pointed
@@ -1499,20 +1598,9 @@ export const pointingFrom = (
   ingested: Outcome<IngestedSchema>,
   others: readonly ReferenceTarget[],
 ): ReturnType<typeof referrersAmong> => {
-  if (ingested.kind === "failed") return [];
+  const read = readAs(request, ingested, others);
 
-  const read = resourceFromForm(ingested.value.form, {
-    ...(request.key === undefined ? {} : { key: request.key }),
-    ...(request.plural === undefined ? {} : { plural: request.plural }),
-    ...(request.label === undefined ? {} : { label: request.label }),
-    ...(request.operations === undefined ? {} : { operations: request.operations }),
-    ...(request.server.client !== undefined && request.server.api === undefined
-      ? { heldElsewhere: true }
-      : {}),
-    others,
-  });
-
-  return read.kind === "failed" ? [] : referrersAmong([read.value]);
+  return read === undefined ? [] : referrersAmong([read]);
 };
 
 export const generateResource = async (
@@ -1552,6 +1640,16 @@ export const generateResource = async (
   const whole = request.server.api === undefined ? undefined : resourceEmitters[request.server.api];
   const client =
     request.server.client === undefined ? undefined : clientAdapters[request.server.client];
+  const unknown = callerUnknown(resource, request, guarded.guard);
+
+  if (unknown.length > 0) {
+    return failed([
+      ...ingested.diagnostics,
+      ...derived.diagnostics,
+      ...guarded.diagnostics,
+      ...unknown,
+    ]);
+  }
 
   if (whole !== undefined) {
     // Who a caller is, is said once for the whole project, by its app module:
@@ -1603,6 +1701,8 @@ export const generateResource = async (
       ...(request.openapi === true ? { openapi: true } : {}),
       ...(request.logs === undefined ? {} : { logs: request.logs }),
       ...(request.audited === undefined ? {} : { audited: request.audited }),
+      // Only to be refused, for now, in the emitter's own words.
+      ...(guarded.guard?.records === undefined ? {} : { records: guarded.guard.records }),
       ...(request.appModule === undefined ? {} : { audit: { from: request.appModule } }),
       ...(request.appModule === undefined || guarded.guard === undefined
         ? {}

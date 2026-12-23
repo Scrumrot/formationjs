@@ -1,7 +1,15 @@
 import type { AskValidator, Diagnostic, GeneratedFile, RemoteRoutes } from "@formationjs/core";
-import type { Access, Audited, Operation, Resource } from "@formationjs/resource";
+import type {
+  Access,
+  Audited,
+  Operation,
+  RecordRules,
+  RecordScopes,
+  Resource,
+} from "@formationjs/resource";
 
 import type { ServerNames } from "./names.js";
+import type { Kept } from "./records.js";
 
 /**
  * The seam between "what answers HTTP" and "what stores records".
@@ -50,6 +58,27 @@ export type Guard = Readonly<{
    * one resource.
    */
   challenge: string;
+  /**
+   * Which of its records a caller is given, where the project's config says
+   * (`records`): for seeing one, for updating one and for deleting one, each
+   * every record or the field that says whose a record is, and the fields
+   * that point at a record not everybody may see. Already held against the
+   * schema and against the rules of the resources it points at, so whatever
+   * reads it only has to `switch`: see `RecordScopes`.
+   *
+   * It narrows what `access` opens and opens nothing. Left out, every record
+   * is every caller's that `access` lets through, and every module is the one
+   * written before there was a choice.
+   */
+  records?: RecordScopes;
+  /**
+   * The same rules as the config spells them, key for key: `write` where it
+   * says `write`, and no rule it does not state. For what publishes them (the
+   * app module), so that a project's own tests can hold what is published to
+   * the file it was read from, as they hold the grants. Nothing generated
+   * decides anything by this: that is `records`.
+   */
+  stated?: RecordRules;
 }>;
 
 export type ServerBinding = Readonly<{
@@ -60,6 +89,17 @@ export type ServerBinding = Readonly<{
    * in a project with no rules at all.
    */
   guard?: Guard;
+  /**
+   * What the resource's code keeps of who is calling (`keptOf`): which of its
+   * records a caller is given, whose they are to change, which fields name a
+   * record not everybody sees, which are filled with whoever made the record.
+   * Worked out once by the kit and handed on for the reason the guard is: the
+   * repository a database adapter writes implements the type the kit wrote,
+   * method for method and argument for argument, and the two have to have read
+   * one answer. Left out, nothing is kept, and every module is the one written
+   * before there was a choice.
+   */
+  kept?: Kept;
   /**
    * What the project puts on record, where it said: its writes, or its reads
    * as well. It is handed to the kit and comes back here for the reason the
@@ -349,7 +389,19 @@ export type Mounted = Readonly<{
   asks?: Readonly<{
     holds: readonly Readonly<{ field: string; of: string }>[];
     pointedAt: readonly Readonly<{ by: string; resource: string; field: string }>[];
+    /**
+     * For each field that holds the key of a record not every caller is
+     * given: the resource to ask whether a caller is given it (`seenBy`). Such
+     * a field is not among `holds`. Left out where there is none.
+     */
+    seen?: readonly Readonly<{ field: string; of: string }>[];
   }>;
+  /**
+   * Which of its records a caller is given, as the project's config spells it
+   * under `records`: what the app publishes beside the grants. Left out where
+   * the config states none for this resource.
+   */
+  records?: RecordRules;
   /** Present when a database adapter implemented the repository. */
   database?: Readonly<{ factory: string; clientType: string }>;
   /** Present when the repositories need a function only the app can write. */

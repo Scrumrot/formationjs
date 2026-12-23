@@ -14,7 +14,13 @@ import type {
   ClientAdapterOutput,
   ServerBinding,
 } from "@formationjs/server-kit";
-import { CSV_LIMIT, CSV_MEDIA_TYPE, MAX_CSV_BYTES, nounOf } from "@formationjs/server-kit";
+import {
+  CSV_LIMIT,
+  CSV_MEDIA_TYPE,
+  MAX_CSV_BYTES,
+  namesCaller,
+  nounOf,
+} from "@formationjs/server-kit";
 import { tsString } from "@formationjs/core";
 
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
@@ -1006,7 +1012,9 @@ const bodyReplies: readonly string[] = [
 
 /**
  * What a route asks of whoever calls it, which decides what it can refuse
- * them with: nothing, that they be somebody, or that they hold a role.
+ * them with: nothing, that they be somebody, or more than that. More is a
+ * role, or what a record rule asks: that the record be theirs to change, and
+ * that they be known by a name a record can be kept under.
  */
 type Asked = "nothing" | "identity" | "role";
 
@@ -1015,13 +1023,18 @@ type Asked = "nothing" | "identity" | "role";
  * are generated from. A resource that has rules and none for this operation
  * is one whose operation is shut (`closedWhereUnstated`), so it is read here
  * as asking for a role: the answer to somebody known is 403.
+ *
+ * An operation a record rule reaches answers 403 too, whoever its grant is
+ * open to, and that is said here and not left to how the grants happen to
+ * fall: `namesCaller` is the handlers' own test for it, so a method has a
+ * `forbidden` reply exactly where its route can answer one.
  */
 const asked = (server: ServerBinding, operation: Operation): Asked => {
   const grant = server.guard?.access[operation];
 
   return server.guard === undefined || grant?.kind === "anyone"
     ? "nothing"
-    : grant?.kind === "signed-in"
+    : grant?.kind === "signed-in" && !namesCaller(server.kept)[operation]
       ? "identity"
       : "role";
 };

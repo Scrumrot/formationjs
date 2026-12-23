@@ -102,6 +102,13 @@ const apps = [
 /** The app that identifies its callers: where a fault in doing so is made. */
 const IDENTIFYING = "examples/golden-app-oidc";
 
+/** Every app that does: where records can be some callers' and not others'. */
+const IDENTIFIES = [
+  IDENTIFYING,
+  "examples/golden-app-fullstack-oidc",
+  "examples/golden-app-fullstack-client-certificate",
+];
+
 const inherit = { cwd: root, stdio: "inherit" };
 
 // ---- The project after its config has changed ------------------------------------
@@ -165,6 +172,168 @@ const card = `${JSON.stringify(
   null,
   2,
 )}\n`;
+
+// Two resources whose records are not every caller's. A thread is for the
+// callers its list names, and its maker's alone to change; a message is for
+// whoever is given its thread, and its author's alone to change. Between them
+// they are every kind of rule there is: a list of callers, a field the server
+// fills with who made the record, and a rule that goes through another record.
+const thread = `${JSON.stringify(
+  {
+    title: "Thread",
+    type: "object",
+    required: ["subject", "members", "owner"],
+    properties: {
+      subject: { type: "string", minLength: 1 },
+      members: { type: "array", items: { type: "string" }, maxItems: 20 },
+      owner: { type: "string", readOnly: true, "x-formation-caller": "creator" },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+const message = `${JSON.stringify(
+  {
+    title: "Message",
+    type: "object",
+    required: ["threadId", "body", "author"],
+    properties: {
+      threadId: { type: "string", format: "uuid", "x-formation-references": "Thread" },
+      body: { type: "string", minLength: 1 },
+      author: { type: "string", readOnly: true, "x-formation-caller": "creator" },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+// Two more, for the shapes those two leave out. Which handler is written
+// for a write turns on whether there is a rule for reading and on whether
+// the two writes go by one rule, and a thread and a message are one shape
+// in both: a read rule, and one rule for both writes.
+//
+// A note is every caller's to read, its maker's to change and its editors' to
+// delete: no rule for reading, so whose it is to change is all its routes
+// ask, and a different rule for each write.
+const note = `${JSON.stringify(
+  {
+    title: "Note",
+    type: "object",
+    required: ["text", "editors", "author"],
+    properties: {
+      text: { type: "string", minLength: 1 },
+      editors: { type: "array", items: { type: "string" }, maxItems: 20 },
+      author: { type: "string", readOnly: true, "x-formation-caller": "creator" },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+// A draft is for the callers its list names, to read, to change and to
+// delete: the delete has no rule of its own, so it is the one remove here
+// that is handed nothing to ask, and has to be kept by the statement alone.
+const draft = `${JSON.stringify(
+  {
+    title: "Draft",
+    type: "object",
+    required: ["text", "readers"],
+    properties: {
+      text: { type: "string", minLength: 1 },
+      readers: { type: "array", items: { type: "string" }, maxItems: 20 },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+// A shelf is a note's shape again, under a key whoever makes one chooses
+// (`code`). Its example body holds that key, so a second record made from
+// the same body is a 409: the project's tests can make one shelf and no
+// more, and the cases that need several have to leave it out and say so. A
+// key of a client's own is allowed only where every record is every
+// caller's to read, which is why this is a note's rules and not a thread's.
+//
+// The key has no longest length, on purpose. The address's key is written
+// into a body that replaces a record before the body is judged, so a key
+// held to a length answers 422 to a longer one, and the project's test of a
+// key 300 characters long expects the 404 of a record there is not.
+const shelf = `${JSON.stringify(
+  {
+    title: "Shelf",
+    type: "object",
+    required: ["code", "keepers", "owner"],
+    properties: {
+      code: { type: "string", minLength: 1 },
+      keepers: { type: "array", items: { type: "string" }, maxItems: 20 },
+      owner: { type: "string", readOnly: true, "x-formation-caller": "creator" },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+/**
+ * Which records of each a caller is given, as a config states it under
+ * "records". And for a thread, who may ask at all: reading one takes a role
+ * that changing one does not. That is the one shape of rules under which a
+ * refusal could tell of a record. Somebody let change threads and not read
+ * them, asking to change one that is not theirs, would learn from "you may
+ * not" that it is there, so they are answered as for a thread there is not,
+ * and the project's tests ask it only where the rules have that shape.
+ *
+ * A message takes the role to read a thread for everything: it is given to
+ * whoever is given its thread, and a write of one is answered by whether its
+ * caller is given the thread it names. Open to anybody a thread's own routes
+ * turn away, it would tell them of threads, and `sync` refuses that.
+ */
+const MESSAGING = {
+  "schemas/thread.json": {
+    access: { read: ["reader"], write: "signed-in" },
+    records: { read: "members", write: "owner" },
+  },
+  "schemas/message.json": {
+    access: { read: ["reader"], write: ["reader"] },
+    records: { read: "threadId", write: "author" },
+  },
+  "schemas/note.json": { records: { read: "all", update: "author", delete: "editors" } },
+  "schemas/draft.json": { records: { read: "readers", update: "readers", delete: "all" } },
+  "schemas/shelf.json": { records: { read: "all", update: "owner", delete: "keepers" } },
+};
+
+/** The same config with those rules on the resources they are for. */
+const withRecordRules = (config) => ({
+  ...config,
+  resources: config.resources.map((resource) => ({
+    ...resource,
+    ...MESSAGING[resource.schema],
+  })),
+});
+
+/**
+ * Adds the five to a project, with their rules: what the variant below does
+ * to a copy of an app, and what a fault in keeping the rules is made after.
+ * `formation` runs the CLI in the project.
+ */
+const addMessaging = (directory, formation) => {
+  writeFileSync(join(directory, "schemas", "thread.json"), thread);
+  writeFileSync(join(directory, "schemas", "message.json"), message);
+  writeFileSync(join(directory, "schemas", "note.json"), note);
+  writeFileSync(join(directory, "schemas", "draft.json"), draft);
+  writeFileSync(join(directory, "schemas", "shelf.json"), shelf);
+  formation("add", "schemas/thread.json");
+  formation("add", "schemas/message.json");
+  formation("add", "schemas/note.json");
+  formation("add", "schemas/draft.json");
+  // Keyed from the start: a key changed after the table is made is a
+  // migration the tool leaves for its reader to finish.
+  formation("add", "schemas/shelf.json", "--key", "code", "--plural", "Shelves");
+  // Added open to whoever is signed in, as `add` adds a resource to a
+  // project that asks who is calling, and then told whose each record is.
+  rewriteJson(join(directory, "formation.config.json"), withRecordRules);
+  formation("sync");
+};
 
 const rewriteJson = (path, change) =>
   writeFileSync(
@@ -327,6 +496,30 @@ const variants = [
       writeFileSync(join(project.copy, "schemas", "card.json"), card);
       project.formation("add", "schemas/board.json");
       project.formation("add", "schemas/card.json");
+      project.typecheck();
+      project.test();
+      if (existsSync(join(project.copy, "vite.config.ts"))) project.buildWeb();
+    },
+  },
+  {
+    // Records that are not every caller's. No golden app states a rule about
+    // them, so without this nothing committed would be generated with one:
+    // not a repository that is asked as somebody, not a handler that asks
+    // whose a record is, not a line of the project's own tests of either.
+    // Those tests are made of the rules the app publishes, and of a project
+    // that states none they ask nothing.
+    //
+    // Only in an app that asks who is calling. A rule about a caller in one
+    // that asks nobody is refused at sync, and that is said by the CLI's own
+    // tests.
+    //
+    // In an app with a web side they get pages like any other resource,
+    // and the typecheck and the build hold those to the clients they are
+    // handed, which now answer `forbidden` in more places.
+    name: "record-rules",
+    in: (directory) => IDENTIFIES.includes(directory),
+    steps: (project) => {
+      addMessaging(project.copy, project.formation);
       project.typecheck();
       project.test();
       if (existsSync(join(project.copy, "vite.config.ts"))) project.buildWeb();
@@ -1014,6 +1207,136 @@ const auditFaults = [
   },
 ];
 
+// ---- Which records a caller is given ---------------------------------------------
+//
+// And seven in keeping a record from a caller it is not for. Each is one place
+// a rule has to be said again, or said first, and could be left out or put
+// second: the statement that counts a list, the delete that names no version,
+// the question a write asks of what it points at, what a revise says of a
+// body before it has asked whose the record is, which of two rules a write is
+// asked by, how many a list may name once its maker is in it, and whom a row
+// of a file is made for. None is in an app as created,
+// which states no rule about records, so each is made after the thread and
+// what goes with it are added (`addMessaging`), in the app that asks who is
+// calling.
+//
+// What notices is the group of the project's tests that is made of the rules
+// the app publishes: a caller is asked everything there is to ask about a
+// record that is not theirs, and nothing they are answered may differ from
+// what they would be answered were it not there.
+const THREADS_POSTGRES = "src/resources/threads/repository.postgres.ts";
+const THREADS_HANDLERS = "src/resources/threads/handlers.ts";
+const THREADS_MEMORY = "src/resources/threads/repository.ts";
+const NOTES_HANDLERS = "src/resources/notes/handlers.ts";
+
+const recordFaults = [
+  {
+    // The list is still only the caller's, and its total is everybody's: how
+    // many threads there are that they are not on, and narrowed by a filter,
+    // whether one of them holds a value. The subject is still bound and still
+    // read, so that the statement takes the values it is handed.
+    name: "a total that counts the records a caller is not given",
+    file: THREADS_POSTGRES,
+    from: '> 0) and $3::text = any("threads"."members")`;\n\n// The list in an order',
+    to: "> 0) and $3::text is not null`;\n\n// The list in an order",
+  },
+  {
+    // Whose a record is to delete is asked in the same place as which version
+    // it is. Asked only of a delete that names one, a member of a thread who
+    // did not make it deletes it by leaving `If-Match` out.
+    name: "a delete that names no version, not asked whose the record is",
+    file: THREADS_HANDLERS,
+    from: '        !removableBy(current, subject)\n          ? { kind: "refuse", refusal: notTheirs(caller) }',
+    to: '        ifMatch !== undefined && !removableBy(current, subject)\n          ? { kind: "refuse", refusal: notTheirs(caller) }',
+  },
+  {
+    // What a message's repository asks of a thread before it stores a message
+    // on it: whether there is one its caller is given. Answered for any
+    // thread there is, a caller posts into a thread they are not on, and is
+    // told by the 201 that its key is somebody's.
+    name: "a record pointed at a record its caller is not given, and stored",
+    file: THREADS_MEMORY,
+    from: "  const given = (subject: string, key: ThreadKey): boolean => {\n    const record = records.get(key.toLowerCase());\n\n    return record !== undefined && shown(subject, record);\n  };",
+    to: "  const given = (_subject: string, key: ThreadKey): boolean => {\n    const record = records.get(key.toLowerCase());\n\n    return record !== undefined;\n  };",
+  },
+  {
+    // What is wrong with a body that changes part of a record is said of the
+    // record as it would become, so it can only be said of a record there is.
+    // Said before whose the record is was asked, a caller the rules let
+    // change threads and not read them learns from "your body is wrong" that
+    // a thread with that key is there: one there is not is answered 404.
+    name: "a revise that judges the body before it asks whose the record is",
+    file: THREADS_HANDLERS,
+    from: [
+      '        if (!writableBy(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };',
+      "",
+      "        // The version first: a body that would be refused for what it holds is not",
+      "        // looked at when it was written for a record that has since changed.",
+      "        if (ifMatch !== undefined && !matches(ifMatch, current))",
+      '          return { kind: "refuse", refusal: CHANGED };',
+      "",
+      "        const parsed = await threadInputSchema.safeParseAsync(",
+      "          isRecord(body) ? revisedBy(current, body) : body,",
+      "        );",
+      "",
+      '        if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };',
+    ].join("\n"),
+    to: [
+      "        const parsed = await threadInputSchema.safeParseAsync(",
+      "          isRecord(body) ? revisedBy(current, body) : body,",
+      "        );",
+      "",
+      '        if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };',
+      '        if (!writableBy(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };',
+      "        if (ifMatch !== undefined && !matches(ifMatch, current))",
+      '          return { kind: "refuse", refusal: CHANGED };',
+    ].join("\n"),
+  },
+  {
+    // A note is changed by its author and deleted by its editors: two rules,
+    // each asked in its own handler. A change to part of a note asked by the
+    // delete rule lets an editor who did not write it rewrite it, and refuses
+    // its author. Whoever made a record passes both rules as the examples
+    // have it, and a stranger neither, so only a caller who passes one of
+    // the two tells them apart.
+    name: "a change to part of a record asked by the rule for a delete",
+    file: NOTES_HANDLERS,
+    from: [
+      "      await repository.revise(id, async (current) => {",
+      "        // Seen, and not theirs to change. Asked first: of the record as it is held,",
+      "        // and before anything else is said about the request.",
+      '        if (!writableBy(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };',
+      "",
+      "        // The version first: a body that would be refused for what it holds is not",
+    ].join("\n"),
+    to: [
+      "      await repository.revise(id, async (current) => {",
+      '        if (!removableBy(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };',
+      "",
+      "        // The version first: a body that would be refused for what it holds is not",
+    ].join("\n"),
+  },
+  {
+    // Whoever makes a thread is put among its members after the validator
+    // has passed the body, so a list that was full without them is one
+    // longer than the schema allows by the time it is stored: a record its
+    // own validator refuses on every write after.
+    name: "a list that is full without its maker, stored one longer",
+    file: THREADS_HANDLERS,
+    from: "    const refused = [...unstorable(parsed.data), ...overfull(input)];\n\n    if (refused.length > 0) return rejected(refused);",
+    to: "    const refused = [...unstorable(parsed.data)];\n\n    if (refused.length > 0) return rejected(refused);",
+  },
+  {
+    // A row of a file is a create, and is made for whoever sent the file as
+    // a create is. Handed on as it was parsed, a row whose members leave its
+    // sender out is stored (201) as a thread they then cannot list or read.
+    name: "a row of a file that is not made for whoever sent it",
+    file: THREADS_HANDLERS,
+    from: "        // Each row is a create, and is made for whoever sent the file as a create is.\n        const input = withCaller(parsed.data, subject);",
+    to: "        const input = parsed.data;",
+  },
+];
+
 // ---- The page a full-stack app draws for a resource ------------------------------
 //
 // And one in what the app does, and not what the service does: the page's own
@@ -1199,7 +1522,10 @@ apps
       execFileSync(process.execPath, [smokeWeb, directory], inherit);
     }
 
-    variants.forEach((variant) => checkVariant(directory, variant));
+    variants
+      // A variant is for every app unless it says which.
+      .filter((variant) => variant.in === undefined || variant.in(directory))
+      .forEach((variant) => checkVariant(directory, variant));
   });
 
 // ---- One migrator at a time, over a Postgres server ------------------------------
@@ -1438,6 +1764,26 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       readerFaults.length +
       bodyFaults.length +
       position,
+  ),
+);
+// And in the app that asks who is calling, with a thread and its messages
+// added: see the note over `recordFaults`.
+(chosen(IDENTIFYING) ? recordFaults : []).forEach((fault, position) =>
+  checkFault(
+    IDENTIFYING,
+    fault,
+    faults.length +
+      accessFaults.length +
+      auditFaults.length +
+      readerFaults.length +
+      bodyFaults.length +
+      routerFaults.length +
+      pageFaults.length +
+      position,
+    (copy) =>
+      addMessaging(copy, (...args) =>
+        execFileSync(process.execPath, [cli, ...args], { cwd: copy, stdio: "inherit" }),
+      ),
   ),
 );
 // And in the full-stack app, as it was created: see the note over `pageFaults`.

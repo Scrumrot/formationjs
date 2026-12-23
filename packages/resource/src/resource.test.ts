@@ -5,6 +5,7 @@ import { RESERVED_NAMES } from "./reserved.js";
 import type { Resource, ResourceOptions } from "./resource.js";
 import {
   AFTER_PARAMETER,
+  CALLER_SUBJECT_MAX,
   CONTAINS,
   CONTAINS_MAX,
   CURSOR_MESSAGES,
@@ -20,6 +21,7 @@ import {
   filterFields,
   holdsNull,
   inputFields,
+  managedWith,
   narrowsList,
   ownOrderFields,
   placeFields,
@@ -41,7 +43,10 @@ const field = (
   name: string,
   shape: FieldShape,
   extra: Partial<
-    Pick<FieldNode, "optional" | "nullable" | "readOnly" | "requiredInOutput" | "references">
+    Pick<
+      FieldNode,
+      "optional" | "nullable" | "readOnly" | "requiredInOutput" | "references" | "caller"
+    >
   > = {},
 ): FieldNode => ({
   path: [name],
@@ -1802,5 +1807,142 @@ describe("what a record is known by where another points at it", () => {
     expect(
       labelSort([field("id", uuid), field("name", text)], { heldElsewhere: true }),
     ).toBeUndefined();
+  });
+});
+
+describe("a field the server fills with who created the record", () => {
+  const author = field("author", text, { readOnly: true, caller: "creator" });
+  const refusals = (fields: readonly FieldNode[], options: ResourceOptions = {}) =>
+    derive(fields, options, "Message").diagnostics.map(
+      (entry) => `${entry.code}: ${entry.message}`,
+    );
+  const refused = (stamped: FieldNode): readonly string[] =>
+    refusals([field("body", text), stamped]);
+  const because = (reasons: string): readonly string[] => [
+    `resource/caller-unusable: "author" is said to be filled by the server with who is calling ("x-formation-caller"), and it cannot be: ${reasons}. Such a field is one of the record's own, required, read-only, and plain text with no rule of its own: \`"type": "string", "readOnly": true\` and listed in "required" in a document, \`z.string().readonly()\` in Zod.`,
+  ];
+
+  it("has a role of its own, and is no field the app has to fill", () => {
+    const outcome = derive([field("body", text), author], {}, "Message");
+    const message = resource([field("body", text), author], {}, "Message");
+
+    expect(message.managed.map((entry) => [entry.name, entry.role])).toEqual([
+      ["author", "created-by"],
+    ]);
+    expect(managedWith(message, "created-by").map((entry) => entry.name)).toEqual(["author"]);
+    expect(managedWith(message, "other")).toEqual([]);
+    // The two things said of a required read-only field nothing fills: a
+    // warning, and a function the app is asked to write. Neither is true of
+    // one the server fills.
+    expect(outcome.diagnostics).toEqual([]);
+    expect(suppliedFields(message)).toEqual([]);
+    // Never sent, so never asked of whoever writes a record.
+    expect(inputFields(message).map((entry) => entry.path)).toEqual([["body"]]);
+  });
+
+  it("takes the role by the keyword and not by the name", () => {
+    // Named like a timestamp: the keyword still says what it is.
+    const stamped = resource(
+      [field("createdBy", text, { readOnly: true, caller: "creator" })],
+      {},
+      "Message",
+    );
+    // And a field that only has the name is read-only text nothing fills.
+    const named = resource([field("author", text, { readOnly: true })], {}, "Message");
+
+    expect(stamped.managed.map((entry) => entry.role)).toEqual(["created-by"]);
+    expect(named.managed.map((entry) => entry.role)).toEqual(["other"]);
+  });
+
+  it("cannot narrow a list: whose a record is, is not something a caller types", () => {
+    const message = resource([field("body", text), author], {}, "Message");
+
+    expect(filterFields(message).map((entry) => entry.name)).toEqual(["body"]);
+    expect(containsFields(message).map((entry) => entry.name)).toEqual(["body"]);
+  });
+
+  it("is refused where a client may send it", () => {
+    expect(refused(field("author", text, { caller: "creator" }))).toEqual(
+      because("it is not read-only, so a client may send it"),
+    );
+  });
+
+  it("is refused where a record may hold nothing in it", () => {
+    expect(refused({ ...author, optional: true })).toEqual(because("a record may leave it out"));
+    expect(refused({ ...author, nullable: true })).toEqual(because("it may be null"));
+  });
+
+  it("is refused where its own rules would refuse somebody's name", () => {
+    const withRule = (shape: FieldShape): readonly string[] => refused({ ...author, shape });
+    const names = (rule: string): readonly string[] =>
+      because(
+        `its own rules refuse some callers' names (${rule}; a name is any text of up to ${CALLER_SUBJECT_MAX} characters)`,
+      );
+
+    expect(withRule({ kind: "string", format: "uuid" })).toEqual(names('the format "uuid"'));
+    expect(withRule({ kind: "string", format: "email" })).toEqual(names('the format "email"'));
+    expect(withRule({ kind: "string", max: { value: 255 } })).toEqual(
+      names("at most 255 characters"),
+    );
+    expect(withRule({ kind: "string", min: { value: 2 } })).toEqual(names("at least 2 characters"));
+    expect(withRule({ kind: "string", pattern: { value: "^[a-z]+$" } })).toEqual(
+      names("the pattern ^[a-z]+$"),
+    );
+    // Rules no name breaks: a subject is one character or more, and no
+    // longer than the server takes from whoever says who a caller is.
+    expect(
+      withRule({ kind: "string", min: { value: 1 }, max: { value: CALLER_SUBJECT_MAX } }),
+    ).toEqual([]);
+  });
+
+  it("is refused where it is not text", () => {
+    expect(refused({ ...author, shape: whole })).toEqual(because("it holds a number and not text"));
+    expect(refused({ ...author, shape: { kind: "array", of: text } })).toEqual(
+      because("it holds a list and not text"),
+    );
+  });
+
+  it("says everything that is wrong with one field at once", () => {
+    expect(refused(field("author", uuid, { optional: true, caller: "creator" }))).toEqual(
+      because(
+        `it is not read-only, so a client may send it; a record may leave it out; its own rules refuse some callers' names (the format "uuid"; a name is any text of up to ${CALLER_SUBJECT_MAX} characters)`,
+      ),
+    );
+  });
+
+  it("is refused as the record's key, which says which record and not whose", () => {
+    expect(
+      refusals(
+        [field("body", text), field("author", text, { readOnly: true, caller: "creator" })],
+        {
+          key: "author",
+        },
+      ),
+    ).toEqual(because("it is the record's key, which says which record and not whose"));
+  });
+
+  it("is refused inside a nested value, which is taken whole from whoever sends it", () => {
+    const nested: FieldNode = {
+      ...field("meta", { kind: "object", fields: [] }),
+      shape: {
+        kind: "object",
+        fields: [{ ...author, path: ["meta", "author"] }],
+      },
+    };
+
+    expect(refusals([field("body", text), nested])).toEqual([
+      'resource/caller-unusable: "meta.author" is said to be filled by the server with who is calling ("x-formation-caller"), from inside a nested value. Only a record\'s own fields can be: a nested value is stored whole and taken whole from whoever sends it, so nothing in it is the server\'s alone to write. Move the field to the top of the schema, or take "x-formation-caller" off it.',
+    ]);
+  });
+
+  it("is not held to any of it where the records are kept by an API formation did not write", () => {
+    // Nothing here fills the field or stores it: the schema only describes
+    // what that API answers with.
+    expect(
+      refusals(
+        [field("id", uuid), field("body", text), field("author", uuid, { caller: "creator" })],
+        { heldElsewhere: true },
+      ),
+    ).toEqual([]);
   });
 });

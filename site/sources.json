@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "e96f01c660c5b762"
+    "packages/cli/src/config-schema.ts": "298c09ab7ce3f7ea"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -36,15 +36,15 @@
   },
   "guides/resources.md": {
     "README.md#The server side": "2abef84e9a228a79",
-    "skills/formation/reference/server.md#Generate an entity's server side": "9cc0d72627f36131"
+    "skills/formation/reference/server.md#Generate an entity's server side": "205f2bea73d1c902"
   },
   "guides/schemas.md": {
-    "skills/formation/reference/schema.md#Shape the schema, not the output": "bb25a0c5e6b9e589",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "35dc1d2575b3d42e",
+    "skills/formation/reference/schema.md#Shape the schema, not the output": "71729d35f3085dd6",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "95468014e7e73419",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "4b10bbc8518e7c74",
+    "README.md#Who may call it": "ae1da98bdd20574b",
     "packages/project/templates/fullstack/base/README.md#Signing in": "6e25f8591350e8a0",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "d4b8ed94faf14cba"
   },
@@ -57,7 +57,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "da4d9448c01e3ae9"
+    "skills/formation/reference/config.md#The config file": "785620529b5110db"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

@@ -148,8 +148,13 @@ const OURS = "x-formation-";
 /** The record a field's value is the key of. */
 export const REFERENCES = "x-formation-references";
 
+/** Which caller the server writes into a field. */
+export const CALLER = "x-formation-caller";
+
 /** The keywords a schema's author writes, which are the ones a message lists. */
-const WRITTEN: readonly string[] = [REFERENCES];
+const WRITTEN = [REFERENCES, CALLER] as const;
+
+type Written = (typeof WRITTEN)[number];
 
 /**
  * Every keyword of this generator's own that something reads: a closed set.
@@ -171,7 +176,7 @@ export const OWN_KEYWORDS: readonly string[] = [
 const OWN: ReadonlySet<string> = new Set(OWN_KEYWORDS);
 
 /** The keywords that are said of a field, and mean nothing anywhere else. */
-const OF_A_FIELD: readonly string[] = WRITTEN;
+const OF_A_FIELD: readonly Written[] = WRITTEN;
 
 /**
  * Whether a key is a keyword spelled with a character nobody can see: not
@@ -310,16 +315,38 @@ const unknownKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[
     );
 
 /**
+ * What each keyword that is said of a field needs the field to be, and what
+ * it comes to inside one that is not that: on a list's items, say.
+ * Exhaustive on purpose: a keyword added to `WRITTEN` has to say here why
+ * it means nothing off a field, or the refusal below would give it another
+ * keyword's reason.
+ */
+const OF_ONE: Readonly<Record<Written, Readonly<{ inside: string; one: string }>>> = {
+  [REFERENCES]: {
+    inside: "a field that holds a list of keys is stored as a list, with no foreign key behind it",
+    one: "one key",
+  },
+  [CALLER]: {
+    inside:
+      "a list holds what whoever sent it wrote, and the server writes one caller into one field of text",
+    one: "one text",
+  },
+};
+
+/**
  * Where a keyword that is said of a field was said instead, and why nothing
  * comes of it there, for each standing that is not a field's. The document's
  * outermost schema is told apart by its path, which is empty.
  */
 const NOT_A_FIELD: Readonly<
-  Record<Exclude<Standing, "field">, (of: string) => Readonly<{ place: string; why: string }>>
+  Record<
+    Exclude<Standing, "field">,
+    (of: string, keyword: Written) => Readonly<{ place: string; why: string }>
+  >
 > = {
-  elsewhere: (of) => ({
+  elsewhere: (of, keyword) => ({
     place: `something inside ${of} (a list's items, say)`,
-    why: "a field that holds a list of keys is stored as a list, with no foreign key behind it",
+    why: OF_ONE[keyword].inside,
   }),
   alternative: (of) => ({
     place: `one of several alternatives of ${of}`,
@@ -338,15 +365,17 @@ const NOT_A_FIELD: Readonly<
 const misplacedKeywords = (schema: JsonRecord, where: Where): readonly Diagnostic[] => {
   if (where.standing === "field") return [];
 
-  const { place, why } = NOT_A_FIELD[where.standing](ofField(where.path));
+  const said = NOT_A_FIELD[where.standing];
 
-  return OF_A_FIELD.filter((keyword) => own(schema, keyword) !== undefined).map((keyword) =>
-    stops(
+  return OF_A_FIELD.filter((keyword) => own(schema, keyword) !== undefined).map((keyword) => {
+    const { place, why } = said(ofField(where.path), keyword);
+
+    return stops(
       "schema/keyword-unusable",
-      `"${keyword}" is said of a field, a property of the schema, and here it is said of ${where.path.length === 0 ? "the schema itself" : place}. Nothing is generated from it there: ${why}. Take the keyword off, or make the field one key.`,
+      `"${keyword}" is said of a field, a property of the schema, and here it is said of ${where.path.length === 0 ? "the schema itself" : place}. Nothing is generated from it there: ${why}. Take the keyword off, or make the field ${OF_ONE[keyword].one}.`,
       where,
-    ),
-  );
+    );
+  });
 };
 
 /**
@@ -354,9 +383,10 @@ const misplacedKeywords = (schema: JsonRecord, where: Where): readonly Diagnosti
  * text with a character in it nobody can see.
  *
  * Their values are names as much as a property's is: the resource
- * `x-formation-references` names is looked up among a project's, and what a
- * date is held as is compared with one word. Neither reaches the IR as text
- * the IR is asked about, so they are asked about here. Left unasked,
+ * `x-formation-references` names is looked up among a project's, and which
+ * caller a field is filled with and what a date is held as are each compared
+ * with one word. None reaches the IR as text
+ * the IR is asked about, so each is asked about here. Left unasked,
  * `"Customer"` with a zero-width space after it found the customers' table
  * all the same (a table's name keeps the letters), from a schema that does
  * not say what it shows; and `"object"` spelled that way was no statement at

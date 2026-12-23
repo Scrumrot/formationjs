@@ -4,7 +4,7 @@ import { resourceFromForm } from "@formationjs/resource";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import type { ServerKitOutput } from "./adapters.js";
+import type { Guard, ServerKitOutput } from "./adapters.js";
 import { DEFAULT_LIMIT, MAX_BODY_BYTES, MAX_LIMIT } from "./emit-handlers.js";
 import { componentNames, describeResource, pathItems } from "./emit-openapi.js";
 import { emitServerKit } from "./emit-server-kit.js";
@@ -861,5 +861,103 @@ describe("a revise, described", () => {
     expect(source).not.toContain("revisable");
     expect(source).not.toContain("OrderPatch");
     expect(source).not.toContain("reviseOrder");
+  });
+});
+
+describe("which records a caller is given, described", () => {
+  // The description says what a caller may be answered, and no more of why
+  // than a caller is told: a record that is not theirs and one there is not
+  // are one 404, described as one.
+  type Answered = Readonly<Record<string, Readonly<{ description?: string }>>>;
+
+  const signedIn = { kind: "signed-in" } as const;
+  const everyone = {
+    list: signedIn,
+    read: signedIn,
+    create: signedIn,
+    update: signedIn,
+    delete: signedIn,
+  };
+  const fields: readonly FieldNode[] = [
+    field("title", text),
+    field("members", { kind: "array", of: text }),
+    { ...field("author", text, { readOnly: true }), caller: "creator" },
+  ];
+  const answers = (
+    records: Guard["records"],
+    access: Guard["access"] = everyone,
+  ): Readonly<Record<string, Answered>> => {
+    const resource = resourceOf(fields);
+    const { collection, one } = pathItems(resource, serverNames(resource), {
+      access,
+      challenge: "Bearer",
+      ...(records === undefined ? {} : { records }),
+    });
+    const responses = (item: unknown, method: string): Answered =>
+      ((item as Readonly<Record<string, Described>>)[method]?.responses ?? {}) as Answered;
+
+    return {
+      list: responses(collection, "get"),
+      create: responses(collection, "post"),
+      read: responses(one, "get"),
+      update: responses(one, "put"),
+      delete: responses(one, "delete"),
+    };
+  };
+  const hidden = {
+    read: { kind: "list-field", field: "members" },
+    update: { kind: "caller-field", field: "author" },
+    delete: { kind: "caller-field", field: "author" },
+    seen: [],
+  } as const;
+  const NOT_STORABLE =
+    "is known by a name no record can be kept under (it is too long, or holds what storage cannot)";
+
+  it("says a 404 is one answer for a record that is not the caller's and one there is not", () => {
+    const said = answers(hidden);
+
+    expect(
+      ["read", "update", "delete"].map((operation) => said[operation]?.["404"]?.description),
+    ).toEqual(
+      Array.from(
+        { length: 3 },
+        () => "No order has that key, or none the caller is given: the two are one answer.",
+      ),
+    );
+    expect(answers(undefined)["read"]?.["404"]?.description).toBe("No order has that key.");
+  });
+
+  it("says what a 403 can mean for each operation: a write that is not theirs, a name that cannot be kept", () => {
+    const said = answers(hidden);
+
+    expect(said["update"]?.["403"]?.description).toBe(
+      `The caller is identified, and is given the order, which is not theirs to change, or ${NOT_STORABLE}.`,
+    );
+    expect(said["delete"]?.["403"]?.description).toBe(
+      `The caller is identified, and is given the order, which is not theirs to delete, or ${NOT_STORABLE}.`,
+    );
+    // Nothing is refused for whose it is where a caller is only shown their own.
+    expect(
+      ["list", "read", "create"].map((operation) => said[operation]?.["403"]?.description),
+    ).toEqual(Array.from({ length: 3 }, () => `The caller is identified, and ${NOT_STORABLE}.`));
+  });
+
+  it("puts a role beside it where the operation asks for one too", () => {
+    const said = answers(hidden, {
+      ...everyone,
+      delete: { kind: "roles", roles: ["maintainer"] },
+    });
+
+    expect(said["delete"]?.["403"]?.description).toBe(
+      `The caller is identified, and holds no role this is open to, or is given the order, which is not theirs to delete, or ${NOT_STORABLE}.`,
+    );
+  });
+
+  it("describes no 403 where whoever is signed in may, and nothing is kept of who they are", () => {
+    const plain = resourceOf(fields.slice(0, 2));
+    const { one } = pathItems(plain, serverNames(plain), { access: everyone, challenge: "Bearer" });
+
+    expect(statusesOf(one, "put")).not.toContain("403");
+    expect(statusesOf(one, "get")).toContain("401");
   });
 });

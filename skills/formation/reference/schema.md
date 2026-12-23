@@ -9,6 +9,7 @@ The generated code is decided by the schema. To change the output, change the sc
 | a field the client may not send (key, timestamps) | JSON Schema `readOnly: true`, or Zod `.readonly()`                            |
 | a timestamp the server stamps                     | a read-only date named `createdAt` or `updatedAt`                             |
 | a value the server sets itself                    | a read-only field with a default, not in `required`                           |
+| a field that says who created the record          | `"x-formation-caller": "creator"` on required, read-only text                 |
 | a default applied when a field is left out        | `default` on an optional field                                                |
 | a key the client mints (a SKU, a slug)            | a required key field that is not read-only                                    |
 | a list that can be narrowed by a field            | a top-level text, boolean or integer field that is not read-only or a secret  |
@@ -22,6 +23,8 @@ The generated code is decided by the schema. To change the output, change the sc
 | one picker for "one of these words, or a list"    | `anyOf` of an `enum` and one array (its `title` names the list in the picker) |
 
 A value the server sets itself ("status starts as open") is JSON Schema `readOnly: true` with `default` on a field that is not listed in `required`, or Zod `.default("open").readonly()`. Every repository fills it from the default. Listed in `required` with no way to fill it, the field is asked of a `managed` function instead (see `resource/managed-unfilled`).
+
+A field that says who created a record (from 0.7.0) is `"x-formation-caller": "creator"` on a top-level property that is required, read-only and plain text (`"type": "string", "readOnly": true`; in Zod, `z.string().readonly().meta({ "x-formation-caller": "creator" })`). A create writes the caller's subject into it, whatever the body says, and nothing changes it after. It needs a project that identifies its callers (`auth` set), a TypeScript API, and a `create` that is not open to `"anyone"`; anything else is `resource/caller-unusable`, and the message says which. It is what a rule under `records` in `formation.config.json` names to say "only whoever made it" (see the config reference). Do not ask a `managed` function for it and do not write it in a handler: no body and no code of the project's fills it.
 
 A default is applied only when it is a text, a number, a boolean or an enum value that the field itself allows. One it refuses (`minimum: 5, default: 1`; a text on a number; a value outside the `enum`; no email address on `format: email`; a URL written with spaces around it; a whole number past 9007199254740991; text holding U+0000) is not applied by the table or the generated validator, and the run warns `resource/default-ignored`. `multipleOf` is the one rule a default is not held to: a default off its step is still applied. A Zod `.default()` puts the field in every record, so its column is `not null`, with the default stated where it is such a value.
 

@@ -858,10 +858,16 @@ const refusalOf = (
  * broke is one only the schema's code states, and a test built on it would
  * fail in a project nobody has touched.
  */
-export const exampleOf = (resource: Resource, ask?: AskValidator): Exampled => {
-  const chosen = chosenFor(resource);
+export const exampleOf = (
+  resource: Resource,
+  ask?: AskValidator,
+  readers: readonly string[] = [],
+): Exampled => {
+  const made = chosenFor(resource);
 
-  if (chosen.kind === "none") return chosen;
+  if (made.kind === "none") return made;
+
+  const chosen = { ...made, bodies: namingCaller(resource, made.bodies, readers) };
 
   // A record that has to point at another of its own kind has no first one:
   // nothing can be made for the example to point at but the example.
@@ -900,6 +906,63 @@ export const exampleOf = (resource: Resource, ask?: AskValidator): Exampled => {
           ),
         ],
       };
+};
+
+/**
+ * The subject a created project's own tests call as, and so the one name an
+ * example puts in a list that says whose a record is.
+ *
+ * A resource may say that a record is for the callers a list of its own
+ * names (`records` in a project's config). An example is what the tests
+ * create, read back, replace and delete, as one caller: left as it was made
+ * up, the list would name somebody else, the record would be made and then
+ * not be its maker's to read, and the body that replaces it would take the
+ * writer out of it, which is refused. So the name is fixed here, and the
+ * tests are written to it (`everyRole` in a project's `test/app.test.ts`).
+ */
+export const EXAMPLE_SUBJECT = "a test";
+
+/**
+ * Two bodies with `EXAMPLE_SUBJECT` in each list named, where the body has
+ * the list and it does not hold the name already.
+ *
+ * Added at the end, and in place of the last item where the list is as long
+ * as it may be: an example the schema states is otherwise used as written,
+ * and one more name is the least that can be done to it. A field that is not
+ * a list in a body (an example stated for it holds something else) is left
+ * alone, and the validator says what it makes of that.
+ */
+const namingCaller = (
+  resource: Resource,
+  bodies: ExampleBodies,
+  readers: readonly string[],
+): ExampleBodies => {
+  const most = (name: string): number | undefined => {
+    const shape = resource.fields.find((field) => fieldName(field) === name)?.shape;
+
+    return shape?.kind === "array" ? shape.max?.value : undefined;
+  };
+  const named = (body: Readonly<Record<string, JsonValue>>): Readonly<Record<string, JsonValue>> =>
+    readers.reduce((held, name) => {
+      const list = held[name];
+      const limit = most(name);
+
+      return !Array.isArray(list) || list.includes(EXAMPLE_SUBJECT)
+        ? held
+        : {
+            ...held,
+            [name]: [
+              ...(limit !== undefined && list.length >= limit
+                ? list.slice(0, Math.max(limit - 1, 0))
+                : list),
+              EXAMPLE_SUBJECT,
+            ],
+          };
+    }, body);
+
+  return readers.length === 0
+    ? bodies
+    : { create: named(bodies.create), replace: named(bodies.replace) };
 };
 
 /** The fields of two bodies that hold a key, and so need the record it is the key of. */

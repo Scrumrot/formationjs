@@ -1034,6 +1034,59 @@ describe("who may do what, in the config", () => {
     expect(problems({ resources: [{ schema: "a.json", access: { reed: 7 } }] })).toEqual([]);
   });
 
+  it("reads which records a caller is given beside who may ask, and writes it back after it", () => {
+    const records = { read: "members", write: "author" };
+    const written = JSON.stringify({
+      server: { api: "express", auth: "oidc" },
+      resources: [{ records, schema: "schemas/message.json", access: rules }],
+    });
+    const parsed = parseConfig(written, "formation.config.json");
+
+    expect(parsed.kind === "ok" ? parsed.value.resources[0]?.records : undefined).toEqual(records);
+    // In the one order every config is written in, whatever order it was read in.
+    expect(
+      parsed.kind === "ok"
+        ? Object.keys(
+            (
+              JSON.parse(serializeConfig(parsed.value)) as Readonly<{
+                resources: readonly object[];
+              }>
+            ).resources[0] ?? {},
+          )
+        : [],
+    ).toEqual(["schema", "access", "records"]);
+    expect(
+      parsed.kind === "ok" ? parseConfig(serializeConfig(parsed.value), "x") : undefined,
+    ).toEqual(parsed);
+  });
+
+  it("refuses record rules that are not an object, and leaves what one may name to whoever generates", () => {
+    expect(problems({ resources: [{ schema: "a.json", records: "all" }] })).toEqual([
+      [
+        "resources.0.records",
+        '"records" must be an object of rules, such as { "read": "members", "write": "author" }.',
+      ],
+    ]);
+    // A field is the schema's to have, and this file does not open one.
+    expect(problems({ resources: [{ schema: "a.json", records: { reed: 7 } }] })).toEqual([]);
+  });
+
+  it("keeps a resource's record rules when it is added again without any", () => {
+    const records = { read: "members", write: "members" };
+    const base = config({
+      resources: [{ schema: "schemas/thread.json", access: rules, records }],
+    });
+
+    // Lost to changing a key, every record would be every caller's again,
+    // and nothing in the run would say so.
+    expect(withResource(base, { schema: "schemas/thread.json", key: "slug" }).resources).toEqual([
+      { schema: "schemas/thread.json", key: "slug", access: rules, records },
+    ]);
+    expect(
+      withResource(base, { schema: "schemas/thread.json", records: { read: "all" } }).resources,
+    ).toEqual([{ schema: "schemas/thread.json", access: rules, records: { read: "all" } }]);
+  });
+
   it("says a project identifies its callers only when it names a way that has callers", () => {
     expect(identifiesCallers(config({ server: { auth: "oidc" } }))).toBe(true);
     expect(identifiesCallers(config({ server: { auth: "none" } }))).toBe(false);

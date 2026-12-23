@@ -4,6 +4,7 @@ import type {
   Diagnostic,
   DiagnosticCode,
   EnumOption,
+  FieldCaller,
   FieldNode,
   FieldReference,
   FieldShape,
@@ -12,6 +13,7 @@ import type {
   StringFormat,
 } from "@formationjs/core";
 import {
+  FIELD_CALLERS,
   INDEX_SEGMENT,
   INHERITED_NAMES,
   failed,
@@ -30,7 +32,7 @@ import {
 } from "@formationjs/core";
 
 import type { JsonRecord } from "./select.js";
-import { OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
+import { CALLER, OWN_KEYWORDS, REFERENCES, keywordNames } from "./keyword-names.js";
 import {
   isNullSchema,
   isRecord,
@@ -2727,6 +2729,41 @@ const referenceOf = (
   };
 };
 
+/**
+ * Which caller a field says the server fills it with.
+ *
+ * Read where `referenceOf` reads, and for its reason: a type defined once
+ * (`$defs/Author`) can say it for every field that is one. What is checked
+ * here is the word. It is one of a closed list (`FIELD_CALLERS`), and any
+ * other value is refused and not passed over: `"owner"` or `true` left
+ * unread would be a field its author believes the server fills, sent by
+ * whoever likes and holding whatever they wrote. Whether the field can be
+ * filled at all (it is a record's own, required, read-only text, and the
+ * project knows who is calling) is asked where a resource is read.
+ */
+const callerOf = (
+  record: JsonRecord,
+  context: Context,
+): Readonly<{ caller?: FieldCaller; diagnostics: readonly Diagnostic[] }> => {
+  const said = own(record, CALLER);
+  const caller = FIELD_CALLERS.find((word) => word === said);
+
+  return {
+    ...(caller === undefined ? {} : { caller }),
+    diagnostics:
+      said !== undefined && caller === undefined
+        ? [
+            diagnose(
+              context,
+              "schema/keyword-unusable",
+              `"${CALLER}" says which caller the server writes into a field, in one word (${FIELD_CALLERS.map((word) => `"${word}"`).join(", ")}), and here it is ${typeof said === "string" ? `"${legible(said)}"` : (JSON.stringify(said) ?? String(said))}.`,
+              "error",
+            ),
+          ]
+        : [],
+  };
+};
+
 const fieldOf = (
   name: string,
   schema: unknown,
@@ -2761,6 +2798,7 @@ const fieldOf = (
 
   const defaultValue = own(record, "default");
   const pointed = referenceOf(record, context);
+  const filled = callerOf(record, context);
 
   return {
     field: {
@@ -2775,9 +2813,10 @@ const fieldOf = (
       // and a non-boolean value is a malformed document, not a claim.
       ...(own(record, "readOnly") === true ? { readOnly: true } : {}),
       ...(pointed.reference === undefined ? {} : { references: pointed.reference }),
+      ...(filled.caller === undefined ? {} : { caller: filled.caller }),
       shape: shaped.shape,
     },
-    diagnostics: [...shaped.diagnostics, ...pointed.diagnostics],
+    diagnostics: [...shaped.diagnostics, ...pointed.diagnostics, ...filled.diagnostics],
   };
 };
 
@@ -2935,7 +2974,8 @@ export const fromJsonSchema = (
   if (hasErrors(text)) return failed(text.filter((entry) => entry.severity === "error"));
 
   // And so is one whose keyword of formation's own holds what it cannot mean
-  // (`referenceOf`): read on, it would be a schema with a rule left out.
+  // (`referenceOf`, `callerOf`): read on, it would be a schema with a rule
+  // left out.
   if (hasErrors(all)) return failed(all.filter((entry) => entry.severity === "error"));
 
   const said = [...all, ...misnamed, ...text];

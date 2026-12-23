@@ -1285,3 +1285,120 @@ describe("a list asked for as CSV, run", () => {
     ).toEqual(Array.from({ length: 5 }, () => "unexpected"));
   });
 });
+
+describe("a client for routes that give a record to some callers and not to others", () => {
+  // A rule under `records` is kept by the routes. What the client has to know
+  // of it is one thing: a caller who is signed in can now be refused, where a
+  // rule over the operation alone would refuse nobody who is.
+  const signedIn = { kind: "signed-in" } as const;
+  const everyone = {
+    list: signedIn,
+    read: signedIn,
+    create: signedIn,
+    update: signedIn,
+    delete: signedIn,
+  };
+  const fields: readonly FieldNode[] = [
+    field("title", text),
+    field("members", { kind: "array", of: text }),
+    { ...field("author", text), readOnly: true, caller: "creator" },
+  ];
+  const ruled = (
+    records: Guard["records"],
+    emit: typeof emitServerKit | typeof emitWebKit,
+  ): string => {
+    const outcome = resourceFromForm({ name: "Thread", fields, diagnostics: [] }, {});
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    const kit = emit({
+      resource: outcome.value,
+      schemaModule: "schema",
+      schemaExport: "threadSchema",
+      schemaOrigin: "generated",
+      guard: {
+        access: everyone,
+        challenge: "Bearer",
+        ...(records === undefined ? {} : { records }),
+      },
+    });
+
+    return fetchAdapter({ resource: outcome.value, server: kit.binding }).files[0]?.content ?? "";
+  };
+  const replyType = (source: string, name: string): string =>
+    source.slice(source.indexOf(`export type ${name} =`)).split(";\n")[0] ?? "";
+  const REPLIES = ["List", "Read", "Create", "Update", "Remove"].map(
+    (name) => `Thread${name}Reply`,
+  );
+  const forbidden = (source: string): readonly boolean[] =>
+    REPLIES.map((name) => replyType(source, name).includes('kind: "forbidden"'));
+
+  it("knows a signed-in caller can be refused a write, where a rule says whose a record is to change", () => {
+    const source = ruled(
+      {
+        read: { kind: "all" },
+        update: { kind: "caller-field", field: "author" },
+        delete: { kind: "caller-field", field: "author" },
+        seen: [],
+      },
+      emitServerKit,
+    );
+
+    // A create signs the record with its caller, and one whose name cannot be
+    // stored is refused: so a create can be, too. Reading asks nobody's name.
+    expect(forbidden(source)).toEqual([false, false, true, true, true]);
+  });
+
+  it("knows every operation can refuse where a record is hidden: a caller no record can be kept under is given none", () => {
+    const hidden = {
+      read: { kind: "list-field", field: "members" },
+      update: { kind: "all" },
+      delete: { kind: "all" },
+      seen: [],
+    } as const;
+
+    expect(forbidden(ruled(hidden, emitServerKit))).toEqual([true, true, true, true, true]);
+    // The same client where the routes are in another folder, or another
+    // language: what a front end is written with is the same either way.
+    expect(forbidden(ruled(hidden, emitWebKit))).toEqual([true, true, true, true, true]);
+  });
+
+  it("is the client it was where every record is every caller's, said aloud or not said", () => {
+    const aloud = ruled(
+      { read: { kind: "all" }, update: { kind: "all" }, delete: { kind: "all" }, seen: [] },
+      emitServerKit,
+    );
+    const plain = resourceFromForm(
+      { name: "Thread", fields: fields.slice(0, 2), diagnostics: [] },
+      {},
+    );
+
+    // The record is still signed with whoever makes it, which is all that is
+    // kept of a caller: so a create can refuse one, and nothing else can.
+    expect(forbidden(aloud)).toEqual([false, false, true, false, false]);
+
+    if (plain.kind === "failed") throw new Error("resource did not derive");
+
+    // Without the field the server signs, nothing of a caller is kept at all.
+    const kitOf = (records: Guard["records"]): string =>
+      fetchAdapter({
+        resource: plain.value,
+        server: emitServerKit({
+          resource: plain.value,
+          schemaModule: "schema",
+          schemaExport: "threadSchema",
+          schemaOrigin: "generated",
+          guard: {
+            access: everyone,
+            challenge: "Bearer",
+            ...(records === undefined ? {} : { records }),
+          },
+        }).binding,
+      }).files[0]?.content ?? "";
+
+    expect(
+      kitOf({ read: { kind: "all" }, update: { kind: "all" }, delete: { kind: "all" }, seen: [] }),
+    ).toBe(kitOf(undefined));
+    expect(kitOf(undefined)).not.toContain("forbidden");
+  });
+});

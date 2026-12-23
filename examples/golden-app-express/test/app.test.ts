@@ -22,6 +22,7 @@ import {
   memoryRepositories,
   openApiPath,
   postgresRepositories,
+  records,
   resources,
   roles,
 } from "../src/app";
@@ -802,6 +803,15 @@ const roundTripOf = async (
 type Linked = (typeof linked)[number];
 
 /**
+ * What a body is put through before it is sent, by the resource it is a
+ * record of: nothing, unless a test is about who a record is made for.
+ */
+type Fit = (resource: string, body: unknown) => unknown;
+
+/** A body as the app's example has it. */
+const asIs: Fit = (_resource, body) => body;
+
+/**
  * Makes a record of a resource for another's to point at, from that
  * resource's own example, and answers its key.
  *
@@ -809,7 +819,12 @@ type Linked = (typeof linked)[number];
  * that each need the other first have no first record, and a test that went
  * round after one would not end: it is said, with the way round.
  */
-const made = async (ask: Ask, resource: string, making: readonly string[]): Promise<unknown> => {
+const made = async (
+  ask: Ask,
+  resource: string,
+  making: readonly string[],
+  fit: Fit = asIs,
+): Promise<unknown> => {
   if (making.includes(resource)) {
     throw new Error(
       `${[...making, resource].join(" needs ")}: no record of any of them can be the first. Let one of the fields that point be null or left out, in its schema.`,
@@ -820,7 +835,7 @@ const made = async (ask: Ask, resource: string, making: readonly string[]): Prom
   const example =
     needing === undefined
       ? examples.find((one) => one.resource === resource)
-      : await standing(ask, needing, making);
+      : await standing(ask, needing, making, fit);
 
   if (example === undefined) {
     throw new Error(
@@ -828,7 +843,7 @@ const made = async (ask: Ask, resource: string, making: readonly string[]): Prom
     );
   }
 
-  const created = await send(ask, "POST", `/${resource}`, example.bodies.create);
+  const created = await send(ask, "POST", `/${resource}`, fit(resource, example.bodies.create));
 
   expect(created, `a record of ${resource}, for another to point at`).toMatchObject({
     status: 201,
@@ -846,11 +861,12 @@ const standing = async (
   ask: Ask,
   example: Linked,
   making: readonly string[] = [],
+  fit: Fit = asIs,
 ): Promise<ResourceExample> => {
   const keys = await example.needs.reduce<Promise<Readonly<Record<string, unknown>>>>(
     async (previous, need) => ({
       ...(await previous),
-      [need.field]: await made(ask, need.of, [...making, example.resource]),
+      [need.field]: await made(ask, need.of, [...making, example.resource], fit),
     }),
     Promise.resolve({}),
   );
@@ -1191,6 +1207,7 @@ const config = JSON.parse(
   resources?: readonly Readonly<{
     operations?: readonly string[];
     access?: Readonly<Record<string, unknown>>;
+    records?: Readonly<Record<string, unknown>>;
   }>[];
 }>;
 
@@ -1358,6 +1375,1541 @@ describe("who may", () => {
       expect(await unknown.json()).toEqual({ kind: "anonymous" });
       // Who is asking changes from one request to the next.
       expect(known.headers.get("cache-control")).toBe("no-store");
+    },
+  );
+});
+
+// ---- Which records a caller is given -------------------------------------------
+//
+// Who may do what says nothing of which records. `records` is what
+// formation.config.json says under each resource's "records", as `src/app.ts`
+// publishes it: the field of a record that says whose it is to read, and
+// whose to change. These cases are made of what it publishes, so they follow
+// the rules as they are edited, and a project that states none is asked
+// nothing here.
+//
+// What is promised is more than "a caller is not handed what is not theirs".
+// It is that nothing they are answered says such a record is there: not a
+// status, a total, a page that follows, a file, an `ETag`, or what a write
+// that names it is refused with. So most of what follows compares answers
+// whole, headers and all, between an app that holds somebody else's record
+// and one that does not.
+
+type Body = Readonly<Record<string, unknown>>;
+
+/**
+ * The name `everyRole` asks under. The generated examples put it in each
+ * list a rule reads, so that what these tests create is theirs.
+ */
+const CALLER = "a test";
+
+/** A caller no record of the tests' own names, and whose records name nobody else. */
+const STRANGER = "somebody else";
+
+/** A caller a record of the tests' own is shared with, where a record says who it is for. */
+const FRIEND = "a friend";
+
+/** A caller the app knows by a name, who holds every role the project's rules name. */
+const calling =
+  (subject: string): Identify =>
+  () =>
+    Promise.resolve({ kind: "identified", subject, roles });
+
+/** A resource's record rules as published: none, for a resource that states none. */
+const rulesOf = (resource: string): Readonly<Partial<Record<string, string>>> =>
+  (records as Readonly<Record<string, Readonly<Partial<Record<string, string>>> | undefined>>)[
+    resource
+  ] ?? {};
+
+/** The rule a write of one kind goes by: its own, or the one stated for both. */
+const writeRule = (resource: string, operation: "update" | "delete"): string =>
+  rulesOf(resource)[operation] ?? rulesOf(resource)["write"] ?? "all";
+
+/**
+ * A body as another caller would send it: their name where the examples'
+ * caller was, in every list a rule of its resource reads.
+ */
+const sentBy =
+  (subject: string): Fit =>
+  (resource, body) => ({
+    ...(body as Body),
+    ...Object.fromEntries(
+      Object.values(rulesOf(resource)).flatMap((field) => {
+        const held = field === undefined ? undefined : (body as Body)[field];
+
+        return field !== undefined && Array.isArray(held)
+          ? [[field, held.map((name: unknown) => (name === CALLER ? subject : name))]]
+          : [];
+      }),
+    ),
+  });
+
+/** A body that names one caller more in the list its resource's `read` rule reads, where that is a list. */
+const namingToo =
+  (subject: string): Fit =>
+  (resource, body) => {
+    const field = rulesOf(resource)["read"];
+    const held = field === undefined ? undefined : (body as Body)[field];
+
+    return field !== undefined && Array.isArray(held)
+      ? { ...(body as Body), [field]: [...(held as readonly unknown[]), subject] }
+      : body;
+  };
+
+/** Every example the app publishes, the ones that need another record first among them. */
+const everyExample: readonly ResourceExample[] = [...examples, ...linked];
+
+/**
+ * Each resource that states record rules and has an example to create, with
+ * the rules. A resource src/app.ts publishes no such example of is asked
+ * nothing here. That is one nothing can be created in through the API, where
+ * there would be no record of anybody's to ask about, and one whose schema
+ * did not say enough to make an example of, where there is nothing to create
+ * a record from.
+ */
+const withRules = resources.flatMap((resource) => {
+  const example = everyExample.find((one) => one.resource === resource);
+
+  return records[resource] === undefined ||
+    example === undefined ||
+    !example.operations.includes("create")
+    ? []
+    : [{ resource, operations: example.operations, key: example.key }];
+});
+
+/**
+ * The resources that state rules and are asked nothing below, each a skipped
+ * case of its own: a green run is no word on whether their records are kept
+ * from anybody. The run counts them as skipped, and names them under
+ * `--reporter verbose`.
+ */
+const unasked = resources.filter(
+  (resource) =>
+    records[resource] !== undefined && !withRules.some((one) => one.resource === resource),
+);
+
+/**
+ * Whether a resource's example holds its own key: whoever creates a record
+ * chooses it. The example is then one record and no more, since a second
+ * create of the same body is answered 409, and a case that needs two records
+ * of a resource cannot be asked of it.
+ *
+ * Never a resource whose records are hidden: a key a caller chooses would
+ * tell them of a record they are not given, and `sync` refuses the two
+ * together. So this is asked only where a case is run for every resource
+ * with rules.
+ */
+const madeOnce = ({ resource, key }: (typeof withRules)[number]): boolean =>
+  key in ((everyExample.find((one) => one.resource === resource)?.bodies.create ?? {}) as Body);
+
+/** Those of them whose records are not every caller's to read. */
+const hiding = withRules.filter(({ resource }) => (rulesOf(resource)["read"] ?? "all") !== "all");
+
+/**
+ * A resource's example made ready to send as somebody: each record it needs
+ * first is created, by whoever `ask` asks as, and every body on the way is
+ * put through `fit`.
+ */
+const readied = async (ask: Ask, resource: string, fit: Fit = asIs): Promise<ResourceExample> => {
+  const needing = linked.find((one) => one.resource === resource);
+  const example =
+    needing === undefined
+      ? everyExample.find((one) => one.resource === resource)
+      : await standing(ask, needing, [], fit);
+
+  if (example === undefined) throw new Error(`src/app.ts publishes no example of ${resource}.`);
+
+  return {
+    ...example,
+    bodies: {
+      create: fit(resource, example.bodies.create),
+      replace: fit(resource, example.bodies.replace),
+    },
+  };
+};
+
+/**
+ * How records are shared with a second caller, in this project: which
+ * resources' records can name one more caller in the list that says who they
+ * are for, the bodies that do, and which records that caller is then given.
+ *
+ * Asked of each resource's own validator, since a list may hold one name at
+ * most, and a body that names two is then no body at all. Such a record is
+ * shared with nobody, and its second caller is held to being a stranger.
+ */
+const sharing = async (): Promise<
+  Readonly<{ fit: Fit; sees: (resource: string) => boolean; named: (resource: string) => boolean }>
+> => {
+  const naming = (
+    await Promise.all(
+      everyExample.map(async (example) => {
+        const field = rulesOf(example.resource)["read"];
+        const body = example.bodies.create as Body;
+
+        return field !== undefined &&
+          Array.isArray(body[field]) &&
+          (await example.accepted(namingToo(FRIEND)(example.resource, body)).then(
+            () => true,
+            () => false,
+          ))
+          ? [example.resource as string]
+          : [];
+      }),
+    )
+  ).flat();
+  const named = (resource: string): boolean => naming.includes(resource);
+  // Given a record by being named in it, or by being given the record it
+  // points at. A record that is its maker's alone is given to nobody else.
+  const sees = (resource: string): boolean => {
+    const read = rulesOf(resource)["read"] ?? "all";
+    const through = linked
+      .find((one) => one.resource === resource)
+      ?.needs.find((need) => need.field === read);
+
+    return read === "all" || named(resource) || (through !== undefined && sees(through.of));
+  };
+
+  return {
+    fit: (resource, body) => (named(resource) ? namingToo(FRIEND)(resource, body) : body),
+    sees,
+    named,
+  };
+};
+
+/** An answer whole: its status, every header that is not said afresh each time, and its body as it came. */
+type Told = Readonly<{
+  status: number;
+  headers: readonly (readonly [string, string])[];
+  text: string;
+}>;
+
+/** The headers no two answers agree in, whatever was asked. */
+const SAID_EACH_TIME: readonly string[] = ["date", "x-request-id"];
+
+/** Asks, and keeps the whole answer. */
+const told = async (
+  ask: Ask,
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<Told> => {
+  const response = await ask(path, {
+    method,
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+  return {
+    status: response.status,
+    headers: [...response.headers]
+      .filter(([name]) => !SAID_EACH_TIME.includes(name))
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+    text: await response.text(),
+  };
+};
+
+// The keys every uuid falls between. A resource whose records are not every
+// caller's has a uuid for its key: sync refuses any other.
+const FIRST_KEY = "00000000-0000-0000-0000-000000000000";
+const LAST_KEY = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+
+/** Asks one thing after another, and keeps every answer in the order asked. */
+const inTurn = <Value>(asks: readonly (() => Promise<Value>)[]): Promise<readonly Value[]> =>
+  asks.reduce<Promise<readonly Value[]>>(
+    async (previous, next) => [...(await previous), await next()],
+    Promise.resolve([]),
+  );
+
+/** A list read a record at a time from its start, in an order, for as long as it says a page follows. */
+const walked = async (
+  ask: Ask,
+  at: string,
+  order: string | undefined,
+  after?: string,
+  left = 8,
+): Promise<readonly Told[]> => {
+  const page = await told(
+    ask,
+    "GET",
+    `${at}?${[
+      "limit=1",
+      ...(order === undefined ? [] : [`sort=${encodeURIComponent(order)}`]),
+      ...(after === undefined ? [] : [`after=${encodeURIComponent(after)}`]),
+    ].join("&")}`,
+  );
+  const answered = read(page.text);
+  const next =
+    typeof answered === "object" && answered !== null ? (answered as Body)["next"] : undefined;
+
+  return typeof next === "string" && left > 1
+    ? [page, ...(await walked(ask, at, order, next, left - 1))]
+    : [page];
+};
+
+/**
+ * A list read on from a place nobody was handed: a cursor of the list's own,
+ * rewritten to name another key. A cursor is not signed, so a caller can write
+ * any place into one. What it names is a place and gives nothing: the page
+ * after it is the caller's own records that follow, and no others.
+ *
+ * The cursor is taken from the list (a page of one, where another follows)
+ * and its key swapped, and is not built here from nothing: how a cursor is
+ * spelled is the routes' to change, and all this needs of it is that it is a
+ * list in hexadecimal with the key second. Nothing where the list has no
+ * second page to take one from.
+ */
+const fromNowhere = async (
+  ask: Ask,
+  at: string,
+  order: string | undefined,
+  key: string,
+): Promise<readonly Told[]> => {
+  // No order named is an order too, the list's own, with a statement of its own.
+  const sorted = order === undefined ? "" : `&sort=${encodeURIComponent(order)}`;
+  const first = read((await told(ask, "GET", `${at}?limit=1${sorted}`)).text);
+  const next = typeof first === "object" && first !== null ? (first as Body)["next"] : undefined;
+  const spelled: unknown =
+    typeof next === "string" ? read(Buffer.from(next, "hex").toString("utf8")) : undefined;
+
+  if (!Array.isArray(spelled) || typeof spelled[1] !== "string") return [];
+
+  const forged = Buffer.from(
+    JSON.stringify([spelled[0], key, ...(spelled as readonly unknown[]).slice(2)]),
+    "utf8",
+  ).toString("hex");
+  const page = await told(ask, "GET", `${at}?limit=100${sorted}&after=${forged}`);
+
+  // Read as a place, and not turned away: a cursor that was refused would
+  // be the same answer in both worlds and say nothing of either.
+  expect(page.status, `${at}, read on from a place nobody was handed`).toBe(200);
+
+  // And the same page as a file, which is the same list by another way out.
+  return [
+    page,
+    await told(ask, "GET", `${at}?limit=100${sorted}&after=${forged}`, undefined, {
+      accept: "text/csv",
+    }),
+  ];
+};
+
+/**
+ * Everything a caller can ask of a list, and what each was answered: the list
+ * whole and in pages, narrowed by each value a record of theirs holds (which
+ * a record made from the same example holds too, whoever made it), in each
+ * order from either end, read on from each page to the next, and all of it
+ * again as a file.
+ */
+const listsTold = (ask: Ask, at: string, key: string, record: Body): Promise<readonly Told[]> => {
+  const plain = Object.entries(record).filter(
+    ([, value]) =>
+      typeof value === "string" || typeof value === "number" || typeof value === "boolean",
+  );
+  const queries = [
+    "",
+    "?limit=1",
+    "?limit=1&offset=1",
+    "?offset=1",
+    "?limit=100",
+    ...plain.flatMap(([name, value]) => {
+      const [field, held] = [encodeURIComponent(name), encodeURIComponent(String(value))];
+
+      return [
+        `?${field}=${held}`,
+        `?${field}.from=${held}&${field}.to=${held}`,
+        `?${field}.contains=${held}`,
+      ];
+    }),
+    ...Object.keys(record).flatMap((name) => [
+      `?sort=${encodeURIComponent(name)}`,
+      `?sort=-${encodeURIComponent(name)}`,
+    ]),
+  ];
+
+  return inTurn<readonly Told[]>([
+    ...queries.flatMap((query) => [
+      async () => [await told(ask, "GET", `${at}${query}`)],
+      async () => [await told(ask, "GET", `${at}${query}`, undefined, { accept: "text/csv" })],
+    ]),
+    // From either end by key: wherever a record that is not the caller's
+    // falls among theirs, one of the two would come to it, or to a page that
+    // says another follows and is followed by none.
+    () => walked(ask, at, undefined),
+    () => walked(ask, at, key),
+    () => walked(ask, at, `-${key}`),
+    // And from a place written into a cursor by hand: before every key there
+    // is, and from the other end after every one, so that whichever record
+    // is not the caller's lies in what follows.
+    () => fromNowhere(ask, at, key, FIRST_KEY),
+    () => fromNowhere(ask, at, `-${key}`, LAST_KEY),
+    // The same in every other order a list can be asked for, and in its own
+    // where none is named: each reads on by a comparison of its own, in a
+    // statement of its own, and each has to say whose the rows are. The
+    // place keeps what the record before it held and only its key is
+    // rewritten, so a record made from the same example lies after it. A
+    // field a list cannot be put in order by has no cursor to rewrite, and
+    // is passed over.
+    () => fromNowhere(ask, at, undefined, FIRST_KEY),
+    ...Object.keys(record)
+      .filter((name) => name !== key)
+      .flatMap((name) => [
+        () => fromNowhere(ask, at, name, FIRST_KEY),
+        () => fromNowhere(ask, at, `-${name}`, LAST_KEY),
+      ]),
+  ]).then((answers) => answers.flat());
+};
+
+/**
+ * Everything a caller can ask of one record, and what each was answered: read,
+ * replaced, revised and deleted, naming no version, any, one that is no
+ * record's, and `version`. The deletes last, so that one that went through
+ * is found by what came before it having been answered.
+ */
+const oneTold = (
+  ask: Ask,
+  one: string,
+  example: ResourceExample,
+  version: string,
+): Promise<readonly Told[]> => {
+  const versions: readonly Readonly<Record<string, string>>[] = [
+    {},
+    { "if-match": "*" },
+    { "if-match": NO_VERSION },
+    { "if-match": version },
+  ];
+
+  return inTurn([
+    () => told(ask, "GET", one),
+    () => told(ask, "GET", one, undefined, { "if-none-match": version }),
+    () => told(ask, "PUT", one, {}),
+    () => told(ask, "PATCH", one, []),
+    ...versions.flatMap((held) => [
+      () => told(ask, "PUT", one, example.bodies.replace, held),
+      () => told(ask, "PATCH", one, {}, held),
+      () => told(ask, "PATCH", one, example.bodies.create, held),
+    ]),
+    ...versions.map((held) => () => told(ask, "DELETE", one, undefined, held)),
+    () => told(ask, "GET", one),
+  ]);
+};
+
+type WithRules = (typeof withRules)[number];
+
+/** A body as a file of one record: a row naming its fields, and a row of what each holds. */
+const fileOf = (body: unknown): string =>
+  [Object.keys(body as Body), Object.values(body as Body).map(csvCell)]
+    .map((row) => `${row.join(",")}\r\n`)
+    .join("");
+
+const NOT_GIVEN: Answer = { status: 404, body: { error: "not_found" } };
+const NOT_THEIRS: Answer = { status: 403, body: { error: "forbidden" } };
+
+/**
+ * Somebody else's record, asked about by a caller it is not for, every way
+ * there is to ask. Nothing they are answered may differ from what they would
+ * be answered were the record not there:
+ *
+ * - every list, total, page, order and file is what it was before the record
+ *   was made;
+ * - everything asked of its key is answered as the same thing asked of a key
+ *   no record has, the version it really is named among the versions;
+ * - a record of the caller's own that would point at it is refused as one
+ *   that points at nothing;
+ *
+ * and the record is still there afterwards, as it was made.
+ */
+const notGiven = async (
+  repositories: Repositories,
+  { resource, operations, key }: WithRules,
+): Promise<void> => {
+  const mine = await serving(repositories);
+  const theirs = await serving(repositories, calling(STRANGER));
+  const at = `/${resource}`;
+  const own = await readied(mine, resource);
+  // Two of the caller's own, so that a list of theirs has a page that follows
+  // and one that does not.
+  const first = await send(mine, "POST", at, own.bodies.create);
+
+  expect(first).toMatchObject({ status: 201 });
+  expect(await send(mine, "POST", at, own.bodies.create)).toMatchObject({ status: 201 });
+
+  const before = await listsTold(mine, at, key, first.body as Body);
+  const other = await readied(theirs, resource, sentBy(STRANGER));
+  const made = await theirs(at, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(other.bodies.create),
+  });
+  const hidden = (await made.json()) as Body;
+  const version = made.headers.get("etag") ?? NO_VERSION;
+
+  expect(made.status, `${at}, created by somebody else`).toBe(201);
+
+  expect(await listsTold(mine, at, key, first.body as Body)).toEqual(before);
+
+  const absent = crypto.randomUUID();
+  const there = `${at}/${encodeURIComponent(String(hidden[key]))}`;
+
+  expect(await oneTold(mine, there, own, version)).toEqual(
+    await oneTold(mine, `${at}/${absent}`, own, version),
+  );
+
+  // Each resource whose records point at this one: a record of the caller's
+  // own, made to point at the record they are not given, and one they have
+  // already, pointed there by a write.
+  //
+  // What is handed on is the path of the one already made, by resource: a
+  // record with two fields that point here is made once and asked about both.
+  // Made again from the same body, one whose key its client chooses would be
+  // a 409.
+  await linked
+    .flatMap((pointing) =>
+      pointing.needs.filter((need) => need.of === resource).map((need) => ({ pointing, need })),
+    )
+    .reduce<Promise<Readonly<Record<string, string>>>>(async (previous, { pointing, need }) => {
+      const had = await previous;
+      const from = `/${pointing.resource}`;
+      const ready = await readied(mine, pointing.resource);
+      const aimed = (body: unknown, target: unknown): unknown => ({
+        ...(body as Body),
+        [need.field]: target,
+      });
+
+      // A list of them narrowed to the record: a question about it that
+      // anybody can put, and one that is answered with a count. Asked where
+      // the records that point are not every caller's either, and with one of
+      // somebody else's pointing there, so that a count taken before whose
+      // the rows are was asked would be one more than nothing. (Where they
+      // are every caller's, whoever lists them is shown the key they hold,
+      // and that is the rule as stated.)
+      if (
+        pointing.operations.includes("create") &&
+        pointing.operations.includes("list") &&
+        (rulesOf(pointing.resource)["read"] ?? "all") !== "all"
+      ) {
+        const elsewhere = await readied(theirs, pointing.resource, sentBy(STRANGER));
+
+        expect(
+          await send(theirs, "POST", from, aimed(elsewhere.bodies.create, hidden[key])),
+          `POST ${from}, by whoever made the record of ${resource} it names`,
+        ).toMatchObject({ status: 201 });
+
+        const narrowedTo = (target: unknown, accept: string): Promise<Told> =>
+          told(
+            mine,
+            "GET",
+            `${from}?${encodeURIComponent(need.field)}=${encodeURIComponent(String(target))}`,
+            undefined,
+            { accept },
+          );
+
+        expect(
+          await inTurn(
+            ["application/json", "text/csv"].map((accept) => () => narrowedTo(hidden[key], accept)),
+          ),
+          `GET ${from}, narrowed to a record of ${resource} the caller is not given`,
+        ).toEqual(
+          await inTurn(
+            ["application/json", "text/csv"].map((accept) => () => narrowedTo(absent, accept)),
+          ),
+        );
+      }
+
+      if (pointing.operations.includes("create")) {
+        expect(
+          await told(mine, "POST", from, aimed(ready.bodies.create, hidden[key])),
+          `POST ${from}, with ${need.field} naming a record of ${resource} the caller is not given`,
+        ).toEqual(await told(mine, "POST", from, aimed(ready.bodies.create, absent)));
+        // And the same record as a file of one: a second way in, asked the same.
+        expect(
+          await sendFile(mine, from, fileOf(aimed(ready.bodies.create, hidden[key]))),
+          `POST ${from}, a file with ${need.field} naming a record of ${resource} the caller is not given`,
+        ).toEqual(await sendFile(mine, from, fileOf(aimed(ready.bodies.create, absent))));
+      }
+      if (!(pointing.operations.includes("create") && pointing.operations.includes("update"))) {
+        return had;
+      }
+
+      const make = async (): Promise<string> => {
+        const posted = await send(mine, "POST", from, ready.bodies.create);
+
+        expect(posted).toMatchObject({ status: 201 });
+
+        return `${from}/${encodeURIComponent(String((posted.body as Body)[pointing.key]))}`;
+      };
+      const one = had[pointing.resource] ?? (await make());
+
+      // Neither write below changes the record, so the next field that points
+      // can be asked of the same one: each names a record its caller cannot
+      // name, and is refused.
+      expect(
+        await told(mine, "PUT", one, aimed(ready.bodies.replace, hidden[key])),
+        `PUT ${one}, with ${need.field} naming a record of ${resource} the caller is not given`,
+      ).toEqual(await told(mine, "PUT", one, aimed(ready.bodies.replace, absent)));
+      expect(
+        await told(mine, "PATCH", one, { [need.field]: hidden[key] }),
+        `PATCH ${one}, with ${need.field} naming a record of ${resource} the caller is not given`,
+      ).toEqual(await told(mine, "PATCH", one, { [need.field]: absent }));
+
+      return { ...had, [pointing.resource]: one };
+    }, Promise.resolve({}));
+
+  if (operations.includes("read")) {
+    expect(await send(theirs, "GET", there), `${there}, after all that`).toEqual({
+      status: 200,
+      body: hidden,
+    });
+  }
+};
+
+/**
+ * One record, and three callers: whoever made it, a caller it is shared with
+ * where a record can say so, and a caller it names nowhere. Each is given it,
+ * or not, as the rules say, and each write is let through, refused (403) or
+ * answered as for a record there is not (404), as they say.
+ *
+ * What the rules say is worked out here from what is published, and not
+ * asked of the app: a rule's field is a list where the example holds one, it
+ * points at another record where the example needs one first, and is
+ * otherwise who made the record.
+ */
+const givenAsRuled = async (
+  repositories: Repositories,
+  { resource, operations, key }: WithRules,
+): Promise<void> => {
+  const shared = await sharing();
+  const mine = await serving(repositories);
+  const asking = {
+    "a caller it is shared with": {
+      ask: await serving(repositories, calling(FRIEND)),
+      sees: shared.sees(resource),
+      // Named in the list a `read` rule reads, and in no other.
+      listed: (field: string): boolean =>
+        shared.named(resource) && field === rulesOf(resource)["read"],
+    },
+    "a caller it names nowhere": {
+      ask: await serving(repositories, calling(STRANGER)),
+      sees: (rulesOf(resource)["read"] ?? "all") === "all",
+      listed: (): boolean => false,
+    },
+  };
+  const at = `/${resource}`;
+  const own = await readied(mine, resource, shared.fit);
+  const created = await send(mine, "POST", at, own.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  const one = `${at}/${encodeURIComponent(String((created.body as Body)[key]))}`;
+  const can = (operation: Operation): boolean => operations.includes(operation);
+  // Whether a write is a caller's to make: every record's, the record's maker
+  // alone, or whoever a list of the record's names.
+  const lets = (operation: "update" | "delete", listed: (field: string) => boolean): boolean => {
+    const rule = writeRule(resource, operation);
+
+    return rule === "all" || (Array.isArray((own.bodies.create as Body)[rule]) && listed(rule));
+  };
+
+  await Object.entries(asking).reduce<Promise<void>>(
+    async (previous, [who, { ask, sees, listed }]) => {
+      await previous;
+
+      if (can("read")) {
+        expect(await send(ask, "GET", one), `GET ${one}, as ${who}`).toEqual(
+          sees ? { status: 200, body: created.body } : NOT_GIVEN,
+        );
+      }
+      if (can("list")) {
+        expect(await send(ask, "GET", at), `GET ${at}, as ${who}`).toEqual({
+          status: 200,
+          body: sees ? { items: [created.body], total: 1 } : { items: [], total: 0 },
+        });
+      }
+
+      const refused = (operation: "update" | "delete"): Answer | undefined =>
+        !sees ? NOT_GIVEN : lets(operation, listed) ? undefined : NOT_THEIRS;
+      const [unwritten, unremoved] = [refused("update"), refused("delete")];
+
+      // With no version named and with one: whose a record is to change is
+      // asked before which version it is, and a write that names none is
+      // asked it all the same.
+      if (can("update") && unwritten !== undefined) {
+        expect(await send(ask, "PUT", one, own.bodies.replace), `PUT ${one}, as ${who}`).toEqual(
+          unwritten,
+        );
+        expect(await send(ask, "PATCH", one, {}), `PATCH ${one}, as ${who}`).toEqual(unwritten);
+        expect(
+          (await told(ask, "PUT", one, own.bodies.replace, { "if-match": NO_VERSION })).status,
+          `PUT ${one}, held to a version, as ${who}`,
+        ).toBe(unwritten.status);
+        expect(
+          (await told(ask, "PATCH", one, {}, { "if-match": "*" })).status,
+          `PATCH ${one}, held to any version, as ${who}`,
+        ).toBe(unwritten.status);
+      }
+      if (can("delete") && unremoved !== undefined) {
+        expect(await send(ask, "DELETE", one), `DELETE ${one}, as ${who}`).toEqual(unremoved);
+        expect(
+          (await told(ask, "DELETE", one, undefined, { "if-match": NO_VERSION })).status,
+          `DELETE ${one}, held to a version, as ${who}`,
+        ).toBe(unremoved.status);
+        expect(
+          (await told(ask, "DELETE", one, undefined, { "if-match": "*" })).status,
+          `DELETE ${one}, held to any version, as ${who}`,
+        ).toBe(unremoved.status);
+      }
+    },
+    Promise.resolve(),
+  );
+
+  // Still there, and still what it was made as, after everything refused.
+  if (can("read")) {
+    expect(await send(mine, "GET", one), `${one}, after what was refused`).toEqual({
+      status: 200,
+      body: created.body,
+    });
+  }
+
+  // And what the rules let through goes through: a rule that refused
+  // everybody would have passed everything above.
+  await Object.entries(asking).reduce<Promise<void>>(
+    async (previous, [who, { ask, sees, listed }]) => {
+      await previous;
+
+      if (can("update") && sees && lets("update", listed)) {
+        expect(
+          await send(ask, "PUT", one, own.bodies.replace),
+          `PUT ${one}, as ${who}`,
+        ).toMatchObject({ status: 200 });
+      }
+    },
+    Promise.resolve(),
+  );
+  if (can("update")) {
+    expect(
+      await send(mine, "PUT", one, own.bodies.replace),
+      `PUT ${one}, as who made it`,
+    ).toMatchObject({ status: 200 });
+  }
+  if (can("delete")) {
+    expect(await send(mine, "DELETE", one), `DELETE ${one}, as who made it`).toEqual({
+      status: 204,
+      body: undefined,
+    });
+  }
+};
+
+/**
+ * The resources whose two writes go by different rules, where a caller can
+ * be found who passes one and not the other: a write rule reads a list of
+ * its own (not the one `read` reads, which the server puts the maker in),
+ * one write is every caller's and the other is not, or one write goes by the
+ * list `read` reads and the other by who made the record. The last has such
+ * a caller only where the list takes a second name: whoever a record is
+ * shared with, who is no maker of it.
+ *
+ * Without such a caller nothing tells the rules apart. Whoever made a record
+ * is, by the examples, in every list and its maker too, and passes both; a
+ * caller it names nowhere passes neither; and a handler that asked the
+ * delete rule of an update would answer every one of them the same.
+ *
+ * `apart` is those of them the case below is asked of. It deletes a record
+ * of its own for each caller a delete is let through for, and a resource
+ * whose example holds its own key has one record to give: `askedLess`.
+ */
+const toldApart = withRules.filter(({ resource, operations }) => {
+  const body = (everyExample.find((one) => one.resource === resource)?.bodies.create ?? {}) as Body;
+  const read = rulesOf(resource)["read"] ?? "all";
+  const rules = [writeRule(resource, "update"), writeRule(resource, "delete")];
+  const ownList = (rule: string): boolean => rule !== read && Array.isArray(body[rule]);
+
+  return (
+    operations.includes("update") &&
+    operations.includes("delete") &&
+    rules[0] !== rules[1] &&
+    (rules.some(ownList) ||
+      (rules.includes("all") &&
+        rules.some((rule) => rule !== "all" && !(rule === read && Array.isArray(body[rule])))) ||
+      (rules.some((rule) => rule === read && Array.isArray(body[rule])) &&
+        rules.some((rule) => rule !== "all" && !Array.isArray(body[rule]))))
+  );
+});
+const apart = toldApart.filter((entry) => !madeOnce(entry));
+
+/**
+ * Each write is asked by its own rule: an update by `update` and a delete by
+ * `delete`, of callers who pass exactly one of the two.
+ *
+ * The record is made twice over. As published, shared with a second caller
+ * where a record can say so: they are no maker of it, and are in no list but
+ * the one `read` reads. And once for each list a write rule reads that is not
+ * that one, handed over: the second caller named in it where the maker was.
+ * That makes them, in a note changed by its author and deleted by its
+ * editors, an editor who is not the author, and its maker an author who is no
+ * editor. Each is then let through what their rule gives and refused (403)
+ * the other, the delete on a record of its own, since it leaves none behind.
+ */
+const eachWriteByItsRule = async (
+  repositories: Repositories,
+  { resource, operations, key }: WithRules,
+): Promise<void> => {
+  const shared = await sharing();
+  const mine = await serving(repositories);
+  const example = everyExample.find((one) => one.resource === resource);
+  const published = (example?.bodies.create ?? {}) as Body;
+  const at = `/${resource}`;
+  const read = rulesOf(resource)["read"] ?? "all";
+  const rules = { update: writeRule(resource, "update"), delete: writeRule(resource, "delete") };
+  const callers = [
+    { who: "who made it", ask: mine, sees: true, maker: true },
+    {
+      who: "a caller it is shared with",
+      ask: await serving(repositories, calling(FRIEND)),
+      sees: shared.sees(resource),
+      maker: false,
+    },
+  ];
+  // Whether a rule lets a caller through, with one list handed over or none:
+  // every record's, whoever that list now names, whoever a list of the
+  // example's names (its maker, and the second caller where it is the list
+  // records are shared by), or whoever made the record.
+  const passes = (rule: string, maker: boolean, handed: string | undefined): boolean =>
+    rule === "all" ||
+    (rule === handed
+      ? !maker
+      : Array.isArray(published[rule])
+        ? maker || (rule === read && shared.named(resource))
+        : maker);
+  const handedTo =
+    (field: string | undefined): Fit =>
+    (name, body) => {
+      const fitted = shared.fit(name, body) as Body;
+      const held = field === undefined ? undefined : fitted[field];
+
+      return name === resource && field !== undefined && Array.isArray(held)
+        ? {
+            ...fitted,
+            [field]: [...(held as readonly unknown[]).filter((one) => one !== CALLER), FRIEND],
+          }
+        : fitted;
+    };
+  const handable = [...new Set(Object.values(rules))].filter(
+    (field) => field !== read && Array.isArray(published[field]),
+  );
+
+  await inTurn(
+    [undefined, ...handable].map((handed) => async (): Promise<void> => {
+      const fit = handedTo(handed);
+      const how =
+        handed === undefined
+          ? "as published"
+          : `with ${handed} naming ${FRIEND} in place of ${CALLER}`;
+      const asked = callers.map((caller) => ({
+        ...caller,
+        update: caller.sees && passes(rules.update, caller.maker, handed),
+        remove: caller.sees && passes(rules.delete, caller.maker, handed),
+      }));
+      const takes =
+        handed === undefined ||
+        (await (example?.accepted(fit(resource, published)) ?? Promise.reject()).then(
+          () => true,
+          () => false,
+        ));
+
+      // Asked only where somebody passes one rule and not the other: the rest
+      // is what the cases above ask. And only of a body the resource takes.
+      // So a resource nobody can be told apart in is asked nothing here, and
+      // the case is green all the same: one whose list takes a single name,
+      // or whose records no second caller is given. Which that is, is known
+      // only once the validator has been asked, and a project with such a
+      // resource is not wrong.
+      if (!takes || !asked.some((caller) => caller.update !== caller.remove)) return;
+
+      const own = await readied(mine, resource, fit);
+      const made = async (): Promise<Answer> => {
+        const created = await send(mine, "POST", at, own.bodies.create);
+
+        expect(created, `POST ${at}, ${how}`).toMatchObject({ status: 201 });
+
+        return created;
+      };
+      const pathOf = (created: Answer): string =>
+        `${at}/${encodeURIComponent(String((created.body as Body)[key]))}`;
+      const first = await made();
+      const one = pathOf(first);
+      const refusal = (caller: (typeof asked)[number]): Answer =>
+        caller.sees ? NOT_THEIRS : NOT_GIVEN;
+
+      // The refusals first, of the one record: nothing they are asked of changes it.
+      await inTurn(
+        asked.map((caller) => async (): Promise<void> => {
+          const as = `as ${caller.who}, ${how}`;
+
+          if (!caller.update) {
+            expect(
+              await send(caller.ask, "PUT", one, own.bodies.replace),
+              `PUT ${one}, ${as}`,
+            ).toEqual(refusal(caller));
+            expect(await send(caller.ask, "PATCH", one, {}), `PATCH ${one}, ${as}`).toEqual(
+              refusal(caller),
+            );
+          }
+          if (!caller.remove) {
+            expect(await send(caller.ask, "DELETE", one), `DELETE ${one}, ${as}`).toEqual(
+              refusal(caller),
+            );
+            expect(
+              (await told(caller.ask, "DELETE", one, undefined, { "if-match": "*" })).status,
+              `DELETE ${one}, held to any version, ${as}`,
+            ).toBe(refusal(caller).status);
+          }
+        }),
+      );
+      if (operations.includes("read")) {
+        expect(await send(mine, "GET", one), `${one}, after what was refused`).toEqual({
+          status: 200,
+          body: first.body,
+        });
+      }
+
+      // Then what each rule gives: the updates of that record, and each
+      // delete of a record made for it.
+      await inTurn(
+        asked.map((caller) => async (): Promise<void> => {
+          const as = `as ${caller.who}, ${how}`;
+
+          if (caller.update) {
+            expect(await send(caller.ask, "PATCH", one, {}), `PATCH ${one}, ${as}`).toMatchObject({
+              status: 200,
+            });
+            expect(
+              await send(caller.ask, "PUT", one, own.bodies.replace),
+              `PUT ${one}, ${as}`,
+            ).toMatchObject({ status: 200 });
+          }
+          if (caller.remove) {
+            const another = pathOf(await made());
+
+            expect(await send(caller.ask, "DELETE", another), `DELETE ${another}, ${as}`).toEqual({
+              status: 204,
+              body: undefined,
+            });
+            if (operations.includes("read")) {
+              expect(await send(mine, "GET", another), `${another}, once deleted`).toEqual(
+                NOT_GIVEN,
+              );
+            }
+          }
+        }),
+      );
+    }),
+  );
+};
+
+/** The fields of a resource's records that a rule names and no example holds: who made the record, written by the server. */
+const signedIn = (resource: string): readonly string[] => {
+  const body = everyExample.find((one) => one.resource === resource)?.bodies.create as
+    Body | undefined;
+  const pointing = linked.find((one) => one.resource === resource)?.needs ?? [];
+
+  return [
+    ...new Set(
+      Object.values(rulesOf(resource)).flatMap((field) =>
+        field === undefined ||
+        field === "all" ||
+        body === undefined ||
+        field in body ||
+        pointing.some((need) => need.field === field)
+          ? []
+          : [field],
+      ),
+    ),
+  ];
+};
+
+/**
+ * The resources with such a field, each with the first of them, and not the
+ * ones whose example holds its own key: the case below makes three records
+ * from one body.
+ */
+const everySigned = withRules.flatMap((entry) =>
+  signedIn(entry.resource)
+    .slice(0, 1)
+    .map((field) => ({ ...entry, field })),
+);
+const signed = everySigned.filter((entry) => !madeOnce(entry));
+
+/**
+ * The resources a case that needs more than one record is not asked of, each
+ * a skipped case of its own, as `unasked` are. What is left unasked of them:
+ * that each write goes by its own rule, where a caller passes one of the two,
+ * and that the field for who made a record cannot be written by a body.
+ */
+const askedLess = [...toldApart, ...everySigned]
+  .filter(madeOnce)
+  .map(({ resource }) => resource)
+  .filter((resource, at, all) => all.indexOf(resource) === at);
+
+/**
+ * The field that says who made a record holds who was calling, whatever a
+ * body said of it, on the create and on every write after: a caller who could
+ * write it could make a record somebody else's, or theirs.
+ */
+const signedByItsMaker = async (
+  repositories: Repositories,
+  { resource, operations, key, field }: (typeof signed)[number],
+): Promise<void> => {
+  const mine = await serving(repositories);
+  const theirs = await serving(repositories, calling(STRANGER));
+  const at = `/${resource}`;
+  const own = await readied(mine, resource);
+  const forging = (body: unknown): unknown => ({ ...(body as Body), [field]: STRANGER });
+  const created = await send(mine, "POST", at, forging(own.bodies.create));
+  // A body that names the field is refused, or stored without what it said.
+  const held = (answer: Answer, stored: number, what: string): void => {
+    expect([stored, 422], what).toContain(answer.status);
+    if (answer.status === stored) expect((answer.body as Body)[field], what).toBe(CALLER);
+  };
+
+  held(created, 201, `POST ${at}, with ${field} naming somebody else`);
+
+  const made = await send(mine, "POST", at, own.bodies.create);
+
+  expect(made).toMatchObject({ status: 201, body: { [field]: CALLER } });
+
+  const one = `${at}/${encodeURIComponent(String((made.body as Body)[key]))}`;
+
+  if (operations.includes("update")) {
+    held(
+      await send(mine, "PUT", one, forging(own.bodies.replace)),
+      200,
+      `PUT ${one}, with ${field} naming somebody else`,
+    );
+    held(
+      await send(mine, "PATCH", one, { [field]: STRANGER }),
+      200,
+      `PATCH ${one}, with ${field} naming somebody else`,
+    );
+    expect(await send(mine, "PUT", one, own.bodies.replace)).toMatchObject({
+      status: 200,
+      body: { [field]: CALLER },
+    });
+  }
+  if (operations.includes("read")) {
+    expect(await send(mine, "GET", one)).toMatchObject({ status: 200, body: { [field]: CALLER } });
+  }
+
+  // And a record somebody else makes says them, from the same body, sent as
+  // a body and sent as a file.
+  const other = await readied(theirs, resource, sentBy(STRANGER));
+  const listed = async (): Promise<readonly Body[]> =>
+    operations.includes("list")
+      ? (
+          (await send(theirs, "GET", `${at}?limit=100`)).body as Readonly<{
+            items: readonly Body[];
+          }>
+        ).items
+      : [];
+  // What they are given before they have made anything: nothing, or what
+  // others made, where every record is every caller's to read.
+  const already = (await listed()).map((item) => item[key]);
+
+  expect(await send(theirs, "POST", at, other.bodies.create)).toMatchObject({
+    status: 201,
+    body: { [field]: STRANGER },
+  });
+  if (operations.includes("list")) {
+    const filed = await sendFile(theirs, at, fileOf(other.bodies.create));
+
+    // Every record that is new was made by them, however it was sent. A
+    // resource that takes no file has stored none, and says so its own way.
+    expect([201, 404, 405, 415, 422], `a file of ${resource}`).toContain(filed.status);
+    expect(
+      (await listed()).filter((item) => !already.includes(item[key])).map((item) => item[field]),
+    ).toEqual(filed.status === 201 ? [STRANGER, STRANGER] : [STRANGER]);
+  }
+};
+
+/** How long a list is tried at, to find the longest its schema takes. */
+const LONGEST_TRIED = 100;
+
+/** The resources whose records say who they are for in a list a client sends. */
+const listing = hiding.filter(({ resource }) =>
+  Array.isArray(
+    (everyExample.find((one) => one.resource === resource)?.bodies.create as Body | undefined)?.[
+      rulesOf(resource)["read"] ?? ""
+    ],
+  ),
+);
+
+/**
+ * Whoever makes a record is among those it is for, whatever its list said: a
+ * record made by somebody its list does not name would be made and then not
+ * be theirs to read. And the list is still held to how many it may name: one
+ * that is full without its maker is refused, at the field, and not stored
+ * one longer than its schema allows.
+ */
+const madeForItsMaker = async (
+  repositories: Repositories,
+  { resource, operations, key }: WithRules,
+): Promise<void> => {
+  const mine = await serving(repositories);
+  const at = `/${resource}`;
+  const field = rulesOf(resource)["read"] ?? "";
+  const own = await readied(mine, resource);
+  const accepted = (body: unknown): Promise<boolean> =>
+    (
+      everyExample.find((one) => one.resource === resource)?.accepted(body) ?? Promise.reject()
+    ).then(
+      () => true,
+      () => false,
+    );
+  const naming = (names: readonly string[]): Body => ({
+    ...(own.bodies.create as Body),
+    [field]: names,
+  });
+  const others = (count: number): readonly string[] =>
+    Array.from({ length: count }, (_, at) => `somebody else ${at + 1}`);
+  // How many names the list takes, none of them the caller's: every length
+  // up to one more than the bound is asked of the validator, and not a few
+  // of them, since the refusal below is only run where the longest it takes
+  // is found. The one more tells a list that is full at the bound from a
+  // list that takes more, which is passed over.
+  const taken = (
+    await Promise.all(
+      Array.from({ length: LONGEST_TRIED + 1 }, async (_, at) =>
+        (await accepted(naming(others(at + 1)))) ? [at + 1] : [],
+      ),
+    )
+  ).flat();
+  const [least] = taken;
+  // The longest of the lengths taken that follow one another from the
+  // shortest, and whether the validator refuses one more.
+  const most = taken.find((count, at) => taken[at + 1] !== count + 1) ?? 0;
+  const full = most > 0 && most <= LONGEST_TRIED;
+  const mineNow = async (): Promise<readonly Body[]> =>
+    operations.includes("list")
+      ? ((await send(mine, "GET", `${at}?limit=100`)).body as Readonly<{ items: readonly Body[] }>)
+          .items
+      : [];
+
+  // A list that names somebody else and not the caller, with room for one more.
+  if (least !== undefined && (least < most || !full)) {
+    const created = await send(mine, "POST", at, naming(others(least)));
+
+    expect(created).toMatchObject({ status: 201 });
+    expect((created.body as Body)[field]).toEqual([...others(least), CALLER]);
+    if (operations.includes("read")) {
+      expect(
+        await send(mine, "GET", `${at}/${encodeURIComponent(String((created.body as Body)[key]))}`),
+      ).toEqual({ status: 200, body: created.body });
+    }
+
+    // And the same as a row of a file: a row is a record made by whoever
+    // sent the file, and is theirs to read like any other they make.
+    if (operations.includes("list")) {
+      const before = (await mineNow()).map((item) => item[key]);
+      const filed = await sendFile(mine, at, fileOf(naming(others(least))));
+
+      // A resource that takes no file has stored none, and says so its own way.
+      expect([201, 404, 405, 415, 422], `a file of ${resource}`).toContain(filed.status);
+      expect(
+        (await mineNow()).filter((item) => !before.includes(item[key])).map((item) => item[field]),
+        `a file of ${resource}, with ${field} not naming the caller`,
+      ).toEqual(filed.status === 201 ? [[...others(least), CALLER]] : []);
+    }
+  }
+  if (full) {
+    const before = await mineNow();
+
+    expect(
+      await send(mine, "POST", at, naming(others(most))),
+      `POST ${at}, with ${field} full and not naming the caller`,
+    ).toMatchObject({ status: 422, body: { error: "invalid", issues: [{ path: field }] } });
+    if (operations.includes("list")) {
+      // Not 201: a row is held to the same length, and nothing of it is stored.
+      expect(
+        [404, 405, 415, 422],
+        `a file of ${resource}, with ${field} full and not naming the caller`,
+      ).toContain((await sendFile(mine, at, fileOf(naming(others(most))))).status);
+      expect(await mineNow()).toEqual(before);
+    }
+  }
+};
+
+/** The resources a write could hand a record of away in: who reads one is said by a field a client writes. */
+const handable = hiding.filter(
+  ({ resource, operations }) =>
+    operations.includes("update") && !signedIn(resource).includes(rulesOf(resource)["read"] ?? ""),
+);
+
+/**
+ * A write that would leave a record its writer is not given is refused, at
+ * the field, and writes nothing: a list that no longer names whoever writes
+ * it, a record pointed at another its writer is given too. Nobody writes
+ * themselves out of a record, and nobody moves one to where other callers
+ * read it.
+ */
+const notHandedAway = async (
+  repositories: Repositories,
+  { resource, operations, key }: WithRules,
+): Promise<void> => {
+  const mine = await serving(repositories);
+  const at = `/${resource}`;
+  const field = rulesOf(resource)["read"] ?? "";
+  const own = await readied(mine, resource);
+  const created = await send(mine, "POST", at, own.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  const one = `${at}/${encodeURIComponent(String((created.body as Body)[key]))}`;
+  // Where the field is a list, a list without the caller; where it points, a
+  // second record of the kind it points at, made by the caller and so theirs.
+  const elsewhere = Array.isArray((own.bodies.create as Body)[field])
+    ? [STRANGER]
+    : ((await readied(mine, resource)).bodies.create as Body)[field];
+  const refused = { status: 422, body: { error: "invalid", issues: [{ path: field }] } };
+
+  expect(
+    await send(mine, "PUT", one, { ...(own.bodies.replace as Body), [field]: elsewhere }),
+    `PUT ${one}, with ${field} no longer the caller's`,
+  ).toMatchObject(refused);
+  expect(
+    await send(mine, "PATCH", one, { [field]: elsewhere }),
+    `PATCH ${one}, with ${field} no longer the caller's`,
+  ).toMatchObject(refused);
+  if (operations.includes("read")) {
+    expect(await send(mine, "GET", one)).toEqual({ status: 200, body: created.body });
+  }
+};
+
+/**
+ * Names a record could not be found under again: storage holds some other
+ * text in the place of each, or refuses it. One with U+0000 in it, half a
+ * surrogate pair, one a character past the longest a record is signed
+ * with, and one that begins with U+FEFF: the mark of a byte order, which the
+ * embedded Postgres leaves off a column it reads back, so that the caller
+ * the test calls as would be read as having made this one's records.
+ */
+const UNSTORABLE: readonly (readonly [string, string])[] = [
+  ["has U+0000 in it", "a\u0000test"],
+  ["is half a surrogate pair", "a test\ud83d"],
+  ["begins with U+FEFF", `\ufeff${CALLER}`],
+  ["is 513 characters long", "t".repeat(513)],
+];
+
+/** The operations of a resource that are asked as somebody: every one where its records are not everybody's, and else the writes a rule narrows. */
+const askedAsSomebody = withRules.flatMap(({ resource, operations }) =>
+  OPERATIONS.filter(
+    (operation) =>
+      operations.includes(operation) &&
+      ((rulesOf(resource)["read"] ?? "all") !== "all" ||
+        ((operation === "update" || operation === "delete") &&
+          writeRule(resource, operation) !== "all")),
+  ).map((operation) => ({ resource, operation })),
+);
+
+/** What a resource's config entry states under "records", as text that can be put in order and compared. */
+const rulesInOrder = (
+  rules: readonly (Readonly<Record<string, unknown>> | undefined)[],
+): readonly string[] =>
+  rules
+    .flatMap((stated) =>
+      stated === undefined
+        ? []
+        : [
+            JSON.stringify(
+              Object.entries(stated).sort(([left], [right]) => (left < right ? -1 : 1)),
+            ),
+          ],
+    )
+    .sort();
+
+/** Whether a rule about an operation lets through a caller who holds these roles and no others. */
+const letsThrough = (
+  grant: (typeof ruled)[number]["grant"] | undefined,
+  held: readonly string[],
+): boolean =>
+  grant !== undefined &&
+  (typeof grant === "string" ? true : grant.some((role) => held.includes(role)));
+
+/**
+ * The resources a caller can be let write and not read, by the rules about
+ * operations, where whose a record is to change is a rule too: each with the
+ * roles of such a caller, and the writes those roles open. None, in a project
+ * whose rules let every writer read.
+ */
+const writtenUnread = withRules.flatMap((entry) => {
+  const granted = (operation: Operation): (typeof ruled)[number]["grant"] | undefined =>
+    grants[entry.resource]?.[operation];
+  // What a caller would read one by: `read`, or `list` where that is all there is.
+  const reading = (["read", "list"] as const).find((operation) =>
+    entry.operations.includes(operation),
+  );
+  const narrowed = (["update", "delete"] as const).filter(
+    (operation) =>
+      entry.operations.includes(operation) && writeRule(entry.resource, operation) !== "all",
+  );
+  // Nobody's roles, and each role by itself: enough to find a caller one
+  // rule lets through and another does not, where there is one.
+  const held = [[], ...roles.map((role) => [role])].find(
+    (one) =>
+      reading !== undefined &&
+      !letsThrough(granted(reading), one) &&
+      narrowed.some((operation) => letsThrough(granted(operation), one)),
+  );
+
+  return held === undefined
+    ? []
+    : [
+        {
+          ...entry,
+          held,
+          writes: narrowed.filter((operation) => letsThrough(granted(operation), held)),
+        },
+      ];
+});
+
+/** A key no record has, of the kind the key given is: another uuid, a number far past it, or longer text. */
+const keyOfNone = (held: unknown): string =>
+  typeof held === "number"
+    ? String(held + 1_000_000)
+    : /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(held))
+      ? crypto.randomUUID()
+      : `${String(held)}-of-no-record`;
+
+/**
+ * A caller the rules about operations let write a resource and not read it,
+ * asking to write a record that is there and is not theirs to change. "You
+ * may not" would tell them it is there, which is more than they could have
+ * found out by asking for it. So each write is answered as the same write of
+ * a record there is not, whole answer for whole answer, whatever version it
+ * names.
+ *
+ * They are given the record where a record can say so, so that it is the
+ * rule about changing it that turns them away and not the one about reading.
+ */
+const unreadNotTold = async (
+  repositories: Repositories,
+  { resource, operations, key, held, writes }: (typeof writtenUnread)[number],
+): Promise<void> => {
+  const shared = await sharing();
+  const mine = await serving(repositories);
+  // Named in the list `read` goes by, and so let change whatever goes by the
+  // same list: those writes are theirs, and are not asked here.
+  const refused = writes.filter(
+    (operation) =>
+      !shared.named(resource) || writeRule(resource, operation) !== rulesOf(resource)["read"],
+  );
+  const subject = shared.named(resource) && refused.length > 0 ? FRIEND : STRANGER;
+  const turnedAway = subject === FRIEND ? refused : writes;
+  const ask = await serving(repositories, () =>
+    Promise.resolve({ kind: "identified", subject, roles: held }),
+  );
+  const at = `/${resource}`;
+  const own = await readied(mine, resource, shared.fit);
+  const created = await send(mine, "POST", at, own.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  const made = (created.body as Body)[key];
+  const there = `${at}/${encodeURIComponent(String(made))}`;
+  const versions: readonly Readonly<Record<string, string>>[] = [
+    {},
+    { "if-match": "*" },
+    { "if-match": NO_VERSION },
+  ];
+  const asked = (one: string): Promise<readonly Told[]> =>
+    inTurn(
+      versions.flatMap((version) => [
+        ...(turnedAway.includes("update")
+          ? [
+              () => told(ask, "PUT", one, own.bodies.replace, version),
+              () => told(ask, "PATCH", one, {}, version),
+            ]
+          : []),
+        ...(turnedAway.includes("delete")
+          ? [() => told(ask, "DELETE", one, undefined, version)]
+          : []),
+      ]),
+    );
+  // A body that is wrong, to change part of a record: every field of the
+  // example holding what no field of it holds, and a body that is no object.
+  // What is wrong with it is said of the record as it would become, which
+  // only the record can say. Said before whose the record is was asked, "your
+  // body is wrong" would be "there is such a record": a record there is not
+  // is never held against a body at all.
+  const misshapen = (one: string): Promise<readonly Told[]> =>
+    inTurn(
+      turnedAway.includes("update")
+        ? [
+            () =>
+              told(
+                ask,
+                "PATCH",
+                one,
+                Object.fromEntries(
+                  Object.keys(own.bodies.create as Body).map((name) => [name, { not: [null] }]),
+                ),
+              ),
+            () => told(ask, "PATCH", one, []),
+          ]
+        : [],
+    );
+  const none = `${at}/${encodeURIComponent(keyOfNone(made))}`;
+  const wrong = await misshapen(there);
+  const answered = await asked(there);
+
+  expect(wrong).toEqual(await misshapen(none));
+  expect(wrong.map((answer) => answer.status)).toEqual(wrong.map(() => 404));
+  // A body that replaces a record whole is judged before any record is looked
+  // for, so what it is answered says nothing of one: the same for both, and
+  // that is all that is asked of it.
+  if (turnedAway.includes("update")) {
+    expect(await told(ask, "PUT", there, {})).toEqual(await told(ask, "PUT", none, {}));
+  }
+  expect(answered).toEqual(await asked(none));
+  expect(answered.map((answer) => answer.status)).toEqual(answered.map(() => 404));
+
+  // Still there, and still what it was made as.
+  if (operations.includes("read")) {
+    expect(await send(mine, "GET", there)).toEqual({ status: 200, body: created.body });
+  }
+};
+
+describe("which records a caller is given", () => {
+  // Every group below is made of the rules the app publishes, and passes when
+  // it is given none. So rules the config states and the app left out would be
+  // records handed to everybody, with every test here green.
+  it("is asked about every rule formation.config.json states under records, and about no other", () => {
+    expect(rulesInOrder(Object.values(records))).toEqual(
+      rulesInOrder((config.resources ?? []).map((resource) => resource.records)),
+    );
+  });
+
+  // Skipped by name, and not left out: a resource whose records are hidden
+  // and that these tests do not reach is then counted in the run as skipped,
+  // and named under `vitest run --reporter verbose`.
+  it.skip.each(unasked)(
+    "asks nothing of %s: src/app.ts publishes no example to create a record of it from",
+    () => undefined,
+  );
+
+  // The same for a resource the cases that make several records leave out.
+  it.skip.each(askedLess)(
+    "does not ask of %s what takes more than one record: its example holds its own key, and a second create of it is a 409",
+    () => undefined,
+  );
+
+  it.each(hiding)(
+    "tells a caller nothing of a record of $resource that is not theirs, in memory",
+    async (entry) => notGiven(memoryRepositories(), entry),
+  );
+
+  it.each(hiding)(
+    "tells a caller nothing of a record of $resource that is not theirs, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await notGiven(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(withRules)(
+    "gives a record of $resource to whom its rules say, to read and to change, in memory",
+    async (entry) => givenAsRuled(memoryRepositories(), entry),
+  );
+
+  it.each(withRules)(
+    "gives a record of $resource to whom its rules say, to read and to change, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await givenAsRuled(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(apart)(
+    "asks an update of $resource by one rule and a delete by the other, in memory",
+    async (entry) => eachWriteByItsRule(memoryRepositories(), entry),
+  );
+
+  it.each(apart)(
+    "asks an update of $resource by one rule and a delete by the other, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await eachWriteByItsRule(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(signed)(
+    "writes who made a record of $resource into $field, whatever a body says, in memory",
+    async (entry) => signedByItsMaker(memoryRepositories(), entry),
+  );
+
+  it.each(signed)(
+    "writes who made a record of $resource into $field, whatever a body says, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await signedByItsMaker(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(listing)(
+    "puts whoever makes a record of $resource among those it is for, in memory",
+    async (entry) => madeForItsMaker(memoryRepositories(), entry),
+  );
+
+  it.each(listing)(
+    "puts whoever makes a record of $resource among those it is for, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await madeForItsMaker(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(handable)(
+    "refuses a write that would leave a record of $resource its writer is not given, in memory",
+    async (entry) => notHandedAway(memoryRepositories(), entry),
+  );
+
+  it.each(handable)(
+    "refuses a write that would leave a record of $resource its writer is not given, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await notHandedAway(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(writtenUnread)(
+    "answers a caller who may write $resource and not read them as for a record there is not, in memory",
+    async (entry) => unreadNotTold(memoryRepositories(), entry),
+  );
+
+  it.each(writtenUnread)(
+    "answers a caller who may write $resource and not read them as for a record there is not, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await unreadNotTold(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  // Before anything is read: the body is empty and the key is no record's,
+  // and a caller who got as far as either would be answered about that.
+  it.each(
+    askedAsSomebody.flatMap((asked) =>
+      UNSTORABLE.map(([what, subject]) => ({ ...asked, what, subject })),
+    ),
+  )(
+    "does not let a caller whose name $what $operation $resource",
+    async ({ resource, operation, subject }) => {
+      expect(
+        await attempt(await serving(memoryRepositories(), calling(subject)), resource, operation),
+      ).toEqual(NOT_THEIRS);
     },
   );
 });

@@ -465,6 +465,39 @@
               }
             ]
           },
+          "records": {
+            "description": "Which of its records a caller is given, among those \"access\" lets them ask for: \"read\" for seeing one, and \"write\" for changing one, or \"update\" and \"delete\" apart. Each is \"all\", or the name of one of the record's own fields: one the server fills with who created the record (\"x-formation-caller\"), a list of callers' names, or for \"read\" a field that points at another record. It needs \"auth\", and can only narrow what \"access\" opens.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "read": {
+                "description": "Which records \"read\" is about: \"all\", or the name of the field that says whose a record is.",
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "write": {
+                "description": "Which records \"write\" is about: \"all\", or the name of the field that says whose a record is.",
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "update": {
+                "description": "Which records \"update\" is about: \"all\", or the name of the field that says whose a record is.",
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "delete": {
+                "description": "Which records \"delete\" is about: \"all\", or the name of the field that says whose a record is.",
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "examples": [
+              {
+                "read": "members",
+                "write": "author"
+              }
+            ]
+          },
           "layout": {
             "description": "Where the resource's fields go: the sections of its form, and the columns of its table. Top-level fields only, by name. It needs a \"web\" section that writes the form or the table it lays out.",
             "type": "object",

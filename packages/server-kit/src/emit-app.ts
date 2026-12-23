@@ -1,6 +1,6 @@
 import { isIdentifier, jsonText, tsString } from "@formationjs/core";
 import type { Audited, Grant } from "@formationjs/resource";
-import { isGuarded, operations, rolesNamed } from "@formationjs/resource";
+import { isGuarded, operations, recordRules, rolesNamed } from "@formationjs/resource";
 
 import type { AppComposer, Mounted } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
@@ -371,6 +371,41 @@ const identity = (mounted: readonly Mounted[], auth: string | undefined): readon
     .map((role) => tsString(role))
     .join(", ")}];`,
   "",
+  "/** What a resource's `records` may state a rule for: `update` and `delete` each in place of `write`. */",
+  `export type RecordRule = ${recordRules.map((rule) => tsString(rule)).join(" | ")};`,
+  "",
+  "/**",
+  " * Which of each resource's records a caller is given, as formation.config.json",
+  " * says under `records`, key for key: `all` for every record, or the name of",
+  " * the field that says whose a record is. They narrow what `grants` opens and",
+  " * open nothing: a caller is asked whether they may at all, and then whether",
+  " * the record is theirs.",
+  " *",
+  " * A resource whose config states none is not here, and every record of it is",
+  " * every caller's that `grants` lets through. Empty where no resource states",
+  " * any, which is every project that does not say otherwise.",
+  " */",
+  "export const records: Readonly<",
+  "  Partial<Record<(typeof resources)[number], Readonly<Partial<Record<RecordRule, string>>>>>",
+  "> = {",
+  ...mounted.flatMap((entry) => {
+    const stated = entry.records;
+
+    return stated === undefined
+      ? []
+      : [
+          `${key(entry.slug)}: {`,
+          // In the order the rules are always listed in, whatever order the file has them in.
+          ...recordRules.flatMap((rule) => {
+            const named = stated[rule];
+
+            return named === undefined ? [] : [`${key(rule)}: ${tsString(named)},`];
+          }),
+          "},",
+        ];
+  }),
+  "};",
+  "",
   // Wherever `createApp` reads its `identify`: for a guarded route, or to
   // answer who is calling.
   ...(auth !== undefined || mounted.some(guarded)
@@ -544,7 +579,19 @@ const asking = (entry: Mounted, mounted: readonly Mounted[]): readonly string[] 
         ];
   });
 
+  // Not left out where the other is somehow not here, as a foreign key's
+  // question is: this one is required, and with nobody to ask, nobody is given
+  // anything.
+  const seen = (entry.asks?.seen ?? []).map((asked) => {
+    const of = other(asked.of);
+
+    return of === undefined
+      ? `${key(asked.field)}: () => false,`
+      : `${key(asked.field)}: (subject, key) => ${dot("held", of.name)}.seenBy(subject, key),`;
+  });
+
   return [
+    ...(seen.length > 0 ? ["seen: {", ...seen, "},"] : []),
     ...(holds.length > 0 ? ["holds: {", ...holds, "},"] : []),
     ...(pointed.length > 0 ? [`pointedAt: (key) => ${pointed.join(" : ")} : undefined,`] : []),
   ];
@@ -556,7 +603,10 @@ const asking = (entry: Mounted, mounted: readonly Mounted[]): readonly string[] 
  * A database holds one table to another by a foreign key. In memory there is
  * no table, so each repository is handed questions to put to the others:
  * whether there is a record with the key a write names, and what still holds
- * the key of a record about to be removed. They are asked through `held`,
+ * the key of a record about to be removed. And, where not every record is
+ * every caller's, whether a caller is given the record a write names, which no
+ * foreign key asks and a database is asked in the statement that writes. They
+ * are asked through `held`,
  * which is every repository by its name, because each needs the ones made
  * after it as much as the ones made before: nothing is asked until a request
  * comes in, and by then all of them are there.

@@ -39,6 +39,8 @@ import { defaulted } from "./emit-model.js";
 import { pinned } from "./emit-repository.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, keyText, nounOf } from "./names.js";
+import type { Kept } from "./records.js";
+import { keptOf, namesCaller } from "./records.js";
 
 /**
  * The OpenAPI module: a resource's routes, described.
@@ -120,8 +122,27 @@ const capitalized = (text: string): string => `${text.charAt(0).toUpperCase()}${
 const canConflict = (resource: Resource): boolean =>
   supports(resource, "create") && resource.key.mintedBy === "client";
 
-const notFound = (resource: Resource): Json =>
-  problem(`No ${nounOf(resource)} has that key.`, "not_found");
+/**
+ * What is kept of who is calling for a resource with rules (`keptOf`), read
+ * here as the handlers read it, so that what is described is what they answer.
+ */
+const keptBy = (resource: Resource, guard: Guard | undefined): Kept | undefined =>
+  guard === undefined ? undefined : keptOf(resource, guard.records);
+
+/**
+ * No record with that key. Where not every record is every caller's, that is
+ * also the whole answer for a record the caller is not given, and the
+ * description says so: a client that read "no such record" as a fact about
+ * the key would be wrong, and one told a different status for the two would
+ * have been told which keys are somebody's.
+ */
+const notFound = (resource: Resource, guard?: Guard): Json =>
+  problem(
+    keptBy(resource, guard)?.read === undefined
+      ? `No ${nounOf(resource)} has that key.`
+      : `No ${nounOf(resource)} has that key, or none the caller is given: the two are one answer.`,
+    "not_found",
+  );
 
 const malformed = problem("The body was not JSON.", "malformed");
 
@@ -210,8 +231,13 @@ const secured = (guard: Guard | undefined, operation: Operation): PathItem =>
  *
  * The 403 does not say which roles would have done. The description is served
  * to whoever asks for it, and who holds what is the app's own business.
+ *
+ * Record rules add two more ways to it, where they apply: a record the caller
+ * is given and that is not theirs to change, and a caller known by a name no
+ * record could be kept under. A resource with neither is described in the
+ * words it always was.
  */
-const refusals = (guard: Guard | undefined, operation: Operation): PathItem =>
+const refusals = (resource: Resource, guard: Guard | undefined, operation: Operation): PathItem =>
   guard === undefined || !asks(guard, operation)
     ? {}
     : {
@@ -234,15 +260,31 @@ const refusals = (guard: Guard | undefined, operation: Operation): PathItem =>
             },
           },
         },
-        ...(guard.access[operation]?.kind === "roles"
-          ? {
-              "403": problem(
-                "The caller is identified, and holds no role this is open to.",
-                "forbidden",
-              ),
-            }
-          : {}),
+        ...forbidden(resource, guard, operation),
       };
+
+/** The 403 of an operation, where it has one: see `refusals`. */
+const forbidden = (resource: Resource, guard: Guard, operation: Operation): PathItem => {
+  const kept = keptBy(resource, guard);
+  const why = [
+    ...(guard.access[operation]?.kind === "roles" ? ["holds no role this is open to"] : []),
+    ...((operation === "update" && kept?.update !== undefined) ||
+    (operation === "delete" && kept?.delete !== undefined)
+      ? [
+          `is given the ${nounOf(resource)}, which is not theirs to ${operation === "delete" ? "delete" : "change"}`,
+        ]
+      : []),
+    ...(namesCaller(kept)[operation]
+      ? [
+          "is known by a name no record can be kept under (it is too long, or holds what storage cannot)",
+        ]
+      : []),
+  ];
+
+  return why.length === 0
+    ? {}
+    : { "403": problem(`The caller is identified, and ${why.join(", or ")}.`, "forbidden") };
+};
 
 /**
  * A record as it is answered, with its version beside it: the `ETag` a caller
@@ -551,7 +593,7 @@ const operation = (
             [CSV_MEDIA_TYPE]: { schema: { type: "string" } },
           },
         },
-        ...refusals(guard, "list"),
+        ...refusals(resource, guard, "list"),
         "422": unreadable(names),
       },
     },
@@ -562,8 +604,8 @@ const operation = (
       ...secured(guard, "read"),
       responses: {
         "200": versioned(`The ${noun}.`, names),
-        ...refusals(guard, "read"),
-        "404": notFound(resource),
+        ...refusals(resource, guard, "read"),
+        "404": notFound(resource, guard),
       },
     },
     create: {
@@ -573,7 +615,7 @@ const operation = (
       requestBody: createBody(resource, names),
       ...secured(guard, "create"),
       responses: {
-        ...refusals(guard, "create"),
+        ...refusals(resource, guard, "create"),
         "201": {
           description: `The ${noun}, as stored; or, for a file, how many were stored, with no Location and no ETag.`,
           headers: {
@@ -666,8 +708,8 @@ const operation = (
       responses: {
         "200": versioned(`The ${noun}, as stored.`, names),
         "400": malformed,
-        ...refusals(guard, "update"),
-        "404": notFound(resource),
+        ...refusals(resource, guard, "update"),
+        "404": notFound(resource, guard),
         ...contended(resource, described),
         "412": changed(resource),
         "413": tooLarge,
@@ -682,8 +724,8 @@ const operation = (
       ...secured(guard, "delete"),
       responses: {
         "204": { description: "Deleted." },
-        ...refusals(guard, "delete"),
-        "404": notFound(resource),
+        ...refusals(resource, guard, "delete"),
+        "404": notFound(resource, guard),
         ...unremoved(resource, described),
         "412": changed(resource),
       },
@@ -749,8 +791,8 @@ const revise = (
     responses: {
       "200": versioned(`The ${noun}, as stored.`, names),
       "400": malformed,
-      ...refusals(guard, "update"),
-      "404": notFound(resource),
+      ...refusals(resource, guard, "update"),
+      "404": notFound(resource, guard),
       ...contended(resource, described),
       "412": changed(resource),
       "413": tooLarge,

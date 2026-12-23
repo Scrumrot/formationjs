@@ -860,8 +860,171 @@ on a cluster and under its overlay for AWS.
 Two things the TypeScript checker has and this one does not, because the library that
 checks tokens here lacks them: `ES512`, and the post-quantum ML-DSA signatures.
 
-A rule is about an operation on a resource, and there is none yet about which records a
-caller may touch.
+A rule under `"access"` is about an operation on a resource, and knows nothing of the
+record. Which of a resource's records a caller is given is said beside it, under
+`"records"` (from 0.7.0), in a project with a TypeScript API that identifies its callers:
+
+```json
+{
+  "schema": "schemas/message.json",
+  "access": { "read": "signed-in", "write": "signed-in" },
+  "records": { "read": "threadId", "write": "author" }
+}
+```
+
+`"read"` is which records a caller sees, and `"write"` which they may change, with
+`"update"` and `"delete"` each in its place where the two differ. Each is `"all"`, said
+aloud, or the name of one field of the record, of one of three kinds:
+
+- **A field the server fills with who created the record.** `"x-formation-caller": "creator"`
+  on required, read-only text in the schema (`"type": "string", "readOnly": true`; in Zod,
+  `z.string().readonly().meta({ "x-formation-caller": "creator" })`). A create writes the
+  caller's subject into it whatever the body says, and nothing changes it after. The
+  record is its maker's.
+- **A required list of text that names the callers the record is for.** A create puts
+  whoever is creating in the list where the body did not, so nobody makes a record they
+  cannot then read; with them in it the list still has to be no longer than the schema
+  allows (`maxItems`), or the create is a `422` at that field.
+- **For `"read"` only, a field that points at another record** (`x-formation-references`)
+  and that a client writes. The record is whoever's that one is, asked of that record each
+  time and one step and no further: whoever is given the thread is given the message, as
+  soon as they are and no longer. What is asked is the other record's `"records"`, so its
+  `"access"` has to let in everybody this resource's does (below).
+
+`"records"` narrows what `"access"` opens and opens nothing: a caller is asked whether
+they may at all, and then whether the record is theirs. A caller is known by their subject
+and nothing else, compared as it is spelled.
+
+A record that is not a caller's to read is, to them, a record there is not, and nothing
+they are answered about it says otherwise (a record they are given that holds its key
+still holds it: the first of the limits below). It is in no list, on no page reached from
+a cursor (one made up for the purpose included), in no total (`X-Total-Count`) and in no
+CSV; a filter or an order over what it holds changes nothing a caller is answered; and a
+read, a replace, a revise and a delete of it are the `404` of a key nobody has, in the
+same words, whatever `If-Match` they carry. A write that names such a record in a field that points at one is the `422` of
+a write that names nothing, at that field, one record at a time or in a file. That is
+asked of a field a write fills or moves. A replace or a revise that leaves such a field as
+the record has it names nothing new and is not asked about it again, so a caller who has
+lost sight of what a record of theirs points at can still change the rest of it. A record a
+caller is given and may not change is a `403` to them, or the `404` where `"access"` would
+not have let them read it. A write may not hand a record away or take it from its writer:
+a replace or a revise that leaves its writer out of the list `"read"` names, or that
+points a record whose `"read"` goes through another at a different one, is a `422` at that
+field. And a caller whose subject storage would not hand back as it is (it is empty, is
+longer than 512 characters, holds U+0000 or half a surrogate pair, or begins with U+FEFF,
+which a reader of text takes for the mark of a byte order and the embedded Postgres leaves
+out) is a `403` wherever a rule would have to look for them, before anything is read.
+
+The rule is kept by the repository and not by a check before it. In Postgres it is a
+clause of every statement over the resource's rows, the one that counts and the one that
+writes included, with the caller in a parameter of their own; in memory it is the same
+test over the same values. The handlers ask whether a record is the caller's to change of
+the record as it is held, at the moment it is written over: in the function a revise or a
+remove is handed (`change`, `parting`). A repository of a project's own has to call it.
+For a delete under a rule the compiler holds one thing of that, and no more: what
+`parting` answers with when the record may go (`leave`, of the type `<Name>Leave`) is the
+only thing a remove can make its `removed` from, so a remove that answers `removed` and
+never asked does not compile. A leave says that `parting` agreed, and not about which
+record or when. The rest is the repository's to get right, as the generated two do: to
+ask about the record as it is held, before anything is deleted; to delete only the
+version it showed; to delete nothing where it answers anything but `removed`; and to
+answer with the leave it was given for that record, not one kept from another.
+`src/app.ts` publishes the rules as the config spells them (`records`), and a created
+project's tests are driven by them: two callers and a record that is one's, with every
+answer the other gets held equal to the answer for a record that does not exist; and
+where an update and a delete go by different rules, a caller who passes one of the two,
+where one can be found, held to exactly that one. They ask this of each resource with a
+rule that a record can be created in through the API. One that is only listed and read,
+or that publishes no example, is asked nothing, and the run counts it as skipped, naming
+it under `vitest run --reporter verbose`. A resource keyed by a field its client writes
+is asked less, and skipped by name the same way: its example is one record, so the two
+cases that make several are left out (the two rules told apart, and who a record says
+made it). The OpenAPI document says of a `404` that it is one answer for both.
+
+`sync` refuses, with `project/records-unusable` at the rule it is about: `"records"` in a
+project with no `"auth"`; `"read"`, or a rule for a write the resource has, left unsaid; a
+field that is not there, is nested, may be left out, or is none of the three kinds; text a
+client sends; a list or a field that points at another record that is read-only, which no
+request fills; a list whose items' own rules would refuse some caller's name; `"all"` in a
+resource with a field of that name a rule could have meant; a write rule that goes through
+another record; a `"read"` that goes through to records that are everybody's, through two
+records, or to a resource whose own rule is refused; a rule over an operation open to
+`"anyone"`, and a create or an update open to `"anyone"` where a field a client writes
+points at hidden records; hidden records under a key a client chooses or a whole number
+that counts up, either of which would tell of them; and a resource that points at hidden
+records and states no `"records"` of its own (the sentence offers the field as `"read"`
+only where the field can be the rule; `"access"` is held after, once the rule is stated).
+
+It also refuses `"access"` that is wider than the hidden records it reaches. Whether a
+caller is given the record a field points at is asked of that record's `"records"`, never
+of its `"access"`, so the answer must not go to anybody its `"access"` turns away. Where
+`"read"` goes through a field to a resource with hidden records, reading, listing and
+deleting this one have to be open to nobody that reading the other is not open to (a
+delete is answered `204` or `412` against `404` by the same rule); and where a field a
+client writes names such a record, so do creating and updating this one, whose `422` or
+`201` says whether the caller is given it. `"anyone"` lets in anybody, `"signed-in"` lets
+in `"signed-in"` and any roles, and a list of roles lets in roles that are all among its
+own. The sentence names the two resources, the two grants and what to change. A resource
+reached this way that has no `read` and no `list` among its operations is refused too:
+every caller is turned away from reading one, so nothing under its `"access"` says who
+may be told of one of its records. Give it a `read` or a `list`, which is then what is
+held.
+
+And it warns, with the same code and without refusing, where a resource holds the key of a
+hidden record in a field its own `"read"` does not go through: what that shows is the
+first of the limits below.
+
+What it does not do, so that nobody assumes it:
+
+- **A record a caller is given shows the keys it holds.** It is handed over whole. Where
+  it holds the key of a record its reader is not given (a reply to a message in another
+  thread; anything under `"read": "all"` that names a hidden record, which is then every
+  caller), the reader learns that a record with that key is there, and whatever the
+  record they were given says of it. That is all they get: the record itself stays a
+  `404` to them, and no write of theirs may name it. `sync` warns where a resource is
+  shaped so. Make the record's `"read"` go through that field, or leave the field out,
+  where the key alone says too much.
+- **The in-memory repository hands out the records it holds**, the object itself and not
+  a copy, as it did before there were rules. Code of a project's own that writes into a
+  record it was handed changes the record with no rule asked. The generated handlers
+  never do, and the Postgres repository hands out rows it has just read.
+
+- **A rule names one field, and that is all it can say.** There is no role that is given
+  every record, no "either of two fields", no write rule that goes through another
+  record, no rule that goes through two, and no membership kept as a resource of its
+  own. A project that needs one of those needs code of its own beside this.
+- **Whoever may change a record may change who it is for.** With `"write"` naming the
+  same list `"read"` does, any caller in the list can put somebody in it or take
+  everybody else out; what a write cannot do is leave its own writer out. Name the field
+  the server signs in `"write"` where only a record's maker should decide that.
+- **No index is written for a rule.** A list is narrowed by the rule in the statement,
+  and a rule that reads a list of names is not served by an index: such a list reads
+  every row the other tests leave.
+- **One subject is one caller.** Two identity providers, or two certificate authorities,
+  that vouch for the same subject are vouching for the same caller to these rules. A
+  service that trusts more than one has to keep their subjects apart itself.
+- **It believes who the project says is calling.** With `client-certificate` that is a
+  header a proxy writes, and a request that reaches the service round the proxy is whoever
+  it says it is, to these rules as to `"access"`.
+- **Nothing is said to a cache.** An answer carries no `Cache-Control`, as no generated
+  answer does. A shared cache in front of the service that keys on the address alone would
+  hand one caller's list to the next; a project that puts one there has to say `private`
+  or vary by who is calling.
+- **How long an answer takes is not held equal.** A record that is hidden and one that is
+  not there are one answer, and are not promised to take the same time to give.
+- **The record of what was tried (the audit) names the key that was asked for**, hidden or
+  not, with the `404` it was answered: it is for whoever keeps the service, and says what
+  a caller was told and not what was true.
+- **A delete of a record that others point at is a `409` that names the resource and the
+  field that still hold it**, as it always was, whether or not the caller is given the
+  record that points. It says that something points there and nothing of what.
+- **A field the server signs that no rule names** is written and is never asked about:
+  the project's tests hold the signature only where a rule reads it.
+- **The pages of a full-stack app do not go by a rule.** Buttons are drawn by `"access"`
+  alone, so a record a caller is given and may not change shows Edit and Delete, and the
+  click is answered `403`, which the page says.
+- **Rust is not there yet.** `"api": "axum"` refuses a project that states `"records"` or
+  marks a field `x-formation-caller`, in a sentence, until the Rust output keeps them.
 
 The split that keeps this from rotting the way scaffolds do: a **template** holds only what
 is decided once (layout, toolchain, the entry point that listens) and contains no resource,

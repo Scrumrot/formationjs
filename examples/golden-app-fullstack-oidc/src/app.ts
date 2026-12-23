@@ -181,6 +181,24 @@ export const grants: Readonly<
  */
 export const roles: readonly string[] = [];
 
+/** What a resource's `records` may state a rule for: `update` and `delete` each in place of `write`. */
+export type RecordRule = "read" | "write" | "update" | "delete";
+
+/**
+ * Which of each resource's records a caller is given, as formation.config.json
+ * says under `records`, key for key: `all` for every record, or the name of
+ * the field that says whose a record is. They narrow what `grants` opens and
+ * open nothing: a caller is asked whether they may at all, and then whether
+ * the record is theirs.
+ *
+ * A resource whose config states none is not here, and every record of it is
+ * every caller's that `grants` lets through. Empty where no resource states
+ * any, which is every project that does not say otherwise.
+ */
+export const records: Readonly<
+  Partial<Record<(typeof resources)[number], Readonly<Partial<Record<RecordRule, string>>>>>
+> = {};
+
 /**
  * Every caller is nobody: what the app goes by when it is not told how to find
  * out. An entry point that forgot to say serves 401s, and not every record.

@@ -60,6 +60,14 @@ export type ResourceEntry = Readonly<{
    */
   access?: Readonly<Record<string, unknown>>;
   /**
+   * Which of its records a caller is given, among those `access` lets them
+   * ask for: a rule for seeing one and for changing one, as written. Held as
+   * the object it was, for the reason `access` is, and read by whoever
+   * generates from it (`readRecords` in `@formationjs/resource`): what a rule
+   * may name is a field of the schema, which this file does not open.
+   */
+  records?: Readonly<Record<string, unknown>>;
+  /**
    * Where its fields go: the sections of its form, and the columns of its
    * table. Unlike the rest of an entry it is held to its rules when the file
    * is read (`parseLayout`), all but whether a field it names is one the
@@ -270,11 +278,15 @@ export const SERVER_KEYS = [
   "imports",
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
+// `records` after `access`: what it says narrows what `access` said just before
+// it. `layout` after both, as what a resource looks like comes after who may
+// reach it.
 export const RESOURCE_KEYS = [
   "schema",
   ...RESOURCE_STRINGS,
   "operations",
   "access",
+  "records",
   "layout",
 ] as const;
 
@@ -392,6 +404,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
   const schema = value["schema"];
   const operations = value["operations"];
   const access = value["access"];
+  const records = value["records"];
   const layout =
     value["layout"] === undefined
       ? undefined
@@ -426,6 +439,15 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             source,
           ),
         ]),
+    ...(records === undefined || isRecord(records)
+      ? []
+      : [
+          invalid(
+            '"records" must be an object of rules, such as { "read": "members", "write": "author" }.',
+            [...path, "records"],
+            source,
+          ),
+        ]),
     ...(layout?.problems ?? []),
   ];
 
@@ -440,6 +462,9 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             ...(access === undefined
               ? {}
               : { access: access as Readonly<Record<string, unknown>> }),
+            ...(records === undefined
+              ? {}
+              : { records: records as Readonly<Record<string, unknown>> }),
             layout: layout?.value,
           }) as ResourceEntry),
     problems,
@@ -673,12 +698,16 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
         sameResource(existing, entry)
           ? // Its rules are kept where the new entry states none. They are the one
             // part of an entry written by hand and never by a flag, and adding a
-            // schema again to change its key must not reopen who may delete it.
-            // Its layout is kept for the same reason: no flag writes one.
+            // schema again to change its key must not reopen who may delete it,
+            // nor which records each caller is given. Its layout is kept for the
+            // same reason: no flag writes one.
             {
               ...entry,
               ...(entry.access === undefined && existing.access !== undefined
                 ? { access: existing.access }
+                : {}),
+              ...(entry.records === undefined && existing.records !== undefined
+                ? { records: existing.records }
                 : {}),
               ...(entry.layout === undefined && existing.layout !== undefined
                 ? { layout: existing.layout }

@@ -335,7 +335,7 @@ describe("the keywords of formation's own", () => {
         agentId: { ...key, "x-formation-references": "Agent", "x-formation-on-delete": "cascade" },
       }),
       [
-        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
+        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references", "x-formation-caller". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
         'schema/keyword-unknown: "x-formation-on-delete" of "agentId" is not a keyword formation has.',
       ],
     );
@@ -378,6 +378,123 @@ describe("the keywords of formation's own", () => {
     expect(
       address?.shape.kind === "object" ? address.shape.fields[0]?.references : undefined,
     ).toEqual({ resource: "Country" });
+  });
+
+  describe("which caller the server writes into a field", () => {
+    const stamped = { type: "string", readOnly: true, "x-formation-caller": "creator" };
+    const callersOf = (document: unknown) => {
+      const read = fromJsonSchema(document);
+
+      return read.kind === "ok"
+        ? read.value.fields.map((field) => [field.path.join("."), field.caller])
+        : read.diagnostics.map((entry) => entry.code);
+    };
+
+    it("is read of a field, and of nothing that does not say it", () => {
+      expect(callersOf(object({ author: stamped, body: { type: "string" } }))).toEqual([
+        ["author", "creator"],
+        ["body", undefined],
+      ]);
+    });
+
+    it("is read of a field that is one by reference, joined from one, or one or null", () => {
+      expect(
+        callersOf(
+          object(
+            {
+              byReference: { $ref: "#/$defs/Author" },
+              joined: { allOf: [{ $ref: "#/$defs/Author" }], description: "Who wrote it." },
+              orNull: { anyOf: [stamped, { type: "null" }] },
+            },
+            { $defs: { Author: stamped } },
+          ),
+        ),
+      ).toEqual([
+        ["byReference", "creator"],
+        ["joined", "creator"],
+        ["orNull", "creator"],
+      ]);
+    });
+
+    it("is read of a schema of an OpenAPI document as it is of a schema file", () => {
+      const read = fromJsonSchema(
+        {
+          openapi: "3.1.0",
+          components: {
+            schemas: {
+              Message: object({ author: { $ref: "#/components/schemas/Author" } }),
+              Author: stamped,
+            },
+          },
+        },
+        { select: "Message" },
+      );
+
+      expect(read.kind === "ok" ? read.value.fields.map((field) => field.caller) : []).toEqual([
+        "creator",
+      ]);
+    });
+
+    it("is read of a field of a group, which is a resource's to refuse", () => {
+      const read = fromJsonSchema(
+        object({ audit: { type: "object", properties: { by: stamped } } }),
+      );
+      const audit = read.kind === "ok" ? read.value.fields[0] : undefined;
+
+      expect(audit?.shape.kind === "object" ? audit.shape.fields[0]?.caller : undefined).toBe(
+        "creator",
+      );
+    });
+
+    it.each([
+      ["owner", '"owner"'],
+      ["Creator", '"Creator"'],
+      ["", '""'],
+      [true, "true"],
+      [1, "1"],
+      [null, "null"],
+      [["creator"], '["creator"]'],
+      [{ is: "creator" }, '{"is":"creator"}'],
+    ])("refuses %j, which is not the one word there is", (said, shown) => {
+      // A word nothing reads would be a field its author believes the server
+      // fills, taken from whoever sends it.
+      refusedAs(object({ author: { type: "string", "x-formation-caller": said } }), [
+        `schema/keyword-unusable: "x-formation-caller" says which caller the server writes into a field, in one word ("creator"), and here it is ${shown}.`,
+      ]);
+    });
+
+    it("refuses it said of a list's items, of the schema, or of one alternative of several", () => {
+      refusedAs(object({ authors: { type: "array", items: stamped } }), [
+        'schema/keyword-unusable: "x-formation-caller" is said of a field, a property of the schema, and here it is said of something inside "authors" (a list\'s items, say). Nothing is generated from it there: a list holds what whoever sent it wrote, and the server writes one caller into one field of text. Take the keyword off, or make the field one text.',
+      ]);
+      refusedAs(object({ id: key }, { "x-formation-caller": "creator" }), [
+        'schema/keyword-unusable: "x-formation-caller" is said of a field, a property of the schema, and here it is said of the schema itself.',
+      ]);
+      refusedAs(object({ by: { oneOf: [stamped, { type: "integer" }] } }), [
+        'schema/keyword-unusable: "x-formation-caller" is said of a field, a property of the schema, and here it is said of one of several alternatives of "by".',
+      ]);
+    });
+
+    it("refuses a misspelling of the keyword, and names both there are", () => {
+      refusedAs(object({ author: { type: "string", "x-formation-callers": "creator" } }), [
+        'schema/keyword-unknown: "x-formation-callers" of "author" is not a keyword formation has. It has "x-formation-references", "x-formation-caller".',
+      ]);
+    });
+
+    it("refuses two statements of it that differ, and a character nobody can see in one", () => {
+      refusedAs(
+        object(
+          { author: { $ref: "#/$defs/Author", "x-formation-caller": "updater" } },
+          { $defs: { Author: stamped } },
+        ),
+        [
+          'schema/keyword-unusable: Not generated: the schema states "x-formation-caller" for it more than once, differently ("creator" and "updater")',
+        ],
+      );
+      refusedAs(object({ author: { type: "string", "x-formation-caller": `creator${HIDDEN}` } }), [
+        'schema/hidden-character: The value "creator<U+200B>" of "x-formation-caller" of "author" holds a character',
+      ]);
+    });
   });
 
   const named = { ...key, "x-formation-references": "Customer" };

@@ -119,3 +119,13 @@ export {
 } from "./emit-arrival.js";
 export type { AppBinding } from "./emit-app.js";
 export { CALLER_DESCRIBED, CALLER_PATH, HEALTH_PATH, composeAppWith } from "./emit-app.js";
+export type { Asking, Kept } from "./records.js";
+export {
+  asksWho,
+  forbidsByRecord,
+  keptOf,
+  namesCaller,
+  ownHolds,
+  replaces,
+  ruleInWords,
+} from "./records.js";

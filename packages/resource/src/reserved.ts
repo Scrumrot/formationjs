@@ -130,6 +130,24 @@ export const RESERVED_NAMES: readonly string[] = [
   "CsvCell",
   "CsvReading",
   "CsvRow",
+  // Which records a caller is given. The app publishes the rules under a type
+  // of that name, and takes each repository in memory as what its factory
+  // returns, since one is asked by another whether a caller is given a record.
+  // The other two are statements a Postgres repository declares only where a
+  // record points at one that is not every caller's: why nothing was stored,
+  // asked after an insert that stored nothing. No committed example has a
+  // rule, so the golden project's test never meets them, and
+  // `laws/keeping.test.ts` reads the modules of projects that have rules. It
+  // meets `SEEN`. `TAKEN` is written only under a key a client chooses, which
+  // the projects it makes do not have.
+  "RecordRule",
+  "ReturnType",
+  "SEEN",
+  "TAKEN",
+  // What a schema reads a field by where the field has a name every object
+  // inherits (`toString`): found by the same reading, and nothing to do with
+  // rules. No committed example has such a field either.
+  "Reflect",
   // Not used themselves: a name *derived* from them is. A resource called
   // `Sql` would have a client type `SqlClient`, which the Postgres repository
   // module exports from the same folder; one called `OnThe` a wire type
