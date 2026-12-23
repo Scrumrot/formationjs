@@ -1273,6 +1273,24 @@ question the registry already asks, and is listed there as `planned` before it i
   record that is not the caller's become among GraphQL's errors, how a query's depth and
   cost are bounded where a request body's size is today, and whether the Rust service
   gets it with the TypeScript one or after. Not begun.
+- **An edit to a generated file, kept across runs** (asked for 2026-12-23). Today a
+  generated file is exactly what the generator writes: `sync` stops at one that was
+  edited, and the answer is a file of the project's own beside it, or the same thing said
+  as data (`layout`, `theme`, `records`). `upgrade` already merges the files a template
+  writes once. This is the same for the files every run writes. The edit is recorded in
+  the project as a difference against what formation wrote (the manifest holds only a
+  hash, so the difference has to be kept, and committed). Each run generates, applies
+  it and writes the result, and where it no longer applies the run stops as it does today
+  and shows both sides. Three things have to hold before it is built. Every run names the
+  files that carry an edit, so that nobody reads one as generated. A file that asks who
+  the caller is or which records are theirs (the handlers, the repositories, `auth.ts`)
+  either cannot carry one or says so at each run, because the laws and the golden tests
+  vouch for what the generator writes and not for what was changed after. And an edit
+  the generator could have been asked for is a gap to close in the generator first. The
+  first step is reading: what the first showcase had to write beside its generated files,
+  whether a kept edit would have been the better answer for any of it, and what a refused
+  `sync` should say in the meantime (the lines that stand in the way, and where such a
+  change belongs). Not begun.
 
 MongoDB and DynamoDB were raised and set aside for now. What would decide them is the
 list: narrowing by a value or a range and ordering by a column are one `WHERE` and one
