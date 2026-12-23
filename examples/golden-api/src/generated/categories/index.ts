@@ -6,6 +6,7 @@ export { createMemoryCategoryRepository } from "./repository";
 export type {
   CategoryFilter,
   CategorySort,
+  CategoryPlace,
   CategoryListQuery,
   CategoryPage,
   CategoryCreateResult,

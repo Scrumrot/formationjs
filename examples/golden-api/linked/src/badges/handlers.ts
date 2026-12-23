@@ -186,7 +186,7 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
 /**
  * What each operation on a badge answers, with no web framework in it:
  *
- *   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
+ *   list     200 with a page: limit (1 to 200, default 50), from an offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
  *   read     200 with the record and its version, or 404
  *   create   201 with the record and its location, 422 with issues, or 409
  *   createFromCsv   a file of records: 201 with how many it stored, 400 with the row it is no CSV on, or 422 with issues and their rows, and none stored
@@ -220,9 +220,15 @@ export type Audit = (entry: AuditEntry) => void | Promise<void>;
  * A parameter in `FILTERS` named for a field narrows it to the records that
  * hold exactly the value given. One that ends `.contains` narrows it to the
  * records whose text in the field named before it contains the text given.
- * Any other, `limit`, `offset` and `sort` apart, is a 422.
+ * Any other, `limit`, `offset`, `after` and `sort` apart, is a 422.
  * `sort` names one of `SORTS`, with a `-` before it for the largest first, and
  * is a 422 where it names anything else.
+ *
+ * A list is read on by `offset`, as far as `total`, and that only: it counts
+ * from the start again, and repeats a record or skips one when another is made
+ * or removed. This list has no cursor, since a cursor holds the key and the
+ * key is text of no length a cursor has room for (`afterOf`). So a page says
+ * no `next`, and `after` is a 422 in every order.
  *
  * A list also takes what the request's `Accept` header held, or nothing where
  * none was sent. One that asks for `text/csv` (`asksForCsv`) is answered with the
@@ -315,6 +321,32 @@ const sortOf = (
         : { sort: { by, descending: upward === undefined }, issues: [] };
 };
 
+/**
+ * What is wrong with a query that asks to be read on from a cursor (`after`),
+ * which is that it asks: this list has no cursor, in any order. A cursor holds
+ * the key of the record a page ended at, all of it, and comes back in a URL.
+ * The key here is text with no maximum length, or one over 256 characters,
+ * so a `next` could be longer than a request's head may be, which a server
+ * refuses before any route runs. So no page says a `next`, whether or not a
+ * record follows it, and the list is read on by `offset`, as far as `total`.
+ *
+ * Refused, and not passed over: a list from the start looks exactly like the
+ * page that was asked for. And in the words every order with no cursor is
+ * refused in, by every generator's routes: given twice, given with an
+ * `offset`, and then that this list is read on by `offset`.
+ */
+const afterOf = (query: URLSearchParams): readonly BadgeIssue[] => {
+  const values = query.getAll("after");
+
+  return values.length === 0
+    ? []
+    : values.length > 1
+      ? [{ path: "after", message: "Given more than once" }]
+      : query.has("offset")
+        ? [{ path: "after", message: "Cannot be given with offset" }]
+        : [{ path: "after", message: "Cannot be given in this order, which is read on by offset" }];
+};
+
 /** What one parameter was read as: part of a filter, or why it is none. */
 type Narrowing = Readonly<{ filter: BadgeFilter }> | Readonly<{ message: string }>;
 
@@ -359,7 +391,7 @@ const narrowed = (
   query: URLSearchParams,
 ): Readonly<{ filter: BadgeFilter; issues: readonly BadgeIssue[] }> => {
   const read = [...new Set(query.keys())]
-    .filter((name) => name !== "limit" && name !== "offset" && name !== "sort")
+    .filter((name) => name !== "limit" && name !== "offset" && name !== "after" && name !== "sort")
     .map((name) => {
       const values = query.getAll(name);
       const value = values[0] ?? "";
@@ -1312,11 +1344,19 @@ const revisedAs = (revision: BadgeRevision<BadgeAnswer>): BadgeAnswer => {
 /** What each operation answers, with nothing put on record of it. */
 const answering = (repository: BadgeRepository): BadgeHandlers => ({
   list: async (url, accept) => {
-    const query = new URLSearchParams(queryOf(url));
+    // Behind an `&`, which is an empty pair and read as nothing. Handed the query
+    // bare, the reader drops a `?` it starts with: a URL that ends `??limit=1`
+    // would be read as `limit`, where its first parameter is named `?limit` and is
+    // one this list does not have. Every generator's routes say that of it.
+    const query = new URLSearchParams(`&${queryOf(url)}`);
     const { filter, issues: unread } = narrowed(query);
     const { sort, issues: unsorted } = sortOf(query);
-    // What is wrong with what narrows the list, then what is wrong with its order.
-    const issues = [...unread, ...unsorted];
+    const unplaced = afterOf(query);
+    // What is wrong with what narrows the list, then what is wrong with its order,
+    // then with where it is read on from. A place is a place in an order, so where
+    // the order asked for was refused there is none to read it in, and what is
+    // wrong with the order is said alone.
+    const issues = [...unread, ...unsorted, ...(unsorted.length > 0 ? [] : unplaced)];
 
     if (issues.length > 0) return rejected(issues);
 
@@ -1324,8 +1364,9 @@ const answering = (repository: BadgeRepository): BadgeHandlers => ({
     // The same list either way, narrowed and sorted by the same lines. Only how
     // long it may be differs: see `CSV_LIMIT`.
     const [fallback, most] = csv ? [CSV_LIMIT, CSV_LIMIT] : [DEFAULT_LIMIT, MAX_LIMIT];
+    const limit = Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most);
     const page = await repository.list({
-      limit: Math.min(Math.max(wholeNumber(query.get("limit"), fallback), 1), most),
+      limit,
       offset: wholeNumber(query.get("offset"), 0),
       filter,
       // Only where one was asked for: a list with no `sort` is in the repository's
@@ -1341,7 +1382,12 @@ const answering = (repository: BadgeRepository): BadgeHandlers => ({
           rows: page.items.length,
           total: page.total,
         }
-      : { status: 200, body: page };
+      : {
+          status: 200,
+          // The page as the repository answered it. No `next`: this list has no cursor
+          // (`afterOf` says why), and `total` says how far it goes.
+          body: { items: page.items, total: page.total },
+        };
   },
   read: async (raw) => {
     const id = keyOf(raw);

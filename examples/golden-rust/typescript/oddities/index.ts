@@ -6,6 +6,7 @@ export { createMemoryOddityRepository } from "./repository";
 export type {
   OddityFilter,
   OdditySort,
+  OddityPlace,
   OddityListQuery,
   OddityPage,
   OddityCreateResult,

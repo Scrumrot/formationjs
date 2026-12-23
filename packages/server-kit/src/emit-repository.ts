@@ -15,6 +15,7 @@ import {
   RANGE_FROM,
   RANGE_TO,
   containsFields,
+  cursorOrders,
   defaultedFields,
   fieldName,
   filterFields,
@@ -22,6 +23,8 @@ import {
   inputFields,
   managedWith,
   narrowsList,
+  ownOrderFields,
+  placeHeldFields,
   rangeFields,
   requiredInRecord,
   sortFields,
@@ -407,6 +410,25 @@ const FILTER_TYPES: Readonly<Record<FilterKind, string>> = {
   text: "string",
   boolean: "boolean",
   integer: "number",
+  uuid: "string",
+};
+
+/**
+ * Whether a record holds the value a filter asks for, as an expression over
+ * what the record holds and what was asked.
+ *
+ * Exact equality for three kinds, which is what a database's `=` is for them.
+ * A uuid is folded on both sides first: a `uuid` column compares the number,
+ * so the same uuid in capitals is equal there, and `===` on the two spellings
+ * would say it is not. Both sides, and not only the record's: the handlers ask
+ * in lower case, and a repository is also called by whatever else holds one.
+ */
+// Exhaustive on purpose: a new kind of filter has to say what "holds" means for it.
+const FILTER_HOLDS: Readonly<Record<FilterKind, (held: string, asked: string) => string>> = {
+  text: (held, asked) => `${held} === ${asked}`,
+  boolean: (held, asked) => `${held} === ${asked}`,
+  integer: (held, asked) => `${held} === ${asked}`,
+  uuid: (held, asked) => `${held}?.toLowerCase() === ${asked}.toLowerCase()`,
 };
 
 /**
@@ -536,6 +558,12 @@ const filterFunctions = (resource: Resource, names: ServerNames): readonly strin
               " * Whether a record holds every value a list was narrowed to. Exactly that",
               " * value: a record that leaves the field out holds none, as in a database, where",
               " * nothing is equal to a blank.",
+              ...(filters.some(({ kind }) => kind === "uuid")
+                ? [
+                    " * A uuid is equal to the same uuid in any case, as in a database, which",
+                    " * compares the number it is: both are put in lower case first.",
+                  ]
+                : []),
               ...(ranges.length === 0
                 ? []
                 : [" * And whether it is in every range the list was narrowed to, likewise."]),
@@ -552,8 +580,8 @@ const filterFunctions = (resource: Resource, names: ServerNames): readonly strin
         `  (record: ${names.recordType}): boolean =>`,
         `  ${[
           ...filters.map(
-            ({ name }) =>
-              `(${access("filter", name)} === undefined || ${access("record", name)} === ${access("filter", name)})`,
+            ({ name, kind }) =>
+              `(${access("filter", name)} === undefined || ${FILTER_HOLDS[kind](access("record", name), access("filter", name))})`,
           ),
           ...ranges.map(inRange),
           ...searched.map(
@@ -587,6 +615,9 @@ export const filterType = (resource: Resource, names: ServerNames): readonly str
           : [
               " * What a list is narrowed to: the records that hold exactly these values. A",
               " * field left out here narrows nothing.",
+              ...(filters.some(({ kind }) => kind === "uuid")
+                ? [" * A uuid is the same value in any case: it is compared as the number it is."]
+                : []),
             ]),
         ...(ranges.length === 0
           ? []
@@ -635,22 +666,156 @@ export const sortType = (resource: Resource, names: ServerNames): readonly strin
   "",
 ];
 
-/** A page's declaration: what a list answers with. */
-export const pageType = (names: ServerNames): readonly string[] => [
-  // Said, and not mended: one statement that reads both would hand a
-  // record's columns over as JSON, which is not how any other statement of
-  // the Postgres repository reads them, and a page asked for again a moment
-  // later differs by the same writes whatever is done here.
-  "/**",
+/**
+ * A place's declaration, beside the list query that carries one.
+ *
+ * It is a record cut down, and typed as one: its key, and each field an order
+ * reads where the record holds something there. That is what lets the
+ * in-memory list ask which records follow a place with the very comparison it
+ * sorts by, a place on one side and a record on the other, and not with a
+ * second statement of the order that could come to differ from the first.
+ */
+export const placeType = (resource: Resource, names: ServerNames): readonly string[] => {
+  const held = placeHeldFields(resource).map(({ name }) => name);
+  const key = `Pick<${names.recordType}, ${quote(resource.key.name)}>`;
+
+  return [
+    "/**",
+    " * A place in a list: the record a page ended at, cut down to what the list's",
+    " * order reads of it. Its key, always, and what it holds in the field the list",
+    ...(ownOrderFields(resource).length === 0
+      ? [" * is sorted by. A field left out is one the record holds nothing in, or one"]
+      : [
+          " * is sorted by, or for the list's own order, in each stamp of when it was",
+          " * made. A field left out is one the record holds nothing in, or one",
+        ]),
+    " * the order does not read.",
+    " *",
+    " * The records that follow a place are the ones the order puts after it, and",
+    " * the record it was cut from need not still be there: a place is compared as",
+    " * a record is. So a list read from one place to the next shows once every",
+    " * record that was there throughout. One written meanwhile is shown where the",
+    " * order puts it after the place reached, and not where it puts it before.",
+    " */",
+    `export type ${names.placeType} = Readonly<${
+      held.length === 0
+        ? key
+        : `${key} & Partial<Pick<${names.recordType}, ${held.map((name) => quote(name)).join(" | ")}>>`
+    }>;`,
+    "",
+  ];
+};
+
+/**
+ * What the list query's comment says of `limit` and of who asks with a
+ * place: formation's own routes ask for a record more than a page where the
+ * list has a cursor, and never with a place where it has none.
+ */
+const limitNote = (resource: Resource): readonly string[] =>
+  cursorOrders(resource).kind === "none"
+    ? [
+        " * `limit` is how many records to return. Formation's own routes never ask",
+        " * with `after` here: this list has no cursor, since its key is text of no",
+        " * length one has room for. A place is for code that calls this itself.",
+      ]
+    : [
+        " * `limit` is how many records to return, which is not always the page a caller",
+        " * asked for: formation's own routes ask for one more than a page shows, and",
+        " * that it came back is how they know a page follows.",
+      ];
+
+/**
+ * Whose routes a page is answered by: formation's own, in either language,
+ * or those of an API somebody else wrote and a client was made for
+ * (`heldElsewhere`). A page type has to be told, because what it says of a
+ * cursor is formation's own rule about its own cursors, and an adopted API's
+ * page was once declared, and explained, by a rule that API does not use.
+ */
+export type PageRoutes = "ours" | "adopted";
+
+// Said, and not mended: one statement that reads both would hand a
+// record's columns over as JSON, which is not how any other statement of
+// the Postgres repository reads them, and a page asked for again a moment
+// later differs by the same writes whatever is done here.
+const PAGE_NOTE: readonly string[] = [
   " * One slice, with the count of the records it was taken from, so a caller can",
   " * page. A repository may read the two apart, and the Postgres one does, in two",
   " * statements: a record stored or deleted between them is counted and not",
   " * listed, or listed and not counted. The total says how far a list goes, and",
   " * is not a number to settle anything by.",
-  " */",
-  `export type ${names.pageType} = Readonly<{ items: readonly ${names.recordType}[]; total: number }>;`,
-  "",
+  " *",
 ];
+
+/**
+ * What the page's comment says of `next` beside formation's own routes: when
+ * they answer one, by which orders have a cursor (`cursorOrders`).
+ */
+const nextNote = (resource: Resource): readonly string[] => {
+  // No `default` arm: a new case of which orders have a cursor has to say
+  // when a page has a `next`.
+  switch (cursorOrders(resource).kind) {
+    case "every":
+      return [
+        " * `next`, where there is one, is a cursor: where the page after this one",
+        " * starts, to be handed back as `after`. Formation's own routes answer one",
+        " * exactly when a record follows this page in the order the list is in. They",
+        " * make it, from the last record of the page, and a repository answers a page",
+        " * without one.",
+      ];
+    case "some":
+      return [
+        " * `next`, where there is one, is a cursor: where the page after this one",
+        " * starts, to be handed back as `after`. Formation's own routes answer one",
+        " * exactly when a record follows this page in an order that has a cursor, and",
+        " * never under a `sort` by a field of long text, which has none: there a page",
+        " * says nothing of what follows it, and `total` says how far the list goes.",
+        " * The routes make it, from the last record of the page, and a repository",
+        " * answers a page without one.",
+      ];
+    case "none":
+      return [
+        " * There is no `next`: this list has no cursor, since a cursor holds the key",
+        " * and the key is text of no length a cursor has room for. It is read on by",
+        " * `offset`, as far as `total`.",
+      ];
+  }
+};
+
+/**
+ * A page's declaration: what a list answers with. Beside formation's own
+ * routes it has a `next` to say where the list has a cursor in some order
+ * (`cursorOrders`), and none where it has not: a client is typed by this, and
+ * a `next` that never comes is one somebody waits for.
+ *
+ * For an adopted API it is the one page its client builds, whatever the key
+ * is. Nothing here knows how that API pages or what it counts (the client's
+ * own `pageIn` says what its `total` is), and its client asks it by
+ * `offset`, so the comment says that and no more.
+ */
+export const pageType = (
+  resource: Resource,
+  names: ServerNames,
+  routes: PageRoutes,
+): readonly string[] =>
+  routes === "adopted"
+    ? [
+        "/**",
+        " * A page of the list, as the client beside this builds one. That client reads",
+        " * the list on by `offset`.",
+        " */",
+        `export type ${names.pageType} = Readonly<{ items: readonly ${names.recordType}[]; total: number }>;`,
+        "",
+      ]
+    : [
+        "/**",
+        ...PAGE_NOTE,
+        ...nextNote(resource),
+        " */",
+        `export type ${names.pageType} = Readonly<{ items: readonly ${names.recordType}[]; total: number${
+          cursorOrders(resource).kind === "none" ? "" : "; next?: string"
+        } }>;`,
+        "",
+      ];
 
 /**
  * Whether a create needs something only the app can give: a read-only field
@@ -976,8 +1141,12 @@ const SORTS_AS_TEXT: Readonly<Record<SortKind, boolean>> = {
  * is in the calendar's order for every year a record can hold. A point in
  * time is a number and not its text: text would put `+010000-01-01` before
  * year 2000, and a `Date` has no text to compare.
+ *
+ * What it is read off is a place (`placeType`), which a record is one of and
+ * which may leave out any field but the key. So only the key is read as
+ * always there (`whole`), whatever the schema requires of a record.
  */
-const sortKey = ({ name, kind, blank }: SortField): string => {
+const sortKey = ({ name, kind, blank }: SortField, whole: boolean): string => {
   const held = access("record", name);
 
   // No `default` arm: a new kind of sort has to say what it is compared by.
@@ -985,13 +1154,14 @@ const sortKey = ({ name, kind, blank }: SortField): string => {
     case "text":
     case "number":
     case "date":
+      // Left out, it is already `undefined`: only a null has to be made one.
       return blank ? `${held} ?? undefined` : held;
     case "uuid":
-      return blank ? `${held}?.toLowerCase()` : `${held}.toLowerCase()`;
+      return whole ? `${held}.toLowerCase()` : `${held}?.toLowerCase()`;
     case "boolean":
-      return blank
-        ? `${held} === undefined || ${held} === null ? undefined : Number(${held})`
-        : `Number(${held})`;
+      return whole
+        ? `Number(${held})`
+        : `typeof ${held} === "boolean" ? Number(${held}) : undefined`;
     case "instant":
       return `momentOf(${held})`;
   }
@@ -1104,7 +1274,7 @@ const orderFunctions = (resource: Resource, names: ServerNames): readonly string
             ]
           : []),
         " */",
-        `const inOrder = (left: ${names.recordType}, right: ${names.recordType}): number =>`,
+        `const inOrder = (left: ${names.placeType}, right: ${names.placeType}): number =>`,
         `  ${[
           ...created.map(
             (entry) =>
@@ -1135,10 +1305,14 @@ const orderFunctions = (resource: Resource, names: ServerNames): readonly string
         "/**",
         " * What a record holds in each field a list can be sorted by, as what two",
         ` * records are compared by: ${textual && numeric ? "text or a number" : textual ? "text" : "a number"}. Nothing, for a record that holds`,
-        " * nothing there.",
+        " * nothing there. Read off a place, which a record is one of, so that a place",
+        " * and a record are compared as two records are.",
         " */",
-        `const SORT_KEYS: Readonly<Record<${names.sortType}["by"], (record: ${names.recordType}) => ${keyType} | undefined>> = {`,
-        ...sorts.map((sort) => `${keyText(sort.name)}: (record) => ${sortKey(sort)},`),
+        `const SORT_KEYS: Readonly<Record<${names.sortType}["by"], (record: ${names.placeType}) => ${keyType} | undefined>> = {`,
+        ...sorts.map(
+          (sort) =>
+            `${keyText(sort.name)}: (record) => ${sortKey(sort, sort.name === resource.key.name)},`,
+        ),
         "};",
         "",
         "/** Two of those, smallest first. */",
@@ -1158,7 +1332,7 @@ const orderFunctions = (resource: Resource, names: ServerNames): readonly string
         " */",
         "const sortedBy =",
         `  ({ by, descending = false }: ${names.sortType}) =>`,
-        `  (left: ${names.recordType}, right: ${names.recordType}): number => {`,
+        `  (left: ${names.placeType}, right: ${names.placeType}): number => {`,
         "const a = SORT_KEYS[by](left);",
         "const b = SORT_KEYS[by](right);",
         "",
@@ -1552,23 +1726,38 @@ const methods = (
   resource: Resource,
   names: ServerNames,
 ): Readonly<Record<Operation, readonly string[]>> => ({
-  list: !narrowsList(resource)
-    ? [
-        "list: async ({ limit, offset, sort }) => {",
-        "const all = [...records.values()].sort(sort === undefined ? inOrder : sortedBy(sort));",
-        "",
-        "return { items: all.slice(offset, offset + limit), total: all.length };",
-        "},",
-      ]
-    : [
-        "list: async ({ limit, offset, filter = {}, sort }) => {",
-        "const all = [...records.values()]",
-        "  .filter(holds(filter))",
-        "  .sort(sort === undefined ? inOrder : sortedBy(sort));",
-        "",
-        "return { items: all.slice(offset, offset + limit), total: all.length };",
-        "},",
-      ],
+  list: [
+    ...(!narrowsList(resource)
+      ? [
+          "list: async ({ limit, offset, after, sort }) => {",
+          "const order = sort === undefined ? inOrder : sortedBy(sort);",
+          "const all = [...records.values()].sort(order);",
+        ]
+      : [
+          "list: async ({ limit, offset, after, filter = {}, sort }) => {",
+          "const order = sort === undefined ? inOrder : sortedBy(sort);",
+          "const all = [...records.values()].filter(holds(filter)).sort(order);",
+        ]),
+    "// What follows a place is what the list's own comparison puts after it, the",
+    "// place standing where a record would: where a page starts cannot then",
+    "// disagree with the order the pages are in.",
+    ...(resource.key.type === "uuid"
+      ? [
+          "//",
+          "// Its key in lower case first, as every record here holds its own. A place",
+          "// is whatever the caller wrote, and a uuid in capitals is the same uuid: a",
+          "// database compares the number, and text compared as it came would put",
+          "// every capital before every small letter.",
+          `const from = after === undefined ? undefined : { ...after, ${keyText(resource.key.name)}: ${access("after", resource.key.name)}.toLowerCase() };`,
+          "const rest = from === undefined ? all : all.filter((record) => order(from, record) < 0);",
+        ]
+      : [
+          "const rest = after === undefined ? all : all.filter((record) => order(after, record) < 0);",
+        ]),
+    "",
+    "return { items: rest.slice(offset, offset + limit), total: all.length };",
+    "},",
+  ],
   read: ["read: async (id) => records.get(id),"],
   create: [...createMethod(resource), ...createAllMethod(resource, names)],
   update: [...updateMethod(resource, names), ...reviseMethod(names)],
@@ -1621,23 +1810,36 @@ export const emitRepository = (resource: Resource, names: ServerNames): string =
       ? [
           ...filterType(resource, names),
           ...sortType(resource, names),
+          ...placeType(resource, names),
           ...(!narrowsList(resource)
             ? [
                 "/**",
                 " * Which slice of the records a list returns, and in what order: the list's own,",
                 " * when `sort` is left out.",
+                " *",
+                " * `after` is a place in that order, and the slice is then of the records that",
+                " * follow it: `offset` counts from there, and the page's `total` is still of",
+                " * every record.",
+                " *",
+                ...limitNote(resource),
                 " */",
-                `export type ${names.listQueryType} = Readonly<{ limit: number; offset: number; sort?: ${names.sortType} }>;`,
+                `export type ${names.listQueryType} = Readonly<{ limit: number; offset: number; after?: ${names.placeType}; sort?: ${names.sortType} }>;`,
               ]
             : [
                 "/**",
                 " * Which slice a list returns, of which records and in what order: all of them",
                 " * when `filter` is left out, and in the list's own order when `sort` is.",
+                " *",
+                " * `after` is a place in that order, and the slice is then of the records that",
+                " * follow it: `offset` counts from there, and the page's `total` is still of",
+                " * every record the filter leaves.",
+                " *",
+                ...limitNote(resource),
                 " */",
-                `export type ${names.listQueryType} = Readonly<{ limit: number; offset: number; filter?: ${names.filterType}; sort?: ${names.sortType} }>;`,
+                `export type ${names.listQueryType} = Readonly<{ limit: number; offset: number; after?: ${names.placeType}; filter?: ${names.filterType}; sort?: ${names.sortType} }>;`,
               ]),
           "",
-          ...pageType(names),
+          ...pageType(resource, names, "ours"),
         ]
       : []),
     ...(supports(resource, "create")

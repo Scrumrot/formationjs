@@ -13,12 +13,19 @@ use super::repository::{
 // bound as JSON. So what a column holds becomes what a record says, and back,
 // in one place: these statements.
 
-// A list's statement, whole but for what follows `order by`. A statement has to
+// A list's statement, whole but for what depends on the order it is in: what
+// follows `order by`, and before that the test for the rows that follow a place
+// in that order, which is where the list is read on from. A statement has to
 // be a `&'static str`, so each order a list can be in is joined to the rest
 // where the program is compiled. That takes a macro: `concat!` joins literals,
 // and a constant that holds one is not one.
+//
+// The place is one parameter, as JSON, the last, and null where the list is
+// read from its start. Each side of each comparison is what `order by`
+// compares, the place's put through the same expression as the column's, so a
+// page starts where the order says it does.
 macro_rules! listed {
-    ($order:literal) => {
+    ($after:literal, $order:literal) => {
         concat!(
             r#"select jsonb_build_object(
   'id', "id",
@@ -31,8 +38,10 @@ macro_rules! listed {
   'updatedAt', to_char("updated_at" at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 )
 from "tasks"
-where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
-order by "#,
+where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
+  "#,
+            $after,
+            "\norder by ",
             $order,
             r#"
 limit $13 offset $14"#
@@ -41,7 +50,10 @@ limit $13 offset $14"#
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
-const LIST: &str = listed!(r#"date_trunc('milliseconds', "created_at"), "id""#);
+const LIST: &str = listed!(
+    r#"($15::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))"#,
+    r#"date_trunc('milliseconds', "created_at"), "id""#
+);
 
 const COUNT: &str = r#"select count(*) from "tasks" where ($1::text is null or "title" = $1) and ($2::text is null or "notes" = $2) and ($3::boolean is null or "done" = $3) and ($4::text is null or "priority" = $4) and ($5::date is null or "due_on" >= $5::date) and ($6::date is null or "due_on" <= $6::date) and ($7::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $10::timestamptz)) and ($11::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
@@ -56,30 +68,70 @@ fn listing(sort: Option<TaskSort>) -> &'static str {
     };
 
     match (by, descending) {
-        (TaskSortBy::Id, false) => listed!(r#""id""#),
-        (TaskSortBy::Id, true) => listed!(r#""id" desc"#),
-        (TaskSortBy::Title, false) => listed!(r#""title" collate "C", "id""#),
-        (TaskSortBy::Title, true) => listed!(r#""title" collate "C" desc, "id""#),
-        (TaskSortBy::Notes, false) => listed!(r#""notes" collate "C" nulls last, "id""#),
-        (TaskSortBy::Notes, true) => listed!(r#""notes" collate "C" desc nulls last, "id""#),
-        (TaskSortBy::Done, false) => listed!(r#""done" nulls last, "id""#),
-        (TaskSortBy::Done, true) => listed!(r#""done" desc nulls last, "id""#),
-        (TaskSortBy::Priority, false) => listed!(r#""priority" collate "C" nulls last, "id""#),
-        (TaskSortBy::Priority, true) => listed!(r#""priority" collate "C" desc nulls last, "id""#),
-        (TaskSortBy::DueOn, false) => listed!(r#""due_on"::date nulls last, "id""#),
-        (TaskSortBy::DueOn, true) => listed!(r#""due_on"::date desc nulls last, "id""#),
-        (TaskSortBy::CreatedAt, false) => {
-            listed!(r#"date_trunc('milliseconds', "created_at"), "id""#)
-        }
-        (TaskSortBy::CreatedAt, true) => {
-            listed!(r#"date_trunc('milliseconds', "created_at") desc, "id""#)
-        }
-        (TaskSortBy::UpdatedAt, false) => {
-            listed!(r#"date_trunc('milliseconds', "updated_at"), "id""#)
-        }
-        (TaskSortBy::UpdatedAt, true) => {
-            listed!(r#"date_trunc('milliseconds', "updated_at") desc, "id""#)
-        }
+        (TaskSortBy::Id, false) => listed!(
+            r#"($15::jsonb is null or "id" > ($15::jsonb->>'id')::uuid)"#,
+            r#""id""#
+        ),
+        (TaskSortBy::Id, true) => listed!(
+            r#"($15::jsonb is null or "id" < ($15::jsonb->>'id')::uuid)"#,
+            r#""id" desc"#
+        ),
+        (TaskSortBy::Title, false) => listed!(
+            r#"($15::jsonb is null or ("title" collate "C" > ($15::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($15::jsonb->>'title')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""title" collate "C", "id""#
+        ),
+        (TaskSortBy::Title, true) => listed!(
+            r#"($15::jsonb is null or ("title" collate "C" < ($15::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($15::jsonb->>'title')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""title" collate "C" desc, "id""#
+        ),
+        (TaskSortBy::Notes, false) => listed!(
+            r#"($15::jsonb is null or ("notes" collate "C" > ($15::jsonb->>'notes')::text collate "C" or ("notes" collate "C" is null and ($15::jsonb->>'notes')::text collate "C" is not null) or ("notes" collate "C" is not distinct from ($15::jsonb->>'notes')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""notes" collate "C" nulls last, "id""#
+        ),
+        (TaskSortBy::Notes, true) => listed!(
+            r#"($15::jsonb is null or ("notes" collate "C" < ($15::jsonb->>'notes')::text collate "C" or ("notes" collate "C" is null and ($15::jsonb->>'notes')::text collate "C" is not null) or ("notes" collate "C" is not distinct from ($15::jsonb->>'notes')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""notes" collate "C" desc nulls last, "id""#
+        ),
+        (TaskSortBy::Done, false) => listed!(
+            r#"($15::jsonb is null or ("done" > ($15::jsonb->>'done')::boolean or ("done" is null and ($15::jsonb->>'done')::boolean is not null) or ("done" is not distinct from ($15::jsonb->>'done')::boolean and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""done" nulls last, "id""#
+        ),
+        (TaskSortBy::Done, true) => listed!(
+            r#"($15::jsonb is null or ("done" < ($15::jsonb->>'done')::boolean or ("done" is null and ($15::jsonb->>'done')::boolean is not null) or ("done" is not distinct from ($15::jsonb->>'done')::boolean and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""done" desc nulls last, "id""#
+        ),
+        (TaskSortBy::Priority, false) => listed!(
+            r#"($15::jsonb is null or ("priority" collate "C" > ($15::jsonb->>'priority')::text collate "C" or ("priority" collate "C" is null and ($15::jsonb->>'priority')::text collate "C" is not null) or ("priority" collate "C" is not distinct from ($15::jsonb->>'priority')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""priority" collate "C" nulls last, "id""#
+        ),
+        (TaskSortBy::Priority, true) => listed!(
+            r#"($15::jsonb is null or ("priority" collate "C" < ($15::jsonb->>'priority')::text collate "C" or ("priority" collate "C" is null and ($15::jsonb->>'priority')::text collate "C" is not null) or ("priority" collate "C" is not distinct from ($15::jsonb->>'priority')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""priority" collate "C" desc nulls last, "id""#
+        ),
+        (TaskSortBy::DueOn, false) => listed!(
+            r#"($15::jsonb is null or ("due_on"::date > ($15::jsonb->>'dueOn')::date::date or ("due_on"::date is null and ($15::jsonb->>'dueOn')::date::date is not null) or ("due_on"::date is not distinct from ($15::jsonb->>'dueOn')::date::date and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""due_on"::date nulls last, "id""#
+        ),
+        (TaskSortBy::DueOn, true) => listed!(
+            r#"($15::jsonb is null or ("due_on"::date < ($15::jsonb->>'dueOn')::date::date or ("due_on"::date is null and ($15::jsonb->>'dueOn')::date::date is not null) or ("due_on"::date is not distinct from ($15::jsonb->>'dueOn')::date::date and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#""due_on"::date desc nulls last, "id""#
+        ),
+        (TaskSortBy::CreatedAt, false) => listed!(
+            r#"($15::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "created_at"), "id""#
+        ),
+        (TaskSortBy::CreatedAt, true) => listed!(
+            r#"($15::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($15::jsonb->>'createdAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "created_at") desc, "id""#
+        ),
+        (TaskSortBy::UpdatedAt, false) => listed!(
+            r#"($15::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "updated_at"), "id""#
+        ),
+        (TaskSortBy::UpdatedAt, true) => listed!(
+            r#"($15::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($15::jsonb->>'updatedAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))"#,
+            r#"date_trunc('milliseconds', "updated_at") desc, "id""#
+        ),
     }
 }
 
@@ -188,6 +240,16 @@ impl TaskRepository for PostgresTaskRepository {
         // (`translate`), which no index serves: it reads every row the other tests
         // leave, and no index is written for it. One that would, a trigram index on
         // the folded column, needs an extension this database may not have.
+        // Where the list is read on from, as JSON, and null from its start: every
+        // statement of the list takes it, whichever order it is in. The key goes in
+        // under its own name, beside what the place holds. The total is of every row
+        // the list has, wherever the page starts.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("id".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
         let items: Vec<Json<Task>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.title.as_deref())
             .bind(query.filter.notes.as_deref())
@@ -203,6 +265,7 @@ impl TaskRepository for PostgresTaskRepository {
             .bind(query.contains.notes.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
+            .bind(from)
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
@@ -224,6 +287,7 @@ impl TaskRepository for PostgresTaskRepository {
         Ok(TaskPage {
             items: items.into_iter().map(|Json(record)| record).collect(),
             total: usize::try_from(total).unwrap_or_default(),
+            next: None,
         })
     }
 

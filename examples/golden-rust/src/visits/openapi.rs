@@ -31,11 +31,19 @@ const COLLECTION: &str = r##"{
       {
         "name": "offset",
         "in": "query",
-        "description": "How many to skip.",
+        "description": "How many to skip. Not with `after`, which is another way to say where a page starts.",
         "schema": {
           "type": "integer",
           "minimum": 0,
           "default": 0
+        }
+      },
+      {
+        "name": "after",
+        "in": "query",
+        "description": "Where to read on from: the `next` a page of this list answered, handed back as it came. The visits returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the visits that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` a new one is usually after the place reached, so to watch a list for new ones read on with no `sort` from an earlier `next` and drop what was already seen. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`.",
+        "schema": {
+          "type": "string"
         }
       },
       {
@@ -139,7 +147,7 @@ const COLLECTION: &str = r##"{
         }
       },
       "422": {
-        "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, or an order it cannot be put in. Each issue names the parameter in `path`.",
+        "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
         "content": {
           "application/json": {
             "schema": {
@@ -786,6 +794,10 @@ const SCHEMAS: &str = r##"{
         "type": "integer",
         "minimum": 0,
         "description": "How many there are in all, so a caller can page."
+      },
+      "next": {
+        "type": "string",
+        "description": "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in."
       }
     },
     "required": [

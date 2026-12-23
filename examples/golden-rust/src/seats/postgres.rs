@@ -13,20 +13,29 @@ use super::repository::{
 // bound as JSON. So what a column holds becomes what a record says, and back,
 // in one place: these statements.
 
-// A list's statement, whole but for what follows `order by`. A statement has to
+// A list's statement, whole but for what depends on the order it is in: what
+// follows `order by`, and before that the test for the rows that follow a place
+// in that order, which is where the list is read on from. A statement has to
 // be a `&'static str`, so each order a list can be in is joined to the rest
 // where the program is compiled. That takes a macro: `concat!` joins literals,
 // and a constant that holds one is not one.
+//
+// The place is one parameter, as JSON, the last, and null where the list is
+// read from its start. Each side of each comparison is what `order by`
+// compares, the place's put through the same expression as the column's, so a
+// page starts where the order says it does.
 macro_rules! listed {
-    ($order:literal) => {
+    ($after:literal, $order:literal) => {
         concat!(
             r#"select jsonb_build_object(
   'number', "number",
   'label', "label"
 )
 from "seats"
-where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
-order by "#,
+where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
+  "#,
+            $after,
+            "\norder by ",
             $order,
             r#"
 limit $6 offset $7"#
@@ -35,7 +44,10 @@ limit $6 offset $7"#
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
-const LIST: &str = listed!(r#""number""#);
+const LIST: &str = listed!(
+    r#"($8::jsonb is null or "number" > ($8::jsonb->>'number')::bigint)"#,
+    r#""number""#
+);
 
 const COUNT: &str = r#"select count(*) from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
@@ -50,10 +62,22 @@ fn listing(sort: Option<SeatSort>) -> &'static str {
     };
 
     match (by, descending) {
-        (SeatSortBy::Number, false) => listed!(r#""number""#),
-        (SeatSortBy::Number, true) => listed!(r#""number" desc"#),
-        (SeatSortBy::Label, false) => listed!(r#""label" collate "C" nulls last, "number""#),
-        (SeatSortBy::Label, true) => listed!(r#""label" collate "C" desc nulls last, "number""#),
+        (SeatSortBy::Number, false) => listed!(
+            r#"($8::jsonb is null or "number" > ($8::jsonb->>'number')::bigint)"#,
+            r#""number""#
+        ),
+        (SeatSortBy::Number, true) => listed!(
+            r#"($8::jsonb is null or "number" < ($8::jsonb->>'number')::bigint)"#,
+            r#""number" desc"#
+        ),
+        (SeatSortBy::Label, false) => listed!(
+            r#"($8::jsonb is null or ("label" collate "C" > ($8::jsonb->>'label')::text collate "C" or ("label" collate "C" is null and ($8::jsonb->>'label')::text collate "C" is not null) or ("label" collate "C" is not distinct from ($8::jsonb->>'label')::text collate "C" and "number" > ($8::jsonb->>'number')::bigint)))"#,
+            r#""label" collate "C" nulls last, "number""#
+        ),
+        (SeatSortBy::Label, true) => listed!(
+            r#"($8::jsonb is null or ("label" collate "C" < ($8::jsonb->>'label')::text collate "C" or ("label" collate "C" is null and ($8::jsonb->>'label')::text collate "C" is not null) or ("label" collate "C" is not distinct from ($8::jsonb->>'label')::text collate "C" and "number" > ($8::jsonb->>'number')::bigint)))"#,
+            r#""label" collate "C" desc nulls last, "number""#
+        ),
     }
 }
 
@@ -131,6 +155,16 @@ impl SeatRepository for PostgresSeatRepository {
         // (`translate`), which no index serves: it reads every row the other tests
         // leave, and no index is written for it. One that would, a trigram index on
         // the folded column, needs an extension this database may not have.
+        // Where the list is read on from, as JSON, and null from its start: every
+        // statement of the list takes it, whichever order it is in. The key goes in
+        // under its own name, beside what the place holds. The total is of every row
+        // the list has, wherever the page starts.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("number".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
         let items: Vec<Json<Seat>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.number)
             .bind(query.filter.label.as_deref())
@@ -139,6 +173,7 @@ impl SeatRepository for PostgresSeatRepository {
             .bind(query.contains.label.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
+            .bind(from)
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
@@ -153,6 +188,7 @@ impl SeatRepository for PostgresSeatRepository {
         Ok(SeatPage {
             items: items.into_iter().map(|Json(record)| record).collect(),
             total: usize::try_from(total).unwrap_or_default(),
+            next: None,
         })
     }
 

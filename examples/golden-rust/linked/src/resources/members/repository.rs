@@ -11,9 +11,12 @@ use super::model::{Member, MemberInput, MemberKey};
 
 /// What a list is narrowed to: the records that hold exactly these values. A
 /// field that is `None` narrows nothing.
+/// A uuid is the same value in any case: it is compared as the number it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemberFilter {
     pub name: Option<String>,
+    pub team_id: Option<String>,
+    pub mentor_id: Option<String>,
     pub badge_code: Option<String>,
     pub desk_number: Option<i64>,
 }
@@ -91,13 +94,39 @@ pub struct MemberSort {
     pub descending: bool,
 }
 
+/// A place in a list: the record a page ended at, cut down to what the list's
+/// order reads of it. Its key, and in `held` what it holds in the field the list
+/// is sorted by, as the JSON it is sent as and under the name it is sent by. A
+/// field that is not there is one the record holds nothing in, or one the order
+/// does not read.
+///
+/// The records that follow a place are the ones the order puts after it, and
+/// the record it was cut from need not still be there: a place is compared as
+/// a record is. So a list read from one place to the next shows once every
+/// record that was there throughout. One written meanwhile is shown where the
+/// order puts it after the place reached, and not where it puts it before.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemberPlace {
+    pub key: MemberKey,
+    pub held: serde_json::Map<String, Value>,
+}
+
 /// Which slice a list returns, of which records and in what order: all of them
 /// when the filter, the ranges and `contains` are their defaults, and in the list's own order when `sort` is
 /// `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `after` is a place in that order, and the slice is then of the records that
+/// follow it: `offset` counts from there, and the page's `total` is still of
+/// every record the list was narrowed to.
+///
+/// `limit` is how many records to return, which is not always the page a caller
+/// asked for: the handlers ask for one more than a page shows, and that it came
+/// back is how they know a page follows.
+#[derive(Debug, Clone, PartialEq)]
 pub struct MemberListQuery {
     pub limit: usize,
     pub offset: usize,
+    pub after: Option<MemberPlace>,
     pub filter: MemberFilter,
     pub ranges: MemberRanges,
     pub contains: MemberContains,
@@ -109,10 +138,16 @@ pub struct MemberListQuery {
 /// statements: a record stored or deleted between them is counted and not
 /// listed, or listed and not counted. The total says how far a list goes, and
 /// is not a number to settle anything by.
+///
+/// `next`, where there is one, is a cursor: where the page after this one
+/// starts, to be handed back as `after`. The handlers make it, from the last
+/// record of a page that a record follows, and a repository answers `None`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MemberPage {
     pub items: Vec<Member>,
     pub total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// What a create came to. The server mints the key, so there is one answer
@@ -340,6 +375,8 @@ fn found_in(held: Option<&str>, asked: Option<&str>) -> bool {
 /// value: a record that leaves the field out holds none, as in a database, where
 /// nothing is equal to a blank. Compared as the JSON a record is sent as, so
 /// that it is one comparison whatever type holds the field.
+/// A uuid is equal to the same uuid in any case, as in a database, which
+/// compares the number it is.
 ///
 /// And whether it is in every range the list was narrowed to, read off the
 /// same JSON.
@@ -367,6 +404,16 @@ fn holds(
         .name
         .as_ref()
         .is_none_or(|value| held.get("name") == Some(&Value::from(value.as_str())))
+        && filter.team_id.as_ref().is_none_or(|value| {
+            held.get("teamId")
+                .and_then(Value::as_str)
+                .is_some_and(|held| held.eq_ignore_ascii_case(value))
+        })
+        && filter.mentor_id.as_ref().is_none_or(|value| {
+            held.get("mentorId")
+                .and_then(Value::as_str)
+                .is_some_and(|held| held.eq_ignore_ascii_case(value))
+        })
         && filter
             .badge_code
             .as_ref()
@@ -454,8 +501,9 @@ fn held_in(record: &Member, name: &str) -> Option<Value> {
 /// `order by` has for it. They are what two records hold, as JSON.
 fn compared(by: MemberSortBy, left: &Value, right: &Value) -> Ordering {
     match by {
-        // A uuid, by its text. A record holds one in lower case, where the order of
-        // the text is the order of the number a database compares.
+        // A uuid, by its text in lower case, where the order of the text is the order
+        // of the number a database compares. A record holds one so, and the list puts
+        // a place's in lower case before any is compared.
         MemberSortBy::Id | MemberSortBy::TeamId | MemberSortBy::MentorId => {
             left.as_str().cmp(&right.as_str())
         }
@@ -491,16 +539,57 @@ fn sorted(records: Vec<&Member>, sort: MemberSort) -> Vec<&Member> {
         .collect();
 
     // The records arrive in key order, and this sort leaves what it calls equal in
-    // the order it found them. So for the largest first it is the comparison of
-    // two values that is turned round and never the list: turned round whole, the
-    // blanks would come first and equal records in the order of their keys
-    // backwards.
-    keyed.sort_by(|(left, _), (right, _)| match (left, right) {
+    // the order it found them.
+    keyed.sort_by(|(left, _), (right, _)| in_order(sort, left.as_ref(), right.as_ref()));
+    keyed.into_iter().map(|(_, record)| record).collect()
+}
+
+/// What two records hold in the field a list is sorted by, in the order asked
+/// for: one that holds nothing after one that does, both ways.
+///
+/// For the largest first it is the comparison of two values that is turned
+/// round and never a list: turned round whole, the blanks would come first and
+/// equal records in the order of their keys backwards.
+fn in_order(sort: MemberSort, left: Option<&Value>, right: Option<&Value>) -> Ordering {
+    match (left, right) {
         (Some(left), Some(right)) if sort.descending => compared(sort.by, right, left),
         (Some(left), Some(right)) => compared(sort.by, left, right),
         _ => left.is_none().cmp(&right.is_none()),
-    });
-    keyed.into_iter().map(|(_, record)| record).collect()
+    }
+}
+
+/// What a place holds in a field, read as `held_in` reads a record: its key
+/// under the key's name, and `None` where it holds nothing.
+fn placed_in(place: &MemberPlace, name: &str) -> Option<Value> {
+    if name == "id" {
+        Some(Value::from(place.key.as_str()))
+    } else {
+        place
+            .held
+            .get(name)
+            .filter(|value| !value.is_null())
+            .cloned()
+    }
+}
+
+/// Whether a record follows a place in the order a list is in: whether the
+/// order puts the place before it. By the comparisons the list is sorted by, the
+/// place standing where a record would, so that where a page starts cannot
+/// disagree with the order the pages are in. Then by key, smallest first
+/// whichever way the rest are going, which is the order the map holds its
+/// records in.
+fn follows(place: &MemberPlace, record: &Member, sort: Option<MemberSort>) -> bool {
+    let before = match sort {
+        Some(sort) => in_order(
+            sort,
+            placed_in(place, sort.by.name()).as_ref(),
+            held_in(record, sort.by.name()).as_ref(),
+        ),
+        // The list's own order is the order of its keys.
+        None => Ordering::Equal,
+    };
+
+    before.then_with(|| place.key.cmp(&record.id)) == Ordering::Less
 }
 
 /// Members held in memory: for tests, and for running the routes before a
@@ -569,6 +658,30 @@ impl MemberRepository for MemoryMemberRepository {
             all = sorted(all, sort);
         }
 
+        // What follows a place is what the list's own comparisons put after it.
+        if let Some(place) = &query.after {
+            // Every uuid in it in lower case first, as every record here holds its own:
+            // the key where it is one, and one held in the field the list is sorted by.
+            // A place is whatever the caller wrote, and a uuid in capitals is the same
+            // uuid: a database compares the number, and text compared as it came would
+            // put every capital before every small letter.
+            let mut held = place.held.clone();
+
+            if let Some(Value::String(text)) = held.get_mut("teamId") {
+                text.make_ascii_lowercase();
+            }
+            if let Some(Value::String(text)) = held.get_mut("mentorId") {
+                text.make_ascii_lowercase();
+            }
+
+            let place = MemberPlace {
+                key: place.key.to_ascii_lowercase(),
+                held,
+            };
+
+            all.retain(|record| follows(&place, record, query.sort));
+        }
+
         Ok(MemberPage {
             items: all
                 .into_iter()
@@ -577,6 +690,7 @@ impl MemberRepository for MemoryMemberRepository {
                 .cloned()
                 .collect(),
             total,
+            next: None,
         })
     }
 

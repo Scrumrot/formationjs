@@ -52,8 +52,14 @@ export type ProductSort = Readonly<{
  * statements: a record stored or deleted between them is counted and not
  * listed, or listed and not counted. The total says how far a list goes, and
  * is not a number to settle anything by.
+ *
+ * `next`, where there is one, is a cursor: where the page after this one
+ * starts, to be handed back as `after`. Formation's own routes answer one
+ * exactly when a record follows this page in the order the list is in. They
+ * make it, from the last record of the page, and a repository answers a page
+ * without one.
  */
-export type ProductPage = Readonly<{ items: readonly Product[]; total: number }>;
+export type ProductPage = Readonly<{ items: readonly Product[]; total: number; next?: string }>;
 
 /**
  * One thing wrong with a request: a value in its body, at the dotted path a

@@ -1144,7 +1144,7 @@ describe("what narrows a list", () => {
     // `sort` is read by its own reader, and is not one more name the list
     // does not have.
     expect(handlers).toContain(
-      'if !matches!(name.as_str(), "limit" | "offset" | "sort") && !asked.contains(&name.as_str()) {',
+      'if !matches!(name.as_str(), "limit" | "offset" | "after" | "sort") && !asked.contains(&name.as_str()) {',
     );
     expect(handlers).not.toContain("FILTERS");
     expect(handlers).not.toContain("OrderFilter");
@@ -1152,9 +1152,10 @@ describe("what narrows a list", () => {
     expect(repository).not.toContain("OrderRange");
     expect(repository).not.toContain("fn holds");
     expect(repository).not.toContain("fn within");
-    // No text to hold, so the query is two numbers and a sort, and still `Copy`.
+    // No filter to hold, so the query is two numbers, a place and a sort. A
+    // place holds JSON, so the query is cloned and not `Copy`.
     expect(repository).toContain(
-      "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct OrderListQuery {\npub limit: usize,\npub offset: usize,\npub sort: Option<OrderSort>,\n}",
+      "#[derive(Debug, Clone, PartialEq)]\npub struct OrderListQuery {\npub limit: usize,\npub offset: usize,\npub after: Option<OrderPlace>,\npub sort: Option<OrderSort>,\n}",
     );
   });
 
@@ -1239,6 +1240,7 @@ describe("what narrows a list to a range", () => {
         "pub struct OrderListQuery {",
         "pub limit: usize,",
         "pub offset: usize,",
+        "pub after: Option<OrderPlace>,",
         "pub filter: OrderFilter,",
         "pub ranges: OrderRanges,",
         "pub contains: OrderContains,",
@@ -1252,14 +1254,25 @@ describe("what narrows a list to a range", () => {
     );
   });
 
-  it("keeps the query `Eq` where no range is of fractions", () => {
+  it("keeps the ranges `Eq` where none is of fractions, and the query never", () => {
     const repository = fileOf(emit([field("lineCount", whole)]), "repository.rs");
 
     expect(repository).toContain(
       "#[derive(Debug, Clone, Default, PartialEq, Eq)]\npub struct OrderRanges {",
     );
+    // The query holds a place, and a place holds what a record holds in the
+    // field a list is sorted by, as JSON: a fraction is among what that can be,
+    // whatever the ranges are of. So it is compared and not `Eq`, and it is
+    // cloned and not `Copy`.
+    expect(repository).toContain("#[derive(Debug, Clone, PartialEq)]\npub struct OrderListQuery {");
     expect(repository).toContain(
-      "#[derive(Debug, Clone, PartialEq, Eq)]\npub struct OrderListQuery {",
+      [
+        "#[derive(Debug, Clone, PartialEq)]",
+        "pub struct OrderPlace {",
+        "pub key: OrderKey,",
+        "pub held: serde_json::Map<String, Value>,",
+        "}",
+      ].join("\n"),
     );
   });
 
@@ -1352,7 +1365,7 @@ describe("what narrows a list to a range", () => {
     );
     expect(repository).toContain(".filter(|record| holds(&query.ranges, record))");
     expect(repository).toContain(
-      "pub offset: usize,\npub ranges: OrderRanges,\npub sort: Option<OrderSort>,\n}",
+      "pub offset: usize,\npub after: Option<OrderPlace>,\npub ranges: OrderRanges,\npub sort: Option<OrderSort>,\n}",
     );
     expect(handlers).toContain("let (ranges, mut issues) = narrowed(query);");
     expect(handlers).toContain(
@@ -1560,6 +1573,400 @@ describe("what narrows a list to the text a field contains", () => {
   });
 });
 
+describe("a list narrowed by a uuid, and read on from a cursor", () => {
+  // That the two languages *answer alike*, cursor for cursor, is asked of the
+  // running services (examples/golden-rust/spec/agreement.test.ts). These are
+  // the lines of the emitter a different answer would have to change.
+  const uuid: FieldShape = { kind: "string", format: "uuid" };
+  const instant: FieldShape = { kind: "date", time: true, encoding: "iso-string" };
+  // Text held to a length, so that a list sorted by it has a cursor.
+  const short: FieldShape = { kind: "string", max: { value: 80 } };
+  const emitted = emit([
+    field("status", short),
+    field("thread", uuid, { optional: true }),
+    field("price", { kind: "number", integer: false }, { optional: true }),
+    field("createdAt", instant, { readOnly: true }),
+  ]);
+  const handlers = fileOf(emitted, "handlers.rs");
+  const repository = fileOf(emitted, "repository.rs");
+
+  it("reads a uuid or refuses it, and compares it in either case", () => {
+    expect(handlers).toContain(
+      [
+        '"thread" => match uuid_of(value) {',
+        "Some(value) => filter.thread = Some(value),",
+        'None => return Some("Must be a uuid"),',
+        "},",
+      ].join("\n"),
+    );
+    expect(handlers).toContain("is_uuid.then(|| raw.to_ascii_lowercase())");
+    expect(repository).toContain(
+      '&& filter.thread.as_ref().is_none_or(|value| held.get("thread").and_then(Value::as_str).is_some_and(|held| held.eq_ignore_ascii_case(value)))',
+    );
+  });
+
+  it("asks for one record more than the page, shows the page, and says `next` where one came", () => {
+    expect(handlers).toContain("limit: if csv { limit } else { limit + 1 },");
+    expect(handlers).toContain(
+      [
+        "let next = (page.items.len() > limit)",
+        ".then(|| page.items.get(limit - 1))",
+        ".flatten()",
+        ".and_then(|last| cursor_of(sort, last));",
+        "",
+        "page.items.truncate(limit);",
+        "page.next = next;",
+      ].join("\n"),
+    );
+    // Left out of the JSON where there is none, as the TypeScript page leaves it out.
+    expect(repository).toContain(
+      [
+        "pub struct OrderPage {",
+        "pub items: Vec<Order>,",
+        "pub total: usize,",
+        '#[serde(skip_serializing_if = "Option::is_none")]',
+        "pub next: Option<String>,",
+        "}",
+      ].join("\n"),
+    );
+    expect(repository).toContain("next: None,");
+  });
+
+  it("spells a cursor as the TypeScript routes do: the order, the key, what the order reads", () => {
+    expect(handlers).toContain(
+      [
+        "match sort {",
+        'None => vec!["createdAt"],',
+        'Some(sort) if sort.by.name() == "id" => Vec::new(),',
+        "Some(sort) => vec![sort.by.name()],",
+        "}",
+      ].join("\n"),
+    );
+    expect(handlers).toContain('Value::from(format!("{sign}{}", sort.by.name()))');
+    // Its numbers as JavaScript writes them: serde_json would write a whole
+    // number held as a fraction as `12.0`, and the same page a different `next`.
+    expect(handlers).toContain(
+      [
+        "Some(",
+        "json_text(&Value::Array(listed))",
+        ".bytes()",
+        '.map(|byte| format!("{byte:02x}"))',
+        ".collect(),",
+        ")",
+      ].join("\n"),
+    );
+    expect(handlers).not.toContain("Value::Array(listed)\n.to_string()");
+    // Read back as strictly: lower-case pairs, and a list of plain values.
+    expect(handlers).toContain(
+      "&& text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));",
+    );
+    expect(handlers).toContain(
+      "&& !listed.iter().any(|value| value.is_array() || value.is_object()) =>",
+    );
+  });
+
+  it("holds every value of a cursor to what a record could hold there", () => {
+    expect(handlers).toContain(
+      [
+        "match name {",
+        '"createdAt" => value.as_str().and_then(instant).map(Value::from),',
+        "\"status\" => value.as_str().filter(|text| !text.contains('\\0')).map(Value::from),",
+        '"thread" => value.as_str().and_then(uuid_of).map(Value::from),',
+        '"price" => value.is_number().then(|| value.clone()),',
+        "_ => None,",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("refuses a cursor given twice, with an offset, unreadable, or made under another order", () => {
+    const at = (text: string): number => handlers.indexOf(text);
+    const refused = (message: string): string => `return Err(refused("${message}"));`;
+
+    expect(at(refused("Given more than once"))).toBeGreaterThan(-1);
+    expect(at(refused("Given more than once"))).toBeLessThan(
+      at(refused("Cannot be given with offset")),
+    );
+    expect(at(refused("Cannot be given with offset"))).toBeLessThan(
+      at(refused("Not a cursor this list gave")),
+    );
+    expect(at(refused("Not a cursor this list gave"))).toBeLessThan(
+      at(refused("Made for another order than the one asked for")),
+    );
+    expect(handlers).toContain(
+      "/// A cursor is not signed, and that is deliberate. It names a place",
+    );
+  });
+
+  it("finds what follows a place by the comparisons the list is sorted by", () => {
+    expect(repository).toContain(
+      [
+        "fn follows(place: &OrderPlace, record: &Order, sort: Option<OrderSort>) -> bool {",
+        "let before = match sort {",
+        "Some(sort) => in_order(",
+        "sort,",
+        "placed_in(place, sort.by.name()).as_ref(),",
+        "held_in(record, sort.by.name()).as_ref(),",
+        "),",
+        "None => made_at(place).cmp(&made(record)),",
+        "};",
+        "",
+        "before.then_with(|| place.key.cmp(&record.id)) == Ordering::Less",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("puts every uuid a place holds in lower case before it is compared, whatever the key is", () => {
+    const folded = (key: string, held: string): string =>
+      [
+        "let mut held = place.held.clone();",
+        "",
+        'if let Some(Value::String(text)) = held.get_mut("thread") {',
+        "text.make_ascii_lowercase();",
+        "}",
+        "",
+        "let place = OrderPlace {",
+        key,
+        held,
+        "};",
+        "",
+        "all.retain(|record| follows(&place, record, query.sort));",
+      ].join("\n");
+    const keyed = (shape: FieldShape, ...fields: readonly FieldNode[]): string =>
+      fileOf(emit([field("sku", shape), ...fields], { key: "sku" }), "repository.rs");
+    const thread = field("thread", uuid, { optional: true });
+
+    // A uuid key and a uuid the list can be sorted by: a place is whatever the
+    // caller wrote, a record holds both in lower case, and Postgres compares
+    // the number. The key alone was folded once, and a list sorted by
+    // `thread` then put a place's capitals before every record's small
+    // letters, which no other repository does.
+    expect(repository).toContain(folded("key: place.key.to_ascii_lowercase(),", "held,"));
+    // The same uuid under a key that is not one. Text is cloned and a whole
+    // number copied: neither has a case.
+    expect(keyed(short, thread)).toContain(folded("key: place.key.clone(),", "held,"));
+    expect(keyed(whole, thread)).toContain(folded("key: place.key,", "held,"));
+    // A uuid key and no other uuid: the key is all there is to fold.
+    expect(fileOf(emit([field("status", short)]), "repository.rs")).toContain(
+      [
+        "let place = OrderPlace {",
+        "key: place.key.to_ascii_lowercase(),",
+        "held: place.held.clone(),",
+        "};",
+        "",
+        "all.retain(|record| follows(&place, record, query.sort));",
+      ].join("\n"),
+    );
+    // No uuid anywhere in a place: it is compared as it came.
+    expect(keyed(short, field("status", short))).toContain(
+      "if let Some(place) = &query.after {\nall.retain(|record| follows(place, record, query.sort));\n}",
+    );
+    // In place and by ASCII: `to_lowercase` folds far more than a uuid has.
+    expect(repository).not.toContain("to_lowercase()");
+  });
+
+  it("makes no cursor for a list sorted by text with no small maximum, and refuses one there", () => {
+    const long = fileOf(
+      emit([field("status", short), field("notes", text), field("body", text)]),
+      "handlers.rs",
+    );
+    const at = (found: string): number => long.indexOf(found);
+    const refused = (message: string): string => `return Err(refused("${message}"));`;
+
+    expect(long).toContain(
+      [
+        "fn offset_only(sort: Option<OrderSort>) -> bool {",
+        'sort.is_some_and(|sort| matches!(sort.by.name(), "notes" | "body"))',
+        "}",
+      ].join("\n"),
+    );
+    // Asked after an `offset` beside it, and before the cursor is read at all.
+    expect(long).toContain(
+      [
+        "if offset_only(sort) {",
+        refused("Cannot be given in this order, which is read on by offset"),
+        "}",
+      ].join("\n"),
+    );
+    expect(at(refused("Cannot be given with offset"))).toBeLessThan(at("if offset_only(sort) {"));
+    expect(at("if offset_only(sort) {")).toBeLessThan(
+      at("let Some(read) = cursor_in(value) else {"),
+    );
+    expect(long).toContain("let next = (page.items.len() > limit && !offset_only(sort))");
+    // And no record more than the page is asked for there: no `next` will be
+    // said, so one would be read and dropped.
+    expect(long).toContain("limit: if csv || offset_only(sort) { limit } else { limit + 1 },");
+    expect(long).not.toContain("limit: if csv { limit } else { limit + 1 },");
+    // One such field is asked for as itself.
+    expect(fileOf(emit([field("notes", text)]), "handlers.rs")).toContain(
+      'sort.is_some_and(|sort| sort.by.name() == "notes")',
+    );
+    // And nothing asks where every order has a cursor.
+    expect(handlers).not.toContain("offset_only");
+    expect(handlers).not.toContain("which is read on by offset");
+  });
+
+  it("writes and reads no cursor where the key is text with no small maximum, and refuses `after`", () => {
+    const keyed = emit(
+      [
+        field("slug", text),
+        field("status", short),
+        field("createdAt", instant, { readOnly: true }),
+      ],
+      { key: "slug" },
+    );
+    const routes = fileOf(keyed, "handlers.rs");
+
+    // All that is left of reading on: `after` refused, in the words and the
+    // order every list with no cursor refuses it in.
+    expect(routes).toContain(
+      [
+        "fn after_of(query: &[(String, String)]) -> Option<OrderIssue> {",
+        "let given = query",
+        ".iter()",
+        '.filter(|(name, _)| name == "after")',
+        ".count();",
+        "let message = match given {",
+        "0 => None,",
+        '1 if first(query, "offset").is_some() => {',
+        'Some("Cannot be given with offset")',
+        "}",
+        '1 => Some("Cannot be given in this order, which is read on by offset"),',
+        '_ => Some("Given more than once"),',
+        "}?;",
+      ].join("\n"),
+    );
+    expect(routes).toContain(
+      ["if let Some(unplaced) = after_of(query) {", "issues.push(unplaced);", "}"].join("\n"),
+    );
+    // The page a caller asked for and no record more, never from a place,
+    // and answered as the repository answered it.
+    expect(routes).toContain(
+      [
+        "let page = repository",
+        ".list(OrderListQuery {",
+        "limit,",
+        'offset: whole_number(first(query, "offset"), 0),',
+        "// Never from a place: this list has no cursor to have named one (`after_of`).",
+        "after: None,",
+      ].join("\n"),
+    );
+    expect(routes).not.toContain("limit + 1");
+    // Neither summary offers what every request for it is refused: the
+    // handlers' says an offset and no cursor, and the routes' `?offset` alone.
+    expect(routes).toContain(
+      "//   list     200 with a page: limit (1 to 200, default 50), from an offset, narrowed by its filters, in the order `sort` asks for",
+    );
+    expect(routes).not.toContain("after a cursor");
+    expect(fileOf(keyed, "routes.rs")).toContain("?offset, ?sort, and its filters");
+    expect(fileOf(keyed, "routes.rs")).not.toContain("?after");
+    expect(routes).not.toContain("page.next");
+    expect(routes).not.toContain("page.items.truncate");
+    // Nothing that makes a cursor or takes one apart: a function nothing
+    // calls is a warning, and a warning is an error where this is checked.
+    [
+      "fn cursor_of",
+      "fn cursor_in",
+      "fn place_in",
+      "fn placed",
+      "fn held_under",
+      "fn order_of",
+      "fn offset_only",
+      "OrderPlace",
+    ].forEach((name) => expect(routes, name).not.toContain(name));
+    // A page has no `next` to leave empty. The Postgres repository's page
+    // is held to the same in its own file of tests.
+    expect(fileOf(keyed, "repository.rs")).toContain(
+      ["pub struct OrderPage {", "pub items: Vec<Order>,", "pub total: usize,", "}"].join("\n"),
+    );
+    expect(fileOf(keyed, "repository.rs")).not.toContain("next: None,");
+    // The repository still reads on from a place, for code that calls it.
+    expect(fileOf(keyed, "repository.rs")).toContain("pub after: Option<OrderPlace>,");
+    expect(fileOf(keyed, "repository.rs")).toContain(
+      "/// `limit` is how many records to return. The handlers never ask with `after`",
+    );
+    // A key held to the cap is a key with a cursor, as it was.
+    const capped = emit(
+      [field("slug", { kind: "string", max: { value: 256 } }), field("status", short)],
+      { key: "slug" },
+    );
+
+    expect(fileOf(capped, "handlers.rs")).toContain(
+      "fn cursor_of(sort: Option<OrderSort>, record: &Order) -> Option<String> {",
+    );
+    expect(fileOf(capped, "handlers.rs")).not.toContain("offset_only");
+    expect(fileOf(capped, "repository.rs")).toContain("pub next: Option<String>,");
+  });
+
+  it("says where a new record lands in the list's own order, by what stamps a record", () => {
+    const said = (...stamps: readonly FieldNode[]): string =>
+      fileOf(emit([field("status", short), ...stamps]), "handlers.rs");
+    const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+    const usually = "/// a new record is usually after the place reached and not always, since two";
+    const again = [
+      "/// the largest. So this list is watched for new records by reading it again,",
+      "/// and not by reading on from a place that was kept.",
+    ].join("\n");
+
+    // Stamped with the moment it was made, a new record is last, usually.
+    expect(handlers).toContain(usually);
+    expect(handlers).not.toContain("lands anywhere");
+    // With no stamp the list is in the order of its keys, and a new key is
+    // as likely before a place as after it: the advice to read on from an
+    // earlier place was untrue of such a list.
+    expect(said()).toContain(
+      "/// a new record lands anywhere. That order is the key alone, since no record",
+    );
+    expect(said()).toContain(again);
+    expect(said()).not.toContain(usually);
+    // Stamped with a day only, it is so among the records of its day.
+    expect(said(field("createdOn", day, { readOnly: true }))).toContain(
+      "/// a new record is anywhere among those of its day. That order goes by the day",
+    );
+    expect(said(field("createdOn", day, { readOnly: true }))).toContain(again);
+  });
+
+  it("keeps the place's name from a nested type that would have had it", () => {
+    // An object or a choice in a field called `place`, and the items of a list
+    // called `places`, would each be `OrderPlace`: what the repository calls
+    // where a list is read on from. The nested type is numbered, as one named
+    // for any other type of the module is, and the name it gets is held here
+    // because a project's own code may name it.
+    const room: FieldShape = {
+      kind: "object",
+      fields: [{ ...field("room", text), path: ["place", "room"] }],
+    };
+    const nested = emit([field("place", room)]);
+
+    expect(fileOf(nested, "model.rs")).toContain("pub struct OrderPlace2 {");
+    expect(fileOf(nested, "model.rs")).toContain("pub place: OrderPlace2,");
+    expect(fileOf(nested, "repository.rs")).toContain(
+      "pub struct OrderPlace {\npub key: OrderKey,",
+    );
+    expect(fileOf(emit([field("place", options("here", "there"))]), "model.rs")).toContain(
+      "pub enum OrderPlace2 {",
+    );
+    expect(fileOf(emit([field("places", { kind: "array", of: room })]), "model.rs")).toContain(
+      "pub places: Vec<OrderPlace2>,",
+    );
+    // Numbered where nothing is listed too, and no place is declared: the
+    // names a module keeps are the same whatever its operations, so adding a
+    // list later renames nothing.
+    expect(
+      fileOf(emit([field("place", room)], { operations: ["read", "create"] }), "model.rs"),
+    ).toContain("pub struct OrderPlace2 {");
+  });
+
+  it("has none of it where nothing is listed", () => {
+    const unlisted = emit([field("status", text)], { operations: ["read", "create"] });
+
+    expect(fileOf(unlisted, "handlers.rs")).not.toContain("cursor_of");
+    expect(fileOf(unlisted, "handlers.rs")).not.toContain("after_of");
+    expect(fileOf(unlisted, "repository.rs")).not.toContain("OrderPlace");
+  });
+});
+
 describe("what puts a list in order", () => {
   // Whether the order is *the one the TypeScript output and a database give*
   // is asked of the running services, for every field both ways
@@ -1620,13 +2027,19 @@ describe("what puts a list in order", () => {
     const repository = fileOf(sortable, "repository.rs");
 
     expect(repository).toContain(".map(|record| (held_in(record, sort.by.name()), record))");
+    // One comparison, by which a list is sorted and a place is found in it.
+    expect(repository).toContain(
+      "keyed.sort_by(|(left, _), (right, _)| in_order(sort, left.as_ref(), right.as_ref()));",
+    );
     expect(repository).toContain(
       [
-        "keyed.sort_by(|(left, _), (right, _)| match (left, right) {",
+        "fn in_order(sort: OrderSort, left: Option<&Value>, right: Option<&Value>) -> Ordering {",
+        "match (left, right) {",
         "(Some(left), Some(right)) if sort.descending => compared(sort.by, right, left),",
         "(Some(left), Some(right)) => compared(sort.by, left, right),",
         "_ => left.is_none().cmp(&right.is_none()),",
-        "});",
+        "}",
+        "}",
       ].join("\n"),
     );
     expect(repository).not.toContain(".rev()");
@@ -1641,11 +2054,22 @@ describe("what puts a list in order", () => {
     expect(stamped).toContain(
       [
         "match query.sort {",
-        "// The list's own order: oldest first. A stamp is text in one spelling, so it",
-        "// orders as the instant it is; records made in the same millisecond stay in",
-        "// key order, which is the order the map already has them in.",
-        "None => all.sort_by(|left, right| left.created_at.cmp(&right.created_at)),",
+        "// The list's own order: oldest first (`made`). Records made in the same",
+        "// millisecond stay in key order, which is the order the map already has them",
+        "// in.",
+        "None => all.sort_by(|left, right| made(left).cmp(&made(right))),",
         "Some(sort) => all = sorted(all, sort),",
+        "}",
+      ].join("\n"),
+    );
+    // What that order reads of a record is in one function, which a place is
+    // read by too: a stamp is text in one spelling, and orders as the instant.
+    expect(stamped).toContain(
+      [
+        "fn made(record: &Order) -> [(bool, Option<&str>); 1] {",
+        "[",
+        "(false, Some(record.created_at.as_str())),",
+        "]",
         "}",
       ].join("\n"),
     );
@@ -1803,11 +2227,23 @@ describe("what puts a list in order", () => {
     const narrowed = fileOf(sortable, "handlers.rs");
     const unnarrowed = fileOf(emit([field("lines", { kind: "array", of: text })]), "handlers.rs");
     const joined = [
-      "// What is wrong with what narrows the list, then what is wrong with its order.",
-      "let sort = sort_of(query).unwrap_or_else(|unsorted| {",
-      "issues.push(unsorted);",
+      "// What is wrong with what narrows the list, then what is wrong with its order,",
+      "// then with where it is read on from. A place is a place in an order, so where",
+      "// the order asked for was refused there is none to read it in, and what is",
+      "// wrong with the order is said alone.",
+      "let (sort, after) = match sort_of(query) {",
+      "Ok(sort) => (",
+      "sort,",
+      "after_of(query, sort).unwrap_or_else(|unplaced| {",
+      "issues.push(unplaced);",
       "None",
-      "});",
+      "}),",
+      "),",
+      "Err(unsorted) => {",
+      "issues.push(unsorted);",
+      "(None, None)",
+      "}",
+      "};",
       "",
       "if !issues.is_empty() {",
       "return Ok(OrderAnswer::Refused(OrderProblem::Invalid { issues }));",
@@ -1818,16 +2254,18 @@ describe("what puts a list in order", () => {
     expect(narrowed).toContain(
       "fn narrowed(query: &[(String, String)]) -> (OrderFilter, OrderRanges, Vec<OrderIssue>) {",
     );
-    expect(narrowed).toContain("filter,\nranges,\nsort,\n})");
+    expect(narrowed).toContain("after,\nfilter,\nranges,\nsort,\n})");
     expect(unnarrowed).toContain(`let mut issues = unanswerable(query);\n${joined}`);
-    expect(unnarrowed).toContain('offset: whole_number(first(query, "offset"), 0),\nsort,\n})');
+    expect(unnarrowed).toContain(
+      'offset: whole_number(first(query, "offset"), 0),\nafter,\nsort,\n})',
+    );
   });
 
   it("says in the summaries that a list is sorted", () => {
     expect(fileOf(sortable, "handlers.rs")).toContain(
-      "//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have",
+      "//   list     200 with a page: limit (1 to 200, default 50), from an offset or after a cursor, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have",
     );
-    expect(fileOf(sortable, "routes.rs")).toContain("?offset, ?sort, and its filters");
+    expect(fileOf(sortable, "routes.rs")).toContain("?offset or ?after, ?sort, and its filters");
   });
 
   it("sorts a list that is all a resource has", () => {

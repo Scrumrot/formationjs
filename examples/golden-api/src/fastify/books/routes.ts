@@ -450,7 +450,7 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  *     app.register(createBookRoutes(repository, audit), { prefix: "/books" });
  *
- *   GET    /          a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
+ *   GET    /          a page of records: ?limit (1 to 200, default 50), ?offset or ?after, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:bookKey  one record, with its version as its ETag, or 404
  *   POST   /          create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none
  *   PUT    /:bookKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412

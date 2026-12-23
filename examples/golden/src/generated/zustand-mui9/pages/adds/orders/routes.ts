@@ -472,7 +472,7 @@ const arrival = (c: Context): Arrived => {
  *
  *     app.route("/orders", createOrderRoutes(repository, audit));
  *
- *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
+ *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset or ?after, ?sort, and its filters; as CSV for an Accept of text/csv
  *   POST   /           create from a JSON body: 201 with a Location, or 422 with issues; from a text/csv one, every record or none
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.

@@ -6,6 +6,7 @@ export { createMemoryTeamRepository } from "./repository";
 export type {
   TeamFilter,
   TeamSort,
+  TeamPlace,
   TeamListQuery,
   TeamPage,
   TeamCreateResult,

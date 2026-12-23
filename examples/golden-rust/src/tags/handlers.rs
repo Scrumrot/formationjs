@@ -1324,6 +1324,33 @@ fn sort_of(query: &[(String, String)]) -> Result<Option<TagSort>, TagIssue> {
         .ok_or_else(|| refused("Not something this list can be sorted by"))
 }
 
+/// What is wrong with a query that asks to be read on from a cursor (`after`),
+/// which is that it asks: this list has no cursor, in any order. A cursor holds
+/// the key of the record a page ended at, all of it, and comes back in a URL.
+/// The key here is text with no maximum length, or one over 256 characters,
+/// so a `next` could be longer than a request's head may be, which a server
+/// refuses before any route runs. So no page says a `next`, whether or not a
+/// record follows it, and the list is read on by `offset`, as far as `total`.
+///
+/// Refused, and not passed over: a list from the start looks exactly like the
+/// page that was asked for. And in the words every order with no cursor is
+/// refused in, by every generator's routes: given twice, given with an
+/// `offset`, and then that this list is read on by `offset`.
+fn after_of(query: &[(String, String)]) -> Option<TagIssue> {
+    let given = query.iter().filter(|(name, _)| name == "after").count();
+    let message = match given {
+        0 => None,
+        1 if first(query, "offset").is_some() => Some("Cannot be given with offset"),
+        1 => Some("Cannot be given in this order, which is read on by offset"),
+        _ => Some("Given more than once"),
+    }?;
+
+    Some(TagIssue {
+        path: "after".to_string(),
+        message: message.to_string(),
+    })
+}
+
 /// The parameters this list is narrowed by.
 ///
 /// One that ends `.contains` is text the field named before it contains, A to
@@ -1395,7 +1422,8 @@ fn narrowed(query: &[(String, String)]) -> (TagFilter, TagContains, Vec<TagIssue
     let mut asked: Vec<&str> = Vec::new();
 
     for (name, _) in query {
-        if !matches!(name.as_str(), "limit" | "offset" | "sort") && !asked.contains(&name.as_str())
+        if !matches!(name.as_str(), "limit" | "offset" | "after" | "sort")
+            && !asked.contains(&name.as_str())
         {
             asked.push(name);
         }
@@ -1714,7 +1742,7 @@ fn revised_by(current: &Tag, body: &Value) -> Value {
 
 // What each operation on a tag answers, with no web framework in it:
 //
-//   list     200 with a page: limit (1 to 200, default 50) and offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
+//   list     200 with a page: limit (1 to 200, default 50), from an offset, narrowed by its filters, in the order `sort` asks for, or as CSV where `Accept` asks (limit up to 10000, the default); 422 for a parameter it does not have
 //   read     200 with the record, or 404
 //   create   201 with the record and its location, 422 with issues, or 409
 //   create_from_csv   every record of a file or none: 201 with how many, 400 with the row, or 422 with issues and their rows
@@ -1741,9 +1769,15 @@ fn revised_by(current: &Tag, body: &Value) -> Value {
 /// A parameter in `FILTERS` named for a field narrows the list to the records
 /// that hold exactly the value given. One that ends `.contains` narrows it to
 /// the records whose text in the field named before it contains the text given.
-/// Any other, `limit`, `offset` and `sort` apart, is a 422.
+/// Any other, `limit`, `offset`, `after` and `sort` apart, is a 422.
 /// `sort` names one of the fields in `TagSortBy::ALL`, with a `-` before it
 /// for the largest first, and is a 422 where it names anything else.
+///
+/// A list is read on by `offset`, as far as `total`, and that only: it counts
+/// from the start again, and repeats a record or skips one when another is made
+/// or removed. This list has no cursor, since a cursor holds the key and the
+/// key is text of no length a cursor has room for (`after_of`). So a page says
+/// no `next`, and `after` is a 422 in every order.
 ///
 /// `accept` is what the request's `Accept` header held: one that asks for `text/csv`
 /// (`asks_for_csv`) is answered with the same records as CSV, narrowed and
@@ -1755,11 +1789,23 @@ pub async fn list<R: TagRepository>(
     accept: Option<&str>,
 ) -> Result<TagAnswer, TagStorageError> {
     let (filter, contains, mut issues) = narrowed(query);
-    // What is wrong with what narrows the list, then what is wrong with its order.
-    let sort = sort_of(query).unwrap_or_else(|unsorted| {
-        issues.push(unsorted);
-        None
-    });
+    // What is wrong with what narrows the list, then what is wrong with its order,
+    // then with where it is read on from. A place is a place in an order, so where
+    // the order asked for was refused there is none to read it in, and what is
+    // wrong with the order is said alone.
+    let sort = match sort_of(query) {
+        Ok(sort) => {
+            if let Some(unplaced) = after_of(query) {
+                issues.push(unplaced);
+            }
+
+            sort
+        }
+        Err(unsorted) => {
+            issues.push(unsorted);
+            None
+        }
+    };
 
     if !issues.is_empty() {
         return Ok(TagAnswer::Refused(TagProblem::Invalid { issues }));
@@ -1773,10 +1819,13 @@ pub async fn list<R: TagRepository>(
     } else {
         (DEFAULT_LIMIT, MAX_LIMIT)
     };
+    let limit = whole_number(first(query, "limit"), fallback).clamp(1, most);
     let page = repository
         .list(TagListQuery {
-            limit: whole_number(first(query, "limit"), fallback).clamp(1, most),
+            limit,
             offset: whole_number(first(query, "offset"), 0),
+            // Never from a place: this list has no cursor to have named one (`after_of`).
+            after: None,
             filter,
             contains,
             sort,

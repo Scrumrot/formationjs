@@ -5,6 +5,7 @@ export type { Token, TokenInput, TokenKey } from "./model";
 export { createMemoryTokenRepository } from "./repository";
 export type {
   TokenSort,
+  TokenPlace,
   TokenListQuery,
   TokenPage,
   TokenCreateResult,

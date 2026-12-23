@@ -221,6 +221,29 @@ describe("SQL as a Rust raw string", () => {
   });
 });
 
+/** What a place holds in a field, as a statement reads it out of the one parameter a place is. */
+const placed = (at: number, field: string, cast: string): string =>
+  `($${at}::jsonb->>'${field}')::${cast}`;
+
+/**
+ * The rows after a place, for a uuid key called `id`: `listAfter` and the
+ * `after` of `sortOrders` in @formationjs/db-postgres, whose own tests say
+ * why each side is what the `order by` compares. Every row where no place was
+ * given, and otherwise the rows past it in the column, or level with it there
+ * and past it by key. Left out, the column is the key itself.
+ */
+const following = (at: number, sign: ">" | "<" = ">", column?: string, held?: string): string => {
+  const key = `"id" ${column === undefined ? sign : ">"} ${placed(at, "id", "uuid")}`;
+
+  return column === undefined || held === undefined
+    ? `($${at}::jsonb is null or ${key})`
+    : `($${at}::jsonb is null or (${column} ${sign} ${held} or (${column} = ${held} and ${key})))`;
+};
+
+/** The same where a row may hold nothing in the column: such rows come last, both ways. */
+const followingBlanks = (at: number, sign: ">" | "<", column: string, held: string): string =>
+  `($${at}::jsonb is null or (${column} ${sign} ${held} or (${column} is null and ${held} is not null) or (${column} is not distinct from ${held} and "id" > ${placed(at, "id", "uuid")})))`;
+
 describe("a list that is narrowed", () => {
   it("binds one parameter for each filter, to the list and to the count alike", () => {
     const source = postgres([
@@ -235,10 +258,11 @@ describe("a list that is narrowed", () => {
     ].join(" and ");
 
     // The filters first, so that the count takes the same parameters under
-    // the same numbers; the page after them, on the far side of the order.
-    expect(source).toContain(`from "orders"\n${where}\norder by "#,`);
+    // the same numbers; the page after them, on the far side of the order, and
+    // last the place the list is read on from, which the count does not take.
+    expect(source).toContain(`from "orders"\n${where} and\n  "#,\n            $after,`);
     expect(source).toContain('$order,\n            r#"\nlimit $4 offset $5"#');
-    expect(source).toContain('const LIST: &str = listed!(r#""id""#);');
+    expect(source).toContain(`const LIST: &str = listed!(r#"${following(6)}"#, r#""id""#);`);
     expect(source).toContain(`select count(*) from "orders" ${where}`);
     expect(source.match(/\.bind\(query\.filter\.status\.as_deref\(\)\)/g)).toHaveLength(2);
     expect(source.match(/\.bind\(query\.filter\.gift\)/g)).toHaveLength(2);
@@ -246,14 +270,45 @@ describe("a list that is narrowed", () => {
     expect(source).toContain(
       ".bind(query.filter.gift)\n.bind(query.contains.status.as_deref())\n.bind(i64::try_from(query.limit)",
     );
+    // The place after the page, to the list alone: as JSON, with the key put in
+    // under the name the record has it by, and null where there is no place.
+    expect(source).toContain(
+      [
+        "let from = query.after.map(|place| {",
+        "let mut held = place.held;",
+        "",
+        'held.insert("id".to_string(), serde_json::Value::from(place.key));',
+        "Json(held)",
+        "});",
+      ].join("\n"),
+    );
+    expect(source).toContain(
+      ".bind(i64::try_from(query.offset).unwrap_or(i64::MAX))\n.bind(from)\n.fetch_all(&self.pool)",
+    );
+    expect(source.match(/\.bind\(from\)/g)).toHaveLength(1);
+    // A page from a repository says nothing of the one after it: the handlers do.
+    expect(source).toContain("next: None,");
     expect(source).toContain("which no index serves: it reads every row the other tests");
+  });
+
+  it("answers a page with no `next` to leave empty where the list has no cursor", () => {
+    // A key of text with no maximum: no order has a cursor, so the page
+    // struct has no such member, and naming one here would not compile.
+    const keyed = postgres([field("slug", text), field("total", whole)], { key: "slug" });
+
+    expect(keyed).toContain("total: usize::try_from(total).unwrap_or_default(),\n})");
+    expect(keyed).not.toContain("next: None,");
+    // It reads on from a place all the same, for code that calls it.
+    expect(keyed).toContain(".bind(from)");
   });
 
   it("binds nothing more where no field narrows the list", () => {
     const source = postgres([field("lines", { kind: "array", of: text })]);
 
-    expect(source).toContain('from "orders"\norder by "#,');
+    // The place all the same: a list nothing narrows is read on from one too.
+    expect(source).toContain('from "orders"\nwhere\n  "#,\n            $after,');
     expect(source).toContain('r#"\nlimit $1 offset $2"#');
+    expect(source).toContain(`const LIST: &str = listed!(r#"${following(3)}"#, r#""id""#);`);
     expect(source).toContain("sqlx::query_scalar(COUNT).fetch_one(&self.pool).await?;");
     expect(source).not.toContain("query.filter");
     expect(source).not.toContain("query.ranges");
@@ -286,7 +341,7 @@ describe("a list that is narrowed to a range", () => {
   ].join(" and ");
 
   it("takes two parameters for each range after the filters', and the page after them all", () => {
-    expect(source).toContain(`from "orders"\n${where}\norder by "#,`);
+    expect(source).toContain(`from "orders"\n${where} and\n  "#,`);
     expect(source).toContain('r#"\nlimit $12 offset $13"#');
     expect(source).toContain(`select count(*) from "orders" ${where}`);
   });
@@ -339,11 +394,20 @@ describe("a list in the order it is asked for", () => {
 
   it("writes the statement once, and joins each order to it where the program is compiled", () => {
     expect(source).toContain(
-      ["macro_rules! listed {", "    ($order:literal) => {", "        concat!("].join("\n"),
+      [
+        "macro_rules! listed {",
+        "    ($after:literal, $order:literal) => {",
+        "        concat!(",
+      ].join("\n"),
     );
     // The long part is in the macro and nowhere else: eight orders and the
-    // list's own, and one statement's worth of text.
-    expect(source.match(/\norder by /g)).toHaveLength(1);
+    // list's own, and one statement's worth of text. An order brings two
+    // pieces: what follows `order by`, and before it the rows that follow a
+    // place in that order.
+    expect(source).toContain(
+      ["            $after,", '            "\\norder by ",', "            $order,"].join("\n"),
+    );
+    expect(source.match(/order by ",\n/g)).toHaveLength(1);
     expect(source.match(/\nlimit \$/g)).toHaveLength(1);
     expect(source.match(/listed!\(r#"/g)).toHaveLength(9);
     expect(source).toContain("sqlx::query_scalar(listing(query.sort))");
@@ -352,6 +416,12 @@ describe("a list in the order it is asked for", () => {
   });
 
   it("picks the statement by a match with an arm for every field, both ways", () => {
+    const status = '"status" collate "C"';
+    const statusHeld = `${placed(10, "status", "text")} collate "C"`;
+    const countHeld = placed(10, "lineCount", "double precision");
+    const moment = `date_trunc('milliseconds', "placed_at")`;
+    const momentHeld = `date_trunc('milliseconds', ${placed(10, "placedAt", "timestamptz")})`;
+
     expect(source).toContain(
       [
         "fn listing(sort: Option<OrderSort>) -> &'static str {",
@@ -360,14 +430,16 @@ describe("a list in the order it is asked for", () => {
         "};",
         "",
         "match (by, descending) {",
-        '(OrderSortBy::Id, false) => listed!(r#""id""#),',
-        '(OrderSortBy::Id, true) => listed!(r#""id" desc"#),',
-        '(OrderSortBy::Status, false) => listed!(r#""status" collate "C", "id""#),',
-        '(OrderSortBy::Status, true) => listed!(r#""status" collate "C" desc, "id""#),',
-        '(OrderSortBy::LineCount, false) => listed!(r#""line_count" nulls last, "id""#),',
-        '(OrderSortBy::LineCount, true) => listed!(r#""line_count" desc nulls last, "id""#),',
-        `(OrderSortBy::PlacedAt, false) => listed!(r#"date_trunc('milliseconds', "placed_at"), "id""#),`,
-        `(OrderSortBy::PlacedAt, true) => listed!(r#"date_trunc('milliseconds', "placed_at") desc, "id""#),`,
+        // Each with the rows that follow a place in it: the comparison turned
+        // round with the order, and the key smallest first both ways.
+        `(OrderSortBy::Id, false) => listed!(r#"${following(10)}"#, r#""id""#),`,
+        `(OrderSortBy::Id, true) => listed!(r#"${following(10, "<")}"#, r#""id" desc"#),`,
+        `(OrderSortBy::Status, false) => listed!(r#"${following(10, ">", status, statusHeld)}"#, r#""status" collate "C", "id""#),`,
+        `(OrderSortBy::Status, true) => listed!(r#"${following(10, "<", status, statusHeld)}"#, r#""status" collate "C" desc, "id""#),`,
+        `(OrderSortBy::LineCount, false) => listed!(r#"${followingBlanks(10, ">", '"line_count"', countHeld)}"#, r#""line_count" nulls last, "id""#),`,
+        `(OrderSortBy::LineCount, true) => listed!(r#"${followingBlanks(10, "<", '"line_count"', countHeld)}"#, r#""line_count" desc nulls last, "id""#),`,
+        `(OrderSortBy::PlacedAt, false) => listed!(r#"${following(10, ">", moment, momentHeld)}"#, r#"date_trunc('milliseconds', "placed_at"), "id""#),`,
+        `(OrderSortBy::PlacedAt, true) => listed!(r#"${following(10, "<", moment, momentHeld)}"#, r#"date_trunc('milliseconds', "placed_at") desc, "id""#),`,
         // No arm that takes whatever is left: a field the repository's enum
         // gains and this does not is then a program that does not compile.
         "}",
@@ -388,11 +460,21 @@ describe("a list in the order it is asked for", () => {
     // Oldest first, to the millisecond as a record shows it, and by the stored
     // column: it is `listOrder` in `@formationjs/db-postgres`, the clause the
     // TypeScript repository runs, so the two list one schema alike.
-    expect(stamped).toContain(
-      `const LIST: &str = listed!(r#"date_trunc('milliseconds', "created_at"), "id""#);`,
+    // And what follows a place in it is what follows one in a sort by the
+    // stamp, smallest first: `listAfter`, from the same pieces.
+    const moment = `date_trunc('milliseconds', "created_at")`;
+    // The seventh parameter: after the filter, the two ends of the stamp's
+    // range, what the text contains, and the page's two.
+    const after = following(
+      7,
+      ">",
+      moment,
+      `date_trunc('milliseconds', ${placed(7, "createdAt", "timestamptz")})`,
     );
+
+    expect(stamped).toContain(`const LIST: &str = listed!(r#"${after}"#, r#"${moment}, "id""#);`);
     expect(stamped).toContain(
-      `(OrderSortBy::CreatedAt, false) => listed!(r#"date_trunc('milliseconds', "created_at"), "id""#),`,
+      `(OrderSortBy::CreatedAt, false) => listed!(r#"${after}"#, r#"${moment}, "id""#),`,
     );
   });
 
@@ -402,10 +484,16 @@ describe("a list in the order it is asked for", () => {
     // The name is in the select, as SQL text. The column it orders by is not
     // called that, and the page holds no name at all.
     expect(awkward).toContain('            r##"select jsonb_build_object(');
-    expect(awkward).toContain('order by "##,');
+    expect(awkward).toContain('<= $3::bigint) and\n  "##,');
     // After the filter by it and the two ends of its range.
     expect(awkward).toContain('            r#"\nlimit $4 offset $5"#');
-    expect(awkward).toContain('(OrderSortBy::AB, true) => listed!(r#""a_b" desc, "id""#),');
+    // The name is in what follows a place too, as the member of the place it
+    // is read from, and that piece is closed as it needs.
+    const held = placed(6, 'a"#b', "double precision");
+
+    expect(awkward).toContain(
+      `(OrderSortBy::AB, true) => listed!(r##"${following(6, "<", '"a_b"', held)}"##, r#""a_b" desc, "id""#),`,
+    );
   });
 
   it("has none of it where nothing is listed", () => {

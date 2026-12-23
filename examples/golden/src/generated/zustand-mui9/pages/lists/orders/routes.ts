@@ -25,7 +25,7 @@ const send = (c: Context, answer: OrderAnswer): Response => {
  *
  *     app.route("/orders", createOrderRoutes(repository));
  *
- *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
+ *   GET    /           a page of records: ?limit (1 to 200, default 50), ?offset or ?after, ?sort, and its filters; as CSV for an Accept of text/csv
  *
  * What each one answers is decided in `./handlers`, which has no Hono in it.
  * This module hands it a request's parts and sends back what it says.

@@ -40,17 +40,25 @@ const COLUMNS = `"id", "name", "team_id", "mentor_id", "badge_code", "desk_numbe
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $8 offset $9`;
-const COUNT = `select count(*) as "total" from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::uuid is null or "team_id" = $2::uuid) and ($3::uuid is null or "mentor_id" = $3::uuid) and ($4::text is null or "badge_code" = $4) and ($5::bigint is null or "desk_number" = $5) and ($6::bigint is null or "desk_number" >= $6::bigint) and ($7::bigint is null or "desk_number" <= $7::bigint) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::jsonb is null or "id" > ($12::jsonb->>'id')::uuid) order by "id" limit $10 offset $11`;
+const COUNT = `select count(*) as "total" from "members" where ($1::text is null or "name" = $1) and ($2::uuid is null or "team_id" = $2::uuid) and ($3::uuid is null or "mentor_id" = $3::uuid) and ($4::text is null or "badge_code" = $4) and ($5::bigint is null or "desk_number" = $5) and ($6::bigint is null or "desk_number" >= $6::bigint) and ($7::bigint is null or "desk_number" <= $7::bigint) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::text is null or "badge_code" = $2) and ($3::bigint is null or "desk_number" = $3) and ($4::bigint is null or "desk_number" >= $4::bigint) and ($5::bigint is null or "desk_number" <= $5::bigint) and ($6::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "members" where ($1::text is null or "name" = $1) and ($2::uuid is null or "team_id" = $2::uuid) and ($3::uuid is null or "mentor_id" = $3::uuid) and ($4::text is null or "badge_code" = $4) and ($5::bigint is null or "desk_number" = $5) and ($6::bigint is null or "desk_number" >= $6::bigint) and ($7::bigint is null or "desk_number" <= $7::bigint) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("badge_code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
-    `limit $8 offset $9`,
+    `limit $10 offset $11`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -59,17 +67,59 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<MemberSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    id: [sorted(`"id"`), sorted(`"id" desc`)],
-    name: [sorted(`"name" collate "C", "id"`), sorted(`"name" collate "C" desc, "id"`)],
-    teamId: [sorted(`"team_id", "id"`), sorted(`"team_id" desc, "id"`)],
-    mentorId: [sorted(`"mentor_id" nulls last, "id"`), sorted(`"mentor_id" desc nulls last, "id"`)],
+    id: [
+      sorted(`($12::jsonb is null or "id" > ($12::jsonb->>'id')::uuid)`, `"id"`),
+      sorted(`($12::jsonb is null or "id" < ($12::jsonb->>'id')::uuid)`, `"id" desc`),
+    ],
+    name: [
+      sorted(
+        `($12::jsonb is null or ("name" collate "C" > ($12::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($12::jsonb->>'name')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"name" collate "C", "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("name" collate "C" < ($12::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($12::jsonb->>'name')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"name" collate "C" desc, "id"`,
+      ),
+    ],
+    teamId: [
+      sorted(
+        `($12::jsonb is null or ("team_id" > ($12::jsonb->>'teamId')::uuid or ("team_id" = ($12::jsonb->>'teamId')::uuid and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"team_id", "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("team_id" < ($12::jsonb->>'teamId')::uuid or ("team_id" = ($12::jsonb->>'teamId')::uuid and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"team_id" desc, "id"`,
+      ),
+    ],
+    mentorId: [
+      sorted(
+        `($12::jsonb is null or ("mentor_id" > ($12::jsonb->>'mentorId')::uuid or ("mentor_id" is null and ($12::jsonb->>'mentorId')::uuid is not null) or ("mentor_id" is not distinct from ($12::jsonb->>'mentorId')::uuid and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"mentor_id" nulls last, "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("mentor_id" < ($12::jsonb->>'mentorId')::uuid or ("mentor_id" is null and ($12::jsonb->>'mentorId')::uuid is not null) or ("mentor_id" is not distinct from ($12::jsonb->>'mentorId')::uuid and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"mentor_id" desc nulls last, "id"`,
+      ),
+    ],
     badgeCode: [
-      sorted(`"badge_code" collate "C" nulls last, "id"`),
-      sorted(`"badge_code" collate "C" desc nulls last, "id"`),
+      sorted(
+        `($12::jsonb is null or ("badge_code" collate "C" > ($12::jsonb->>'badgeCode')::text collate "C" or ("badge_code" collate "C" is null and ($12::jsonb->>'badgeCode')::text collate "C" is not null) or ("badge_code" collate "C" is not distinct from ($12::jsonb->>'badgeCode')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"badge_code" collate "C" nulls last, "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("badge_code" collate "C" < ($12::jsonb->>'badgeCode')::text collate "C" or ("badge_code" collate "C" is null and ($12::jsonb->>'badgeCode')::text collate "C" is not null) or ("badge_code" collate "C" is not distinct from ($12::jsonb->>'badgeCode')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"badge_code" collate "C" desc nulls last, "id"`,
+      ),
     ],
     deskNumber: [
-      sorted(`"desk_number" nulls last, "id"`),
-      sorted(`"desk_number" desc nulls last, "id"`),
+      sorted(
+        `($12::jsonb is null or ("desk_number" > ($12::jsonb->>'deskNumber')::double precision or ("desk_number" is null and ($12::jsonb->>'deskNumber')::double precision is not null) or ("desk_number" is not distinct from ($12::jsonb->>'deskNumber')::double precision and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"desk_number" nulls last, "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("desk_number" < ($12::jsonb->>'deskNumber')::double precision or ("desk_number" is null and ($12::jsonb->>'deskNumber')::double precision is not null) or ("desk_number" is not distinct from ($12::jsonb->>'deskNumber')::double precision and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"desk_number" desc nulls last, "id"`,
+      ),
     ],
   };
 
@@ -194,11 +244,13 @@ export const createPostgresMemberRepository = (client: SqlClient): MemberReposit
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.name ?? null,
+        filter.teamId ?? null,
+        filter.mentorId ?? null,
         filter.badgeCode ?? null,
         filter.deskNumber ?? null,
         filter["deskNumber.from"] ?? null,
@@ -206,11 +258,16 @@ export const createPostgresMemberRepository = (client: SqlClient): MemberReposit
         filter["name.contains"] ?? null,
         filter["badgeCode.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

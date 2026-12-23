@@ -1,11 +1,22 @@
 import { jsonText, splitWords, tsString } from "@formationjs/core";
-import type { FilterKind, KeyType, Operation, RangeKind, Resource } from "@formationjs/resource";
+import type {
+  FilterKind,
+  KeyType,
+  NewRecordPlace,
+  Operation,
+  RangeKind,
+  Resource,
+} from "@formationjs/resource";
 import {
+  AFTER_PARAMETER,
   CONTAINS_MAX,
+  CURSOR_TEXT_MAX,
   SORT_DESCENDING,
   SORT_PARAMETER,
   containsFields,
+  cursorOrders,
   filterFields,
+  newRecordPlace,
   rangeFields,
   sortFields,
   supports,
@@ -134,7 +145,7 @@ const invalid = (names: ServerNames): Json =>
  */
 const unreadable = (names: ServerNames): Json =>
   problem(
-    "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, or an order it cannot be put in. Each issue names the parameter in `path`.",
+    "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
     "invalid",
     { issues: { type: "array", items: ref(names.issueType) } },
   );
@@ -144,6 +155,8 @@ const FILTER_SCHEMAS: Readonly<Record<FilterKind, Json>> = {
   text: { type: "string" },
   boolean: { type: "boolean" },
   integer: { type: "integer" },
+  // In either case: a uuid is the number it spells, and is compared as one.
+  uuid: { type: "string", format: "uuid" },
 };
 
 // Exhaustive on purpose: a new kind of range has to say how an end of one is
@@ -370,6 +383,66 @@ const rowIssueSchema: Json = {
   required: ["row", "path", "message"],
 };
 
+/**
+ * The fields a list sorted by has no cursor, as a description names them:
+ * `a`, `a` or `b`, `a`, `b` or `c`. Nothing where every order has one.
+ *
+ * Named, and not left to be found out: a client that follows `next` to read a
+ * whole list would stop after one page of such an order and take it for all.
+ */
+const offsetOnlyNames = (resource: Resource): string | undefined => {
+  const orders = cursorOrders(resource);
+  const names = orders.kind === "some" ? orders.byOffset.map(({ name }) => `\`${name}\``) : [];
+
+  return names.length === 0
+    ? undefined
+    : names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1] ?? ""}`;
+};
+
+/**
+ * What the description of `next`, of `after` and of `sort` each say of the
+ * orders that have no cursor, where there are any: the same fields, named.
+ */
+const offsetOnlyNotes = (
+  resource: Resource,
+): Readonly<{ next: string; after: string; sort: string }> => {
+  const names = offsetOnlyNames(resource);
+
+  return names === undefined
+    ? { next: "", after: "", sort: "" }
+    : {
+        next: ` Never under a \`${SORT_PARAMETER}\` by ${names}, which has no cursor: there a page says nothing of what follows it, and \`total\` says how far the list goes.`,
+        after: ` Refused under a \`${SORT_PARAMETER}\` by ${names}: no page in that order gives a cursor, and it is read on by \`offset\`.`,
+        sort: ` By ${names} the list has no cursor, since a cursor holds the value and text with no maximum length, or one over ${CURSOR_TEXT_MAX} characters, would make it too long to send back: such a list is read on by \`offset\`.`,
+      };
+};
+
+/**
+ * How a list with a cursor is watched for new records, as `after` is
+ * described: by where a new record lands in the list's own order
+ * (`newRecordPlace`). Reading on from an earlier `next` was once said of
+ * every list, and holds only where records are stamped with the moment they
+ * were made. With no such stamp a new record is as likely before a place as
+ * after it.
+ */
+const WATCH_NOTES: Readonly<Record<NewRecordPlace, string>> = {
+  last: `With no \`${SORT_PARAMETER}\` a new one is usually after the place reached, so to watch a list for new ones read on with no \`${SORT_PARAMETER}\` from an earlier \`next\` and drop what was already seen.`,
+  inItsDay: `With no \`${SORT_PARAMETER}\` the list goes by the day each was made and then by its key, so a new one is anywhere among those of its day: to watch a list for new ones, read it again, and not on from a \`next\` that was kept.`,
+  anywhere: `With no \`${SORT_PARAMETER}\` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a \`next\` that was kept.`,
+};
+
+/**
+ * Whether the document describes a cursor at all: `after` among a list's
+ * parameters and `next` in a page. Not where no order has one
+ * (`cursorOrders`). A parameter that is always refused and a property that
+ * never comes are left out, and `offset` says why it is the only way on: a
+ * client generated from the document then has no cursor to follow, which is
+ * what is true.
+ */
+const describesCursor = (resource: Resource): boolean => cursorOrders(resource).kind !== "none";
+
 /** One operation as OpenAPI describes it. The statuses are the ones its handler answers with. */
 const operation = (
   resource: Resource,
@@ -395,9 +468,24 @@ const operation = (
         {
           name: "offset",
           in: "query",
-          description: "How many to skip.",
+          description: describesCursor(resource)
+            ? `How many to skip. Not with \`${AFTER_PARAMETER}\`, which is another way to say where a page starts.`
+            : `How many to skip, which is the one way to say where a page starts: \`total\` says how far the list goes. This list has no cursor (a page has no \`next\`, and \`${AFTER_PARAMETER}\` is refused), since a cursor holds the key, and the key is text with no maximum length, or one over ${CURSOR_TEXT_MAX} characters, which would make a cursor too long to send back.`,
           schema: { type: "integer", minimum: 0, default: 0 },
         },
+        // Described as text and no more: what is in a cursor is the routes'
+        // own business, and a client that took it apart would be relying on
+        // a layout nothing promises.
+        ...(describesCursor(resource)
+          ? [
+              {
+                name: AFTER_PARAMETER,
+                in: "query",
+                description: `Where to read on from: the \`next\` a page of this list answered, handed back as it came. The ${pluralNoun(resource)} returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the ${pluralNoun(resource)} that was there when the reading began and is still there. One written meanwhile may be shown or not. ${WATCH_NOTES[newRecordPlace(resource)]} A cursor is good for the order it was made under (the same \`${SORT_PARAMETER}\`, or none), and is refused with \`offset\`.${offsetOnlyNotes(resource).after}`,
+                schema: { type: "string" },
+              },
+            ]
+          : []),
         // From the list the handlers look a `sort` up in, so an order offered
         // here is one the routes go by. Each name both ways, written out: a
         // client generated from this document then has the choices as a
@@ -405,7 +493,7 @@ const operation = (
         {
           name: SORT_PARAMETER,
           in: "query",
-          description: `What to put the ${pluralNoun(resource)} in order of: a field's name for the smallest first, and with a \`${SORT_DESCENDING}\` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.`,
+          description: `What to put the ${pluralNoun(resource)} in order of: a field's name for the smallest first, and with a \`${SORT_DESCENDING}\` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.${offsetOnlyNotes(resource).sort}`,
           schema: {
             type: "string",
             enum: sortFields(resource).flatMap(({ name }) => [name, `${SORT_DESCENDING}${name}`]),
@@ -739,6 +827,14 @@ const fixedSchemas = (resource: Resource, names: ServerNames): PathItem => ({
               minimum: 0,
               description: "How many there are in all, so a caller can page.",
             },
+            ...(describesCursor(resource)
+              ? {
+                  next: {
+                    type: "string",
+                    description: `A cursor for the page after this one, to be sent back as \`${AFTER_PARAMETER}\`. There exactly when at least one more follows this page in the order the list is in.${offsetOnlyNotes(resource).next}`,
+                  },
+                }
+              : {}),
           },
           required: ["items", "total"],
         },

@@ -6,6 +6,7 @@ export { createMemoryBadgeRepository } from "./repository";
 export type {
   BadgeFilter,
   BadgeSort,
+  BadgePlace,
   BadgeListQuery,
   BadgePage,
   BadgeCreateResult,

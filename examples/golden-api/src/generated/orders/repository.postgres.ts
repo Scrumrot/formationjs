@@ -40,15 +40,23 @@ const COLUMNS = `"id", "customer", "currency", "priority", to_char("placed_at" a
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $13 offset $14`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::jsonb is null or "id" > ($15::jsonb->>'id')::uuid) order by "id" limit $13 offset $14`;
 const COUNT = `select count(*) as "total" from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "orders" where ($1::text is null or "currency" = $1) and ($2::boolean is null or "express" = $2) and ($3::text is null or "notes" = $3) and ($4::text is null or "reference" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "placed_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "placed_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::date is null or "deliver_by" >= $7::date) and ($8::date is null or "deliver_by" <= $8::date) and ($9::double precision is null or "discount" >= $9::double precision) and ($10::double precision is null or "discount" <= $10::double precision) and ($11::text is null or strpos(translate("notes", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($11::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::text is null or strpos(translate("reference", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($12::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $13 offset $14`,
   ].join(" ");
@@ -59,26 +67,89 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<OrderSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    id: [sorted(`"id"`), sorted(`"id" desc`)],
-    currency: [sorted(`"currency" collate "C", "id"`), sorted(`"currency" collate "C" desc, "id"`)],
-    priority: [sorted(`"priority" nulls last, "id"`), sorted(`"priority" desc nulls last, "id"`)],
+    id: [
+      sorted(`($15::jsonb is null or "id" > ($15::jsonb->>'id')::uuid)`, `"id"`),
+      sorted(`($15::jsonb is null or "id" < ($15::jsonb->>'id')::uuid)`, `"id" desc`),
+    ],
+    currency: [
+      sorted(
+        `($15::jsonb is null or ("currency" collate "C" > ($15::jsonb->>'currency')::text collate "C" or ("currency" collate "C" = ($15::jsonb->>'currency')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"currency" collate "C", "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("currency" collate "C" < ($15::jsonb->>'currency')::text collate "C" or ("currency" collate "C" = ($15::jsonb->>'currency')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"currency" collate "C" desc, "id"`,
+      ),
+    ],
+    priority: [
+      sorted(
+        `($15::jsonb is null or ("priority" > ($15::jsonb->>'priority')::double precision or ("priority" is null and ($15::jsonb->>'priority')::double precision is not null) or ("priority" is not distinct from ($15::jsonb->>'priority')::double precision and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"priority" nulls last, "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("priority" < ($15::jsonb->>'priority')::double precision or ("priority" is null and ($15::jsonb->>'priority')::double precision is not null) or ("priority" is not distinct from ($15::jsonb->>'priority')::double precision and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"priority" desc nulls last, "id"`,
+      ),
+    ],
     placedAt: [
-      sorted(`date_trunc('milliseconds', "placed_at"), "id"`),
-      sorted(`date_trunc('milliseconds', "placed_at") desc, "id"`),
+      sorted(
+        `($15::jsonb is null or (date_trunc('milliseconds', "placed_at") > date_trunc('milliseconds', ($15::jsonb->>'placedAt')::timestamptz) or (date_trunc('milliseconds', "placed_at") = date_trunc('milliseconds', ($15::jsonb->>'placedAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "placed_at"), "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or (date_trunc('milliseconds', "placed_at") < date_trunc('milliseconds', ($15::jsonb->>'placedAt')::timestamptz) or (date_trunc('milliseconds', "placed_at") = date_trunc('milliseconds', ($15::jsonb->>'placedAt')::timestamptz) and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "placed_at") desc, "id"`,
+      ),
     ],
     deliverBy: [
-      sorted(`"deliver_by"::date nulls last, "id"`),
-      sorted(`"deliver_by"::date desc nulls last, "id"`),
+      sorted(
+        `($15::jsonb is null or ("deliver_by"::date > ($15::jsonb->>'deliverBy')::date::date or ("deliver_by"::date is null and ($15::jsonb->>'deliverBy')::date::date is not null) or ("deliver_by"::date is not distinct from ($15::jsonb->>'deliverBy')::date::date and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"deliver_by"::date nulls last, "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("deliver_by"::date < ($15::jsonb->>'deliverBy')::date::date or ("deliver_by"::date is null and ($15::jsonb->>'deliverBy')::date::date is not null) or ("deliver_by"::date is not distinct from ($15::jsonb->>'deliverBy')::date::date and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"deliver_by"::date desc nulls last, "id"`,
+      ),
     ],
-    express: [sorted(`"express", "id"`), sorted(`"express" desc, "id"`)],
-    discount: [sorted(`"discount" nulls last, "id"`), sorted(`"discount" desc nulls last, "id"`)],
+    express: [
+      sorted(
+        `($15::jsonb is null or ("express" > ($15::jsonb->>'express')::boolean or ("express" = ($15::jsonb->>'express')::boolean and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"express", "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("express" < ($15::jsonb->>'express')::boolean or ("express" = ($15::jsonb->>'express')::boolean and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"express" desc, "id"`,
+      ),
+    ],
+    discount: [
+      sorted(
+        `($15::jsonb is null or ("discount" > ($15::jsonb->>'discount')::double precision or ("discount" is null and ($15::jsonb->>'discount')::double precision is not null) or ("discount" is not distinct from ($15::jsonb->>'discount')::double precision and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"discount" nulls last, "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("discount" < ($15::jsonb->>'discount')::double precision or ("discount" is null and ($15::jsonb->>'discount')::double precision is not null) or ("discount" is not distinct from ($15::jsonb->>'discount')::double precision and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"discount" desc nulls last, "id"`,
+      ),
+    ],
     notes: [
-      sorted(`"notes" collate "C" nulls last, "id"`),
-      sorted(`"notes" collate "C" desc nulls last, "id"`),
+      sorted(
+        `($15::jsonb is null or ("notes" collate "C" > ($15::jsonb->>'notes')::text collate "C" or ("notes" collate "C" is null and ($15::jsonb->>'notes')::text collate "C" is not null) or ("notes" collate "C" is not distinct from ($15::jsonb->>'notes')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"notes" collate "C" nulls last, "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("notes" collate "C" < ($15::jsonb->>'notes')::text collate "C" or ("notes" collate "C" is null and ($15::jsonb->>'notes')::text collate "C" is not null) or ("notes" collate "C" is not distinct from ($15::jsonb->>'notes')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"notes" collate "C" desc nulls last, "id"`,
+      ),
     ],
     reference: [
-      sorted(`"reference" collate "C" nulls last, "id"`),
-      sorted(`"reference" collate "C" desc nulls last, "id"`),
+      sorted(
+        `($15::jsonb is null or ("reference" collate "C" > ($15::jsonb->>'reference')::text collate "C" or ("reference" collate "C" is null and ($15::jsonb->>'reference')::text collate "C" is not null) or ("reference" collate "C" is not distinct from ($15::jsonb->>'reference')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"reference" collate "C" nulls last, "id"`,
+      ),
+      sorted(
+        `($15::jsonb is null or ("reference" collate "C" < ($15::jsonb->>'reference')::text collate "C" or ("reference" collate "C" is null and ($15::jsonb->>'reference')::text collate "C" is not null) or ("reference" collate "C" is not distinct from ($15::jsonb->>'reference')::text collate "C" and "id" > ($15::jsonb->>'id')::uuid)))`,
+        `"reference" collate "C" desc nulls last, "id"`,
+      ),
     ],
   };
 
@@ -141,7 +212,7 @@ export const createPostgresOrderRepository = (client: SqlClient): OrderRepositor
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -158,11 +229,16 @@ export const createPostgresOrderRepository = (client: SqlClient): OrderRepositor
         filter["notes.contains"] ?? null,
         filter["reference.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

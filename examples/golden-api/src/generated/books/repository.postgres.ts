@@ -40,15 +40,23 @@ const COLUMNS = `"id", "title", "isbn", "pages", "shelf"`;
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $10 offset $11`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::jsonb is null or "id" > ($12::jsonb->>'id')::bigint) order by "id" limit $10 offset $11`;
 const COUNT = `select count(*) as "total" from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $10 offset $11`,
   ].join(" ");
@@ -58,10 +66,40 @@ const sorted = (order: string): string =>
 // the module loads, so that the statement that runs is picked from these and
 // never put together from what a request said.
 const SORTED: Readonly<Record<BookSort["by"], readonly [ascending: string, descending: string]>> = {
-  id: [sorted(`"id"`), sorted(`"id" desc`)],
-  title: [sorted(`"title" collate "C", "id"`), sorted(`"title" collate "C" desc, "id"`)],
-  isbn: [sorted(`"isbn" collate "C", "id"`), sorted(`"isbn" collate "C" desc, "id"`)],
-  pages: [sorted(`"pages" nulls last, "id"`), sorted(`"pages" desc nulls last, "id"`)],
+  id: [
+    sorted(`($12::jsonb is null or "id" > ($12::jsonb->>'id')::bigint)`, `"id"`),
+    sorted(`($12::jsonb is null or "id" < ($12::jsonb->>'id')::bigint)`, `"id" desc`),
+  ],
+  title: [
+    sorted(
+      `($12::jsonb is null or ("title" collate "C" > ($12::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($12::jsonb->>'title')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))`,
+      `"title" collate "C", "id"`,
+    ),
+    sorted(
+      `($12::jsonb is null or ("title" collate "C" < ($12::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($12::jsonb->>'title')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))`,
+      `"title" collate "C" desc, "id"`,
+    ),
+  ],
+  isbn: [
+    sorted(
+      `($12::jsonb is null or ("isbn" collate "C" > ($12::jsonb->>'isbn')::text collate "C" or ("isbn" collate "C" = ($12::jsonb->>'isbn')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))`,
+      `"isbn" collate "C", "id"`,
+    ),
+    sorted(
+      `($12::jsonb is null or ("isbn" collate "C" < ($12::jsonb->>'isbn')::text collate "C" or ("isbn" collate "C" = ($12::jsonb->>'isbn')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))`,
+      `"isbn" collate "C" desc, "id"`,
+    ),
+  ],
+  pages: [
+    sorted(
+      `($12::jsonb is null or ("pages" > ($12::jsonb->>'pages')::double precision or ("pages" is null and ($12::jsonb->>'pages')::double precision is not null) or ("pages" is not distinct from ($12::jsonb->>'pages')::double precision and "id" > ($12::jsonb->>'id')::bigint)))`,
+      `"pages" nulls last, "id"`,
+    ),
+    sorted(
+      `($12::jsonb is null or ("pages" < ($12::jsonb->>'pages')::double precision or ("pages" is null and ($12::jsonb->>'pages')::double precision is not null) or ("pages" is not distinct from ($12::jsonb->>'pages')::double precision and "id" > ($12::jsonb->>'id')::bigint)))`,
+      `"pages" desc nulls last, "id"`,
+    ),
+  ],
 };
 
 const CREATE = `insert into "books" ("title", "isbn", "pages", "shelf")
@@ -108,7 +146,7 @@ export const createPostgresBookRepository = (client: SqlClient): BookRepository 
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -122,11 +160,16 @@ export const createPostgresBookRepository = (client: SqlClient): BookRepository 
         filter["title.contains"] ?? null,
         filter["isbn.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

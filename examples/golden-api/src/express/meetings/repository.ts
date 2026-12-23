@@ -56,12 +56,52 @@ export type MeetingSort = Readonly<{
 }>;
 
 /**
+ * A place in a list: the record a page ended at, cut down to what the list's
+ * order reads of it. Its key, always, and what it holds in the field the list
+ * is sorted by, or for the list's own order, in each stamp of when it was
+ * made. A field left out is one the record holds nothing in, or one
+ * the order does not read.
+ *
+ * The records that follow a place are the ones the order puts after it, and
+ * the record it was cut from need not still be there: a place is compared as
+ * a record is. So a list read from one place to the next shows once every
+ * record that was there throughout. One written meanwhile is shown where the
+ * order puts it after the place reached, and not where it puts it before.
+ */
+export type MeetingPlace = Readonly<
+  Pick<Meeting, "id"> &
+    Partial<
+      Pick<
+        Meeting,
+        | "createdAt"
+        | "title"
+        | "startsAt"
+        | "endsAt"
+        | "remindAt"
+        | "online"
+        | "room"
+        | "status"
+        | "updatedAt"
+      >
+    >
+>;
+
+/**
  * Which slice a list returns, of which records and in what order: all of them
  * when `filter` is left out, and in the list's own order when `sort` is.
+ *
+ * `after` is a place in that order, and the slice is then of the records that
+ * follow it: `offset` counts from there, and the page's `total` is still of
+ * every record the filter leaves.
+ *
+ * `limit` is how many records to return, which is not always the page a caller
+ * asked for: formation's own routes ask for one more than a page shows, and
+ * that it came back is how they know a page follows.
  */
 export type MeetingListQuery = Readonly<{
   limit: number;
   offset: number;
+  after?: MeetingPlace;
   filter?: MeetingFilter;
   sort?: MeetingSort;
 }>;
@@ -72,8 +112,16 @@ export type MeetingListQuery = Readonly<{
  * statements: a record stored or deleted between them is counted and not
  * listed, or listed and not counted. The total says how far a list goes, and
  * is not a number to settle anything by.
+ *
+ * `next`, where there is one, is a cursor: where the page after this one
+ * starts, to be handed back as `after`. Formation's own routes answer one
+ * exactly when a record follows this page in an order that has a cursor, and
+ * never under a `sort` by a field of long text, which has none: there a page
+ * says nothing of what follows it, and `total` says how far the list goes.
+ * The routes make it, from the last record of the page, and a repository
+ * answers a page without one.
  */
-export type MeetingPage = Readonly<{ items: readonly Meeting[]; total: number }>;
+export type MeetingPage = Readonly<{ items: readonly Meeting[]; total: number; next?: string }>;
 
 /**
  * A key that is already taken is an ordinary answer to a create, not an
@@ -170,7 +218,7 @@ const byCodePoint = (left: string, right: string): number => {
  * apart by key and not by which came first. A test that needs them in the
  * order it made them should let a millisecond pass between two.
  */
-const inOrder = (left: Meeting, right: Meeting): number =>
+const inOrder = (left: MeetingPlace, right: MeetingPlace): number =>
   stampedAt(left.createdAt) - stampedAt(right.createdAt) ||
   (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
@@ -189,17 +237,18 @@ const momentOf = (value: string | Date | null | undefined): number | undefined =
 /**
  * What a record holds in each field a list can be sorted by, as what two
  * records are compared by: text or a number. Nothing, for a record that holds
- * nothing there.
+ * nothing there. Read off a place, which a record is one of, so that a place
+ * and a record are compared as two records are.
  */
 const SORT_KEYS: Readonly<
-  Record<MeetingSort["by"], (record: Meeting) => string | number | undefined>
+  Record<MeetingSort["by"], (record: MeetingPlace) => string | number | undefined>
 > = {
   id: (record) => record.id.toLowerCase(),
   title: (record) => record.title,
   startsAt: (record) => momentOf(record.startsAt),
   endsAt: (record) => momentOf(record.endsAt),
   remindAt: (record) => momentOf(record.remindAt),
-  online: (record) => Number(record.online),
+  online: (record) => (typeof record.online === "boolean" ? Number(record.online) : undefined),
   room: (record) => record.room ?? undefined,
   status: (record) => record.status,
   createdAt: (record) => momentOf(record.createdAt),
@@ -225,7 +274,7 @@ const compared = (left: string | number, right: string | number): number =>
  */
 const sortedBy =
   ({ by, descending = false }: MeetingSort) =>
-  (left: Meeting, right: Meeting): number => {
+  (left: MeetingPlace, right: MeetingPlace): number => {
     const a = SORT_KEYS[by](left);
     const b = SORT_KEYS[by](right);
 
@@ -388,12 +437,21 @@ export const createMemoryMeetingRepository = (
   // Named, where it would otherwise be returned as it is written, because a
   // revise ends in a replace and asks this repository for it.
   const repository: MeetingRepository = {
-    list: async ({ limit, offset, filter = {}, sort }) => {
-      const all = [...records.values()]
-        .filter(holds(filter))
-        .sort(sort === undefined ? inOrder : sortedBy(sort));
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
+      const order = sort === undefined ? inOrder : sortedBy(sort);
+      const all = [...records.values()].filter(holds(filter)).sort(order);
+      // What follows a place is what the list's own comparison puts after it, the
+      // place standing where a record would: where a page starts cannot then
+      // disagree with the order the pages are in.
+      //
+      // Its key in lower case first, as every record here holds its own. A place
+      // is whatever the caller wrote, and a uuid in capitals is the same uuid: a
+      // database compares the number, and text compared as it came would put
+      // every capital before every small letter.
+      const from = after === undefined ? undefined : { ...after, id: after.id.toLowerCase() };
+      const rest = from === undefined ? all : all.filter((record) => order(from, record) < 0);
 
-      return { items: all.slice(offset, offset + limit), total: all.length };
+      return { items: rest.slice(offset, offset + limit), total: all.length };
     },
     read: async (id) => records.get(id),
     create: async (input) => {

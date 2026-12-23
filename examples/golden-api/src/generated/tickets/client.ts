@@ -113,8 +113,33 @@ export type TicketRemoveReply =
  * none of them rejects.
  */
 export type TicketClient = Readonly<{
+  /**
+   * A page of the list. Its `next`, where it has one, is where the page after
+   * it starts: handed back as `after`, with the same `sort`, it asks for the
+   * records that follow. A list read that way to its end shows once every
+   * record that was there when the reading began and is still there. One
+   * written meanwhile may be shown or not. With no `sort` a new record is
+   * usually after the place reached, so to watch the list for new records
+   * read on with no `sort` from an earlier `next`, and drop what was already
+   * seen.
+   *
+   * A page with no `next` is the last, except where the list is sorted by a
+   * field of long text. Such an order has no cursor, which is why this takes
+   * no `after` beside it: no page of it has a `next`, the routes refuse
+   * `after`, and it is read on by `offset`, as far as `total`.
+   *
+   * `after` and `offset` are two ways to say where a page starts, and the
+   * routes refuse the two together.
+   */
   list: (
-    query?: Readonly<{ limit?: number; offset?: number; filter?: TicketFilter; sort?: TicketSort }>,
+    query?: Readonly<{ limit?: number; offset?: number; filter?: TicketFilter }> &
+      (
+        | Readonly<{
+            after?: string;
+            sort?: TicketSort & Readonly<{ by: "id" | "priority" | "status" | "createdAt" }>;
+          }>
+        | Readonly<{ after?: never; sort?: TicketSort }>
+      ),
   ) => Promise<TicketListReply>;
   /**
    * The same list as CSV: narrowed, sorted and paged as `list` is, but for
@@ -122,7 +147,14 @@ export type TicketClient = Readonly<{
    * than that has a `total` more than its `rows`, and the rest is had with `offset`.
    */
   listCsv: (
-    query?: Readonly<{ limit?: number; offset?: number; filter?: TicketFilter; sort?: TicketSort }>,
+    query?: Readonly<{ limit?: number; offset?: number; filter?: TicketFilter }> &
+      (
+        | Readonly<{
+            after?: string;
+            sort?: TicketSort & Readonly<{ by: "id" | "priority" | "status" | "createdAt" }>;
+          }>
+        | Readonly<{ after?: never; sort?: TicketSort }>
+      ),
   ) => Promise<TicketListCsvReply>;
   read: (id: TicketKey) => Promise<TicketReadReply>;
   create: (body: TicketBody) => Promise<TicketCreateReply>;
@@ -250,8 +282,8 @@ const totalIn = (response: Response): number | typeof UNDECODED => {
 };
 
 /**
- * A page out of a response, held to the same standard: a list of objects, and
- * how many there are in all.
+ * A page out of a response, held to the same standard: a list of objects, how
+ * many there are in all, and where the page after it starts, where it says.
  */
 const pageIn = async (response: Response): Promise<OnTheWire<TicketPage> | typeof UNDECODED> => {
   const value = await decode(response);
@@ -259,7 +291,8 @@ const pageIn = async (response: Response): Promise<OnTheWire<TicketPage> | typeo
   return isObject(value) &&
     Array.isArray(value["items"]) &&
     value["items"].every(isObject) &&
-    typeof value["total"] === "number"
+    typeof value["total"] === "number" &&
+    (value["next"] === undefined || typeof value["next"] === "string")
     ? typed<OnTheWire<TicketPage>>(value)
     : UNDECODED;
 };
@@ -352,7 +385,14 @@ export const createTicketClient = (options: TicketClientOptions): TicketClient =
    * its query: one for `list` and `listCsv`, so that the two ask for one list.
    */
   const listed = (
-    query: Readonly<{ limit?: number; offset?: number; filter?: TicketFilter; sort?: TicketSort }>,
+    query: Readonly<{ limit?: number; offset?: number; filter?: TicketFilter }> &
+      (
+        | Readonly<{
+            after?: string;
+            sort?: TicketSort & Readonly<{ by: "id" | "priority" | "status" | "createdAt" }>;
+          }>
+        | Readonly<{ after?: never; sort?: TicketSort }>
+      ),
   ): string => {
     // Written by `URLSearchParams`, which encodes a name and a value as a query
     // carries them and never throws: half a surrogate pair becomes U+FFFD, where
@@ -364,6 +404,7 @@ export const createTicketClient = (options: TicketClientOptions): TicketClient =
     const params = new URLSearchParams([
       ...(query.limit === undefined ? [] : [pair("limit", query.limit)]),
       ...(query.offset === undefined ? [] : [pair("offset", query.offset)]),
+      ...(query.after === undefined ? [] : [pair("after", query.after)]),
       ...Object.entries(query.filter ?? {}).flatMap(([name, value]) =>
         value === undefined ? [] : [pair(name, value)],
       ),

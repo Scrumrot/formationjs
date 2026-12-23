@@ -3,14 +3,19 @@ import type {
   Audited,
   ContainsField,
   FilterField,
+  NewRecordPlace,
   Operation,
   RangeField,
   RangeKind,
   Resource,
+  SortKind,
 } from "@formationjs/resource";
 import {
+  AFTER_PARAMETER,
   CONTAINS,
   CONTAINS_MAX,
+  CURSOR_MESSAGES,
+  CURSOR_TEXT_MAX,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
   RANGE_FROM,
@@ -20,12 +25,17 @@ import {
   SORT_PARAMETER,
   fieldName,
   containsFields,
+  cursorOrders,
   filterFields,
   holdsNull,
   inputFields,
   narrowsList,
+  newRecordPlace,
+  ownOrderFields,
+  placeHeldFields,
   rangeFields,
   requiredInRecord,
+  sortFields,
   supports,
 } from "@formationjs/resource";
 import {
@@ -710,7 +720,7 @@ const csvListing = (resource: Resource, names: RustNames): readonly string[] => 
 };
 
 // The parameters a list reads for itself, which are not asked of its filters:
-// the two that page, and the one that says what order it is in.
+// the three that page, and the one that says what order it is in.
 const ownPattern = LIST_PARAMETERS.map((name) => rustString(name)).join(" | ");
 
 /** The statements that read one parameter's text as its field's value. */
@@ -734,8 +744,61 @@ const narrowing = ({ name, kind }: FilterField, ident: string): readonly string[
         `None => return Some(${rustString(FILTER_MESSAGES.integer)}),`,
         "},",
       ];
+    case "uuid":
+      // Refused here where it is no uuid, which is before any repository is
+      // asked: a database handed other text for a `uuid` column answers with
+      // an error where it should find nothing.
+      return [
+        `${rustString(name)} => match uuid_of(value) {`,
+        `Some(value) => filter.${ident} = Some(value),`,
+        `None => return Some(${rustString(FILTER_MESSAGES.uuid)}),`,
+        "},",
+      ];
   }
 };
+
+/**
+ * Whether these handlers write a cursor and read one back: whether the list
+ * has an order that is read on from one (`cursorOrders`), which the
+ * TypeScript handlers ask the same way. Where it has none, nothing that
+ * makes or takes apart a cursor is written, and what is left is the few
+ * lines that refuse `after`.
+ */
+const cursored = (resource: Resource): boolean =>
+  supports(resource, "list") && cursorOrders(resource).kind !== "none";
+
+/**
+ * Whether the reading of a list's query reads a value of this kind out of
+ * text: a cursor's, for a field a place holds or for its key, or for a uuid a
+ * filter's. Asked by everything that declares what such a value is read
+ * with, so that each is declared where something calls it and nowhere else.
+ * A list with no cursor reads no place.
+ */
+const listReads = (resource: Resource, kind: SortKind): boolean =>
+  supports(resource, "list") &&
+  ((cursored(resource) &&
+    (placeHeldFields(resource).some((field) => field.kind === kind) ||
+      (kind === "uuid" && resource.key.type === "uuid"))) ||
+    (kind === "uuid" && filterFields(resource).some((filter) => filter.kind === "uuid")));
+
+/** A uuid out of text, where a list reads one: a filter's, or a cursor's. */
+const uuidReading: readonly string[] = [
+  "/// A uuid as text, or `None` for text that is none.",
+  "///",
+  "/// Lower case, whatever case it was spelled in. A uuid is a number, and a",
+  "/// database compares the number and returns it in lower case, so that is the",
+  "/// one spelling every repository is asked by.",
+  "fn uuid_of(raw: &str) -> Option<String> {",
+  "let is_uuid = raw.len() == 36",
+  "&& raw.bytes().enumerate().all(|(at, byte)| match at {",
+  "8 | 13 | 18 | 23 => byte == b'-',",
+  "_ => byte.is_ascii_hexdigit(),",
+  "});",
+  "",
+  "is_uuid.then(|| raw.to_ascii_lowercase())",
+  "}",
+  "",
+];
 
 /**
  * The function that reads an end of a range from text, and what a value it
@@ -786,7 +849,9 @@ const rawPattern = (source: string): string => `r#"${source}"#`;
 /**
  * What the ends of a range are read with, for the kinds of range this list
  * has and no others: a function nothing calls is a warning, and a warning is
- * an error where this code is checked.
+ * an error where this code is checked. A day and a point in time are read out
+ * of a cursor by the same two functions, so each is also declared where a
+ * place in this list holds one (`listReads`).
  *
  * The patterns are the TypeScript handlers' own, matched by the crate the
  * model matches a schema's patterns with (`regress`, which reads a pattern as
@@ -794,8 +859,10 @@ const rawPattern = (source: string): string => `r#"${source}"#`;
  * text and refuse the same text, and nothing here restates what a day or a
  * number is in a second way that could come apart from the first.
  */
-const rangeReading = (ranges: readonly RangeField[]): readonly string[] => {
-  const reads = (kind: RangeKind): boolean => ranges.some((range) => range.kind === kind);
+const rangeReading = (resource: Resource, ranges: readonly RangeField[]): readonly string[] => {
+  const reads = (kind: RangeKind): boolean =>
+    ranges.some((range) => range.kind === kind) ||
+    ((kind === "date" || kind === "instant") && listReads(resource, kind));
   const pattern = (name: string, source: string): string =>
     `static ${name}: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(${rawPattern(source)}).ok());`;
 
@@ -970,9 +1037,440 @@ const sorting = (names: RustNames): readonly string[] => [
 ];
 
 /**
+ * How what a cursor holds for one field is read as the record's own value: an
+ * expression over `value`, the JSON the cursor held, that is the value as
+ * JSON or `None` for anything no record holds there.
+ *
+ * The readings are the TypeScript handlers' (`placedReader` in
+ * `@formationjs/server-kit`), kind for kind: a cursor one set of routes
+ * refuses, the other refuses.
+ */
+// Exhaustive on purpose: a new kind of sort has to say how a place's value is read.
+const PLACED_READERS: Readonly<Record<SortKind, string>> = {
+  // No column holds U+0000. Half a surrogate pair is never in a Rust string:
+  // the reader of the cursor's JSON has refused it by then.
+  text: "value.as_str().filter(|text| !text.contains('\\0')).map(Value::from)",
+  uuid: "value.as_str().and_then(uuid_of).map(Value::from)",
+  // JSON holds no number that is not finite.
+  number: "value.is_number().then(|| value.clone())",
+  boolean: "value.is_boolean().then(|| value.clone())",
+  date: "value.as_str().and_then(day).map(Value::from)",
+  instant: "value.as_str().and_then(instant).map(Value::from)",
+};
+
+/** How a cursor's key is read as the record's own, likewise, as the key's own type. */
+// Exhaustive on purpose: a new kind of key has to say how a cursor's is read.
+const PLACED_KEYS: Readonly<Record<Resource["key"]["type"], string>> = {
+  uuid: "value.as_str().and_then(uuid_of)",
+  // A whole number a JSON number holds exactly, as the TypeScript handlers
+  // read one: `7.0` is seven to both.
+  integer:
+    "value.as_f64().filter(|number| number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER).map(|number| number as i64)",
+  string: "value.as_str().filter(|text| !text.contains('\\0')).map(str::to_string)",
+};
+
+/**
+ * How the comment on `after_of` ends its sentence about a record made while
+ * a list is read, in the list's own order: the TypeScript handlers' words
+ * (`NEW_RECORD_NOTES` in `@formationjs/server-kit`, which says why there are
+ * three), by where such a record lands (`newRecordPlace`).
+ */
+const NEW_RECORD_NOTES: Readonly<Record<NewRecordPlace, readonly string[]>> = {
+  last: [
+    "/// a new record is usually after the place reached and not always, since two",
+    "/// made in one millisecond are in the order of their keys and a database stamps",
+    "/// a record when its transaction began.",
+  ],
+  inItsDay: [
+    "/// a new record is anywhere among those of its day. That order goes by the day",
+    "/// a record was made and then by its key, and nothing makes a new record's key",
+    "/// the largest. So this list is watched for new records by reading it again,",
+    "/// and not by reading on from a place that was kept.",
+  ],
+  anywhere: [
+    "/// a new record lands anywhere. That order is the key alone, since no record",
+    "/// here is stamped with when it was made, and nothing makes a new record's key",
+    "/// the largest. So this list is watched for new records by reading it again,",
+    "/// and not by reading on from a place that was kept.",
+  ],
+};
+
+/**
+ * How many records a list with a cursor asks its repository for: one more
+ * than the page wherever the page can say a `next`, and the page alone
+ * wherever it cannot, as the TypeScript handlers ask (`limitAsked` there).
+ */
+const limitAsked = (resource: Resource): readonly string[] =>
+  cursorOrders(resource).kind === "some"
+    ? [
+        "// One more than the page, where the page is JSON and in an order that has a",
+        "// cursor: asked for and not shown. That it came back is how a page knows a",
+        "// record follows it, and so that it has a `next` to answer. A file has",
+        "// nowhere to say one, and a page in an order with no cursor says none, so",
+        "// each asks for itself and no more.",
+        "limit: if csv || offset_only(sort) { limit } else { limit + 1 },",
+      ]
+    : [
+        "// One more than the page, where the page is JSON: asked for and not shown.",
+        "// That it came back is how a page knows a record follows it, and so that it",
+        "// has a `next` to answer. A file has nowhere to say one, and asks for itself.",
+        "limit: if csv { limit } else { limit + 1 },",
+      ];
+
+/**
+ * Writing a cursor and reading one back: where a list is read on from. The
+ * layout is the TypeScript handlers' (`cursorHelpers` in
+ * `@formationjs/server-kit`, which says why it is what it is): the order a
+ * cursor was made under, the key of the record a page ended at, and what that
+ * record holds in each field the order reads before the key
+ * (`placeFields`), as a JSON list in hexadecimal.
+ */
+const cursoring = (resource: Resource, names: RustNames): readonly string[] => {
+  const key = rustString(resource.key.name);
+  const own = ownOrderFields(resource).map(({ name }) => rustString(name));
+  const held = placeHeldFields(resource);
+  // Where the key is one of the fields a list can be sorted by, a sort by it
+  // reads nothing before the key.
+  const byKey = sortFields(resource).some(({ name }) => name === resource.key.name);
+  // Which orders a cursor is made for, which is the model's to say
+  // (`cursorOrders`), so that these routes and the TypeScript ones offer a
+  // cursor for the same orders. Most resources have one in every order, and
+  // then nothing below asks.
+  const orders = cursorOrders(resource);
+  const byOffset =
+    orders.kind === "some" ? orders.byOffset.map(({ name }) => rustString(name)) : [];
+  const refused = (message: string): string => `return Err(refused(${rustString(message)}));`;
+
+  // No order has a cursor: the key is text the schema holds to no length a
+  // cursor has room for, and every cursor holds the key. So none is written,
+  // none is read, and all that is left of reading on is saying so.
+  if (orders.kind === "none") {
+    return [
+      `/// What is wrong with a query that asks to be read on from a cursor (\`${AFTER_PARAMETER}\`),`,
+      "/// which is that it asks: this list has no cursor, in any order. A cursor holds",
+      "/// the key of the record a page ended at, all of it, and comes back in a URL.",
+      `/// The key here is text with no maximum length, or one over ${CURSOR_TEXT_MAX} characters,`,
+      "/// so a `next` could be longer than a request's head may be, which a server",
+      "/// refuses before any route runs. So no page says a `next`, whether or not a",
+      "/// record follows it, and the list is read on by `offset`, as far as `total`.",
+      "///",
+      "/// Refused, and not passed over: a list from the start looks exactly like the",
+      "/// page that was asked for. And in the words every order with no cursor is",
+      "/// refused in, by every generator's routes: given twice, given with an",
+      "/// `offset`, and then that this list is read on by `offset`.",
+      `fn after_of(query: &[(String, String)]) -> Option<${names.issue}> {`,
+      "let given = query",
+      ".iter()",
+      `.filter(|(name, _)| name == ${rustString(AFTER_PARAMETER)})`,
+      ".count();",
+      "let message = match given {",
+      "0 => None,",
+      '1 if first(query, "offset").is_some() => {',
+      `Some(${rustString(CURSOR_MESSAGES.offset)})`,
+      "}",
+      `1 => Some(${rustString(CURSOR_MESSAGES.byOffset)}),`,
+      `_ => Some(${rustString(FILTER_MESSAGES.repeated)}),`,
+      "}?;",
+      "",
+      `Some(${names.issue} {`,
+      `path: ${rustString(AFTER_PARAMETER)}.to_string(),`,
+      "message: message.to_string(),",
+      "})",
+      "}",
+      "",
+    ];
+  }
+
+  return [
+    ...(byOffset.length === 0
+      ? []
+      : [
+          "/// Whether a list in this order is read on by `offset` alone, and never from a",
+          "/// cursor. A cursor holds what the last record of a page holds in the sort",
+          "/// field, all of it, and comes back in a URL. Text with no maximum length, or",
+          `/// one over ${CURSOR_TEXT_MAX} characters, would make a \`next\` longer than a request's head`,
+          "/// may be, which a server refuses before any route runs. So a page in such an",
+          "/// order says no `next`, whether or not a record follows it, and `after` is",
+          "/// refused there.",
+          `fn offset_only(sort: Option<${names.sort}>) -> bool {`,
+          // One name is asked for as itself: `matches!` with a single pattern
+          // is an equality written the long way.
+          byOffset.length === 1
+            ? `sort.is_some_and(|sort| sort.by.name() == ${byOffset[0]})`
+            : `sort.is_some_and(|sort| matches!(sort.by.name(), ${byOffset.join(" | ")}))`,
+          "}",
+          "",
+        ]),
+    "/// The fields a place in an order holds beside the key, in the order a cursor",
+    "/// has them: what the list's own order reads before the key, or the one field a",
+    "/// sort is by. A sort by the key reads nothing before it.",
+    `fn held_under(sort: Option<${names.sort}>) -> Vec<&'static str> {`,
+    "match sort {",
+    `None => ${own.length === 0 ? "Vec::new()" : `vec![${own.join(", ")}]`},`,
+    ...(byKey ? [`Some(sort) if sort.by.name() == ${key} => Vec::new(),`] : []),
+    "Some(sort) => vec![sort.by.name()],",
+    "}",
+    "}",
+    "",
+    `/// An order as \`${SORT_PARAMETER}\` spells it, and null for the list's own: what a cursor says it`,
+    "/// was made under.",
+    `fn order_of(sort: Option<${names.sort}>) -> Value {`,
+    "sort.map_or(Value::Null, |sort| {",
+    `let sign = if sort.descending { ${rustString(SORT_DESCENDING)} } else { "" };`,
+    "",
+    `Value::from(format!("{sign}{}", sort.by.name()))`,
+    "})",
+    "}",
+    "",
+    "/// A cursor for the place of a record in an order: the order, the record's key",
+    "/// and what it holds in each field the order reads, as a JSON list in",
+    "/// hexadecimal. Nothing a URL has to escape, and nothing whoever is handed it",
+    "/// is meant to read: it is handed back as it came.",
+    "///",
+    "/// Written by `json_text`, and not as serde_json writes a list: a number held",
+    "/// as a fraction would be `12.0` where JavaScript writes `12`, and a page's",
+    "/// `next` is the same text whichever service answered it.",
+    ...(byOffset.length === 0
+      ? []
+      : [
+          "///",
+          "/// Not asked for in an order `offset_only` names: what it would hold there",
+          "/// has no length a URL is sure to take.",
+        ]),
+    `fn cursor_of(sort: Option<${names.sort}>, record: &${names.record}) -> Option<String> {`,
+    "let Ok(Value::Object(held)) = serde_json::to_value(record) else {",
+    "return None;",
+    "};",
+    "let value = |name: &str| held.get(name).cloned().unwrap_or(Value::Null);",
+    `let listed: Vec<Value> = [order_of(sort), value(${key})]`,
+    ".into_iter()",
+    ".chain(held_under(sort).into_iter().map(value))",
+    ".collect();",
+    "",
+    "Some(",
+    "json_text(&Value::Array(listed))",
+    ".bytes()",
+    '.map(|byte| format!("{byte:02x}"))',
+    ".collect(),",
+    ")",
+    "}",
+    "",
+    "/// The list a cursor spells, or `None` for text that is no cursor: anything but",
+    "/// hexadecimal, bytes that are not UTF-8, text that is not JSON, and JSON that",
+    "/// is not a list of plain values with an order in front.",
+    "fn cursor_in(text: &str) -> Option<Vec<Value>> {",
+    "let hexadecimal = !text.is_empty()",
+    "&& text.len().is_multiple_of(2)",
+    "&& text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));",
+    "",
+    "if !hexadecimal {",
+    "return None;",
+    "}",
+    "",
+    "let bytes: Vec<u8> = text",
+    ".as_bytes()",
+    ".chunks(2)",
+    ".filter_map(|pair| std::str::from_utf8(pair).ok())",
+    ".filter_map(|pair| u8::from_str_radix(pair, 16).ok())",
+    ".collect();",
+    "",
+    "match serde_json::from_slice::<Value>(&bytes) {",
+    "Ok(Value::Array(listed))",
+    "if listed.first().is_some_and(|order| order.is_null() || order.is_string())",
+    "&& !listed.iter().any(|value| value.is_array() || value.is_object()) =>",
+    "{",
+    "Some(listed)",
+    "}",
+    "_ => None,",
+    "}",
+    "}",
+    "",
+    ...(held.length === 0
+      ? []
+      : [
+          "/// What a cursor may hold for a field a place has, read as the record's own",
+          "/// value, or `None` where it is nothing a record holds there. Held to that",
+          "/// because a cursor is whatever a client sends: a database handed text with a",
+          "/// character no column takes, or a date no calendar has, answers with an error",
+          "/// where it should find a place with nothing after it.",
+          "fn placed(name: &str, value: &Value) -> Option<Value> {",
+          "match name {",
+          ...held.map(({ name, kind }) => `${rustString(name)} => ${PLACED_READERS[kind]},`),
+          "_ => None,",
+          "}",
+          "}",
+          "",
+        ]),
+    "/// The place a cursor's list names in an order, or `None` where it is none: more",
+    "/// or fewer values than the order reads, or one no record could hold. A null is",
+    "/// a record that holds nothing in the field, which a place leaves out.",
+    `fn place_in(sort: Option<${names.sort}>, read: &[Value]) -> Option<${names.place}> {`,
+    "let names = held_under(sort);",
+    "",
+    "if read.len() != names.len() + 2 {",
+    "return None;",
+    "}",
+    "",
+    `let key = read.get(1).and_then(|value| ${PLACED_KEYS[resource.key.type]})?;`,
+    ...(held.length === 0
+      ? ["", `Some(${names.place} { key, held: serde_json::Map::new() })`]
+      : [
+          "let mut held = serde_json::Map::new();",
+          "",
+          "for (name, value) in names.into_iter().zip(read.iter().skip(2)) {",
+          "if !value.is_null() {",
+          "held.insert(name.to_string(), placed(name, value)?);",
+          "}",
+          "}",
+          "",
+          `Some(${names.place} { key, held })`,
+        ]),
+    "}",
+    "",
+    "/// Where a list's query asks to be read on from: nowhere, a place in the order",
+    `/// asked for, or what is wrong with the asking. \`${AFTER_PARAMETER}\` is a cursor, which is what a`,
+    "/// page answered as its `next`. One that cannot be read is refused and not passed",
+    "/// over, and so is one made under another order than the one now asked for: a",
+    "/// list from a place nobody named looks exactly like an answer.",
+    "///",
+    "/// A cursor is not signed, and that is deliberate. It names a place in a list",
+    "/// and grants nothing: whoever writes one of their own has asked for the records",
+    "/// after some place, which a filter could have asked for as well, and is",
+    "/// answered with what this list would show them anyway. So it is read as",
+    "/// anything else a client sends is, held to what a record could hold before a",
+    "/// repository sees it, and nothing is trusted for having been in one.",
+    "///",
+    "/// What reading on promises is this much. A list read from `next` to `next`",
+    "/// shows once every record that was there when the reading began and is still",
+    "/// there. A record written meanwhile may be shown or not: under a `sort` by a",
+    "/// field the write changes it takes its new place, and in the list's own order",
+    ...NEW_RECORD_NOTES[newRecordPlace(resource)],
+    ...(byOffset.length === 0
+      ? []
+      : [
+          "///",
+          "/// Under an order with no cursor (`offset_only`) any `after` is refused, and in",
+          "/// words that say how such a list is read on: no page there gave one.",
+        ]),
+    `fn after_of(query: &[(String, String)], sort: Option<${names.sort}>) -> Result<Option<${names.place}>, ${names.issue}> {`,
+    "let mut values = query",
+    ".iter()",
+    `.filter(|(name, _)| name == ${rustString(AFTER_PARAMETER)})`,
+    ".map(|(_, value)| value.as_str());",
+    "let Some(value) = values.next() else {",
+    "return Ok(None);",
+    "};",
+    `let refused = |message: &str| ${names.issue} {`,
+    `path: ${rustString(AFTER_PARAMETER)}.to_string(),`,
+    "message: message.to_string(),",
+    "};",
+    "",
+    "if values.next().is_some() {",
+    refused(FILTER_MESSAGES.repeated),
+    "}",
+    "",
+    "// Two ways to say where a page starts, and neither is taken over the other.",
+    `if first(query, "offset").is_some() {`,
+    refused(CURSOR_MESSAGES.offset),
+    "}",
+    "",
+    ...(byOffset.length === 0
+      ? []
+      : ["if offset_only(sort) {", refused(CURSOR_MESSAGES.byOffset), "}", ""]),
+    "let Some(read) = cursor_in(value) else {",
+    refused(CURSOR_MESSAGES.unreadable),
+    "};",
+    "",
+    "if read.first() != Some(&order_of(sort)) {",
+    refused(CURSOR_MESSAGES.order),
+    "}",
+    "",
+    "place_in(sort, &read)",
+    ".map(Some)",
+    `.ok_or_else(|| refused(${rustString(CURSOR_MESSAGES.unreadable)}))`,
+    "}",
+    "",
+  ];
+};
+
+/**
+ * What the list handler's own comment says of reading a list on: by a
+ * cursor, by a cursor in some orders, or by `offset` alone.
+ */
+const readOnBy = (resource: Resource): readonly string[] => {
+  const byCursor = [
+    "/// A page says where the one after it starts, as `next`, where a record follows",
+    "/// it: a cursor, which `after` takes back. The records after a cursor are the",
+    "/// ones that follow its place in the order the list is in. Read from `next` to",
+    "/// `next`, a list shows once every record that was there when the reading began",
+    "/// and is still there, and one written meanwhile may be shown or not (`after_of`",
+    "/// says why). An `offset` counts from the start again, and repeats a record or",
+    "/// skips one when another is made or removed. `after` is a 422 with an",
+    "/// `offset`, where it is no cursor, and where it was made under another order",
+    "/// than the one asked for.",
+  ];
+
+  // No `default` arm: a new case of which orders have a cursor has to say
+  // how such a list is read on.
+  switch (cursorOrders(resource).kind) {
+    case "every":
+      return byCursor;
+    case "some":
+      return [
+        ...byCursor,
+        "///",
+        "/// Not every order has a cursor. Sorted by a field of long text (`offset_only`)",
+        "/// a page says no `next`, `after` is a 422, and the list is read on by",
+        "/// `offset`, as far as `total`.",
+      ];
+    case "none":
+      return [
+        "/// A list is read on by `offset`, as far as `total`, and that only: it counts",
+        "/// from the start again, and repeats a record or skips one when another is made",
+        "/// or removed. This list has no cursor, since a cursor holds the key and the",
+        "/// key is text of no length a cursor has room for (`after_of`). So a page says",
+        "/// no `next`, and `after` is a 422 in every order.",
+      ];
+  }
+};
+
+/**
+ * The end of the list handler, between the page a repository answered and
+ * the answer: where the page after it starts, in an order that has a cursor
+ * and where a record follows.
+ */
+const nextOf = (resource: Resource): readonly string[] => {
+  const orders = cursorOrders(resource);
+
+  // No `default` arm, for the same reason.
+  switch (orders.kind) {
+    case "none":
+      return [];
+    case "every":
+    case "some":
+      return [
+        "// The last record the page shows, which is where the page after it starts.",
+        ...(orders.kind === "every"
+          ? ["let next = (page.items.len() > limit)"]
+          : [
+              "// And none in an order no cursor is made for: there a page says nothing of",
+              "// what follows it, and `total` says how far the list goes.",
+              "let next = (page.items.len() > limit && !offset_only(sort))",
+            ]),
+        ".then(|| page.items.get(limit - 1))",
+        ".flatten()",
+        ".and_then(|last| cursor_of(sort, last));",
+        "",
+        "page.items.truncate(limit);",
+        "page.next = next;",
+      ];
+  }
+};
+
+/**
  * Reading a list's query: the same reading the TypeScript handlers give it,
  * parameter for parameter and word for word, which the golden project holds
- * the two outputs to. Every parameter is accounted for, the two that page
+ * the two outputs to. Every parameter is accounted for, the ones that page
  * apart: a filter that was misspelled and passed over would be answered with
  * every record, which looks exactly like an answer. `sort` is accounted for
  * too, by a reader of its own (`sorting`), and is passed over here so that it
@@ -1014,6 +1512,9 @@ const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readon
     `const UNKNOWN: &str = ${rustString(FILTER_MESSAGES.unknown)};`,
     "",
     ...sorting(names),
+    ...(listReads(resource, "uuid") ? uuidReading : []),
+    ...rangeReading(resource, ranges),
+    ...cursoring(resource, names),
     ...(!narrowsList(resource)
       ? [
           "/// What is wrong with a list's query. Nothing narrows this list, so any",
@@ -1070,7 +1571,6 @@ const querying = (resource: Resource, names: RustNames, plan: ModelPlan): readon
                 "",
               ]
             : []),
-          ...rangeReading(ranges),
           ...read.reads,
           `fn narrow(${read.parts.map(({ local, type }) => `${local}: &mut ${type}, `).join("")}name: &str, value: &str) -> Option<&'static str> {`,
           "match name {",
@@ -1194,13 +1694,20 @@ const keyOf = (resource: Resource, names: RustNames): readonly string[] => {
         "/// database compares the number and returns it in lower case, so that is the",
         "/// one spelling every repository is asked by.",
         `fn key_of(raw: &str) -> Option<${names.key}> {`,
-        "let is_uuid = raw.len() == 36",
-        "&& raw.bytes().enumerate().all(|(at, byte)| match at {",
-        "8 | 13 | 18 | 23 => byte == b'-',",
-        "_ => byte.is_ascii_hexdigit(),",
-        "});",
-        "",
-        "is_uuid.then(|| raw.to_ascii_lowercase())",
+        // Where a list reads a uuid out of its query, what reads one is
+        // declared already, and a key is read by it: one statement of what a
+        // uuid is in a module.
+        ...(listReads(resource, "uuid")
+          ? ["uuid_of(raw)"]
+          : [
+              "let is_uuid = raw.len() == 36",
+              "&& raw.bytes().enumerate().all(|(at, byte)| match at {",
+              "8 | 13 | 18 | 23 => byte == b'-',",
+              "_ => byte.is_ascii_hexdigit(),",
+              "});",
+              "",
+              "is_uuid.then(|| raw.to_ascii_lowercase())",
+            ]),
         "}",
         "",
       ];
@@ -1655,6 +2162,8 @@ const operations = (
       `/// \`${SORT_PARAMETER}\` names one of the fields in \`${names.sortBy}::ALL\`, with a \`${SORT_DESCENDING}\` before it`,
       "/// for the largest first, and is a 422 where it names anything else.",
       "///",
+      ...readOnBy(resource),
+      "///",
       `/// \`accept\` is what the request's \`Accept\` header held: one that asks for \`${CSV_MEDIA_TYPE}\``,
       "/// (`asks_for_csv`) is answered with the same records as CSV, narrowed and",
       "/// sorted alike and refused alike, in JSON. Its `limit` is up to `CSV_LIMIT`,",
@@ -1667,11 +2176,41 @@ const operations = (
               .parts.map(({ local }) => `${local}, `)
               .join("")}mut issues) = narrowed(query);`,
           ]),
-      "// What is wrong with what narrows the list, then what is wrong with its order.",
-      "let sort = sort_of(query).unwrap_or_else(|unsorted| {",
-      "issues.push(unsorted);",
-      "None",
-      "});",
+      "// What is wrong with what narrows the list, then what is wrong with its order,",
+      "// then with where it is read on from. A place is a place in an order, so where",
+      "// the order asked for was refused there is none to read it in, and what is",
+      "// wrong with the order is said alone.",
+      ...(cursored(resource)
+        ? [
+            "let (sort, after) = match sort_of(query) {",
+            "Ok(sort) => (",
+            "sort,",
+            "after_of(query, sort).unwrap_or_else(|unplaced| {",
+            "issues.push(unplaced);",
+            "None",
+            "}),",
+            "),",
+            "Err(unsorted) => {",
+            "issues.push(unsorted);",
+            "(None, None)",
+            "}",
+            "};",
+          ]
+        : [
+            "let sort = match sort_of(query) {",
+            "Ok(sort) => {",
+            "if let Some(unplaced) = after_of(query) {",
+            "issues.push(unplaced);",
+            "}",
+            "",
+            "sort",
+            "}",
+            "Err(unsorted) => {",
+            "issues.push(unsorted);",
+            "None",
+            "}",
+            "};",
+          ]),
       "",
       "if !issues.is_empty() {",
       `return Ok(${names.answer}::Refused(${names.problem}::Invalid { issues }));`,
@@ -1685,10 +2224,25 @@ const operations = (
       "} else {",
       "(DEFAULT_LIMIT, MAX_LIMIT)",
       "};",
-      "let page = repository",
-      `.list(${names.listQuery} {`,
-      `limit: whole_number(first(query, "limit"), fallback).clamp(1, most),`,
-      `offset: whole_number(first(query, "offset"), 0),`,
+      `let limit = whole_number(first(query, "limit"), fallback).clamp(1, most);`,
+      ...(cursored(resource)
+        ? [
+            "let mut page = repository",
+            `.list(${names.listQuery} {`,
+            ...limitAsked(resource),
+            `offset: whole_number(first(query, "offset"), 0),`,
+            "after,",
+          ]
+        : [
+            "let page = repository",
+            `.list(${names.listQuery} {`,
+            // No record more than the page: a list with no cursor has no
+            // `next` to find out about.
+            "limit,",
+            `offset: whole_number(first(query, "offset"), 0),`,
+            "// Never from a place: this list has no cursor to have named one (`after_of`).",
+            "after: None,",
+          ]),
       ...narrowedParts(resource, names).parts.map(({ local }) => `${local},`),
       // `None` where no order was asked for: the list is then in the
       // repository's own.
@@ -1705,6 +2259,7 @@ const operations = (
       "});",
       "}",
       "",
+      ...nextOf(resource),
       `Ok(${names.answer}::Listed(page))`,
       "}",
       "",
@@ -1888,43 +2443,47 @@ const narrowedBy = (resource: Resource): readonly string[] => {
         `/// that hold exactly the value given. One that ends ${ends} narrows it to`,
         "/// the records that hold at least, or at most, the value given in the field",
         `/// named before it, and one that ends ${contained} to the records whose text`,
-        "/// there contains the text given. Any other, `limit`, `offset` and `sort`",
-        "/// apart, is a 422.",
+        "/// there contains the text given. Any other, `limit`, `offset`, `after` and",
+        "/// `sort` apart, is a 422.",
       ]
     : exact && searched
       ? [
           "/// A parameter in `FILTERS` named for a field narrows the list to the records",
           `/// that hold exactly the value given. One that ends ${contained} narrows it to`,
           "/// the records whose text in the field named before it contains the text given.",
-          "/// Any other, `limit`, `offset` and `sort` apart, is a 422.",
+          "/// Any other, `limit`, `offset`, `after` and `sort` apart, is a 422.",
         ]
       : exact && ranged
         ? [
             "/// A parameter in `FILTERS` named for a field narrows the list to the records",
             `/// that hold exactly the value given. One that ends ${ends} narrows it to`,
             "/// the records that hold at least, or at most, the value given in the field",
-            "/// named before it. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+            "/// named before it. Any other, `limit`, `offset`, `after` and `sort` apart,",
+            "/// is a 422.",
           ]
         : exact
           ? [
               "/// Each parameter in `FILTERS` narrows the list to the records that hold exactly",
-              "/// the value given. Any other, `limit`, `offset` and `sort` apart, is a 422.",
+              "/// the value given. Any other, `limit`, `offset`, `after` and `sort` apart, is",
+              "/// a 422.",
             ]
           : ranged
             ? [
                 `/// Each parameter in \`FILTERS\` is an end of a range: one that ends ${ends}`,
                 "/// narrows the list to the records that hold at least, or at most, the value",
-                "/// given in the field named before it. Any other, `limit`, `offset` and `sort`",
-                "/// apart, is a 422.",
+                "/// given in the field named before it. Any other, `limit`, `offset`, `after`",
+                "/// and `sort` apart, is a 422.",
               ]
             : [
-                "/// The list is narrowed by nothing, so any parameter but `limit`, `offset` and",
-                "/// `sort` is a 422.",
+                "/// The list is narrowed by nothing, so any parameter but `limit`, `offset`,",
+                "/// `after` and `sort` is a 422.",
               ];
 };
 
 const summary = (resource: Resource): Readonly<Record<Operation, string>> => ({
-  list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}) and offset${
+  list: `list     200 with a page: limit (1 to ${MAX_LIMIT}, default ${DEFAULT_LIMIT}), from an offset${
+    cursored(resource) ? " or after a cursor" : ""
+  }${
     narrowsList(resource) ? ", narrowed by its filters" : ""
   }, in the order \`${SORT_PARAMETER}\` asks for, or as CSV where \`Accept\` asks (limit up to ${CSV_LIMIT}, the default); 422 for a parameter it does not have`,
   read: "read     200 with the record, or 404",
@@ -2186,7 +2745,10 @@ const astrayFunction = (resource: Resource, names: RustNames): readonly string[]
 ];
 
 const matchesPatterns = (resource: Resource): boolean =>
-  rangeFields(resource).some(({ kind }) => kind !== "integer");
+  rangeFields(resource).some(({ kind }) => kind !== "integer") ||
+  // A day or a point in time in a cursor is read by the pattern a range's is.
+  listReads(resource, "date") ||
+  listReads(resource, "instant");
 
 /**
  * What the CSV writer is held to, beside the code: the cells the TypeScript
@@ -2336,6 +2898,8 @@ export const emitHandlers = (
     ...(updateDangles(resource) ? [names.updated] : []),
     ...(filterFields(resource).length > 0 ? [names.filter] : []),
     ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
+    // A place is named only by what reads a cursor into one.
+    ...(cursored(resource) ? [names.place] : []),
     ...(rangeFields(resource).length > 0 ? [names.ranges] : []),
     ...(containsFields(resource).length > 0 ? [names.contains] : []),
     ...(supports(resource, "delete") ? [names.removed] : []),
@@ -2345,8 +2909,12 @@ export const emitHandlers = (
     names.storageError,
   ];
 
-  /** Whether an end of a range of points in time is read here: see the emitted `instant`. */
-  const rounds = rangeFields(resource).some(({ kind }) => kind === "instant");
+  /**
+   * Whether a point in time is read here, an end of a range or what a cursor
+   * holds of one: see the emitted `instant`.
+   */
+  const rounds =
+    rangeFields(resource).some(({ kind }) => kind === "instant") || listReads(resource, "instant");
 
   return [
     // `Future` is named, as the repository names it: it is in the prelude

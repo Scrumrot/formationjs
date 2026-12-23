@@ -31,6 +31,8 @@ export type RustNames = Readonly<{
   sort: string;
   /** The fields that can be, as an enum: `OrderSortBy`. */
   sortBy: string;
+  /** A place in a list, which a list is read on from: `OrderPlace`. */
+  place: string;
   listQuery: string;
   page: string;
   created: string;
@@ -137,6 +139,7 @@ export const namesFor = (resource: Resource): RustNames => {
     contains: `${name}Contains`,
     sort: `${name}Sort`,
     sortBy: `${name}SortBy`,
+    place: `${name}Place`,
     listQuery: `${name}ListQuery`,
     page: `${name}Page`,
     created: `${name}Created`,
@@ -187,6 +190,7 @@ export const fixedTypeNames = (names: RustNames): readonly string[] => [
   names.contains,
   names.sort,
   names.sortBy,
+  names.place,
   names.listQuery,
   names.page,
   names.created,

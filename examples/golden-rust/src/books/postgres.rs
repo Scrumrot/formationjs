@@ -13,12 +13,19 @@ use super::repository::{
 // bound as JSON. So what a column holds becomes what a record says, and back,
 // in one place: these statements.
 
-// A list's statement, whole but for what follows `order by`. A statement has to
+// A list's statement, whole but for what depends on the order it is in: what
+// follows `order by`, and before that the test for the rows that follow a place
+// in that order, which is where the list is read on from. A statement has to
 // be a `&'static str`, so each order a list can be in is joined to the rest
 // where the program is compiled. That takes a macro: `concat!` joins literals,
 // and a constant that holds one is not one.
+//
+// The place is one parameter, as JSON, the last, and null where the list is
+// read from its start. Each side of each comparison is what `order by`
+// compares, the place's put through the same expression as the column's, so a
+// page starts where the order says it does.
 macro_rules! listed {
-    ($order:literal) => {
+    ($after:literal, $order:literal) => {
         concat!(
             r#"select jsonb_build_object(
   'id', "id",
@@ -28,8 +35,10 @@ macro_rules! listed {
   'shelf', "shelf"
 )
 from "books"
-where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)
-order by "#,
+where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and
+  "#,
+            $after,
+            "\norder by ",
             $order,
             r#"
 limit $10 offset $11"#
@@ -38,7 +47,10 @@ limit $10 offset $11"#
 }
 
 // The list in its own order, which is the one it is in when none is asked for.
-const LIST: &str = listed!(r#""id""#);
+const LIST: &str = listed!(
+    r#"($12::jsonb is null or "id" > ($12::jsonb->>'id')::bigint)"#,
+    r#""id""#
+);
 
 const COUNT: &str = r#"select count(*) from "books" where ($1::text is null or "title" = $1) and ($2::text is null or "isbn" = $2) and ($3::bigint is null or "pages" = $3) and ($4::bigint is null or "id" >= $4::bigint) and ($5::bigint is null or "id" <= $5::bigint) and ($6::bigint is null or "pages" >= $6::bigint) and ($7::bigint is null or "pages" <= $7::bigint) and ($8::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("isbn", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)"#;
 
@@ -53,14 +65,38 @@ fn listing(sort: Option<BookSort>) -> &'static str {
     };
 
     match (by, descending) {
-        (BookSortBy::Id, false) => listed!(r#""id""#),
-        (BookSortBy::Id, true) => listed!(r#""id" desc"#),
-        (BookSortBy::Title, false) => listed!(r#""title" collate "C", "id""#),
-        (BookSortBy::Title, true) => listed!(r#""title" collate "C" desc, "id""#),
-        (BookSortBy::Isbn, false) => listed!(r#""isbn" collate "C", "id""#),
-        (BookSortBy::Isbn, true) => listed!(r#""isbn" collate "C" desc, "id""#),
-        (BookSortBy::Pages, false) => listed!(r#""pages" nulls last, "id""#),
-        (BookSortBy::Pages, true) => listed!(r#""pages" desc nulls last, "id""#),
+        (BookSortBy::Id, false) => listed!(
+            r#"($12::jsonb is null or "id" > ($12::jsonb->>'id')::bigint)"#,
+            r#""id""#
+        ),
+        (BookSortBy::Id, true) => listed!(
+            r#"($12::jsonb is null or "id" < ($12::jsonb->>'id')::bigint)"#,
+            r#""id" desc"#
+        ),
+        (BookSortBy::Title, false) => listed!(
+            r#"($12::jsonb is null or ("title" collate "C" > ($12::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($12::jsonb->>'title')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))"#,
+            r#""title" collate "C", "id""#
+        ),
+        (BookSortBy::Title, true) => listed!(
+            r#"($12::jsonb is null or ("title" collate "C" < ($12::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($12::jsonb->>'title')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))"#,
+            r#""title" collate "C" desc, "id""#
+        ),
+        (BookSortBy::Isbn, false) => listed!(
+            r#"($12::jsonb is null or ("isbn" collate "C" > ($12::jsonb->>'isbn')::text collate "C" or ("isbn" collate "C" = ($12::jsonb->>'isbn')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))"#,
+            r#""isbn" collate "C", "id""#
+        ),
+        (BookSortBy::Isbn, true) => listed!(
+            r#"($12::jsonb is null or ("isbn" collate "C" < ($12::jsonb->>'isbn')::text collate "C" or ("isbn" collate "C" = ($12::jsonb->>'isbn')::text collate "C" and "id" > ($12::jsonb->>'id')::bigint)))"#,
+            r#""isbn" collate "C" desc, "id""#
+        ),
+        (BookSortBy::Pages, false) => listed!(
+            r#"($12::jsonb is null or ("pages" > ($12::jsonb->>'pages')::double precision or ("pages" is null and ($12::jsonb->>'pages')::double precision is not null) or ("pages" is not distinct from ($12::jsonb->>'pages')::double precision and "id" > ($12::jsonb->>'id')::bigint)))"#,
+            r#""pages" nulls last, "id""#
+        ),
+        (BookSortBy::Pages, true) => listed!(
+            r#"($12::jsonb is null or ("pages" < ($12::jsonb->>'pages')::double precision or ("pages" is null and ($12::jsonb->>'pages')::double precision is not null) or ("pages" is not distinct from ($12::jsonb->>'pages')::double precision and "id" > ($12::jsonb->>'id')::bigint)))"#,
+            r#""pages" desc nulls last, "id""#
+        ),
     }
 }
 
@@ -154,6 +190,16 @@ impl BookRepository for PostgresBookRepository {
         // (`translate`), which no index serves: it reads every row the other tests
         // leave, and no index is written for it. One that would, a trigram index on
         // the folded column, needs an extension this database may not have.
+        // Where the list is read on from, as JSON, and null from its start: every
+        // statement of the list takes it, whichever order it is in. The key goes in
+        // under its own name, beside what the place holds. The total is of every row
+        // the list has, wherever the page starts.
+        let from = query.after.map(|place| {
+            let mut held = place.held;
+
+            held.insert("id".to_string(), serde_json::Value::from(place.key));
+            Json(held)
+        });
         let items: Vec<Json<Book>> = sqlx::query_scalar(listing(query.sort))
             .bind(query.filter.title.as_deref())
             .bind(query.filter.isbn.as_deref())
@@ -166,6 +212,7 @@ impl BookRepository for PostgresBookRepository {
             .bind(query.contains.isbn.as_deref())
             .bind(i64::try_from(query.limit).unwrap_or(i64::MAX))
             .bind(i64::try_from(query.offset).unwrap_or(i64::MAX))
+            .bind(from)
             .fetch_all(&self.pool)
             .await?;
         let total: i64 = sqlx::query_scalar(COUNT)
@@ -184,6 +231,7 @@ impl BookRepository for PostgresBookRepository {
         Ok(BookPage {
             items: items.into_iter().map(|Json(record)| record).collect(),
             total: usize::try_from(total).unwrap_or_default(),
+            next: None,
         })
     }
 

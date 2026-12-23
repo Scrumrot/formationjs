@@ -21,6 +21,8 @@ export type ServerNames = Readonly<{
   /** The values and the ranges a list is narrowed to; only declared when a field can narrow one. */
   filterType: string;
   sortType: string;
+  /** A place in a list, which a list is read on from; only declared with a list. */
+  placeType: string;
   listQueryType: string;
   pageType: string;
   createResultType: string;
@@ -139,6 +141,7 @@ export const serverNames = (resource: Resource): ServerNames => {
     keyType: `${name}Key`,
     filterType: `${name}Filter`,
     sortType: `${name}Sort`,
+    placeType: `${name}Place`,
     listQueryType: `${name}ListQuery`,
     pageType: `${name}Page`,
     createResultType: `${name}CreateResult`,

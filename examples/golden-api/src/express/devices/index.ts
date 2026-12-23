@@ -6,6 +6,7 @@ export { createMemoryDeviceRepository } from "./repository";
 export type {
   DeviceFilter,
   DeviceSort,
+  DevicePlace,
   DeviceListQuery,
   DevicePage,
   DeviceCreateResult,

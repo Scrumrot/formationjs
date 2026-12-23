@@ -28,7 +28,7 @@ import { createTagRoutes as createFastifyTagRoutes } from "./fastify/tags";
 import { createTicketRoutes as createFastifyTicketRoutes } from "./fastify/tickets";
 import type { Ask } from "./serving";
 import { listening, registered } from "./serving";
-import type { Book, BookRepository } from "./generated/books";
+import type { Book, BookPage, BookRepository } from "./generated/books";
 import {
   createBookRoutes,
   createMemoryBookRepository,
@@ -2236,6 +2236,799 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         expect((await titles("sort=-room"))[0]).toBe("Retro");
       });
     });
+    describe("a list read on from a cursor", () => {
+      const UNREADABLE = "Not a cursor this list gave";
+      const OTHER_ORDER = "Made for another order than the one asked for";
+      // Made in this order, a few milliseconds apart, which is the order of
+      // neither the keys nor anything else they hold. Two hold no day: a null
+      // and a field left out, which are one blank. Two pairs are level in
+      // `price`, so that a page can end between two records the order calls
+      // equal.
+      const shelf = [
+        {
+          sku: "S-3",
+          name: "B",
+          price: 0,
+          stock: 7,
+          status: "live",
+          tags: [],
+          releasedOn: "2027-01-01",
+        },
+        {
+          sku: "S-1",
+          name: "￮",
+          price: 5,
+          stock: 2,
+          status: "retired",
+          tags: [],
+          releasedOn: "2026-02-01",
+        },
+        { sku: "S-5", name: "Z", price: 0.5, status: "live", tags: [], releasedOn: "2025-12-31" },
+        { sku: "S-2", name: "😀", price: 0, stock: 7, status: "draft", tags: [], releasedOn: null },
+        { sku: "S-4", name: "a", price: 5, stock: 7, status: "live", tags: [] },
+      ];
+      const made = shelf.map((product) => product.sku);
+      const shelved = async (): Promise<Ask> => {
+        const app = await framework.products(backend.products());
+
+        await shelf.reduce<Promise<void>>(async (previous, product) => {
+          await previous;
+          expect((await send(app, "POST", "/products", product)).status).toBe(201);
+          await aMoment();
+        }, Promise.resolve());
+
+        return app;
+      };
+      /** A query from its parts, the ones that are nothing left out. */
+      const asked = (...parts: readonly string[]): string =>
+        `/products?${parts.filter((part) => part !== "").join("&")}`;
+      const pageOf = async (app: Ask, ...parts: readonly string[]): Promise<ProductPage> => {
+        const listed = await send(app, "GET", asked(...parts));
+
+        expect(listed.status).toBe(200);
+        return listed.body as ProductPage;
+      };
+      /** A cursor, written as the routes write one: a JSON list, in hexadecimal. */
+      const cursor = (...listed: readonly unknown[]): string =>
+        Buffer.from(JSON.stringify(listed), "utf8").toString("hex");
+      /**
+       * Every page of a list, each read on from where the one before it said
+       * the next starts, until one says nothing. Each is held to what a page
+       * is on the way: no longer than was asked for, never empty with more to
+       * come, and counting every record of the list wherever it starts.
+       */
+      const walked = async (
+        app: Ask,
+        query: string,
+        limit: number,
+        total: number,
+        after?: string,
+      ): Promise<readonly (readonly string[])[]> => {
+        const page = await pageOf(
+          app,
+          query,
+          `limit=${limit}`,
+          after === undefined ? "" : `after=${after}`,
+        );
+        const skus = page.items.map((product: Product) => product.sku);
+
+        expect(page.total).toBe(total);
+        expect(skus.length).toBeLessThanOrEqual(limit);
+        // A page that says another follows it is a full one.
+        expect(page.next === undefined || skus.length === limit).toBe(true);
+
+        return page.next === undefined
+          ? [skus]
+          : [skus, ...(await walked(app, query, limit, total, page.next))];
+      };
+      const refused = async (app: Ask, ...parts: readonly string[]): Promise<unknown> => {
+        const listed = await send(app, "GET", asked(...parts));
+
+        expect(listed.status).toBe(422);
+        return listed.body;
+      };
+      const invalid = (...issues: readonly (readonly [path: string, message: string])[]) => ({
+        error: "invalid",
+        issues: issues.map(([path, message]) => ({ path, message })),
+      });
+
+      it("reads the whole list in its own order, every record once", async () => {
+        const app = await shelved();
+        const pages = await walked(app, "", 2, shelf.length);
+
+        // The oldest first, two at a time, and the last page is the one that
+        // says nothing follows it.
+        expect(pages).toEqual([["S-3", "S-1"], ["S-5", "S-2"], ["S-4"]]);
+        expect((await walked(app, "", 1, shelf.length)).flat()).toEqual(made);
+        expect((await walked(app, "", 3, shelf.length)).flat()).toEqual(made);
+      });
+
+      it("says a page follows exactly when a record does", async () => {
+        const app = await shelved();
+
+        // Four of five leaves one, and five of five leaves none: a full page
+        // is not by itself a reason to ask again.
+        expect((await pageOf(app, "limit=4")).next).toEqual(expect.any(String));
+        expect(await pageOf(app, "limit=5")).not.toHaveProperty("next");
+        expect(await pageOf(app, "limit=50")).not.toHaveProperty("next");
+        // By offset as well: a page says where the next starts however it was
+        // itself found.
+        expect((await pageOf(app, "limit=2", "offset=2")).next).toEqual(expect.any(String));
+        expect(await pageOf(app, "limit=2", "offset=3")).not.toHaveProperty("next");
+        // And of what a filter left, not of the whole list.
+        expect((await pageOf(app, "status=live", "limit=2")).next).toEqual(expect.any(String));
+        expect(await pageOf(app, "status=live", "limit=3")).not.toHaveProperty("next");
+      });
+
+      it("reads a list sorted by a field some records leave empty, smallest first", async () => {
+        const app = await shelved();
+        const pages = await walked(app, "sort=releasedOn", 2, shelf.length);
+
+        // The three with a day in the calendar's order, then the two without
+        // in the order of their keys. The second page ends on a record that
+        // holds nothing, and the third starts after it by key alone.
+        expect(pages).toEqual([["S-5", "S-1"], ["S-3", "S-2"], ["S-4"]]);
+        // Every place a page can end: after a day, after the last day, and
+        // between the two that hold none.
+        expect((await walked(app, "sort=releasedOn", 1, shelf.length)).flat()).toEqual(
+          pages.flat(),
+        );
+        expect((await walked(app, "sort=releasedOn", 3, shelf.length)).flat()).toEqual(
+          pages.flat(),
+        );
+      });
+
+      it("reads one largest first, the records that leave it empty still last", async () => {
+        const app = await shelved();
+        const pages = await walked(app, "sort=-releasedOn", 2, shelf.length);
+
+        expect(pages).toEqual([["S-3", "S-1"], ["S-5", "S-2"], ["S-4"]]);
+        expect((await walked(app, "sort=-releasedOn", 1, shelf.length)).flat()).toEqual(
+          pages.flat(),
+        );
+        expect((await walked(app, "sort=-releasedOn", 3, shelf.length)).flat()).toEqual(
+          pages.flat(),
+        );
+      });
+
+      it("reads every order the list can be in as an offset does", async () => {
+        const app = await shelved();
+        const orders = [
+          // The key, which is the whole of its order, both ways.
+          "sort=sku",
+          "sort=-sku",
+          // Text by code point.
+          "sort=name",
+          "sort=-name",
+          // Records level in the field, each pair in the order of its keys.
+          "sort=price",
+          "sort=-price",
+          "sort=stock",
+          "sort=-stock",
+          "sort=status",
+          "sort=-status",
+          // A point in time, to the millisecond.
+          "sort=createdAt",
+          "sort=-createdAt",
+        ];
+
+        await orders.reduce<Promise<void>>(async (previous, order) => {
+          await previous;
+
+          const whole = (await pageOf(app, order)).items.map((product: Product) => product.sku);
+
+          await [1, 2, 3].reduce<Promise<void>>(async (before, limit) => {
+            await before;
+            expect(
+              (await walked(app, order, limit, shelf.length)).flat(),
+              `${order}, ${limit} at a time`,
+            ).toEqual(whole);
+          }, Promise.resolve());
+        }, Promise.resolve());
+      });
+
+      it("reads on through what a filter left, and counts that", async () => {
+        const app = await shelved();
+
+        // Three are live. The total is of those, on every page.
+        expect(await walked(app, "status=live&sort=name", 2, 3)).toEqual([["S-3", "S-5"], ["S-4"]]);
+        expect(await walked(app, "price.from=1", 1, 2)).toEqual([["S-1"], ["S-4"]]);
+      });
+
+      it("shows once every record that was there when records are made between two pages", async () => {
+        const app = await shelved();
+        const first = await pageOf(app, "sort=name", "limit=2");
+
+        expect(first.items.map((product: Product) => product.sku)).toEqual(["S-3", "S-5"]);
+
+        // One that sorts before everything already read, and one that sorts
+        // after it.
+        const early = { sku: "S-0", name: "A", price: 1, status: "live", tags: [] };
+        const late = { sku: "S-9", name: "b", price: 1, status: "live", tags: [] };
+
+        expect((await send(app, "POST", "/products", early)).status).toBe(201);
+        expect((await send(app, "POST", "/products", late)).status).toBe(201);
+
+        // By offset the second page starts one record late: the new first
+        // record pushed every other along, and `S-5` is shown again.
+        expect(
+          (await pageOf(app, "sort=name", "limit=2", "offset=2")).items.map(
+            (product: Product) => product.sku,
+          ),
+        ).toEqual(["S-5", "S-4"]);
+
+        // By cursor it starts after the record the first page ended at. What
+        // was made before that place is not in what follows, and what was made
+        // after it is, once, where the order puts it.
+        const rest = await walked(app, "sort=name", 2, shelf.length + 2, first.next);
+
+        expect(rest).toEqual([
+          ["S-4", "S-9"],
+          ["S-1", "S-2"],
+        ]);
+      });
+
+      it("does the same in the list's own order, where a record made a moment later comes last", async () => {
+        const app = await shelved();
+        const first = await pageOf(app, "limit=2");
+
+        expect(first.items.map((product: Product) => product.sku)).toEqual(["S-3", "S-1"]);
+        // The moment is what puts the new record last, and not that it is
+        // new: the order is by when a record was stamped and then by key. One
+        // made in the same millisecond as the place reached, under a smaller
+        // key, would be behind it and not shown, and so would one a database
+        // stamped at the start of a transaction that began earlier. A list
+        // read by cursor promises the records that were there, and no more.
+        await aMoment();
+        expect(
+          (
+            await send(app, "POST", "/products", {
+              sku: "S-0",
+              name: "New",
+              price: 1,
+              status: "live",
+              tags: [],
+            })
+          ).status,
+        ).toBe(201);
+
+        expect(await walked(app, "", 2, shelf.length + 1, first.next)).toEqual([
+          ["S-5", "S-2"],
+          ["S-4", "S-0"],
+        ]);
+      });
+
+      it("shows a record again, or not at all, that a write moves under the sort it is read in", async () => {
+        const app = await shelved();
+        const first = await pageOf(app, "sort=price", "limit=2");
+        const priced = (sku: string, price: number) => ({
+          sku,
+          name: "Moved",
+          price,
+          status: "live",
+          tags: [],
+        });
+
+        // The two at 0, in the order of their keys.
+        expect(first.items.map((product: Product) => product.sku)).toEqual(["S-2", "S-3"]);
+        // One already shown is priced past the place reached, and one not yet
+        // shown is priced level with it under a smaller key, which is behind
+        // it. Both were there throughout: what a list read by cursor promises
+        // is of a record no write moves in its order.
+        expect((await send(app, "PUT", "/products/S-2", priced("S-2", 9))).status).toBe(200);
+        expect((await send(app, "PUT", "/products/S-1", priced("S-1", 0))).status).toBe(200);
+
+        expect(await walked(app, "sort=price", 2, shelf.length, first.next)).toEqual([
+          ["S-5", "S-4"],
+          ["S-2"],
+        ]);
+      });
+
+      it("makes no cursor for a list sorted by text with no small maximum, which is read on by offset", async () => {
+        const BY_OFFSET = "Cannot be given in this order, which is read on by offset";
+        const app = await framework.books(backend.books());
+        // A book's title has no maximum length, and a cursor would hold the
+        // whole of it: 9,000 characters would be a `next` of 18,000, which no
+        // request's head has room for. So no page in that order gives one.
+        const titles = ["B", "x".repeat(9_000), "A"];
+
+        await titles.reduce<Promise<void>>(async (previous, title) => {
+          await previous;
+          expect((await send(app, "POST", "/books", { ...validBook, title })).status).toBe(201);
+        }, Promise.resolve());
+
+        const page = async (...parts: readonly string[]): Promise<BookPage> => {
+          const listed = await send(app, "GET", `/books?${parts.join("&")}`);
+
+          expect(listed.status).toBe(200);
+          return listed.body as BookPage;
+        };
+        const refusal = async (...parts: readonly string[]): Promise<unknown> => {
+          const listed = await send(app, "GET", `/books?${parts.join("&")}`);
+
+          expect(listed.status).toBe(422);
+          return listed.body;
+        };
+        const lengths = (listed: BookPage): readonly number[] =>
+          listed.items.map((book: Book) => book.title.length);
+        const first = await page("sort=title", "limit=1");
+
+        // Two records follow this page, and it does not say so: `total` does.
+        expect(first.items.map((book: Book) => book.title)).toEqual(["A"]);
+        expect(first.total).toBe(3);
+        expect(first).not.toHaveProperty("next");
+        expect(await page("sort=-title", "limit=2")).not.toHaveProperty("next");
+        // Read on by offset, to the end, the long title and all.
+        expect(lengths(await page("sort=title", "limit=1", "offset=1"))).toEqual([1]);
+        expect(lengths(await page("sort=title", "limit=1", "offset=2"))).toEqual([9_000]);
+
+        // The list's own order has a cursor, and so has a sort by the key: a
+        // place there holds the key alone, however long a title is.
+        const own = (await page("limit=2")).next;
+
+        expect(own).toEqual(expect.any(String));
+        expect(own?.length).toBeLessThan(100);
+        expect(lengths(await page(`after=${own}`))).toEqual([1]);
+        expect((await page("sort=-id", "limit=1")).next).toEqual(expect.any(String));
+
+        // Any `after` under the sort is told how the list is read on: one made
+        // under another order, one written by hand for this one, and text
+        // that is no cursor. Beside an `offset`, that is what is said.
+        expect(await refusal("sort=title", `after=${own}`)).toEqual(invalid(["after", BY_OFFSET]));
+        expect(await refusal("sort=-title", `after=${cursor("-title", 1, "A")}`)).toEqual(
+          invalid(["after", BY_OFFSET]),
+        );
+        expect(await refusal("sort=title", "after=next")).toEqual(invalid(["after", BY_OFFSET]));
+        expect(await refusal("sort=title", `after=${own}`, "offset=0")).toEqual(
+          invalid(["after", "Cannot be given with offset"]),
+        );
+        // A pattern bounds an ISBN, and nothing reads a pattern for a length.
+        expect(await page("sort=isbn", "limit=1")).not.toHaveProperty("next");
+      });
+
+      it("makes no cursor in any order for a list whose key is text of any length", async () => {
+        const BY_OFFSET = "Cannot be given in this order, which is read on by offset";
+        const app = await framework.tags(backend.tags());
+        // A tag's slug has no maximum length, and every cursor holds the key
+        // of the record a page ended at. This one is a record like any other:
+        // its address is 4,200 characters, which a request's head has room
+        // for. The cursor for its place would be four times that, which none
+        // has. (Not read at its address here: the bare Fastify these routes
+        // are registered on stops a path parameter at a hundred characters,
+        // which a generated app lifts.)
+        const long = "\u0001".repeat(1_400);
+        const slugs = ["b", long, "a"];
+
+        await slugs.reduce<Promise<void>>(async (previous, slug) => {
+          await previous;
+          expect((await send(app, "POST", "/tags", { slug })).status).toBe(201);
+        }, Promise.resolve());
+
+        expect(encodeURIComponent(long)).toHaveLength(4_200);
+        expect(cursor(null, long).length).toBeGreaterThan(16_384);
+
+        const asked = (...parts: readonly string[]): string =>
+          `/tags?${parts.filter((part) => part !== "").join("&")}`;
+        const page = async (...parts: readonly string[]): Promise<TagPage> => {
+          const listed = await send(app, "GET", asked(...parts));
+
+          expect(listed.status).toBe(200);
+          return listed.body as TagPage;
+        };
+        const refusal = async (...parts: readonly string[]): Promise<unknown> => {
+          const listed = await send(app, "GET", asked(...parts));
+
+          expect(listed.status).toBe(422);
+          return listed.body;
+        };
+        // The list's own order, a sort by the key, which holds nothing but
+        // the key, and a sort by each other field: no order is spared.
+        const orders = [
+          "",
+          "sort=slug",
+          "sort=-slug",
+          "sort=displayName",
+          "sort=-display_name",
+          `sort=${encodeURIComponent("名前")}`,
+        ];
+
+        await orders.reduce<Promise<void>>(async (previous, order) => {
+          await previous;
+
+          const first = await page(order, "limit=1");
+          const read = [
+            first,
+            await page(order, "limit=1", "offset=1"),
+            await page(order, "limit=1", "offset=2"),
+          ];
+
+          // Two records follow the first page, and it does not say so:
+          // `total` does, and by `offset` the list is read to its end.
+          expect(first.total, order).toBe(3);
+          expect(first, order).not.toHaveProperty("next");
+          expect(read.flatMap((each) => each.items.map((tag: Tag) => tag.slug)).sort()).toEqual(
+            [...slugs].sort(),
+          );
+          // Any `after` is told how the list is read on: text that is no
+          // cursor, and what a cursor for this order would have been.
+          expect(await refusal(order, "after=next"), order).toEqual(invalid(["after", BY_OFFSET]));
+          expect(await refusal(order, `after=${cursor(null, "a")}`), order).toEqual(
+            invalid(["after", BY_OFFSET]),
+          );
+        }, Promise.resolve());
+
+        // Given twice, and given beside an `offset`, it is refused for that,
+        // as under any order that has no cursor.
+        expect(await refusal("after=aa", "after=bb")).toEqual(
+          invalid(["after", "Given more than once"]),
+        );
+        expect(await refusal("after=aa", "offset=0")).toEqual(
+          invalid(["after", "Cannot be given with offset"]),
+        );
+      });
+
+      it("reads on from a place whose record has gone", async () => {
+        const app = await shelved();
+        const first = await pageOf(app, "sort=-price", "limit=2");
+
+        // The two at 5, in the order of their keys; the page ends at `S-4`.
+        expect(first.items.map((product: Product) => product.sku)).toEqual(["S-1", "S-4"]);
+        expect((await send(app, "DELETE", "/products/S-4")).status).toBe(204);
+
+        // A cursor names a place, and not a record: what follows where `S-4`
+        // was is what followed `S-4`.
+        expect(await walked(app, "sort=-price", 2, shelf.length - 1, first.next)).toEqual([
+          ["S-5", "S-2"],
+          ["S-3"],
+        ]);
+      });
+
+      it("takes an offset from the list's start or a cursor, and not the two", async () => {
+        const app = await shelved();
+        const { next } = await pageOf(app, "limit=2");
+
+        expect(await refused(app, `after=${next}`, "offset=0")).toEqual(
+          invalid(["after", "Cannot be given with offset"]),
+        );
+        expect(await refused(app, `after=${next}`, `after=${next}`)).toEqual(
+          invalid(["after", "Given more than once"]),
+        );
+      });
+
+      it("refuses a cursor made under another order", async () => {
+        const app = await shelved();
+        const own = (await pageOf(app, "limit=2")).next;
+        const byName = (await pageOf(app, "sort=name", "limit=2")).next;
+
+        expect(await refused(app, `after=${byName}`)).toEqual(invalid(["after", OTHER_ORDER]));
+        expect(await refused(app, "sort=name", `after=${own}`)).toEqual(
+          invalid(["after", OTHER_ORDER]),
+        );
+        // The same field the other way is another order.
+        expect(await refused(app, "sort=-name", `after=${byName}`)).toEqual(
+          invalid(["after", OTHER_ORDER]),
+        );
+        // An order that is refused is what is wrong, said alone: there is no
+        // order left to read the cursor in.
+        expect(await refused(app, "sort=colour", `after=${byName}`)).toEqual(
+          invalid(["sort", "Not something this list can be sorted by"]),
+        );
+        // Beside what is wrong with what narrows the list, as an order's is.
+        expect(await refused(app, "colour=red", `after=${byName}`)).toEqual(
+          invalid(["colour", "Not something this list can be narrowed by"], ["after", OTHER_ORDER]),
+        );
+      });
+
+      it("refuses what is no cursor, before any repository is asked", async () => {
+        const app = await shelved();
+        const unreadable = [
+          // Not hexadecimal: empty, other letters, capitals, half a byte.
+          "",
+          "next",
+          cursor(null, "S-1", "2026-01-01T00:00:00.000Z").toUpperCase(),
+          `${cursor(null, "S-1", "2026-01-01T00:00:00.000Z")}0`,
+          // Hexadecimal, and not UTF-8, or not JSON, or not a list of plain
+          // values with an order in front.
+          "ff",
+          Buffer.from("{", "utf8").toString("hex"),
+          Buffer.from("{}", "utf8").toString("hex"),
+          Buffer.from('"S-1"', "utf8").toString("hex"),
+          cursor(),
+          cursor(7, "S-1"),
+          cursor(null, ["S-1"], "2026-01-01T00:00:00.000Z"),
+          Buffer.from('[null,"S-1","\\ud800"]', "utf8").toString("hex"),
+          Buffer.from('[null,"S-1",1e999]', "utf8").toString("hex"),
+          // A list for this order with too little in it, or too much.
+          cursor(null),
+          cursor(null, "S-1"),
+          cursor(null, "S-1", "2026-01-01T00:00:00.000Z", "more"),
+          // And one with something no record holds there: a key that is not
+          // text, text no column takes, a stamp that is not a point in time
+          // or is in a year no calendar has.
+          cursor(null, 7, "2026-01-01T00:00:00.000Z"),
+          cursor(null, null, "2026-01-01T00:00:00.000Z"),
+          cursor(null, "S\u00001", "2026-01-01T00:00:00.000Z"),
+          cursor(null, "S-1", "yesterday"),
+          cursor(null, "S-1", "2026-02-30T00:00:00.000Z"),
+          cursor(null, "S-1", "0000-01-01T00:00:00.000Z"),
+          cursor(null, "S-1", 1767225600000),
+        ];
+
+        await unreadable.reduce<Promise<void>>(async (previous, after) => {
+          await previous;
+          expect(await refused(app, `after=${after}`), after).toEqual(
+            invalid(["after", UNREADABLE]),
+          );
+        }, Promise.resolve());
+
+        // Under an order, held to what that order's field holds.
+        const sorted: readonly (readonly [order: string, after: string])[] = [
+          ["sort=price", cursor("price", "S-1", "5")],
+          ["sort=releasedOn", cursor("releasedOn", "S-1", "2026-02-30")],
+          ["sort=releasedOn", cursor("releasedOn", "S-1", "0000-01-01")],
+          ["sort=name", cursor("name", "S-1", "a\u0000")],
+          ["sort=name", cursor("name", "S-1", 5)],
+          // A sort by the key reads nothing before the key.
+          ["sort=sku", cursor("sku", "S-1", "S-1")],
+        ];
+
+        await sorted.reduce<Promise<void>>(async (previous, [order, after]) => {
+          await previous;
+          expect(await refused(app, order, `after=${after}`), after).toEqual(
+            invalid(["after", UNREADABLE]),
+          );
+        }, Promise.resolve());
+      });
+
+      it("reads a cursor nobody was given as the place it names, and no more", async () => {
+        const app = await shelved();
+        const skus = async (...parts: readonly string[]): Promise<readonly string[]> =>
+          (await pageOf(app, ...parts)).items.map((product: Product) => product.sku);
+
+        // A cursor is not signed, and one somebody wrote is a place like any
+        // other: after "M" by name, where no record is. It finds what a filter
+        // could have asked for, and nothing a list would not show.
+        expect(await skus("sort=name", `after=${cursor("name", "S-0", "M")}`)).toEqual([
+          "S-5",
+          "S-4",
+          "S-1",
+          "S-2",
+        ]);
+        // Level with a record in the field, it goes by key from there.
+        expect(await skus("sort=price", `after=${cursor("price", "S-2", 0)}`)).toEqual([
+          "S-3",
+          "S-5",
+          "S-1",
+          "S-4",
+        ]);
+        // A null is a place among the records that hold nothing.
+        expect(await skus("sort=releasedOn", `after=${cursor("releasedOn", "S-3", null)}`)).toEqual(
+          ["S-4"],
+        );
+        expect(
+          await skus("sort=-releasedOn", `after=${cursor("-releasedOn", "S-2", null)}`),
+        ).toEqual(["S-4"]);
+        // Level with a record that holds a day, going down.
+        expect(
+          await skus("sort=-releasedOn", `after=${cursor("-releasedOn", "S-0", "2026-02-01")}`),
+        ).toEqual(["S-1", "S-5", "S-2", "S-4"]);
+        // A place after every record has nothing after it, and the list still
+        // counts every record.
+        expect(await pageOf(app, "sort=sku", `after=${cursor("sku", "ZZZ")}`)).toEqual({
+          items: [],
+          total: shelf.length,
+        });
+        // Numbers a record could hold and none does, at either end of what a
+        // number is.
+        expect(await skus("sort=price", `after=${cursor("price", "S-0", 1e308)}`)).toEqual([]);
+        expect(await skus("sort=-price", `after=${cursor("-price", "S-0", 1e308)}`)).toEqual([
+          "S-1",
+          "S-4",
+          "S-5",
+          "S-2",
+          "S-3",
+        ]);
+        expect(await skus("sort=stock", `after=${cursor("stock", "S-0", 6.5)}`)).toEqual([
+          "S-2",
+          "S-3",
+          "S-4",
+        ]);
+        // A point in time finer than a record shows is read as a record's own
+        // is, to the millisecond.
+        expect(await skus(`after=${cursor(null, "", "2000-01-01T00:00:00.0004999Z")}`)).toEqual(
+          made,
+        );
+        expect(await skus(`after=${cursor(null, "", "9999-12-31T23:59:59.999Z")}`)).toEqual([]);
+      });
+
+      it("reads a file on from a cursor as it reads a page", async () => {
+        const app = await shelved();
+        const { next } = await pageOf(app, "sort=name", "limit=2");
+        const response = await app(asked("sort=name", `after=${next}`), {
+          headers: { accept: "text/csv" },
+        });
+        const rows = (await response.text()).trim().split("\r\n").slice(1);
+
+        expect(response.status).toBe(200);
+        // The total is of the whole list, as a page's is.
+        expect(response.headers.get("x-total-count")).toBe(String(shelf.length));
+        expect(rows.map((row) => row.split(",")[0])).toEqual(["S-4", "S-1", "S-2"]);
+      });
+
+      it("reads on by a key that is a number, and by one that is a uuid", async () => {
+        const seats = await framework.seats(backend.seats());
+        const devices = await framework.devices(backend.devices());
+        const ids = [
+          "c0000000-0000-4000-8000-000000000000",
+          "a0000000-0000-4000-8000-000000000000",
+          "B0000000-0000-4000-8000-000000000000",
+        ];
+
+        await [30, 4, 12, 100].reduce<Promise<void>>(async (previous, number) => {
+          await previous;
+          expect((await send(seats, "POST", "/seats", { ...validSeat, number })).status).toBe(201);
+        }, Promise.resolve());
+        await ids.reduce<Promise<void>>(async (previous, id) => {
+          await previous;
+          expect((await send(devices, "POST", "/devices", { ...validDevice, id })).status).toBe(
+            201,
+          );
+        }, Promise.resolve());
+
+        const numbers = async (query: string): Promise<SeatPage> =>
+          (await send(seats, "GET", `/seats?${query}`)).body as SeatPage;
+        const first = await numbers("limit=3");
+        const down = await numbers("sort=-number&limit=3");
+
+        // As numbers, and not as their digits: 4, 12, 30, 100.
+        expect(first.items.map((seat: Seat) => seat.number)).toEqual([4, 12, 30]);
+        expect(
+          (await numbers(`limit=3&after=${first.next}`)).items.map((seat: Seat) => seat.number),
+        ).toEqual([100]);
+        expect(
+          (await numbers(`sort=-number&limit=3&after=${down.next}`)).items.map(
+            (seat: Seat) => seat.number,
+          ),
+        ).toEqual([4]);
+        // A key no seat has, written by hand, and one that is no whole number.
+        expect(
+          (await numbers(`after=${cursor(null, 12.0)}`)).items.map((seat: Seat) => seat.number),
+        ).toEqual([30, 100]);
+        expect((await send(seats, "GET", `/seats?after=${cursor(null, 12.5)}`)).status).toBe(422);
+        expect((await send(seats, "GET", `/seats?after=${cursor(null, "12")}`)).status).toBe(422);
+        expect((await send(seats, "GET", `/seats?after=${cursor(null, 2 ** 53)}`)).status).toBe(
+          422,
+        );
+
+        const listed = async (query: string): Promise<DevicePage> =>
+          (await send(devices, "GET", `/devices?${query}`)).body as DevicePage;
+        const one = await listed("limit=1");
+
+        expect(one.items.map((device: Device) => device.id)).toEqual([ids[1]]);
+        expect(
+          (await listed(`limit=5&after=${one.next}`)).items.map((device: Device) => device.id),
+        ).toEqual([ids[2]?.toLowerCase(), ids[0]]);
+        // A uuid in capitals is the same place.
+        expect(
+          (await listed(`after=${cursor(null, ids[2]?.toUpperCase())}`)).items.map(
+            (device: Device) => device.id,
+          ),
+        ).toEqual([ids[0]]);
+        expect((await send(devices, "GET", `/devices?after=${cursor(null, "c")}`)).status).toBe(
+          422,
+        );
+      });
+    });
+    describe("a list narrowed by a uuid its records hold", () => {
+      const hub = "abcdef12-1111-4111-8111-00000000000a";
+      const paired = {
+        ...validDevice,
+        id: "a0000000-0000-4000-8000-000000000000",
+        name: "Gate",
+        pairedWith: hub,
+      };
+      // Sent in capitals, and held as the number it is.
+      const shouted = {
+        ...validDevice,
+        id: "b0000000-0000-4000-8000-000000000000",
+        name: "Barn",
+        pairedWith: hub.toUpperCase(),
+      };
+      const elsewhere = {
+        ...validDevice,
+        id: "c0000000-0000-4000-8000-000000000000",
+        name: "Gate",
+        pairedWith: "abcdef12-1111-4111-8111-00000000000b",
+      };
+      const alone = { ...validDevice, id: "d0000000-0000-4000-8000-000000000000", name: "Gate" };
+      const fitted = async (): Promise<Ask> => {
+        const app = await framework.devices(backend.devices());
+
+        await [paired, shouted, elsewhere, alone].reduce<Promise<void>>(
+          async (previous, device) => {
+            await previous;
+            expect((await send(app, "POST", "/devices", device)).status).toBe(201);
+          },
+          Promise.resolve(),
+        );
+
+        return app;
+      };
+      const found = async (
+        app: Ask,
+        query: string,
+      ): Promise<Readonly<{ ids: readonly string[]; total: number }>> => {
+        const listed = await send(app, "GET", `/devices?${query}`);
+        const page = listed.body as DevicePage;
+
+        expect(listed.status).toBe(200);
+        return { ids: page.items.map((device: Device) => device.id), total: page.total };
+      };
+
+      it("returns the records that hold that uuid, in whichever case it is asked", async () => {
+        const app = await fitted();
+        const both = { ids: [paired.id, shouted.id], total: 2 };
+
+        expect(await found(app, `pairedWith=${hub}`)).toEqual(both);
+        // A uuid is a number: the same one in capitals finds the same records,
+        // in a `uuid` column and in memory alike.
+        expect(await found(app, `pairedWith=${hub.toUpperCase()}`)).toEqual(both);
+        expect(await found(app, `pairedWith=${elsewhere.pairedWith}`)).toEqual({
+          ids: [elsewhere.id],
+          total: 1,
+        });
+        // One nobody holds finds nothing, and is no error.
+        expect(await found(app, `pairedWith=${NOWHERE}`)).toEqual({ ids: [], total: 0 });
+      });
+
+      it("narrows with the other filters, and pages what is left", async () => {
+        const app = await fitted();
+
+        expect(await found(app, `pairedWith=${hub}&name=Gate`)).toEqual({
+          ids: [paired.id],
+          total: 1,
+        });
+        expect(await found(app, `pairedWith=${hub}&sort=-id&limit=1`)).toEqual({
+          ids: [shouted.id],
+          total: 2,
+        });
+      });
+
+      it("refuses what is no uuid, before any repository is asked", async () => {
+        const app = await fitted();
+        const refusedFor = async (value: string): Promise<unknown> => {
+          const listed = await send(app, "GET", `/devices?pairedWith=${value}`);
+
+          expect(listed.status, value).toBe(422);
+          return listed.body;
+        };
+        const notOne = {
+          error: "invalid",
+          issues: [{ path: "pairedWith", message: "Must be a uuid" }],
+        };
+
+        // A `uuid` column asked for other text answers with an error, where
+        // the list in memory would have found nothing: so it is refused here,
+        // and by every repository alike.
+        expect(await refusedFor("")).toEqual(notOne);
+        expect(await refusedFor("hub")).toEqual(notOne);
+        expect(await refusedFor(`${hub}0`)).toEqual(notOne);
+        expect(await refusedFor(hub.replaceAll("-", ""))).toEqual(notOne);
+        expect(await refusedFor(`%7B${hub}%7D`)).toEqual(notOne);
+        expect(await refusedFor(`%20${hub}`)).toEqual(notOne);
+      });
+
+      it("does not narrow by the key, which a record is read by", async () => {
+        const app = await fitted();
+        const listed = await send(app, "GET", `/devices?id=${paired.id}`);
+
+        expect(listed.status).toBe(422);
+        expect(listed.body).toEqual({
+          error: "invalid",
+          issues: [{ path: "id", message: "Not something this list can be narrowed by" }],
+        });
+      });
+    });
     describe("a list narrowed to a range of what its records hold", () => {
       const UNKNOWN = "Not something this list can be narrowed by";
       // Made in the order of their keys, a few milliseconds apart, so that the
@@ -2943,6 +3736,74 @@ describe.each([memory, postgres])(
       expect((await repository.read("ABC-1"))?.stock).toBe(5);
     });
 
+    it("reads a list on from a place whose uuid key is in capitals as from the same place", async () => {
+      const repository = backend.devices();
+      const ids = [
+        "aaaaaaaa-0000-4000-8000-000000000000",
+        "bbbbbbbb-0000-4000-8000-000000000000",
+        "cccccccc-0000-4000-8000-000000000000",
+      ];
+
+      await ids.reduce<Promise<void>>(async (previous, id) => {
+        await previous;
+        expect(
+          (await repository.create({ id, name: "Sensor", reading: null, interval: 5 })).kind,
+        ).toBe("created");
+      }, Promise.resolve());
+
+      // The routes put a cursor's key in lower case before a repository sees
+      // it. Code that holds a repository can hand it a place as it likes, and
+      // a uuid in capitals is the same uuid: compared as the text it came as,
+      // it was before every record here, and the whole list followed it.
+      const after = { id: "BBBBBBBB-0000-4000-8000-000000000000" };
+      const following = async (
+        sort?: Readonly<{ by: "id"; descending?: boolean }>,
+      ): Promise<readonly string[]> =>
+        (
+          await repository.list({ limit: 10, offset: 0, after, ...(sort ? { sort } : {}) })
+        ).items.map((device) => device.id);
+
+      expect(await following()).toEqual([ids[2]]);
+      expect(await following({ by: "id" })).toEqual([ids[2]]);
+      expect(await following({ by: "id", descending: true })).toEqual([ids[0]]);
+    });
+
+    it("reads a list sorted by another uuid on from a place that holds it in capitals", async () => {
+      const repository = backend.devices();
+      const paired = [
+        ["11111111-0000-4000-8000-000000000000", "aaaaaaaa-0000-4000-8000-000000000000"],
+        ["22222222-0000-4000-8000-000000000000", "bbbbbbbb-0000-4000-8000-000000000000"],
+        ["33333333-0000-4000-8000-000000000000", "cccccccc-0000-4000-8000-000000000000"],
+      ] as const;
+
+      await paired.reduce<Promise<void>>(async (previous, [id, pairedWith]) => {
+        await previous;
+        expect(
+          (await repository.create({ id, name: "Sensor", reading: null, interval: 5, pairedWith }))
+            .kind,
+        ).toBe("created");
+      }, Promise.resolve());
+
+      // The place of the second device, with the uuid it is sorted by in
+      // capitals. Not the key this time: a place holds the sort field too, and
+      // that is a uuid like any other. Compared as the text it came as, "B"
+      // is before "a", and the first device followed a place that is after it.
+      // The Rust in-memory list did that, alone of the four repositories.
+      const after = { id: paired[1][0], pairedWith: "BBBBBBBB-0000-4000-8000-000000000000" };
+      const following = async (descending: boolean): Promise<readonly string[]> =>
+        (
+          await repository.list({
+            limit: 10,
+            offset: 0,
+            after,
+            sort: { by: "pairedWith", descending },
+          })
+        ).items.map((device) => device.id);
+
+      expect(await following(false)).toEqual([paired[2][0]]);
+      expect(await following(true)).toEqual([paired[0][0]]);
+    });
+
     it("hands a revise's refusal back as it was given, and says when there is no record", async () => {
       const repository = backend.products();
 
@@ -2990,23 +3851,40 @@ describe.each(FRAMEWORKS)("what only the handlers decide, through $name", (frame
       "GET",
       "/orders?discount.from=2.5&discount.to=1e1&deliverBy.to=2026-12-24&placedAt.from=2026-11-27T10:00:00.12345Z&placedAt.to=2026-11-27T10:00:00Z",
     );
+    // Where it is read on from, as a place: the key in lower case and the
+    // point in time to the millisecond, which are the spellings a record
+    // holds them in, whatever the cursor spelled.
+    const written = (...listed: readonly unknown[]): string =>
+      Buffer.from(JSON.stringify(listed), "utf8").toString("hex");
+    const somewhere = "abcdef12-1111-4111-8111-00000000000a";
 
+    await send(
+      app,
+      "GET",
+      `/orders?sort=-placedAt&limit=2&after=${written("-placedAt", somewhere.toUpperCase(), "2026-11-27T10:00:00.12345Z")}`,
+    );
+    await send(app, "GET", `/orders?after=${written(null, NOWHERE)}`);
+    // A file is asked for as long as it may be, and no longer.
+    await app("/orders?limit=7", { headers: { accept: "text/csv" } });
+
+    // One more than a page shows, each time: that it comes back is how a page
+    // knows whether another follows it.
     expect(asked).toEqual([
-      { limit: 50, offset: 0, filter: {} },
-      { limit: 1, offset: 0, filter: {} },
-      { limit: 200, offset: 0, filter: {} },
-      { limit: 50, offset: 0, filter: {} },
-      { limit: 5, offset: 2, filter: {} },
-      { limit: 50, offset: 3, filter: { express: true, currency: "GBP" } },
-      { limit: 2, offset: 0, filter: {}, sort: { by: "placedAt", descending: false } },
+      { limit: 51, offset: 0, filter: {} },
+      { limit: 2, offset: 0, filter: {} },
+      { limit: 201, offset: 0, filter: {} },
+      { limit: 51, offset: 0, filter: {} },
+      { limit: 6, offset: 2, filter: {} },
+      { limit: 51, offset: 3, filter: { express: true, currency: "GBP" } },
+      { limit: 3, offset: 0, filter: {}, sort: { by: "placedAt", descending: false } },
       {
-        limit: 50,
+        limit: 51,
         offset: 0,
         filter: { currency: "GBP" },
         sort: { by: "currency", descending: true },
       },
       {
-        limit: 50,
+        limit: 51,
         offset: 0,
         filter: {
           "discount.from": 2.5,
@@ -3016,7 +3894,39 @@ describe.each(FRAMEWORKS)("what only the handlers decide, through $name", (frame
           "placedAt.to": "2026-11-27T10:00:00.000Z",
         },
       },
+      {
+        limit: 3,
+        offset: 0,
+        after: { id: somewhere, placedAt: "2026-11-27T10:00:00.123Z" },
+        filter: {},
+        sort: { by: "placedAt", descending: true },
+      },
+      { limit: 51, offset: 0, after: { id: NOWHERE }, filter: {} },
+      { limit: 7, offset: 0, filter: {} },
     ]);
+  });
+
+  it("shows a page of what it asked for, and says where the next starts", async () => {
+    const orders = ["a", "b", "c"].map((letter): Order => ({
+      ...validOrder,
+      currency: "GBP",
+      id: `${letter}0000000-0000-4000-8000-000000000000`,
+    }));
+    const app = await framework.orders({
+      ...createMemoryOrderRepository(),
+      // As many as it was asked for, whatever that was: one more than the
+      // page, where there is one more to give.
+      list: async ({ limit }) => ({ items: orders.slice(0, limit), total: orders.length }),
+    });
+    const two = (await send(app, "GET", "/orders?limit=2")).body as OrderPage;
+    const three = (await send(app, "GET", "/orders?limit=3")).body as OrderPage;
+
+    // The one more is not shown, and the cursor is for the last that is.
+    expect(two.items).toEqual(orders.slice(0, 2));
+    expect(two.next).toBe(
+      Buffer.from(JSON.stringify([null, orders[1]?.id]), "utf8").toString("hex"),
+    );
+    expect(three).toEqual({ items: orders, total: 3 });
   });
 
   it("does not ask the repository for a list it has refused", async () => {

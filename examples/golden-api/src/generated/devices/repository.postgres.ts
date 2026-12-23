@@ -41,17 +41,25 @@ const COLUMNS = `"id", "name", "reading", "frequency", "interval", "paired_with"
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "id" limit $8 offset $9`;
-const COUNT = `select count(*) as "total" from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::uuid is null or "paired_with" = $3::uuid) and ($4::bigint is null or "interval" >= $4::bigint) and ($5::bigint is null or "interval" <= $5::bigint) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($11::jsonb is null or "id" > ($11::jsonb->>'id')::uuid) order by "id" limit $9 offset $10`;
+const COUNT = `select count(*) as "total" from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::uuid is null or "paired_with" = $3::uuid) and ($4::bigint is null or "interval" >= $4::bigint) and ($5::bigint is null or "interval" <= $5::bigint) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::bigint is null or "interval" >= $3::bigint) and ($4::bigint is null or "interval" <= $4::bigint) and ($5::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "devices" where ($1::text is null or "name" = $1) and ($2::bigint is null or "interval" = $2) and ($3::uuid is null or "paired_with" = $3::uuid) and ($4::bigint is null or "interval" >= $4::bigint) and ($5::bigint is null or "interval" <= $5::bigint) and ($6::timestamptz is null or date_trunc('milliseconds', "seen_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "seen_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::text is null or strpos(translate("name", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
-    `limit $8 offset $9`,
+    `limit $9 offset $10`,
   ].join(" ");
 
 // Each order it can be asked for, smallest first and then largest first: see the
@@ -60,20 +68,59 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<DeviceSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    id: [sorted(`"id"`), sorted(`"id" desc`)],
-    name: [sorted(`"name" collate "C", "id"`), sorted(`"name" collate "C" desc, "id"`)],
-    frequency: [
-      sorted(`"frequency" nulls last, "id"`),
-      sorted(`"frequency" desc nulls last, "id"`),
+    id: [
+      sorted(`($11::jsonb is null or "id" > ($11::jsonb->>'id')::uuid)`, `"id"`),
+      sorted(`($11::jsonb is null or "id" < ($11::jsonb->>'id')::uuid)`, `"id" desc`),
     ],
-    interval: [sorted(`"interval" nulls last, "id"`), sorted(`"interval" desc nulls last, "id"`)],
+    name: [
+      sorted(
+        `($11::jsonb is null or ("name" collate "C" > ($11::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($11::jsonb->>'name')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"name" collate "C", "id"`,
+      ),
+      sorted(
+        `($11::jsonb is null or ("name" collate "C" < ($11::jsonb->>'name')::text collate "C" or ("name" collate "C" = ($11::jsonb->>'name')::text collate "C" and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"name" collate "C" desc, "id"`,
+      ),
+    ],
+    frequency: [
+      sorted(
+        `($11::jsonb is null or ("frequency" > ($11::jsonb->>'frequency')::double precision or ("frequency" is null and ($11::jsonb->>'frequency')::double precision is not null) or ("frequency" is not distinct from ($11::jsonb->>'frequency')::double precision and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"frequency" nulls last, "id"`,
+      ),
+      sorted(
+        `($11::jsonb is null or ("frequency" < ($11::jsonb->>'frequency')::double precision or ("frequency" is null and ($11::jsonb->>'frequency')::double precision is not null) or ("frequency" is not distinct from ($11::jsonb->>'frequency')::double precision and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"frequency" desc nulls last, "id"`,
+      ),
+    ],
+    interval: [
+      sorted(
+        `($11::jsonb is null or ("interval" > ($11::jsonb->>'interval')::double precision or ("interval" is null and ($11::jsonb->>'interval')::double precision is not null) or ("interval" is not distinct from ($11::jsonb->>'interval')::double precision and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"interval" nulls last, "id"`,
+      ),
+      sorted(
+        `($11::jsonb is null or ("interval" < ($11::jsonb->>'interval')::double precision or ("interval" is null and ($11::jsonb->>'interval')::double precision is not null) or ("interval" is not distinct from ($11::jsonb->>'interval')::double precision and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"interval" desc nulls last, "id"`,
+      ),
+    ],
     pairedWith: [
-      sorted(`"paired_with" nulls last, "id"`),
-      sorted(`"paired_with" desc nulls last, "id"`),
+      sorted(
+        `($11::jsonb is null or ("paired_with" > ($11::jsonb->>'pairedWith')::uuid or ("paired_with" is null and ($11::jsonb->>'pairedWith')::uuid is not null) or ("paired_with" is not distinct from ($11::jsonb->>'pairedWith')::uuid and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"paired_with" nulls last, "id"`,
+      ),
+      sorted(
+        `($11::jsonb is null or ("paired_with" < ($11::jsonb->>'pairedWith')::uuid or ("paired_with" is null and ($11::jsonb->>'pairedWith')::uuid is not null) or ("paired_with" is not distinct from ($11::jsonb->>'pairedWith')::uuid and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `"paired_with" desc nulls last, "id"`,
+      ),
     ],
     seenAt: [
-      sorted(`date_trunc('milliseconds', "seen_at") nulls last, "id"`),
-      sorted(`date_trunc('milliseconds', "seen_at") desc nulls last, "id"`),
+      sorted(
+        `($11::jsonb is null or (date_trunc('milliseconds', "seen_at") > date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) or (date_trunc('milliseconds', "seen_at") is null and date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) is not null) or (date_trunc('milliseconds', "seen_at") is not distinct from date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "seen_at") nulls last, "id"`,
+      ),
+      sorted(
+        `($11::jsonb is null or (date_trunc('milliseconds', "seen_at") < date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) or (date_trunc('milliseconds', "seen_at") is null and date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) is not null) or (date_trunc('milliseconds', "seen_at") is not distinct from date_trunc('milliseconds', ($11::jsonb->>'seenAt')::timestamptz) and "id" > ($11::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "seen_at") desc nulls last, "id"`,
+      ),
     ],
   };
 
@@ -130,23 +177,29 @@ export const createPostgresDeviceRepository = (client: SqlClient): DeviceReposit
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
         filter.name ?? null,
         filter.interval ?? null,
+        filter.pairedWith ?? null,
         filter["interval.from"] ?? null,
         filter["interval.to"] ?? null,
         filter["seenAt.from"] ?? null,
         filter["seenAt.to"] ?? null,
         filter["name.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

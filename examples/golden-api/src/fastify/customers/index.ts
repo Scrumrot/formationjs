@@ -6,6 +6,7 @@ export { createMemoryCustomerRepository } from "./repository";
 export type {
   CustomerFilter,
   CustomerSort,
+  CustomerPlace,
   CustomerListQuery,
   CustomerPage,
   CustomerCreateResult,

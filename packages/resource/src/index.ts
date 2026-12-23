@@ -20,7 +20,9 @@ export {
 export type { Audited } from "./audit.js";
 export { AUDITED, DEFAULT_AUDITED, isAudited, isRead, readsRecords } from "./audit.js";
 export type {
+  NewRecordPlace,
   ContainsField,
+  CursorOrders,
   DefaultedField,
   FilterField,
   FilterKind,
@@ -40,8 +42,11 @@ export type {
   SortKind,
 } from "./resource.js";
 export {
+  AFTER_PARAMETER,
   CONTAINS,
   CONTAINS_MAX,
+  CURSOR_MESSAGES,
+  CURSOR_TEXT_MAX,
   FILTER_MESSAGES,
   LIST_PARAMETERS,
   PAGING_PARAMETERS,
@@ -50,7 +55,9 @@ export {
   SORT_DESCENDING,
   SORT_MESSAGES,
   SORT_PARAMETER,
+  newRecordPlace,
   containsFields,
+  cursorOrders,
   defaultedFields,
   fieldName,
   filterFields,
@@ -60,8 +67,12 @@ export {
   managedWith,
   narrowsList,
   operations,
+  ownOrderFields,
+  placeFields,
+  placeHeldFields,
   pluralize,
   rangeFields,
+  readOnByCursor,
   referenceTarget,
   referrersAmong,
   requiredInRecord,

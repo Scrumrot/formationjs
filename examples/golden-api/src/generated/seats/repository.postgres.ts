@@ -36,15 +36,23 @@ const COLUMNS = `"number", "label"`;
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "number" limit $6 offset $7`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::jsonb is null or "number" > ($8::jsonb->>'number')::bigint) order by "number" limit $6 offset $7`;
 const COUNT = `select count(*) as "total" from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "seats" where ($1::bigint is null or "number" = $1) and ($2::text is null or "label" = $2) and ($3::bigint is null or "number" >= $3::bigint) and ($4::bigint is null or "number" <= $4::bigint) and ($5::text is null or strpos(translate("label", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $6 offset $7`,
   ].join(" ");
@@ -54,10 +62,19 @@ const sorted = (order: string): string =>
 // the module loads, so that the statement that runs is picked from these and
 // never put together from what a request said.
 const SORTED: Readonly<Record<SeatSort["by"], readonly [ascending: string, descending: string]>> = {
-  number: [sorted(`"number"`), sorted(`"number" desc`)],
+  number: [
+    sorted(`($8::jsonb is null or "number" > ($8::jsonb->>'number')::bigint)`, `"number"`),
+    sorted(`($8::jsonb is null or "number" < ($8::jsonb->>'number')::bigint)`, `"number" desc`),
+  ],
   label: [
-    sorted(`"label" collate "C" nulls last, "number"`),
-    sorted(`"label" collate "C" desc nulls last, "number"`),
+    sorted(
+      `($8::jsonb is null or ("label" collate "C" > ($8::jsonb->>'label')::text collate "C" or ("label" collate "C" is null and ($8::jsonb->>'label')::text collate "C" is not null) or ("label" collate "C" is not distinct from ($8::jsonb->>'label')::text collate "C" and "number" > ($8::jsonb->>'number')::bigint)))`,
+      `"label" collate "C" nulls last, "number"`,
+    ),
+    sorted(
+      `($8::jsonb is null or ("label" collate "C" < ($8::jsonb->>'label')::text collate "C" or ("label" collate "C" is null and ($8::jsonb->>'label')::text collate "C" is not null) or ("label" collate "C" is not distinct from ($8::jsonb->>'label')::text collate "C" and "number" > ($8::jsonb->>'number')::bigint)))`,
+      `"label" collate "C" desc nulls last, "number"`,
+    ),
   ],
 };
 
@@ -101,7 +118,7 @@ export const createPostgresSeatRepository = (client: SqlClient): SeatRepository 
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -111,11 +128,16 @@ export const createPostgresSeatRepository = (client: SqlClient): SeatRepository 
         filter["number.to"] ?? null,
         filter["label.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

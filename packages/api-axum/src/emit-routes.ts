@@ -1,5 +1,5 @@
 import type { Audited, Operation, Resource } from "@formationjs/resource";
-import { supports } from "@formationjs/resource";
+import { cursorOrders, supports } from "@formationjs/resource";
 import {
   FORWARDED_FOR_HEADER,
   GIVEN_TRACE_ID_HEADER,
@@ -727,7 +727,12 @@ const routeSummary = (resource: Resource, key: string): Readonly<Record<Operatio
   const collection = "/".padEnd(one.length);
 
   return {
-    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv`,
+    // `?after` is named only where some order of the list has a cursor
+    // (`cursorOrders`). Where none has, every `after` is a 422, and a summary
+    // that offered one would disagree with the handlers beside it.
+    list: `GET    ${collection}  a page of records: ?limit (1 to 200, default 50), ${
+      cursorOrders(resource).kind === "none" ? "?offset" : "?offset or ?after"
+    }, ?sort, and its filters; as CSV for an Accept of text/csv`,
     read: `GET    ${one}  one record, with its version as its ETag, or 404`,
     // A 409 is promised only where a create can come to one: where the client
     // mints the key, and may send one that is taken.

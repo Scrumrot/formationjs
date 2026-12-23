@@ -1653,6 +1653,35 @@ describe("a resource's page", () => {
     expect(handlers).toContain(JSON.stringify(FILTER_MESSAGES.integer));
   });
 
+  it("has no control for a uuid its routes narrow by: a key is nothing a person types", async () => {
+    const message = await generateFrom(
+      {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        title: "Message",
+        type: "object",
+        required: ["threadId", "body"],
+        properties: {
+          threadId: { type: "string", format: "uuid" },
+          body: { type: "string", maxLength: 80 },
+        },
+      },
+      { server: served, form: formed, listPage: drawn },
+    );
+    const state = contentOf(message, "useMessageListPage.ts");
+    const handlers = contentOf(message, "handlers.ts");
+
+    // The routes narrow by it (and not by the key, which is a uuid too: a
+    // record's address, and no filter), and say what is no uuid.
+    expect(readByRoutes(handlers)).toEqual(["threadId", "body", "body.contains"]);
+    expect(handlers).toContain(JSON.stringify(FILTER_MESSAGES.uuid));
+    // The page does not: the one control it has for it is a box, and half a
+    // uuid typed into one was a list that could not be read.
+    expect(narrowedIn(state)).toEqual(["body"]);
+    expect(state).not.toContain("threadId: (held)");
+    expect(state).toContain('body: (held) => ({ "body.contains": held }),');
+    expect(state).not.toContain(JSON.stringify(FILTER_MESSAGES.uuid));
+  });
+
   it("has no control for a range of the key, which the routes do read", async () => {
     const ticket = await generateFrom(
       {

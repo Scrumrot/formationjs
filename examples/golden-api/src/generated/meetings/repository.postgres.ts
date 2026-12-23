@@ -35,15 +35,23 @@ const COLUMNS = `"id", "title", "starts_at", "ends_at", "remind_at", "online", "
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "meetings" where ($1::text is null or "title" = $1) and ($2::boolean is null or "online" = $2) and ($3::text is null or "room" = $3) and ($4::timestamptz is null or date_trunc('milliseconds', "starts_at") >= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "starts_at") <= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "ends_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "ends_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "remind_at") >= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "remind_at") <= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $10::timestamptz)) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $13::timestamptz)) and ($14::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($14::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::text is null or strpos(translate("room", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by date_trunc('milliseconds', "created_at"), "id" limit $16 offset $17`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "meetings" where ($1::text is null or "title" = $1) and ($2::boolean is null or "online" = $2) and ($3::text is null or "room" = $3) and ($4::timestamptz is null or date_trunc('milliseconds', "starts_at") >= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "starts_at") <= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "ends_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "ends_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "remind_at") >= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "remind_at") <= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $10::timestamptz)) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $13::timestamptz)) and ($14::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($14::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::text is null or strpos(translate("room", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($18::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($18::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($18::jsonb->>'createdAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid))) order by date_trunc('milliseconds', "created_at"), "id" limit $16 offset $17`;
 const COUNT = `select count(*) as "total" from "meetings" where ($1::text is null or "title" = $1) and ($2::boolean is null or "online" = $2) and ($3::text is null or "room" = $3) and ($4::timestamptz is null or date_trunc('milliseconds', "starts_at") >= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "starts_at") <= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "ends_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "ends_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "remind_at") >= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "remind_at") <= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $10::timestamptz)) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $13::timestamptz)) and ($14::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($14::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::text is null or strpos(translate("room", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "meetings" where ($1::text is null or "title" = $1) and ($2::boolean is null or "online" = $2) and ($3::text is null or "room" = $3) and ($4::timestamptz is null or date_trunc('milliseconds', "starts_at") >= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "starts_at") <= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "ends_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "ends_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "remind_at") >= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "remind_at") <= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $10::timestamptz)) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $13::timestamptz)) and ($14::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($14::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::text is null or strpos(translate("room", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "meetings" where ($1::text is null or "title" = $1) and ($2::boolean is null or "online" = $2) and ($3::text is null or "room" = $3) and ($4::timestamptz is null or date_trunc('milliseconds', "starts_at") >= date_trunc('milliseconds', $4::timestamptz)) and ($5::timestamptz is null or date_trunc('milliseconds', "starts_at") <= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "ends_at") >= date_trunc('milliseconds', $6::timestamptz)) and ($7::timestamptz is null or date_trunc('milliseconds', "ends_at") <= date_trunc('milliseconds', $7::timestamptz)) and ($8::timestamptz is null or date_trunc('milliseconds', "remind_at") >= date_trunc('milliseconds', $8::timestamptz)) and ($9::timestamptz is null or date_trunc('milliseconds', "remind_at") <= date_trunc('milliseconds', $9::timestamptz)) and ($10::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $10::timestamptz)) and ($11::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $11::timestamptz)) and ($12::timestamptz is null or date_trunc('milliseconds', "updated_at") >= date_trunc('milliseconds', $12::timestamptz)) and ($13::timestamptz is null or date_trunc('milliseconds', "updated_at") <= date_trunc('milliseconds', $13::timestamptz)) and ($14::text is null or strpos(translate("title", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($14::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($15::text is null or strpos(translate("room", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($15::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $16 offset $17`,
   ].join(" ");
@@ -55,33 +63,99 @@ const sorted = (order: string): string =>
 const SORTED: Readonly<
   Record<MeetingSort["by"], readonly [ascending: string, descending: string]>
 > = {
-  id: [sorted(`"id"`), sorted(`"id" desc`)],
-  title: [sorted(`"title" collate "C", "id"`), sorted(`"title" collate "C" desc, "id"`)],
+  id: [
+    sorted(`($18::jsonb is null or "id" > ($18::jsonb->>'id')::uuid)`, `"id"`),
+    sorted(`($18::jsonb is null or "id" < ($18::jsonb->>'id')::uuid)`, `"id" desc`),
+  ],
+  title: [
+    sorted(
+      `($18::jsonb is null or ("title" collate "C" > ($18::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($18::jsonb->>'title')::text collate "C" and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"title" collate "C", "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or ("title" collate "C" < ($18::jsonb->>'title')::text collate "C" or ("title" collate "C" = ($18::jsonb->>'title')::text collate "C" and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"title" collate "C" desc, "id"`,
+    ),
+  ],
   startsAt: [
-    sorted(`date_trunc('milliseconds', "starts_at"), "id"`),
-    sorted(`date_trunc('milliseconds', "starts_at") desc, "id"`),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "starts_at") > date_trunc('milliseconds', ($18::jsonb->>'startsAt')::timestamptz) or (date_trunc('milliseconds', "starts_at") = date_trunc('milliseconds', ($18::jsonb->>'startsAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "starts_at"), "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "starts_at") < date_trunc('milliseconds', ($18::jsonb->>'startsAt')::timestamptz) or (date_trunc('milliseconds', "starts_at") = date_trunc('milliseconds', ($18::jsonb->>'startsAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "starts_at") desc, "id"`,
+    ),
   ],
   endsAt: [
-    sorted(`date_trunc('milliseconds', "ends_at") nulls last, "id"`),
-    sorted(`date_trunc('milliseconds', "ends_at") desc nulls last, "id"`),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "ends_at") > date_trunc('milliseconds', ($18::jsonb->>'endsAt')::timestamptz) or (date_trunc('milliseconds', "ends_at") is null and date_trunc('milliseconds', ($18::jsonb->>'endsAt')::timestamptz) is not null) or (date_trunc('milliseconds', "ends_at") is not distinct from date_trunc('milliseconds', ($18::jsonb->>'endsAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "ends_at") nulls last, "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "ends_at") < date_trunc('milliseconds', ($18::jsonb->>'endsAt')::timestamptz) or (date_trunc('milliseconds', "ends_at") is null and date_trunc('milliseconds', ($18::jsonb->>'endsAt')::timestamptz) is not null) or (date_trunc('milliseconds', "ends_at") is not distinct from date_trunc('milliseconds', ($18::jsonb->>'endsAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "ends_at") desc nulls last, "id"`,
+    ),
   ],
   remindAt: [
-    sorted(`date_trunc('milliseconds', "remind_at") nulls last, "id"`),
-    sorted(`date_trunc('milliseconds', "remind_at") desc nulls last, "id"`),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "remind_at") > date_trunc('milliseconds', ($18::jsonb->>'remindAt')::timestamptz) or (date_trunc('milliseconds', "remind_at") is null and date_trunc('milliseconds', ($18::jsonb->>'remindAt')::timestamptz) is not null) or (date_trunc('milliseconds', "remind_at") is not distinct from date_trunc('milliseconds', ($18::jsonb->>'remindAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "remind_at") nulls last, "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "remind_at") < date_trunc('milliseconds', ($18::jsonb->>'remindAt')::timestamptz) or (date_trunc('milliseconds', "remind_at") is null and date_trunc('milliseconds', ($18::jsonb->>'remindAt')::timestamptz) is not null) or (date_trunc('milliseconds', "remind_at") is not distinct from date_trunc('milliseconds', ($18::jsonb->>'remindAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "remind_at") desc nulls last, "id"`,
+    ),
   ],
-  online: [sorted(`"online", "id"`), sorted(`"online" desc, "id"`)],
+  online: [
+    sorted(
+      `($18::jsonb is null or ("online" > ($18::jsonb->>'online')::boolean or ("online" = ($18::jsonb->>'online')::boolean and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"online", "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or ("online" < ($18::jsonb->>'online')::boolean or ("online" = ($18::jsonb->>'online')::boolean and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"online" desc, "id"`,
+    ),
+  ],
   room: [
-    sorted(`"room" collate "C" nulls last, "id"`),
-    sorted(`"room" collate "C" desc nulls last, "id"`),
+    sorted(
+      `($18::jsonb is null or ("room" collate "C" > ($18::jsonb->>'room')::text collate "C" or ("room" collate "C" is null and ($18::jsonb->>'room')::text collate "C" is not null) or ("room" collate "C" is not distinct from ($18::jsonb->>'room')::text collate "C" and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"room" collate "C" nulls last, "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or ("room" collate "C" < ($18::jsonb->>'room')::text collate "C" or ("room" collate "C" is null and ($18::jsonb->>'room')::text collate "C" is not null) or ("room" collate "C" is not distinct from ($18::jsonb->>'room')::text collate "C" and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"room" collate "C" desc nulls last, "id"`,
+    ),
   ],
-  status: [sorted(`"status" collate "C", "id"`), sorted(`"status" collate "C" desc, "id"`)],
+  status: [
+    sorted(
+      `($18::jsonb is null or ("status" collate "C" > ($18::jsonb->>'status')::text collate "C" or ("status" collate "C" = ($18::jsonb->>'status')::text collate "C" and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"status" collate "C", "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or ("status" collate "C" < ($18::jsonb->>'status')::text collate "C" or ("status" collate "C" = ($18::jsonb->>'status')::text collate "C" and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `"status" collate "C" desc, "id"`,
+    ),
+  ],
   createdAt: [
-    sorted(`date_trunc('milliseconds', "created_at"), "id"`),
-    sorted(`date_trunc('milliseconds', "created_at") desc, "id"`),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($18::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($18::jsonb->>'createdAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "created_at"), "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($18::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($18::jsonb->>'createdAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "created_at") desc, "id"`,
+    ),
   ],
   updatedAt: [
-    sorted(`date_trunc('milliseconds', "updated_at"), "id"`),
-    sorted(`date_trunc('milliseconds', "updated_at") desc, "id"`),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "updated_at") > date_trunc('milliseconds', ($18::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($18::jsonb->>'updatedAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "updated_at"), "id"`,
+    ),
+    sorted(
+      `($18::jsonb is null or (date_trunc('milliseconds', "updated_at") < date_trunc('milliseconds', ($18::jsonb->>'updatedAt')::timestamptz) or (date_trunc('milliseconds', "updated_at") = date_trunc('milliseconds', ($18::jsonb->>'updatedAt')::timestamptz) and "id" > ($18::jsonb->>'id')::uuid)))`,
+      `date_trunc('milliseconds', "updated_at") desc, "id"`,
+    ),
   ],
 };
 
@@ -140,7 +214,7 @@ export const createPostgresMeetingRepository = (client: SqlClient): MeetingRepos
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -160,11 +234,16 @@ export const createPostgresMeetingRepository = (client: SqlClient): MeetingRepos
         filter["title.contains"] ?? null,
         filter["room.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

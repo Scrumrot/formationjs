@@ -6,6 +6,7 @@ export { createMemoryTicketRepository } from "./repository";
 export type {
   TicketFilter,
   TicketSort,
+  TicketPlace,
   TicketListQuery,
   TicketPage,
   TicketCreateResult,

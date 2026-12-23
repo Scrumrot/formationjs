@@ -89,6 +89,12 @@ type Json = null | boolean | number | string | readonly Json[] | { readonly [key
 /** Stands where a body has nothing at all: the property left out, not null. */
 const ABSENT = Symbol("absent");
 
+/**
+ * Stands where a resource's list has no cursor in any order: said of the
+ * orders themselves, where a list of fields could only name the sorts.
+ */
+const EVERY_ORDER = "every order";
+
 // Two characters that the two ways of comparing text put in opposite orders.
 // By code point the first comes after the second. By the units JavaScript
 // holds text in it comes before, because it is held as a pair that starts at
@@ -128,6 +134,14 @@ type Agreed = Readonly<{
    * nothing in it wherever the schema lets one, and two that hold the same.
    */
   ordered: readonly Readonly<Record<string, Json | typeof ABSENT>>[];
+  /**
+   * The fields a list sorted by has no cursor: text the schema gives no
+   * `maxLength`, or one over 256. Or every order there is, the list's own
+   * included, where that is so of the key: a place holds the key in every
+   * order. Read off the schema by hand, so that the two services are held to
+   * the schema and not only to each other.
+   */
+  byOffset: readonly string[] | typeof EVERY_ORDER;
 }>;
 
 const RESOURCES: readonly Agreed[] = [
@@ -173,6 +187,8 @@ const RESOURCES: readonly Agreed[] = [
       // The example's own again in everything but these, for the ties.
       { placedAt: "2030-01-18T09:30:00.122Z", notes: ABSENT },
     ],
+    // Up to a thousand characters. `reference` is held to forty, and has one.
+    byOffset: ["notes"],
   },
   {
     slug: "products",
@@ -189,6 +205,8 @@ const RESOURCES: readonly Agreed[] = [
       { sku: "AB-0", name: HALFWIDTH, price: MINUS_ZERO, status: "retired" },
       { sku: "ABC-1", price: 0.5, releasedOn: ABSENT },
     ],
+    // A name is held to 120 characters: every order here has a cursor.
+    byOffset: [],
   },
   {
     slug: "books",
@@ -204,6 +222,9 @@ const RESOURCES: readonly Agreed[] = [
       { title: HALFWIDTH, pages: ABSENT },
       { pages: 10 },
     ],
+    // A pattern holds an ISBN to thirteen digits, and no length is read off a
+    // pattern.
+    byOffset: ["title", "isbn"],
   },
   {
     slug: "devices",
@@ -236,6 +257,7 @@ const RESOURCES: readonly Agreed[] = [
       },
       { id: "00000000-3333-4333-8333-00000000000d", seenAt: "2030-01-21T09:30:00.0001Z" },
     ],
+    byOffset: ["name"],
   },
   {
     slug: "seats",
@@ -252,6 +274,7 @@ const RESOURCES: readonly Agreed[] = [
       { number: 10, label: ABSENT },
       { number: 2 },
     ],
+    byOffset: ["label"],
   },
   {
     slug: "tags",
@@ -270,6 +293,9 @@ const RESOURCES: readonly Agreed[] = [
       { slug: EMOJI, 名前: HALFWIDTH, displayName: ABSENT },
       { slug: HALFWIDTH, 名前: ABSENT },
     ],
+    // A slug has no maximum, and a place holds the key in every order: so no
+    // order has a cursor, not the list's own and not a sort by the slug.
+    byOffset: EVERY_ORDER,
   },
   {
     slug: "oddities",
@@ -334,6 +360,9 @@ const RESOURCES: readonly Agreed[] = [
         "-rank": -1,
       },
     ],
+    // `path` is held to five characters, and each choice among words is as
+    // long as its longest word.
+    byOffset: ["pair", "label", "audit", "letters"],
   },
   // The least a schema can say. Neither has a value a client sends, so there
   // is nothing to replace with a stand-in, and what is asked of them is the
@@ -349,6 +378,7 @@ const RESOURCES: readonly Agreed[] = [
     extra: [{ id: 5, createdAt: "2001-01-01T00:00:00.000Z" }, { anything: "at all" }],
     // Nothing a client sends: four records, told apart by what the server made.
     ordered: [{}, {}, {}],
+    byOffset: [],
   },
   {
     slug: "tokens",
@@ -359,6 +389,7 @@ const RESOURCES: readonly Agreed[] = [
     missing: "00000000-0000-4000-8000-000000000000",
     extra: [{ id: "11111111-1111-4111-8111-000000000001" }],
     ordered: [{}, {}, {}],
+    byOffset: [],
   },
 ];
 
@@ -602,6 +633,25 @@ const spelled = (value: unknown): string =>
   );
 
 /**
+ * A page with its `next` written as what it spells. A cursor holds the key
+ * of the page's last record and, where records are stamped, that record's
+ * stamp: both of them a server's own where it made them up, and unreadable as
+ * such while they are hex. Spelled out, they are numbered with the rest
+ * below, and the two servers are still held to the same place in the same
+ * layout.
+ */
+const opened = (answer: Answer): Answer => {
+  const body = answer.body as Readonly<{ next?: unknown }> | undefined;
+
+  return typeof body?.next === "string" && /^([0-9a-f]{2})+$/.test(body.next)
+    ? {
+        ...answer,
+        body: { ...body, next: `spells ${Buffer.from(body.next, "hex").toString("utf8")}` },
+      }
+    : answer;
+};
+
+/**
  * A run of replies as text, with what the server made up for itself (a key it
  * minted, a moment it stamped) written as the order it first appeared in:
  * "(made 1)", "(made 2)". Two servers mint different keys at different
@@ -627,20 +677,26 @@ const told = (answers: readonly Answer[], made: readonly string[]): string => {
     .sort((left, right) => right.value.length - left.value.length)
     .reduce<string>(
       (text, { value, name }) => text.split(value).join(name),
-      spelled(answers.map(saidOnce)),
+      spelled(answers.map(saidOnce).map(opened)),
     );
 };
 
 /**
  * A page as how many records it holds and how many there are, where which
  * record comes first is not the two servers' to agree on: a list is in key
- * order, and a key each server made up at random orders its own way.
+ * order, and a key each server made up at random orders its own way. Whether a
+ * page follows is theirs to agree on, and where it starts is not, for the same
+ * reason.
  */
 const counted = (answer: Answer): Answer => {
-  const body = answer.body as Readonly<{ items?: readonly unknown[]; total?: unknown }> | undefined;
+  const body = answer.body as
+    Readonly<{ items?: readonly unknown[]; total?: unknown; next?: unknown }> | undefined;
 
   return Array.isArray(body?.items)
-    ? { ...answer, body: { items: body.items.length, total: body.total } }
+    ? {
+        ...answer,
+        body: { items: body.items.length, total: body.total, followed: body.next !== undefined },
+      }
     : answer;
 };
 
@@ -765,7 +821,10 @@ describe("the Rust service answers as the TypeScript one does", () => {
 
   describe.each(STORAGES)("$name", (storage) => {
     describe.each(RESOURCES)("$slug", (resource) => {
-      const { slug, typescript, example, made, key, another, missing, ordered } = resource;
+      const { slug, typescript, example, made, key, another, missing, ordered, byOffset } =
+        resource;
+      // Whether the list has no cursor at all, in any order.
+      const noCursor = byOffset === EVERY_ORDER;
 
       it("to a create, with each value of the example replaced by each stand-in", async () => {
         const rust = await storage.service();
@@ -1612,6 +1671,714 @@ describe("the Rust service answers as the TypeScript one does", () => {
             return [query, typeof answer === "object" ? answer.order : answer];
           }),
         ).toEqual(pinned);
+      });
+
+      it("to a list read on from a cursor, in each order it can be in, and to what is no cursor", async () => {
+        const rust = await storage.service();
+        const ts = typescript();
+        const first = example.create as Readonly<Record<string, Json>>;
+        const bodies = [first, ...ordered.map((put) => putIn(first, put))];
+
+        // One at a time and a moment apart, as the orders above were made.
+        await bodies.reduce<Promise<void>>(async (previous, body) => {
+          await previous;
+          await aMoment();
+          expect([
+            (await send(ts, "POST", `/${slug}`, sentAs(body))).status,
+            (await send(rust, "POST", `/${slug}`, sentAs(body))).status,
+          ]).toEqual([201, 201]);
+        }, Promise.resolve());
+
+        type Listed = Readonly<{ items?: readonly unknown[]; total?: unknown; next?: unknown }>;
+
+        const keysIn = (answer: Answer): readonly string[] =>
+          recordsIn(answer).map((record) => spelled(record[key]));
+        const nextOf = (answer: Answer): string | undefined => {
+          const next = (answer.body as Listed | undefined)?.next;
+
+          return typeof next === "string" ? next : undefined;
+        };
+        /** A cursor as the list it spells, and a list as the cursor that spells it. */
+        const listIn = (cursor: string): readonly Json[] =>
+          JSON.parse(Buffer.from(cursor, "hex").toString("utf8")) as readonly Json[];
+        const hexOf = (text: string): string => Buffer.from(text, "utf8").toString("hex");
+        const cursorOf = (listed: readonly Json[]): string => hexOf(JSON.stringify(listed));
+        /**
+         * What a list said, as what the two services have to agree on: how
+         * many records, of how many, and whether a page follows. Which records
+         * is each service's own where it minted their keys, and what a cursor
+         * spells is its own business altogether.
+         */
+        const said = (answer: Answer): string => {
+          const body = answer.body as Listed | undefined;
+
+          return answer.status === 200
+            ? `200 ${body?.items?.length} of ${String(body?.total)}${nextOf(answer) === undefined ? "" : ", and more"}`
+            : saidOf(answer);
+        };
+
+        /**
+         * A whole list read a page at a time, each page from where the one
+         * before it said the next starts: the keys of every page, or what the
+         * list was refused with.
+         */
+        const walked = async (
+          ask: Ask,
+          query: string,
+          limit: number,
+          after?: string,
+          pages = 0,
+        ): Promise<readonly (readonly string[])[] | string> => {
+          const answer = await send(
+            ask,
+            "GET",
+            `/${slug}?${query}&limit=${limit}${after === undefined ? "" : `&after=${after}`}`,
+          );
+          const next = nextOf(answer);
+
+          if (answer.status !== 200) return saidOf(answer);
+          // More pages than there are records is a list that never ends.
+          if (next === undefined || pages > bodies.length) return [keysIn(answer)];
+
+          const rest = await walked(ask, query, limit, next, pages + 1);
+
+          return typeof rest === "string" ? rest : [keysIn(answer), ...rest];
+        };
+        /**
+         * A walk as what there is to agree on: how the pages fell, and whether
+         * together they are the list an offset reads, every record once and in
+         * that order.
+         */
+        const walkOf = async (
+          ask: Ask,
+          query: string,
+          limit: number,
+        ): Promise<Readonly<{ pages: readonly number[]; whole: boolean }> | string> => {
+          const pages = await walked(ask, query, limit);
+
+          return typeof pages === "string"
+            ? pages
+            : {
+                pages: pages.map((page) => page.length),
+                whole:
+                  spelled(pages.flat()) ===
+                  spelled(keysIn(await send(ask, "GET", `/${slug}?${query}`))),
+              };
+        };
+
+        // The fields with no cursor among them, whether the example holds one
+        // or not: a field only the server fills is sorted by like any other.
+        const names = [
+          ...new Set([...namesTried(first, key), ...made, ...(noCursor ? [] : byOffset)]),
+        ];
+        const orders = [
+          // The list's own order, then each name both ways, whether a list can
+          // be put in order of it or not.
+          "",
+          ...names.flatMap((name) => [
+            `sort=${encodeURIComponent(name)}`,
+            `sort=${encodeURIComponent(`-${name}`)}`,
+          ]),
+        ];
+        const walks = await orders.reduce<
+          Promise<readonly Readonly<{ query: string; typescript: unknown; rust: unknown }>[]>
+        >(async (previous, order) => {
+          const before = await previous;
+          const each = await [1, 2, 3].reduce<
+            Promise<readonly Readonly<{ query: string; typescript: unknown; rust: unknown }>[]>
+          >(
+            async (earlier, limit) => [
+              ...(await earlier),
+              {
+                query: `${order}, ${limit} at a time`,
+                typescript: await walkOf(ts, order, limit),
+                rust: await walkOf(rust, order, limit),
+              },
+            ],
+            Promise.resolve([]),
+          );
+
+          return [...before, ...each];
+        }, Promise.resolve([]));
+
+        expect(walks.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+          walks.map(({ query, typescript: answer }) => ({ query, answer })),
+        );
+
+        // Which orders have no cursor is the schema's to say, and each service
+        // is asked on its own: under such an order any `after` is told how the
+        // list is read on, and under every other this one is told it is no
+        // cursor.
+        const readByOffset = `422 ${JSON.stringify({
+          error: "invalid",
+          issues: [
+            {
+              path: "after",
+              message: "Cannot be given in this order, which is read on by offset",
+            },
+          ],
+        })}`;
+        const sorted = (name: string): readonly string[] => [
+          `sort=${encodeURIComponent(name)}`,
+          `sort=${encodeURIComponent(`-${name}`)}`,
+        ];
+        const unplacedBy = async (ask: Ask): Promise<readonly string[]> =>
+          orders.reduce<Promise<readonly string[]>>(
+            async (previous, order) => [
+              ...(await previous),
+              ...(said(await send(ask, "GET", `/${slug}?${order}&after=ff`)) === readByOffset
+                ? [order]
+                : []),
+            ],
+            Promise.resolve([]),
+          );
+        const unplaced = await unplacedBy(ts);
+
+        // Every order the list can be in, where the key is what no cursor
+        // has room for: each that answers at all, the list's own first.
+        const answered = await orders.reduce<Promise<readonly string[]>>(
+          async (previous, order) => [
+            ...(await previous),
+            ...((await send(ts, "GET", `/${slug}?${order}`)).status === 200 ? [order] : []),
+          ],
+          Promise.resolve([]),
+        );
+        const expected = noCursor ? answered : byOffset.flatMap(sorted);
+
+        // Whatever order the names were tried in.
+        expect([...unplaced].sort()).toEqual([...expected].sort());
+        expect(await unplacedBy(rust)).toEqual(unplaced);
+        expect(unplaced.includes("")).toBe(noCursor);
+
+        // What each is held to on its own, and so both: read by cursor, a list
+        // is the list, in every order that has one. And something was walked:
+        // the list's own order was.
+        const cut = (query: string): boolean =>
+          unplaced.some((order) => query.startsWith(`${order},`));
+
+        expect(
+          walks.filter(
+            ({ query, typescript: answer }) =>
+              !cut(query) &&
+              typeof answer === "object" &&
+              answer !== null &&
+              !(answer as Readonly<{ whole: boolean }>).whole,
+          ),
+        ).toEqual([]);
+        // In an order with none a walk is its first page, which says nothing
+        // of what follows it: whole only where the page was as long as the
+        // list.
+        expect(
+          walks
+            .filter(({ query }) => cut(query))
+            .map(({ query, typescript: answer }) => ({ query, answer })),
+        ).toEqual(
+          unplaced.flatMap((order) =>
+            [1, 2, 3].map((limit) => ({
+              query: `${order}, ${limit} at a time`,
+              answer: {
+                pages: [Math.min(limit, bodies.length)],
+                whole: limit >= bodies.length,
+              },
+            })),
+          ),
+        );
+
+        // And it is read on by offset, a record at a time, to the same list
+        // from both: `total` is what says how far it goes.
+        const byOffsets = async (ask: Ask, order: string): Promise<readonly string[]> =>
+          bodies.reduce<Promise<readonly string[]>>(
+            async (previous, _body, at) => [
+              ...(await previous),
+              said(await send(ask, "GET", `/${slug}?${order}&limit=1&offset=${at}`)),
+            ],
+            Promise.resolve([]),
+          );
+        const stepped = await unplaced.reduce<
+          Promise<readonly Readonly<{ order: string; typescript: unknown; rust: unknown }>[]>
+        >(
+          async (previous, order) => [
+            ...(await previous),
+            { order, typescript: await byOffsets(ts, order), rust: await byOffsets(rust, order) },
+          ],
+          Promise.resolve([]),
+        );
+
+        expect(stepped.map(({ order, rust: answer }) => ({ order, answer }))).toEqual(
+          stepped.map(({ order, typescript: answer }) => ({ order, answer })),
+        );
+        expect(stepped.map(({ typescript: answer }) => answer)).toEqual(
+          unplaced.map(() => bodies.map(() => `200 1 of ${bodies.length}`)),
+        );
+
+        // A page's `next` is the same text from both, wherever nothing in it
+        // is a service's own: a key the client minted or the storage numbered,
+        // and a field neither stamps. Which is to say its numbers are spelled
+        // alike, a whole one held as a fraction among them (`0`, where
+        // serde_json writes `0.0`).
+        const spelt = async (
+          ask: Ask,
+          order: string,
+          after?: string,
+          pages = 0,
+        ): Promise<readonly string[]> => {
+          const next = nextOf(
+            await send(
+              ask,
+              "GET",
+              `/${slug}?${order}&limit=1${after === undefined ? "" : `&after=${after}`}`,
+            ),
+          );
+
+          return next === undefined || pages > bodies.length
+            ? []
+            : [
+                Buffer.from(next, "hex").toString("utf8"),
+                ...(await spelt(ask, order, next, pages + 1)),
+              ];
+        };
+        const sameText = made.includes(key)
+          ? []
+          : orders.filter((order) =>
+              order === "" ? made.length === 0 : !made.some((name) => sorted(name).includes(order)),
+            );
+        const spellings = await sameText.reduce<
+          Promise<
+            readonly Readonly<{
+              order: string;
+              typescript: readonly string[];
+              rust: readonly string[];
+            }>[]
+          >
+        >(
+          async (previous, order) => [
+            ...(await previous),
+            { order, typescript: await spelt(ts, order), rust: await spelt(rust, order) },
+          ],
+          Promise.resolve([]),
+        );
+
+        expect(spellings.map(({ order, rust: cursors }) => ({ order, cursors }))).toEqual(
+          spellings.map(({ order, typescript: cursors }) => ({ order, cursors })),
+        );
+        // The comparison the rule is there for was made: products are sorted
+        // by a price held as a fraction, under keys a client minted.
+        expect(
+          slug !== "products" ||
+            spellings.find(({ order }) => order === "sort=price")?.typescript[0] ===
+              '["price","AB-0",0]',
+        ).toBe(true);
+        // The list's own order was walked a record at a time to its end,
+        // where it has a cursor. Where it has none the first page is all a
+        // walk comes to, though records follow it.
+        expect(walks[0]?.typescript).toEqual(
+          noCursor
+            ? { pages: [1], whole: bodies.length === 1 }
+            : { pages: bodies.map(() => 1), whole: true },
+        );
+        expect(walks.filter(({ typescript: answer }) => typeof answer === "object").length).toBe(
+          // Every order one of them can be in is one the list was walked in.
+          walks.filter(({ rust: answer }) => typeof answer === "object").length,
+        );
+
+        // A cursor each service made, taken apart and put back with something
+        // else in each place: each is sent its own, since a key it minted is
+        // in it, and the two have to say the same of what was put in.
+        const lowest = (held: Json): Json =>
+          typeof held === "number"
+            ? -9007199254740991
+            : typeof held === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-/.test(held)
+              ? "00000000-0000-0000-0000-000000000000"
+              : "";
+        const standIns: readonly Json[] = [
+          null,
+          true,
+          false,
+          0,
+          -1,
+          1.5,
+          7,
+          1e21,
+          1e308,
+          9007199254740992,
+          "",
+          "a",
+          "￮",
+          "😀",
+          "a\u0000b",
+          "2026-02-30",
+          "0000-01-01",
+          "2030-01-21",
+          "0000-01-01T00:00:00Z",
+          "2030-01-21T09:30:00Z",
+          "2030-01-21T09:30:00.1239995Z",
+          "9999-12-31T23:59:59.9999999Z",
+          "2030-01-21T09:30:00+01:00",
+          "00000000-0000-4000-8000-000000000000",
+          "FFFFFFFF-FFFF-4FFF-BFFF-FFFFFFFFFFFF",
+        ];
+        const forged = await orders.reduce<
+          Promise<readonly Readonly<{ sent: string; typescript: string; rust: string }>[]>
+        >(async (previous, order) => {
+          const before = await previous;
+          const [mine, theirs] = [
+            nextOf(await send(ts, "GET", `/${slug}?${order}&limit=1`)),
+            nextOf(await send(rust, "GET", `/${slug}?${order}&limit=1`)),
+          ];
+
+          // An order neither can be in gave no cursor to take apart, and
+          // neither did an order that has none. Each is sent one all the same:
+          // written by hand for that order, made under the list's own, and
+          // text that is none. What an order that has no cursor says of them
+          // is the same from both, and is not what an order nobody can ask
+          // for says.
+          if (mine === undefined || theirs === undefined) {
+            const name = decodeURIComponent(order.replace(/^sort=/, ""));
+            const [ownMine, ownTheirs] = [
+              nextOf(await send(ts, "GET", `/${slug}?limit=1`)) ?? "",
+              nextOf(await send(rust, "GET", `/${slug}?limit=1`)) ?? "",
+            ];
+            const sent = [
+              { what: "a cursor written for it", mine: cursorOf([name, 1, "a"]) },
+              { what: "one that holds nothing", mine: cursorOf([name, 1, null]) },
+              { what: "no cursor", mine: "next" },
+              { what: "the list's own", mine: ownMine, other: ownTheirs },
+              { what: "one beside an offset", mine: `${cursorOf([name, 1, "a"])}&offset=0` },
+            ];
+            const answers = await sent.reduce<
+              Promise<readonly Readonly<{ sent: string; typescript: string; rust: string }>[]>
+            >(
+              async (earlier, { what, mine: own, other = own }) => [
+                ...(await earlier),
+                {
+                  sent: `${order}: ${what}`,
+                  typescript: said(await send(ts, "GET", `/${slug}?${order}&after=${own}`)),
+                  rust: said(await send(rust, "GET", `/${slug}?${order}&after=${other}`)),
+                },
+              ],
+              Promise.resolve([]),
+            );
+
+            return [
+              ...before,
+              { sent: order, typescript: String(mine), rust: String(theirs) },
+              ...answers,
+            ];
+          }
+
+          const [own, other] = [listIn(mine), listIn(theirs)];
+          // The key's place takes each stand-in beside what the record holds.
+          // A value's place takes it beside the lowest key there is, so that
+          // every record level with it follows, whatever keys a service
+          // minted for them.
+          const changed = (listed: readonly Json[], at: number, put: Json): readonly Json[] =>
+            listed.map((held, index) =>
+              index === at ? put : index === 1 && at > 1 ? lowest(held) : held,
+            );
+          // The key in capitals, where it has letters, is the same place: each
+          // service's own key, since each minted its own.
+          const shouted = (listed: readonly Json[]): Json =>
+            typeof listed[1] === "string" ? listed[1].toUpperCase() : (listed[1] ?? null);
+          const tried = own.flatMap((_held, at) => standIns.map((put) => ({ at, put })));
+          const asked = async (ask: Ask, listed: readonly Json[]): Promise<string> =>
+            said(await send(ask, "GET", `/${slug}?${order}&after=${cursorOf(listed)}`));
+          const answers = await tried.reduce<
+            Promise<readonly Readonly<{ sent: string; typescript: string; rust: string }>[]>
+          >(
+            async (earlier, { at, put }) => [
+              ...(await earlier),
+              {
+                sent: `${order}: ${JSON.stringify(put)} at ${at}`,
+                typescript: await asked(ts, changed(own, at, put)),
+                rust: await asked(rust, changed(other, at, put)),
+              },
+            ],
+            Promise.resolve([]),
+          );
+          const inCapitals = {
+            sent: `${order}: its key in capitals`,
+            typescript: await asked(ts, changed(own, 1, shouted(own))),
+            rust: await asked(rust, changed(other, 1, shouted(other))),
+          };
+          // One value too few, and one too many.
+          const lengths = await [own.slice(0, -1), [...own, null]].reduce<
+            Promise<readonly Readonly<{ sent: string; typescript: string; rust: string }>[]>
+          >(
+            async (earlier, listed) => [
+              ...(await earlier),
+              {
+                sent: `${order}: ${listed.length} values`,
+                typescript: await asked(ts, listed),
+                rust: await asked(
+                  rust,
+                  listed.length < own.length ? other.slice(0, -1) : [...other, null],
+                ),
+              },
+            ],
+            Promise.resolve([]),
+          );
+
+          return [...before, ...answers, inCapitals, ...lengths];
+        }, Promise.resolve([]));
+
+        reported(
+          slug,
+          "cursors",
+          forged
+            .filter((answer) => answer.typescript !== answer.rust)
+            .map(({ sent, typescript: mine, rust: theirs }) => ({
+              sent,
+              typescript: mine,
+              rust: theirs,
+            })),
+        );
+        expect(forged.map(({ sent, rust: answer }) => ({ sent, answer }))).toEqual(
+          forged.map(({ sent, typescript: answer }) => ({ sent, answer })),
+        );
+
+        // Text that is no cursor, the same text to both, and a cursor beside
+        // what else a query says.
+        const real = nextOf(await send(ts, "GET", `/${slug}?limit=1`)) ?? "";
+        const theirs = nextOf(await send(rust, "GET", `/${slug}?limit=1`)) ?? "";
+        const addressed = encodeURIComponent(key);
+        const texts = [
+          "after=",
+          "after=next",
+          "after=%20",
+          "after=0",
+          "after=FF",
+          "after=ff",
+          "after=c0af",
+          "after=eda080",
+          // Bytes that are not UTF-8, inside text that would otherwise be read.
+          `after=${hexOf('[null,"')}c0af${hexOf('"]')}`,
+          `after=${hexOf('[null,"')}eda080${hexOf('"]')}`,
+          `after=${hexOf('[null,"')}ff${hexOf('"]')}`,
+          `after=${hexOf("")}`,
+          `after=${hexOf("{")}`,
+          `after=${hexOf("{}")}`,
+          `after=${hexOf("null")}`,
+          `after=${hexOf('"a"')}`,
+          `after=${hexOf("[]")}`,
+          `after=${hexOf("[null]")}`,
+          `after=${hexOf("[7,1]")}`,
+          `after=${hexOf("[true,1]")}`,
+          `after=${hexOf("[[],1]")}`,
+          `after=${hexOf("[null,[1]]")}`,
+          `after=${hexOf('[null,{"a":1}]')}`,
+          `after=${hexOf('[null,"a",[]]')}`,
+          `after=${hexOf("[null,1e999]")}`,
+          `after=${hexOf("[null,-1e999]")}`,
+          `after=${hexOf("[1e999,1]")}`,
+          `after=${hexOf('[null,"\\ud800"]')}`,
+          `after=${hexOf('["\\ud800",1]')}`,
+          `after=${hexOf('[null,"\\udc00\\ud800"]')}`,
+          `after=${hexOf('[null,"\\ud83d\\ude00"]')}`,
+          `after=${hexOf('[null,"a"]x')}`,
+          `after=${hexOf(' [ null , "a" ] ')}`,
+          `after=${hexOf('\ufeff[null,"a"]')}`,
+          `after=${hexOf("[null,01]")}`,
+          `after=${hexOf("[null,1.]")}`,
+          `after=${hexOf("[null,+1]")}`,
+          `after=${hexOf("[null,1.0]")}`,
+          `after=${hexOf("[null,-0]")}`,
+          `after=${hexOf("[null,1e0]")}`,
+          `after=${hexOf("[null,12345678901234567890]")}`,
+          `after=${hexOf("[null,NaN]")}`,
+          `after=${hexOf("[null,'a']")}`,
+          `after=${hexOf(`${"[".repeat(200)}${"]".repeat(200)}`)}`,
+          `after=${hexOf(`[null,${"[".repeat(200)}${"]".repeat(200)}]`)}`,
+          `after=${hexOf(`["${key}","a"]`)}`,
+          `sort=${addressed}&after=${hexOf(`["${key}","a"]`)}`,
+          `sort=${addressed}&after=${hexOf(`["${key}",1]`)}`,
+          `sort=${addressed}&after=${hexOf(`["-${key}",1]`)}`,
+          `sort=-${addressed}&after=${hexOf(`["-${key}","a"]`)}`,
+          `sort=-${addressed}&after=${hexOf(`["-${key}",1]`)}`,
+          `sort=${addressed}&after=${hexOf(`["${key}",null]`)}`,
+          `sort=${addressed}&after=${hexOf(`["${key}","a","a"]`)}`,
+          // A second question mark is part of the first parameter's name, and
+          // names one no list has. Each of these follows the `?` the query
+          // starts with.
+          "?after=ab",
+          "?limit=1",
+          "?",
+          `?sort=${addressed}`,
+          "limit=1&?offset=1",
+        ];
+        const beside = (cursor: string): readonly string[] => [
+          `after=${cursor}`,
+          `after=${cursor}&offset=0`,
+          `offset=1&after=${cursor}`,
+          `after=${cursor}&offset=`,
+          `after=${cursor}&after=${cursor}`,
+          `after=${cursor}&after=`,
+          `after=&after=${cursor}`,
+          `after=${cursor}&limit=0`,
+          `after=${cursor}&limit=1`,
+          `after=${cursor}&colour=red`,
+          `colour=red&after=next`,
+          `after=${cursor}&sort=nothing`,
+          `after=next&sort=nothing`,
+          `after=next&sort=nothing&colour=red`,
+          `sort=${addressed}&after=${cursor}`,
+          `sort=-${addressed}&after=${cursor}`,
+          `After=${cursor}`,
+          `after=${cursor.toUpperCase()}`,
+          `after=${cursor}00`,
+          `after=${cursor}0`,
+          `after=${cursor.slice(2)}`,
+        ];
+        const toBoth = await [
+          ...texts.map((query) => ({ query, mine: query, other: query })),
+          ...beside(real).map((mine, at) => ({
+            query: beside("(its own)")[at] ?? "",
+            mine,
+            other: beside(theirs)[at] ?? "",
+          })),
+        ].reduce<Promise<readonly Readonly<{ query: string; typescript: string; rust: string }>[]>>(
+          async (previous, { query, mine, other }) => [
+            ...(await previous),
+            {
+              query,
+              typescript: said(await send(ts, "GET", `/${slug}?${mine}`)),
+              rust: said(await send(rust, "GET", `/${slug}?${other}`)),
+            },
+          ],
+          Promise.resolve([]),
+        );
+        const saidTo = (query: string): string | undefined =>
+          toBoth.find((answer) => answer.query === query)?.typescript;
+        const refusedWith = (...issues: readonly (readonly [string, string])[]): string =>
+          `422 ${JSON.stringify({
+            error: "invalid",
+            issues: issues.map(([path, message]) => ({ path, message })),
+          })}`;
+
+        expect(toBoth.map(({ query, rust: answer }) => ({ query, answer }))).toEqual(
+          toBoth.map(({ query, typescript: answer }) => ({ query, answer })),
+        );
+
+        // Something was asked, and answered the right way round. A list with
+        // no cursor gave none to ask with ("its own" is then no text at all),
+        // and says of every `after` how it is read on: of text that is no
+        // cursor, of what a cursor for it would have been, and beside a filter
+        // it does not have, where both are wrong and both are said.
+        const unreadable = refusedWith(["after", "Not a cursor this list gave"]);
+        const byOffsetOnly = refusedWith([
+          "after",
+          "Cannot be given in this order, which is read on by offset",
+        ]);
+        const saidOfEach: readonly (readonly [query: string, said: string])[] = noCursor
+          ? [
+              ["after=", byOffsetOnly],
+              ["after=next", byOffsetOnly],
+              ["after=FF", byOffsetOnly],
+              [`after=${hexOf("[]")}`, byOffsetOnly],
+              [`after=${hexOf("[null,1e999]")}`, byOffsetOnly],
+              [`after=${hexOf('[null,"\\ud800"]')}`, byOffsetOnly],
+              [`after=${hexOf(`["${key}","a"]`)}`, byOffsetOnly],
+              [`sort=${addressed}&after=${hexOf(`["${key}","a"]`)}`, byOffsetOnly],
+              [`sort=-${addressed}&after=${hexOf(`["-${key}","a"]`)}`, byOffsetOnly],
+              ["after=(its own)", byOffsetOnly],
+              ["after=(its own)&limit=1", byOffsetOnly],
+              [
+                "after=(its own)&colour=red",
+                refusedWith(
+                  ["colour", "Not something this list can be narrowed by"],
+                  ["after", "Cannot be given in this order, which is read on by offset"],
+                ),
+              ],
+            ]
+          : [
+              ["after=", unreadable],
+              ["after=next", unreadable],
+              ["after=FF", unreadable],
+              [`after=${hexOf("[]")}`, unreadable],
+              [`after=${hexOf("[null,1e999]")}`, unreadable],
+              [`after=${hexOf('[null,"\\ud800"]')}`, unreadable],
+              [
+                `after=${hexOf(`["${key}","a"]`)}`,
+                refusedWith(["after", "Made for another order than the one asked for"]),
+              ],
+              ["after=(its own)", `200 ${bodies.length - 1} of ${bodies.length}`],
+              [
+                "after=(its own)&limit=1",
+                `200 1 of ${bodies.length}${bodies.length > 2 ? ", and more" : ""}`,
+              ],
+              [
+                "after=(its own)&colour=red",
+                refusedWith(["colour", "Not something this list can be narrowed by"]),
+              ],
+            ];
+
+        expect(real === "").toBe(noCursor);
+        expect(theirs === "").toBe(noCursor);
+        expect(saidOfEach.map(([query]) => [query, saidTo(query)])).toEqual(saidOfEach);
+        // Twice, and beside an `offset`, it is refused for that, cursor or no.
+        expect(saidTo("after=(its own)&offset=0")).toBe(
+          refusedWith(["after", "Cannot be given with offset"]),
+        );
+        expect(saidTo("after=(its own)&offset=")).toBe(
+          refusedWith(["after", "Cannot be given with offset"]),
+        );
+        expect(saidTo("after=(its own)&after=(its own)")).toBe(
+          refusedWith(["after", "Given more than once"]),
+        );
+        // An order that is refused is what is wrong, said alone.
+        expect(saidTo("after=next&sort=nothing")).toBe(
+          refusedWith(["sort", "Not something this list can be sorted by"]),
+        );
+        expect(saidTo("After=(its own)")).toBe(
+          refusedWith(["After", "Not something this list can be narrowed by"]),
+        );
+        // `??after=ab` is a parameter called `?after`, and not a cursor.
+        expect(saidTo("?after=ab")).toBe(
+          refusedWith(["?after", "Not something this list can be narrowed by"]),
+        );
+        expect(saidTo("?limit=1")).toBe(
+          refusedWith(["?limit", "Not something this list can be narrowed by"]),
+        );
+        expect(saidTo("?")).toBe(refusedWith(["?", "Not something this list can be narrowed by"]));
+        expect(saidTo("limit=1&?offset=1")).toBe(
+          refusedWith(["?offset", "Not something this list can be narrowed by"]),
+        );
+
+        // A record made between two pages: every record that was there is
+        // read once, by each, whatever key the new one was given.
+        const between = async (ask: Ask): Promise<Readonly<{ once: boolean; all: boolean }>> => {
+          const whole = keysIn(await send(ask, "GET", `/${slug}`));
+          const page = await send(ask, "GET", `/${slug}?limit=2`);
+          // Under a key no record has yet, where the key is the client's to give.
+          const held = first[key];
+          const fresh: Json =
+            typeof held === "number"
+              ? 4242
+              : typeof held === "string" && lowest(held) !== ""
+                ? "99999999-9999-4999-8999-999999999999"
+                : "QQ-7";
+          const made = await send(
+            ask,
+            "POST",
+            `/${slug}`,
+            sentAs(held === undefined ? first : { ...first, [key]: fresh }),
+          );
+          const next = nextOf(page);
+          const rest = next === undefined ? [] : await walked(ask, "", 2, next);
+          const read = [...keysIn(page), ...(typeof rest === "string" ? [] : rest.flat())];
+
+          return {
+            once: made.status === 201 && new Set(read).size === read.length,
+            all: whole.every((held) => read.includes(held)),
+          };
+        };
+
+        // Where the list has a cursor to read on from. Where it has none,
+        // the first page is all there is to read this way, and the rest is
+        // read by `offset`, which promises nothing of a record made meanwhile.
+        expect([await between(ts), await between(rust)]).toEqual([
+          { once: true, all: !noCursor || bodies.length <= 2 },
+          { once: true, all: !noCursor || bodies.length <= 2 },
+        ]);
       });
 
       it("to a list asked for as CSV, byte for byte, narrowed, sorted, paged and empty", async () => {

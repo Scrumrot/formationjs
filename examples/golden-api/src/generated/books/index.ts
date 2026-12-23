@@ -6,6 +6,7 @@ export { createMemoryBookRepository } from "./repository";
 export type {
   BookFilter,
   BookSort,
+  BookPlace,
   BookListQuery,
   BookPage,
   BookCreateResult,

@@ -6,6 +6,7 @@ export { createMemoryTaskRepository } from "./repository";
 export type {
   TaskFilter,
   TaskSort,
+  TaskPlace,
   TaskListQuery,
   TaskPage,
   TaskCreateResult,

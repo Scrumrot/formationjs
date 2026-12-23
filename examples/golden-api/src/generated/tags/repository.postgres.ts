@@ -36,15 +36,23 @@ const COLUMNS = `"slug", "名前", "display_name_d0016656", "display_name_81564a
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "slug" collate "C" limit $9 offset $10`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($11::jsonb is null or "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C") order by "slug" collate "C" limit $9 offset $10`;
 const COUNT = `select count(*) as "total" from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "tags" where ($1::text is null or "slug" = $1) and ($2::text is null or "名前" = $2) and ($3::text is null or "display_name_d0016656" = $3) and ($4::text is null or "display_name_81564add" = $4) and ($5::text is null or strpos(translate("slug", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($5::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($6::text is null or strpos(translate("名前", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($6::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::text is null or strpos(translate("display_name_d0016656", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("display_name_81564add", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $9 offset $10`,
   ].join(" ");
@@ -54,18 +62,45 @@ const sorted = (order: string): string =>
 // the module loads, so that the statement that runs is picked from these and
 // never put together from what a request said.
 const SORTED: Readonly<Record<TagSort["by"], readonly [ascending: string, descending: string]>> = {
-  slug: [sorted(`"slug" collate "C"`), sorted(`"slug" collate "C" desc`)],
+  slug: [
+    sorted(
+      `($11::jsonb is null or "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")`,
+      `"slug" collate "C"`,
+    ),
+    sorted(
+      `($11::jsonb is null or "slug" collate "C" < ($11::jsonb->>'slug')::text collate "C")`,
+      `"slug" collate "C" desc`,
+    ),
+  ],
   名前: [
-    sorted(`"名前" collate "C" nulls last, "slug" collate "C"`),
-    sorted(`"名前" collate "C" desc nulls last, "slug" collate "C"`),
+    sorted(
+      `($11::jsonb is null or ("名前" collate "C" > ($11::jsonb->>'名前')::text collate "C" or ("名前" collate "C" is null and ($11::jsonb->>'名前')::text collate "C" is not null) or ("名前" collate "C" is not distinct from ($11::jsonb->>'名前')::text collate "C" and "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")))`,
+      `"名前" collate "C" nulls last, "slug" collate "C"`,
+    ),
+    sorted(
+      `($11::jsonb is null or ("名前" collate "C" < ($11::jsonb->>'名前')::text collate "C" or ("名前" collate "C" is null and ($11::jsonb->>'名前')::text collate "C" is not null) or ("名前" collate "C" is not distinct from ($11::jsonb->>'名前')::text collate "C" and "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")))`,
+      `"名前" collate "C" desc nulls last, "slug" collate "C"`,
+    ),
   ],
   displayName: [
-    sorted(`"display_name_d0016656" collate "C" nulls last, "slug" collate "C"`),
-    sorted(`"display_name_d0016656" collate "C" desc nulls last, "slug" collate "C"`),
+    sorted(
+      `($11::jsonb is null or ("display_name_d0016656" collate "C" > ($11::jsonb->>'displayName')::text collate "C" or ("display_name_d0016656" collate "C" is null and ($11::jsonb->>'displayName')::text collate "C" is not null) or ("display_name_d0016656" collate "C" is not distinct from ($11::jsonb->>'displayName')::text collate "C" and "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")))`,
+      `"display_name_d0016656" collate "C" nulls last, "slug" collate "C"`,
+    ),
+    sorted(
+      `($11::jsonb is null or ("display_name_d0016656" collate "C" < ($11::jsonb->>'displayName')::text collate "C" or ("display_name_d0016656" collate "C" is null and ($11::jsonb->>'displayName')::text collate "C" is not null) or ("display_name_d0016656" collate "C" is not distinct from ($11::jsonb->>'displayName')::text collate "C" and "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")))`,
+      `"display_name_d0016656" collate "C" desc nulls last, "slug" collate "C"`,
+    ),
   ],
   display_name: [
-    sorted(`"display_name_81564add" collate "C" nulls last, "slug" collate "C"`),
-    sorted(`"display_name_81564add" collate "C" desc nulls last, "slug" collate "C"`),
+    sorted(
+      `($11::jsonb is null or ("display_name_81564add" collate "C" > ($11::jsonb->>'display_name')::text collate "C" or ("display_name_81564add" collate "C" is null and ($11::jsonb->>'display_name')::text collate "C" is not null) or ("display_name_81564add" collate "C" is not distinct from ($11::jsonb->>'display_name')::text collate "C" and "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")))`,
+      `"display_name_81564add" collate "C" nulls last, "slug" collate "C"`,
+    ),
+    sorted(
+      `($11::jsonb is null or ("display_name_81564add" collate "C" < ($11::jsonb->>'display_name')::text collate "C" or ("display_name_81564add" collate "C" is null and ($11::jsonb->>'display_name')::text collate "C" is not null) or ("display_name_81564add" collate "C" is not distinct from ($11::jsonb->>'display_name')::text collate "C" and "slug" collate "C" > ($11::jsonb->>'slug')::text collate "C")))`,
+      `"display_name_81564add" collate "C" desc nulls last, "slug" collate "C"`,
+    ),
   ],
 };
 
@@ -115,7 +150,7 @@ export const createPostgresTagRepository = (client: SqlClient): TagRepository =>
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -128,11 +163,16 @@ export const createPostgresTagRepository = (client: SqlClient): TagRepository =>
         filter["displayName.contains"] ?? null,
         filter["display_name.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

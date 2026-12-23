@@ -6,6 +6,7 @@ export { createMemoryOrderRepository } from "./repository";
 export type {
   OrderFilter,
   OrderSort,
+  OrderPlace,
   OrderListQuery,
   OrderPage,
   OrderUpdateResult,

@@ -31,7 +31,7 @@ const COLLECTION: &str = r##"{
       {
         "name": "offset",
         "in": "query",
-        "description": "How many to skip.",
+        "description": "How many to skip, which is the one way to say where a page starts: `total` says how far the list goes. This list has no cursor (a page has no `next`, and `after` is refused), since a cursor holds the key, and the key is text with no maximum length, or one over 256 characters, which would make a cursor too long to send back.",
         "schema": {
           "type": "integer",
           "minimum": 0,
@@ -119,7 +119,7 @@ const COLLECTION: &str = r##"{
         }
       },
       "422": {
-        "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, or an order it cannot be put in. Each issue names the parameter in `path`.",
+        "description": "The query was rejected: a parameter this list does not have, one given more than once, a value its field could not hold, an order it cannot be put in, or a cursor it cannot be read on from. Each issue names the parameter in `path`.",
         "content": {
           "application/json": {
             "schema": {

@@ -1489,6 +1489,68 @@ method, `query(text, values)` resolving `{ rows }`, which a node-postgres `Pool`
 and a PGlite instance already have. Tests can hand the same routes
 `createMemoryOrderRepository()` instead and need no database at all.
 
+A list is narrowed by a uuid as it is by text, a whole number, or true or false.
+`GET /messages?threadId=0f285604-1739-4711-a2a2-fbaad5e66e80` answers the messages that
+hold that uuid, for any top-level uuid field a client sends that is not the record's key.
+A uuid is the number it spells, so it is found in capitals and in small letters alike, in
+memory and in Postgres. A value that is no uuid is a 422 at that parameter (`Must be a
+uuid`), answered before any repository is asked. The client's `<Name>Filter` has the
+field, and the OpenAPI description has the parameter.
+
+A list is read a page at a time, and there are two ways to say where a page starts.
+`GET /orders?limit=25&offset=50` counts from the start of the list.
+`GET /orders?limit=25&after=<cursor>` reads on from a place in it. A page that at least
+one record follows carries `next`, a cursor, and `after` takes it back as it came. The
+records after a cursor are the ones that follow its place in the order the list is in,
+which is the `sort` asked for or the list's own. Read by `offset`, a record created or
+deleted between two pages makes another show twice or not at all. `limit` works as
+before, and `total` still counts everything the filters leave.
+
+A list read from `next` to `next` shows once every record that was there when the
+reading began and is still there, in order. A record written meanwhile may be shown or
+not. Under a `sort` by a field the write changes (`updatedAt`, on every write) the record
+takes its new place, and is shown again or not at all. In the list's own order it turns
+on whether records are stamped with the moment they were made (a read-only
+`createdAt`). Where they are, a new record is usually after the place reached and not
+always: two made in the same millisecond come in the order of their keys, and Postgres
+stamps a record when its transaction began, which can be before a record that was
+stored first. So to watch such a list for new records, do not read on from the last
+place alone. Read on from an earlier `next`, or with `createdAt.from` a little before
+the newest one seen, and drop what was already seen.
+
+Where records carry no such stamp, the list's own order is the order of the keys, and
+a new record lands anywhere in it: a key the server mints is a random uuid, and one a
+client mints is whatever it sent. A new record may then sort before any place a reader
+has kept, and is never shown to one that reads on from it. So such a list is watched by
+reading it again, and not from a `next` that was kept, or the schema is given a
+`createdAt`. A stamp that is a day and not a moment (`format: date`) leaves the records
+of one day in the order of their keys, and the same is so among them.
+
+Not every order has a cursor, and not every list. A cursor holds the key of the page's
+last record and what that record holds in the sort field, all of both, and comes back in
+a URL, and a request's head has a size (Node refuses one over 16,384 bytes before any
+route runs). So both have to be short: a uuid, a number, a date, or text the schema
+holds to a `maxLength` of 256 or fewer. A list sorted by text with no `maxLength`, or
+one over 256, is read on by `offset` alone: a page of it says no `next` whether or not
+records follow, and `after` is a 422 at `after` that says
+`Cannot be given in this order, which is read on by offset`. Where the key is such text
+(a slug the client mints, with no `maxLength`), the list has no cursor in any order,
+its own included. Give the key a `maxLength` to have one. Wherever an order has a
+cursor, a page with no `next` is the last. The OpenAPI description names the sorts that
+have none, and leaves `after` and `next` out where no order has one. The client's
+`list` does not compile with `after` beside a sort that has none, and takes no `after`
+at all where the list has none.
+
+A cursor is good for the order it was made under. With another `sort`, with an `offset`
+beside it, or where it is not a cursor these routes made, the answer is a 422 at `after`.
+It is not signed, and that is deliberate. It names a place (the last record's key, and
+what that record holds in the field the list is sorted by) and grants nothing a filter
+could not ask for. One written by hand is read as a place like any other, and every value
+in it is held to what a record could hold before a repository sees it. Treat it as opaque
+all the same: its layout is the routes' own. The client's `list` takes `after`, and the
+`page` of its `ok` reply has `next`. A list asked for as CSV reads `after` the same way
+and has nowhere to say `next`. The generated list page still pages by offset.
+
 A list is also a file. `GET /orders` with an `Accept` that names `text/csv` (in any case,
 with any parameters, not with `q=0`, and not weighed below JSON: `application/json,
 text/csv;q=0.1` is answered JSON) is answered with the same records as CSV:
@@ -1676,9 +1738,10 @@ const orders = createOrderClient({ url: "/orders" });
   while they change. Apply (or Enter in any of them) asks for the list as they stand, from
   its start, and Clear empties them. A box of text asks for the records whose text
   contains what was typed (`title.contains`): `milk` finds the titles with milk anywhere
-  in them, A to Z in either case. A box the routes have no `.contains` for (a uuid) and a
-  number ask for exactly the value given. A field of prose has no control, and neither
-  has a date or a fraction: what is asked of those is a range.
+  in them, A to Z in either case. A box the routes have no `.contains` for, and a
+  number, ask for exactly the value given. A field of prose has no control, and neither
+  has a date or a fraction: what is asked of those is a range. A uuid has none either:
+  the routes narrow by one, and a key is nothing a person types.
 - **It narrows the list to a range.** After those controls come two for each field the
   routes narrow a list to a range of, a least and a most, drawn as one group under the
   field's name and each named on its own ("Total from", "Total to"). That is every whole
@@ -2111,8 +2174,9 @@ answered 422 at create.
   in-memory repository for Postgres does not touch them, and one spec is run against both
   to pin what must not differ: the order of a list (oldest first where records are
   stamped, then by key), the order it is put in when a `sort` is asked for, the records
-  that are in a range of a number or a date, the records whose text contains some (A to
-  Z in either case and nothing else folded, which no database setting changes), the
+  that are in a range of a number or a date, the records that follow a cursor in each
+  order, the records whose text contains some (A to Z in either case and nothing else
+  folded, which no database setting changes), the
   spelling of a date-time, the case of a uuid, and that a number is never handed out twice. A stamp is
   compared to the millisecond, which is as fine as a record shows one, so two records
   created within one millisecond list by key in every repository.

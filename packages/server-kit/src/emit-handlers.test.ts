@@ -1,7 +1,13 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import { ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
-import type { Audited, ResourceOptions } from "@formationjs/resource";
-import { resourceFromForm } from "@formationjs/resource";
+import type { Audited, Resource, ResourceOptions, SortField } from "@formationjs/resource";
+import {
+  CURSOR_TEXT_MAX,
+  cursorOrders,
+  readOnByCursor,
+  resourceFromForm,
+  sortFields,
+} from "@formationjs/resource";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -145,15 +151,15 @@ describe("the answer type", () => {
     const ranged = handlers([field("total", price)], { operations: ["list"] });
 
     expect(listOnly).toContain(
-      'import type { OrderFilter, OrderPage, OrderSort, OrderRepository } from "./repository";',
+      'import type { OrderFilter, OrderPage, OrderPlace, OrderSort, OrderRepository } from "./repository";',
     );
     // Where no field narrows the list, there is no filter to name.
     expect(unnarrowed).toContain(
-      'import type { OrderPage, OrderSort, OrderRepository } from "./repository";',
+      'import type { OrderPage, OrderPlace, OrderSort, OrderRepository } from "./repository";',
     );
     // A list that only a range narrows has a filter to name too.
     expect(ranged).toContain(
-      'import type { OrderFilter, OrderPage, OrderSort, OrderRepository } from "./repository";',
+      'import type { OrderFilter, OrderPage, OrderPlace, OrderSort, OrderRepository } from "./repository";',
     );
     // A list names a record only for the rows of its CSV.
     expect(listOnly).toContain('import type { Order } from "./model";');
@@ -173,7 +179,11 @@ describe("a list's query", () => {
     expect(source).toContain(
       "list: (url: string, accept: string | undefined) => Promise<OrderAnswer>;",
     );
-    expect(source).toContain("const query = new URLSearchParams(queryOf(url));");
+    // Behind an `&`: the reader drops a `?` a query starts with, and
+    // `??limit=1` would be read as `limit`, which no other generator's routes
+    // do. An empty pair is read as nothing.
+    expect(source).toContain("const query = new URLSearchParams(`&${queryOf(url)}`);");
+    expect(source).not.toContain("new URLSearchParams(queryOf(url))");
     // Given twice, a paging parameter still means its first value.
     // As much as CSV_LIMIT for a list asked for as CSV.
     expect(source).toContain(
@@ -220,7 +230,7 @@ describe("a list's query", () => {
       '.map((name) => ({ path: name, message: "Not something this list can be narrowed by" }));',
     );
     expect(source).toContain(
-      '.filter((name) => name !== "limit" && name !== "offset" && name !== "sort")',
+      '.filter((name) => name !== "limit" && name !== "offset" && name !== "after" && name !== "sort")',
     );
     expect(source).not.toContain("FILTERS");
     expect(source).not.toContain("OrderFilter");
@@ -273,16 +283,21 @@ describe("a list's query", () => {
     const at = (text: string): number => source.indexOf(text);
 
     expect(at("const { sort, issues: unsorted } = sortOf(query);")).toBeGreaterThan(-1);
-    expect(at("const issues = [...unread, ...unsorted];")).toBeGreaterThan(-1);
-    expect(at("const issues = [...unread, ...unsorted];")).toBeLessThan(
-      at("if (issues.length > 0) return rejected(issues);"),
-    );
+    // What is wrong with where the list is read on from comes last, and not at
+    // all where the order was refused: a place is a place in an order.
+    const issues =
+      "const issues = [...unread, ...unsorted, ...(unsorted.length > 0 ? [] : unplaced)];";
+
+    expect(at(issues)).toBeGreaterThan(-1);
+    expect(at(issues)).toBeLessThan(at("if (issues.length > 0) return rejected(issues);"));
     // A list with no `sort` is told nothing about order: it has its own.
     expect(source).toContain("...(sort === undefined ? {} : { sort }),");
   });
 
   it("reads an order for a list nothing narrows too", () => {
-    const source = listed([field("total", lines), field("customer", uuid)]);
+    // A uuid the server writes: no client sends it, so no list is narrowed by
+    // it, and a list is sorted by it all the same.
+    const source = listed([field("total", lines), field("customer", uuid, { readOnly: true })]);
 
     expect(source).toContain("const unread = unanswerable(query);");
     expect(source).toContain('const SORTS: readonly OrderSort["by"][] = ["id", "customer"];');
@@ -298,6 +313,461 @@ describe("a list's query", () => {
     expect(source).not.toContain("queryOf");
     expect(source).not.toContain("FILTERS");
     expect(source).not.toContain("DECIMAL_NUMBER");
+  });
+});
+
+describe("a list narrowed by a uuid", () => {
+  const listed = (fields: readonly FieldNode[]): string =>
+    handlers(fields, { operations: ["list"] });
+
+  it("reads the parameter as a uuid or refuses it, and hands it on in one spelling", () => {
+    const source = listed([field("thread", uuid, { optional: true })]);
+
+    // Before any repository is asked: a database handed text that is no uuid
+    // answers with an error, where the routes owe a 422 at the parameter.
+    expect(source).toContain(
+      '["thread", (raw) => UUID.test(raw) ? { filter: { thread: raw.toLowerCase() } } : { message: "Must be a uuid" }],',
+    );
+    // The key is read by the same pattern, which is written once.
+    expect(source.match(/^const UUID = /gm)).toHaveLength(1);
+  });
+
+  it("is not read for the key, which is a record's address and not what narrows a list", () => {
+    expect(listed([field("total", lines)])).not.toContain('["id", (raw) =>');
+  });
+});
+
+describe("a list read on from a cursor", () => {
+  const listed = (fields: readonly FieldNode[]): string =>
+    handlers(fields, { operations: ["list"] });
+  // Text held to a length, so that a list sorted by it has a cursor.
+  const short: FieldShape = { kind: "string", max: { value: 80 } };
+  const source = listed([
+    field("status", short),
+    field("thread", uuid, { optional: true }),
+    field("price", price, { optional: true }),
+    field("createdAt", instant, { readOnly: true }),
+  ]);
+
+  it("asks the repository for one record more than the page, and says `next` where it came", () => {
+    // A file has nowhere to say `next`, and asks for what it shows.
+    expect(source).toContain("limit: csv ? limit : limit + 1,");
+    expect(source).toContain("...(after === undefined ? {} : { after }),");
+    expect(source).toContain("const last = page.items[limit - 1];");
+    expect(source).toContain("items: page.items.slice(0, limit),");
+    expect(source).toContain(
+      [
+        "...(page.items.length > limit && last !== undefined",
+        "  ? { next: cursorOf(sort, last) }",
+        "  : {}),",
+      ].join("\n"),
+    );
+  });
+
+  it("makes a cursor of the order, the key and what the order reads of the record", () => {
+    // The list's own order reads the stamp, and a sort the one field it is by.
+    expect(source).toContain('const OWN_ORDER: readonly (keyof OrderPlace)[] = ["createdAt"];');
+    expect(source).toContain('sort === undefined ? OWN_ORDER : sort.by === "id" ? [] : [sort.by];');
+    // As `sort` spells it, and null for the list's own: what a cursor is good for.
+    expect(source).toContain(
+      'sort === undefined ? null : `${sort.descending === true ? "-" : ""}${sort.by}`;',
+    );
+    expect(source).toContain("...heldIn(sort).map((name) => record[name] ?? null),");
+    expect(source).toContain('(byte) => byte.toString(16).padStart(2, "0"),');
+  });
+
+  it("holds every value of a cursor to what a record could hold there", () => {
+    expect(source).toContain(
+      [
+        "const PLACED: Readonly<Record<keyof OrderPlace, (value: unknown) => unknown>> = {",
+        'id: (value) => (typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined),',
+        'createdAt: (value) => (typeof value === "string" && dated(ISO_INSTANT, value) ? toTheMillisecond(value) : undefined),',
+        'status: (value) => (typeof value === "string" && !value.includes("\\u0000") ? value : undefined),',
+        'thread: (value) => (typeof value === "string" && UUID.test(value) ? value.toLowerCase() : undefined),',
+        'price: (value) => (typeof value === "number" && Number.isFinite(value) ? value : undefined),',
+        "};",
+      ].join("\n"),
+    );
+    // And the cursor itself to lower-case hexadecimal of UTF-8 of a JSON list
+    // of plain values, which is what a reader of JSON in Rust takes too.
+    expect(source).toContain("if (!/^(?:[0-9a-f]{2})+$/.test(text)) return undefined;");
+    expect(source).toContain('new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(');
+    expect(source).toContain('(typeof value === "string" && !/\\p{Cs}/u.test(value));');
+  });
+
+  it("refuses a cursor with an offset, one it cannot read, and one made under another order", () => {
+    const at = (text: string): number => source.indexOf(text);
+    const said = (message: string): string =>
+      `{ issues: [{ path: "after", message: "${message}" }] }`;
+
+    expect(at(said("Given more than once"))).toBeGreaterThan(-1);
+    expect(at(said("Given more than once"))).toBeLessThan(at(said("Cannot be given with offset")));
+    expect(at(said("Cannot be given with offset"))).toBeLessThan(
+      at(said("Not a cursor this list gave")),
+    );
+    expect(source).toContain('message: "Made for another order than the one asked for"');
+    expect(source).toContain("const made = read !== undefined && read[0] === orderOf(sort);");
+  });
+
+  it("says where it is read that a cursor is not signed, and why", () => {
+    expect(source).toContain(" * A cursor is not signed, and that is deliberate. It names a place");
+  });
+
+  it("says what a list read from `next` to `next` shows, and promises no more", () => {
+    expect(source).toContain(
+      [
+        " * What reading on promises is this much. A list read from `next` to `next`",
+        " * shows once every record that was there when the reading began and is still",
+        " * there. A record written meanwhile may be shown or not: under a `sort` by a",
+      ].join("\n"),
+    );
+    expect(source).not.toContain("whatever was written");
+  });
+
+  it("says where a new record lands in the list's own order, by what stamps a record", () => {
+    const usually = " * a new record is usually after the place reached and not always, since two";
+    const again = [
+      " * the largest. So this list is watched for new records by reading it again,",
+      " * and not by reading on from a place that was kept.",
+    ].join("\n");
+    const unstamped = listed([field("status", short)]);
+    const byDay = listed([field("status", short), field("createdOn", day, { readOnly: true })]);
+
+    // Stamped with the moment it was made, a new record is last, usually.
+    expect(source).toContain(usually);
+    expect(source).not.toContain("lands anywhere");
+    // With no stamp the list is in the order of its keys, and a new key is
+    // as likely before a place as after it. The sentence was once the same
+    // for every list, and a client that read on from a place it kept was
+    // never shown about three new records in four.
+    expect(unstamped).toContain(
+      " * a new record lands anywhere. That order is the key alone, since no record",
+    );
+    expect(unstamped).toContain(again);
+    expect(unstamped).not.toContain(usually);
+    // Stamped with a day only, it is so among the records of its day.
+    expect(byDay).toContain(
+      " * a new record is anywhere among those of its day. That order goes by the day",
+    );
+    expect(byDay).toContain(again);
+    expect(byDay).not.toContain(usually);
+  });
+
+  it("makes no cursor for a list sorted by text with no small maximum, and refuses one there", () => {
+    const long = listed([field("status", short), field("notes", text), field("body", text)]);
+    const at = (found: string): number => long.indexOf(found);
+
+    expect(long).toContain(
+      [
+        "const offsetOnly = (sort: OrderSort | undefined): boolean =>",
+        '  sort !== undefined && (sort.by === "notes" || sort.by === "body");',
+      ].join("\n"),
+    );
+    // No `next` there, whether or not a record follows the page.
+    expect(long).toContain(
+      [
+        "...(page.items.length > limit && last !== undefined && !offsetOnly(sort)",
+        "  ? { next: cursorOf(sort, last) }",
+        "  : {}),",
+      ].join("\n"),
+    );
+    // Nor a record more than the page asked for there: it would be read and
+    // dropped. Where every order has a cursor nothing asks which this is.
+    expect(long).toContain("limit: csv || offsetOnly(sort) ? limit : limit + 1,");
+    expect(long).not.toContain("limit: csv ? limit : limit + 1,");
+    // And any `after` refused: after one given twice or beside an `offset`,
+    // and before it is read as a cursor at all.
+    expect(long).toContain(
+      [
+        "      : offsetOnly(sort)",
+        '      ? { issues: [{ path: "after", message: "Cannot be given in this order, which is read on by offset" }] }',
+        "      : read === undefined",
+      ].join("\n"),
+    );
+    expect(at('message: "Cannot be given with offset"')).toBeLessThan(
+      at("      : offsetOnly(sort)"),
+    );
+    expect(long).toContain(
+      " * one over 256 characters, would make a `next` longer than a request's head",
+    );
+    // Nothing asks where every order has a cursor.
+    expect(source).not.toContain("offsetOnly");
+    expect(source).not.toContain("which is read on by offset");
+  });
+
+  it("writes and reads no cursor where the key is text with no small maximum, and refuses `after`", () => {
+    const keyed = handlers(
+      [
+        field("slug", text),
+        field("status", short),
+        field("createdAt", instant, { readOnly: true }),
+      ],
+      { key: "slug", operations: ["list"] },
+    );
+
+    // All that is left of reading on: `after` refused, in the words and the
+    // order every list with no cursor refuses it in.
+    expect(keyed).toContain(
+      [
+        "const afterOf = (query: URLSearchParams): readonly OrderIssue[] => {",
+        'const values = query.getAll("after");',
+        "",
+        "return values.length === 0",
+        "  ? []",
+        "  : values.length > 1",
+        '    ? [{ path: "after", message: "Given more than once" }]',
+        '    : query.has("offset")',
+        '      ? [{ path: "after", message: "Cannot be given with offset" }]',
+        '      : [{ path: "after", message: "Cannot be given in this order, which is read on by offset" }];',
+        "};",
+      ].join("\n"),
+    );
+    expect(keyed).toContain("const unplaced = afterOf(query);");
+    // The page a caller asked for and no record more, and no `next` on it.
+    expect(keyed).toContain(["limit,", 'offset: wholeNumber(query.get("offset"), 0),'].join("\n"));
+    expect(keyed).toContain("body: { items: page.items, total: page.total },");
+    expect(keyed).not.toContain("limit + 1");
+    expect(keyed).not.toContain("next:");
+    // Nothing that makes a cursor or takes one apart, and nothing they alone
+    // called: a function nobody calls is one somebody has to read.
+    [
+      "cursorOf",
+      "cursorIn",
+      "placeIn",
+      "heldIn",
+      "orderOf",
+      "offsetOnly",
+      "OWN_ORDER",
+      "PLACED",
+      "OrderPlace",
+    ].forEach((name) => expect(keyed, name).not.toContain(name));
+    expect(keyed).toContain(
+      " * key is text of no length a cursor has room for (`afterOf`). So a page says",
+    );
+    expect(keyed).toContain(
+      "list     200 with a page: limit (1 to 200, default 50), from an offset, narrowed by",
+    );
+    expect(keyed).not.toContain("after a cursor");
+    // A key held to the cap is a key with a cursor, as it was.
+    const capped = handlers(
+      [field("slug", { kind: "string", max: { value: CURSOR_TEXT_MAX } }), field("status", short)],
+      { key: "slug", operations: ["list"] },
+    );
+
+    expect(capped).toContain("const cursorOf = (sort: OrderSort | undefined, record: Order)");
+    expect(capped).not.toContain("offsetOnly");
+    expect(capped).toContain("from an offset or after a cursor");
+  });
+
+  it("is there for a list that nothing narrows and no record stamps", () => {
+    const bare = listed([field("total", lines)]);
+
+    expect(bare).toContain("const OWN_ORDER: readonly (keyof OrderPlace)[] = [];");
+    expect(bare).toContain("const { after, issues: unplaced } = afterOf(query, sort);");
+  });
+
+  it("is not there where there is no list", () => {
+    const unlisted = handlers([field("status", text)], { operations: ["read", "create"] });
+
+    expect(unlisted).not.toContain("cursorOf");
+    expect(unlisted).not.toContain("afterOf");
+    expect(unlisted).not.toContain("OrderPlace");
+  });
+});
+
+describe("how long a cursor can be", () => {
+  // What a `next` has to stay under to be sent back as `after`. Node refuses
+  // a request whose head is over 16,384 bytes, and 8,192 is the limit of many
+  // a proxy in front of it. The rest of the head (a path, a cookie, a token)
+  // comes out of the same allowance, which is why this is not 16,384.
+  const BOUND = 8_192;
+  // Text with no maximum is as long as whoever writes it likes. This stands
+  // for that: long enough that a cursor holding it is over any limit there
+  // is, so an order whose place holds such text fails here if it is offered a
+  // cursor. Round one of the cursor offered one under a sort by such a field,
+  // and round two for such a key: each is this test failing.
+  const UNBOUNDED = 2_000;
+  const upTo = (most: number): FieldShape => ({ kind: "string", max: { value: most } });
+  const choice: FieldShape = {
+    kind: "enum",
+    options: ["open", "\u0001".repeat(CURSOR_TEXT_MAX)].map((value) => ({ value, label: "one" })),
+  };
+
+  /**
+   * The longest thing a field of this shape can hold in a cursor: every
+   * character of text one that JSON writes as six (`\u0001`), which
+   * hexadecimal then doubles.
+   */
+  const worst = (shape: FieldShape): unknown => {
+    // Only the shapes a top-level field of these resources has: a subset on
+    // purpose, and a shape that is none of them is a test to be written.
+    switch (shape.kind) {
+      case "string":
+        return shape.format === "uuid"
+          ? "ffffffff-ffff-4fff-bfff-ffffffffffff"
+          : "\u0001".repeat(shape.max?.value ?? UNBOUNDED);
+      case "enum":
+        return [...shape.options].sort(
+          (left, right) => String(right.value).length - String(left.value).length,
+        )[0]?.value;
+      case "number":
+        return shape.integer ? Number.MIN_SAFE_INTEGER : -Number.MAX_VALUE;
+      case "boolean":
+        return false;
+      case "date":
+        return shape.time ? "2030-12-31T23:59:59.999Z" : "2030-12-31";
+      default:
+        throw new Error(`no worst value is known for a ${shape.kind}`);
+    }
+  };
+
+  type Sort = Readonly<{ by: string; descending?: boolean }>;
+  type Made = Readonly<{
+    resource: Resource;
+    source: string;
+    record: Readonly<Record<string, unknown>>;
+  }>;
+
+  const made = (fields: readonly FieldNode[], options: ResourceOptions = {}): Made => {
+    const outcome = resourceFromForm({ name: "Order", fields, diagnostics: [] }, options);
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return {
+      resource: outcome.value,
+      source: handlers(fields, { ...options, operations: ["list"] }),
+      // The worst record the schema allows. A key the schema does not declare
+      // is a uuid the server mints.
+      record: {
+        [outcome.value.key.name]: worst(uuid),
+        ...Object.fromEntries(fields.map((each) => [each.path[0], worst(each.shape)])),
+      },
+    };
+  };
+
+  /**
+   * The `cursorOf` these handlers were written with, run: the lines from the
+   * list's own order to the cursor's writer, which lean on nothing else in
+   * the module, with their types taken off. Not a second writing of the
+   * layout in this file, which would be held to itself.
+   */
+  const cursorOfIn = (source: string): ((sort: Sort | undefined, record: unknown) => string) =>
+    new Function(
+      `${
+        ts.transpileModule(
+          source.slice(source.indexOf("const OWN_ORDER"), source.indexOf("const cursorIn = ")),
+          { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+        ).outputText
+      }\nreturn cursorOf;`,
+    )() as (sort: Sort | undefined, record: unknown) => string;
+
+  /** Every order the list can be in, both ways, with the field each is by. */
+  const ordersOf = (
+    resource: Resource,
+  ): readonly Readonly<{ field: SortField | undefined; sort: Sort | undefined }>[] => [
+    { field: undefined, sort: undefined },
+    ...sortFields(resource).flatMap((sorted) => [
+      { field: sorted, sort: { by: sorted.name } },
+      { field: sorted, sort: { by: sorted.name, descending: true } },
+    ]),
+  ];
+
+  /** How long a cursor is in each order the model says has one. */
+  const lengths = ({
+    resource,
+    source,
+    record,
+  }: Made): readonly Readonly<{ order: string; length: number }>[] => {
+    const cursorOf = cursorOfIn(source);
+
+    return ordersOf(resource)
+      .filter(({ field: sorted }) => readOnByCursor(resource, sorted))
+      .map(({ sort }) => ({
+        order: sort === undefined ? "its own" : `${sort.descending === true ? "-" : ""}${sort.by}`,
+        length: cursorOf(sort, record).length,
+      }));
+  };
+
+  const others = [
+    field("name", upTo(CURSOR_TEXT_MAX)),
+    field("status", choice),
+    field("owner", uuid, { optional: true }),
+    field("total", whole),
+    field("price", price, { optional: true }),
+    field("gift", { kind: "boolean" }),
+    field("dueOn", day, { optional: true }),
+    // Text with no maximum, and text a character over the cap: sorted by
+    // these a list has no cursor, and so neither is measured below.
+    field("notes", text),
+    field("essay", upTo(CURSOR_TEXT_MAX + 1)),
+    field("createdAt", instant, { readOnly: true }),
+  ];
+  const keyedByText = made([field("sku", upTo(CURSOR_TEXT_MAX)), ...others], { key: "sku" });
+  const keyedByUuid = made(others);
+  const keyedByNumber = made([field("id", whole), ...others]);
+
+  it.each([
+    ["text at the cap", keyedByText],
+    ["a uuid", keyedByUuid],
+    ["a whole number", keyedByNumber],
+  ])(
+    "stays short enough to send back in every order that has one, for a key of %s",
+    (_key, each) => {
+      const measured = lengths(each);
+
+      expect(measured.filter(({ length }) => length > BOUND)).toEqual([]);
+      // Every order but the four by long text was measured, the list's own
+      // among them.
+      expect(measured.map(({ order }) => order)).toEqual(
+        ordersOf(each.resource)
+          .map(({ sort }) =>
+            sort === undefined ? "its own" : `${sort.descending === true ? "-" : ""}${sort.by}`,
+          )
+          .filter((order) => !/^-?(notes|essay)$/.test(order)),
+      );
+      expect(measured.length).toBeGreaterThan(10);
+    },
+  );
+
+  it("is at its longest for a key of text and a sort by text, both at the cap", () => {
+    // Twelve of a cursor's characters for each of the 512, and the order's
+    // name and the list's own punctuation beside: the case the cap is set by.
+    const longest = Math.max(...lengths(keyedByText).map(({ length }) => length));
+
+    expect(longest).toBeGreaterThan(2 * CURSOR_TEXT_MAX * 12);
+    expect(longest).toBeLessThan(2 * CURSOR_TEXT_MAX * 12 + 100);
+  });
+
+  it("would not be, under a sort by text with no small maximum, which is why there is none", () => {
+    const cursorOf = cursorOfIn(keyedByText.source);
+
+    // The writer writes what it is handed: it is the handlers that never ask
+    // it in these orders, because the model says not to.
+    expect(cursorOf({ by: "notes" }, keyedByText.record).length).toBeGreaterThan(16_384);
+    expect(cursorOf({ by: "essay" }, keyedByText.record).length).toBeGreaterThan(
+      (2 * CURSOR_TEXT_MAX + 1) * 12,
+    );
+    expect(cursorOrders(keyedByText.resource)).toEqual(
+      expect.objectContaining({
+        kind: "some",
+        byOffset: [
+          expect.objectContaining({ name: "notes" }),
+          expect.objectContaining({ name: "essay" }),
+        ],
+      }),
+    );
+  });
+
+  it("is not written at all for a key of text with no small maximum, which every cursor would hold", () => {
+    // In every order, the list's own included, so there is no order to
+    // measure and nothing to measure it with.
+    [text, upTo(CURSOR_TEXT_MAX + 1)].forEach((key) => {
+      const unkeyed = made([field("sku", key), ...others], { key: "sku" });
+
+      expect(cursorOrders(unkeyed.resource)).toEqual({ kind: "none" });
+      expect(lengths({ ...unkeyed, source: keyedByText.source })).toEqual([]);
+      expect(unkeyed.source).not.toContain("cursorOf");
+    });
   });
 });
 

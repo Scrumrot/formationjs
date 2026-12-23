@@ -4,18 +4,27 @@ import { describe, expect, it } from "vitest";
 import { RESERVED_NAMES } from "./reserved.js";
 import type { Resource, ResourceOptions } from "./resource.js";
 import {
+  AFTER_PARAMETER,
   CONTAINS,
   CONTAINS_MAX,
+  CURSOR_MESSAGES,
+  CURSOR_TEXT_MAX,
   FILTER_MESSAGES,
+  newRecordPlace,
   LIST_PARAMETERS,
   RANGE_FROM,
   RANGE_TO,
   containsFields,
+  cursorOrders,
   defaultedFields,
   filterFields,
   holdsNull,
   inputFields,
   narrowsList,
+  ownOrderFields,
+  placeFields,
+  placeHeldFields,
+  readOnByCursor,
   pluralize,
   rangeFields,
   referenceTarget,
@@ -870,13 +879,14 @@ describe("what a list can be narrowed by", () => {
     options: values.map((value) => ({ value, label: String(value) })),
   });
 
-  it("is the client's own text, true-or-false and whole-number fields, in schema order", () => {
+  it("is the client's own text, true-or-false, whole-number and uuid fields, in schema order", () => {
     const order = resource([
       field("id", uuid),
       field("status", choice("open", "shipped")),
       field("total", whole),
       field("gift", { kind: "boolean" }, { optional: true }),
       field("note", text, { optional: true, nullable: true }),
+      field("customer", uuid),
     ]);
 
     expect(filterFields(order)).toEqual([
@@ -884,14 +894,29 @@ describe("what a list can be narrowed by", () => {
       { name: "total", kind: "integer" },
       { name: "gift", kind: "boolean" },
       { name: "note", kind: "text" },
+      { name: "customer", kind: "uuid" },
     ]);
   });
 
-  it("leaves out what has no plain equal: a fraction, a date, a uuid, a number among choices", () => {
+  it("leaves out a key that is a uuid, which a record is read by", () => {
+    // The key the schema names, and the one a schema with none is given.
+    expect(filterFields(resource([field("id", uuid), field("code", text)]))).toEqual([
+      { name: "code", kind: "text" },
+    ]);
+    expect(filterFields(resource([field("code", text)]))).toEqual([{ name: "code", kind: "text" }]);
+    // A uuid that is not the key narrows, whatever the key is.
+    expect(
+      filterFields(resource([field("sku", text), field("thread", uuid)], { key: "sku" })),
+    ).toEqual([
+      { name: "sku", kind: "text" },
+      { name: "thread", kind: "uuid" },
+    ]);
+  });
+
+  it("leaves out what has no plain equal: a fraction, a date, a number among choices", () => {
     const order = resource([
       field("price", { kind: "number", integer: false }),
       field("placedOn", { kind: "date", time: false, encoding: "iso-string" }),
-      field("customer", uuid),
       field("size", choice(1, 2, 3)),
       field("grade", choice("a", 1)),
       field("lines", { kind: "array", of: text }),
@@ -919,10 +944,12 @@ describe("what a list can be narrowed by", () => {
       field("createdAt", instant, { readOnly: true }),
       field("limit", whole),
       field("offset", text),
+      field("after", text),
       field("sort", text),
       field("region", text),
     ]);
 
+    expect(LIST_PARAMETERS).toContain(AFTER_PARAMETER);
     expect(filterFields(order)).toEqual([
       { name: "sku", kind: "text" },
       { name: "region", kind: "text" },
@@ -933,6 +960,196 @@ describe("what a list can be narrowed by", () => {
     const order = resource([field("sku", text)], { operations: ["read", "create"] });
 
     expect(filterFields(order)).toEqual([]);
+  });
+});
+
+describe("what a place in a list holds", () => {
+  const day: FieldShape = { kind: "date", time: false, encoding: "iso-string" };
+
+  it("is, in the list's own order, each stamp of when a record was made", () => {
+    const order = resource([
+      field("sku", text),
+      field("createdOn", day, { readOnly: true, optional: true }),
+      field("createdAt", instant, { readOnly: true }),
+      field("updatedAt", instant, { readOnly: true }),
+    ]);
+
+    // A day by the calendar and a point in time to the millisecond, and one a
+    // record may not have after every one that has it.
+    expect(ownOrderFields(order)).toEqual([
+      { name: "createdOn", kind: "date", blank: true },
+      { name: "createdAt", kind: "instant", blank: false },
+    ]);
+    expect(placeFields(order, undefined)).toEqual(ownOrderFields(order));
+  });
+
+  it("says where a new record lands in the list's own order", () => {
+    const stamped = (...stamps: readonly FieldNode[]): Resource =>
+      resource([field("sku", text), ...stamps]);
+
+    // Last only by a point in time. A day leaves the day's records in the
+    // order of their keys, and no stamp leaves the whole list so, where a new
+    // key is as likely before a place as after it.
+    expect(newRecordPlace(stamped(field("createdAt", instant, { readOnly: true })))).toBe("last");
+    expect(
+      newRecordPlace(
+        stamped(
+          field("createdOn", day, { readOnly: true }),
+          field("createdAt", instant, { readOnly: true }),
+        ),
+      ),
+    ).toBe("last");
+    expect(newRecordPlace(stamped(field("createdOn", day, { readOnly: true })))).toBe("inItsDay");
+    expect(newRecordPlace(stamped())).toBe("anywhere");
+    // A stamp of the last write is no stamp of the making.
+    expect(newRecordPlace(stamped(field("updatedAt", instant, { readOnly: true })))).toBe(
+      "anywhere",
+    );
+  });
+
+  it("is nothing but the key where no record is stamped, and for a sort by the key", () => {
+    const order = resource([field("sku", text), field("total", whole)], { key: "sku" });
+    const [bySku, byTotal] = sortFields(order);
+
+    expect(ownOrderFields(order)).toEqual([]);
+    expect(placeFields(order, undefined)).toEqual([]);
+    expect(placeFields(order, bySku)).toEqual([]);
+    expect(placeFields(order, byTotal)).toEqual([{ name: "total", kind: "number", blank: false }]);
+  });
+
+  it("is, for a sort, the one field it is by, and not the stamps", () => {
+    const order = resource([
+      field("sku", text),
+      field("note", text, { optional: true }),
+      field("createdAt", instant, { readOnly: true }),
+    ]);
+    const byNote = sortFields(order).find(({ name }) => name === "note");
+
+    expect(placeFields(order, byNote)).toEqual([{ name: "note", kind: "text", blank: true }]);
+  });
+
+  it("has room, over every order, for each such field once", () => {
+    const order = resource(
+      [
+        field("sku", text),
+        field("note", text, { optional: true }),
+        field("createdAt", instant, { readOnly: true }),
+      ],
+      { key: "sku" },
+    );
+
+    // The stamp is what the list's own order reads and a field it can be
+    // sorted by, and is here once. The key is never among them.
+    expect(placeHeldFields(order).map(({ name }) => name)).toEqual(["createdAt", "note"]);
+  });
+
+  it("is nothing for a resource that has no list", () => {
+    const order = resource([field("createdAt", instant, { readOnly: true })], {
+      operations: ["read", "create"],
+    });
+
+    expect(ownOrderFields(order)).toEqual([]);
+    expect(placeHeldFields(order)).toEqual([]);
+  });
+
+  it("says in four ways why a cursor is refused", () => {
+    expect(Object.keys(CURSOR_MESSAGES)).toEqual(["offset", "byOffset", "unreadable", "order"]);
+  });
+});
+
+describe("which orders a list is read on from a cursor in", () => {
+  const upTo = (most: number): FieldShape => ({ kind: "string", max: { value: most } });
+  const choice = (...values: readonly string[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: value })),
+  });
+  const order = resource([
+    field("sku", text),
+    field("name", upTo(CURSOR_TEXT_MAX)),
+    field("notes", upTo(CURSOR_TEXT_MAX + 1)),
+    field("body", text, { optional: true }),
+    field("email", { kind: "string", format: "email" }),
+    field("status", choice("open", "closed")),
+    field("essay", choice("short", "x".repeat(CURSOR_TEXT_MAX + 1))),
+    field("total", whole),
+    field("owner", { kind: "string", format: "uuid" }),
+    field("createdAt", instant, { readOnly: true }),
+  ]);
+  it("is the list's own, and every sort but one by text with no small maximum", () => {
+    // The stamp and the key are short whatever a record holds.
+    expect(readOnByCursor(order, undefined)).toBe(true);
+    expect(
+      sortFields(order)
+        .filter((sort) => readOnByCursor(order, sort))
+        .map(({ name }) => name),
+    ).toEqual(["id", "name", "status", "total", "owner", "createdAt"]);
+    // Text with no maximum, a format that is text all the same, text a
+    // character over, and a choice one of whose words is.
+    const orders = cursorOrders(order);
+
+    expect(orders.kind).toBe("some");
+    expect(orders.kind === "some" && orders.byOffset.map(({ name }) => name)).toEqual([
+      "sku",
+      "notes",
+      "body",
+      "email",
+      "essay",
+    ]);
+    expect(orders.kind === "some" && orders.byCursor.map(({ name }) => name)).toEqual([
+      "id",
+      "name",
+      "status",
+      "total",
+      "owner",
+      "createdAt",
+    ]);
+  });
+
+  it("is every order where the key and every text a list is sorted by are held to the cap", () => {
+    const keyed = resource(
+      [
+        field("sku", upTo(CURSOR_TEXT_MAX)),
+        field("name", upTo(CURSOR_TEXT_MAX)),
+        field("total", whole),
+      ],
+      { key: "sku" },
+    );
+
+    expect(cursorOrders(keyed)).toEqual({ kind: "every" });
+    expect(cursorOrders(resource([field("id", uuid), field("total", whole)]))).toEqual({
+      kind: "every",
+    });
+    expect(cursorOrders(resource([field("id", whole), field("total", whole)]))).toEqual({
+      kind: "every",
+    });
+  });
+
+  it("is no order at all where the key is text with no small maximum", () => {
+    // A place holds the key in every order, so no order is spared: not the
+    // list's own, not a sort by a number, and not a sort by the key itself.
+    const none = [
+      text,
+      upTo(CURSOR_TEXT_MAX + 1),
+      { kind: "string", format: "email" } as const,
+    ].map((key) =>
+      resource([field("sku", key), field("name", upTo(8)), field("total", whole)], {
+        key: "sku",
+      }),
+    );
+
+    expect(none.map(cursorOrders)).toEqual(none.map(() => ({ kind: "none" })));
+    expect(
+      none.flatMap((keyed) =>
+        [undefined, ...sortFields(keyed)].map((sort) => readOnByCursor(keyed, sort)),
+      ),
+    ).toEqual(none.flatMap((keyed) => [undefined, ...sortFields(keyed)].map(() => false)));
+  });
+
+  it("does not hold a key the server mints to the cap, since what it mints is a uuid", () => {
+    const minted = resource([field("id", text, { readOnly: true }), field("name", upTo(8))]);
+
+    expect(minted.key).toEqual(expect.objectContaining({ type: "string", mintedBy: "server" }));
+    expect(cursorOrders(minted)).toEqual({ kind: "every" });
   });
 });
 
@@ -1160,12 +1377,13 @@ describe("what a list can be narrowed to a range of", () => {
     const order = resource([
       field("limit", whole),
       field("offset", whole),
+      field("after", whole),
       field("sort", whole),
       field("total", whole),
     ]);
 
     // `limit.from` beside a `limit` that means something else.
-    expect(LIST_PARAMETERS).toEqual(["limit", "offset", "sort"]);
+    expect(LIST_PARAMETERS).toEqual(["limit", "offset", "after", "sort"]);
     expect(rangeFields(order).map(({ name }) => name)).toEqual(["total"]);
   });
 

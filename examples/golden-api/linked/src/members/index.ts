@@ -6,6 +6,7 @@ export { createMemoryMemberRepository } from "./repository";
 export type {
   MemberFilter,
   MemberSort,
+  MemberPlace,
   MemberListQuery,
   MemberPage,
   MemberCreateResult,

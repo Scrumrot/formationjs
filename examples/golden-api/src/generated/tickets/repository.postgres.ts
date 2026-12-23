@@ -36,15 +36,23 @@ const COLUMNS = `"id", "subject", "body", "priority", "email", "status", to_char
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by date_trunc('milliseconds', "created_at"), "id" limit $10 offset $11`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($12::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($12::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($12::jsonb->>'createdAt')::timestamptz) and "id" > ($12::jsonb->>'id')::uuid))) order by date_trunc('milliseconds', "created_at"), "id" limit $10 offset $11`;
 const COUNT = `select count(*) as "total" from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "tickets" where ($1::text is null or "subject" = $1) and ($2::text is null or "body" = $2) and ($3::text is null or "priority" = $3) and ($4::text is null or "email" = $4) and ($5::timestamptz is null or date_trunc('milliseconds', "created_at") >= date_trunc('milliseconds', $5::timestamptz)) and ($6::timestamptz is null or date_trunc('milliseconds', "created_at") <= date_trunc('milliseconds', $6::timestamptz)) and ($7::text is null or strpos(translate("subject", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($7::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($8::text is null or strpos(translate("body", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($8::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($9::text is null or strpos(translate("email", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($9::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $10 offset $11`,
   ].join(" ");
@@ -55,18 +63,69 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<TicketSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    id: [sorted(`"id"`), sorted(`"id" desc`)],
-    subject: [sorted(`"subject" collate "C", "id"`), sorted(`"subject" collate "C" desc, "id"`)],
-    body: [
-      sorted(`"body" collate "C" nulls last, "id"`),
-      sorted(`"body" collate "C" desc nulls last, "id"`),
+    id: [
+      sorted(`($12::jsonb is null or "id" > ($12::jsonb->>'id')::uuid)`, `"id"`),
+      sorted(`($12::jsonb is null or "id" < ($12::jsonb->>'id')::uuid)`, `"id" desc`),
     ],
-    priority: [sorted(`"priority" collate "C", "id"`), sorted(`"priority" collate "C" desc, "id"`)],
-    email: [sorted(`"email" collate "C", "id"`), sorted(`"email" collate "C" desc, "id"`)],
-    status: [sorted(`"status" collate "C", "id"`), sorted(`"status" collate "C" desc, "id"`)],
+    subject: [
+      sorted(
+        `($12::jsonb is null or ("subject" collate "C" > ($12::jsonb->>'subject')::text collate "C" or ("subject" collate "C" = ($12::jsonb->>'subject')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"subject" collate "C", "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("subject" collate "C" < ($12::jsonb->>'subject')::text collate "C" or ("subject" collate "C" = ($12::jsonb->>'subject')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"subject" collate "C" desc, "id"`,
+      ),
+    ],
+    body: [
+      sorted(
+        `($12::jsonb is null or ("body" collate "C" > ($12::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($12::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($12::jsonb->>'body')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"body" collate "C" nulls last, "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("body" collate "C" < ($12::jsonb->>'body')::text collate "C" or ("body" collate "C" is null and ($12::jsonb->>'body')::text collate "C" is not null) or ("body" collate "C" is not distinct from ($12::jsonb->>'body')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"body" collate "C" desc nulls last, "id"`,
+      ),
+    ],
+    priority: [
+      sorted(
+        `($12::jsonb is null or ("priority" collate "C" > ($12::jsonb->>'priority')::text collate "C" or ("priority" collate "C" = ($12::jsonb->>'priority')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"priority" collate "C", "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("priority" collate "C" < ($12::jsonb->>'priority')::text collate "C" or ("priority" collate "C" = ($12::jsonb->>'priority')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"priority" collate "C" desc, "id"`,
+      ),
+    ],
+    email: [
+      sorted(
+        `($12::jsonb is null or ("email" collate "C" > ($12::jsonb->>'email')::text collate "C" or ("email" collate "C" = ($12::jsonb->>'email')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"email" collate "C", "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("email" collate "C" < ($12::jsonb->>'email')::text collate "C" or ("email" collate "C" = ($12::jsonb->>'email')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"email" collate "C" desc, "id"`,
+      ),
+    ],
+    status: [
+      sorted(
+        `($12::jsonb is null or ("status" collate "C" > ($12::jsonb->>'status')::text collate "C" or ("status" collate "C" = ($12::jsonb->>'status')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"status" collate "C", "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or ("status" collate "C" < ($12::jsonb->>'status')::text collate "C" or ("status" collate "C" = ($12::jsonb->>'status')::text collate "C" and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `"status" collate "C" desc, "id"`,
+      ),
+    ],
     createdAt: [
-      sorted(`date_trunc('milliseconds', "created_at"), "id"`),
-      sorted(`date_trunc('milliseconds', "created_at") desc, "id"`),
+      sorted(
+        `($12::jsonb is null or (date_trunc('milliseconds', "created_at") > date_trunc('milliseconds', ($12::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($12::jsonb->>'createdAt')::timestamptz) and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "created_at"), "id"`,
+      ),
+      sorted(
+        `($12::jsonb is null or (date_trunc('milliseconds', "created_at") < date_trunc('milliseconds', ($12::jsonb->>'createdAt')::timestamptz) or (date_trunc('milliseconds', "created_at") = date_trunc('milliseconds', ($12::jsonb->>'createdAt')::timestamptz) and "id" > ($12::jsonb->>'id')::uuid)))`,
+        `date_trunc('milliseconds', "created_at") desc, "id"`,
+      ),
     ],
   };
 
@@ -117,7 +176,7 @@ export const createPostgresTicketRepository = (
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter, each end of a range and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -131,11 +190,16 @@ export const createPostgresTicketRepository = (
         filter["body.contains"] ?? null,
         filter["email.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

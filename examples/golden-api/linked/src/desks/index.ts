@@ -6,6 +6,7 @@ export { createMemoryDeskRepository } from "./repository";
 export type {
   DeskFilter,
   DeskSort,
+  DeskPlace,
   DeskListQuery,
   DeskPage,
   DeskCreateResult,

@@ -37,15 +37,23 @@ const COLUMNS = `"code", "colour"`;
 // (`translate`), which no index serves: it reads every row the other tests
 // leave, and no index is written for it. One that would, a trigram index on
 // the folded column, needs an extension this database may not have.
-const LIST = `select ${COLUMNS} from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by "code" collate "C" limit $5 offset $6`;
+// The last test of a list's `where` is where it is read on from: the rows that
+// follow a place in the order the list is in, or every row where no place was
+// given. The place is one parameter, as JSON, the last. Each side of each
+// comparison is what `order by` compares, the place's put through the same
+// expression as the column's, so a page starts where the order says it does.
+const LIST = `select ${COLUMNS} from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($7::jsonb is null or "code" collate "C" > ($7::jsonb->>'code')::text collate "C") order by "code" collate "C" limit $5 offset $6`;
 const COUNT = `select count(*) as "total" from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0)`;
 
 // The list in an order that was asked for: the statement above, but for what
-// follows `order by`. Joined and not interpolated, so that nothing in an order
-// is read as part of this module's code.
-const sorted = (order: string): string =>
+// follows `order by` and the test for what follows a place in that order.
+// Joined and not interpolated, so that nothing in either is read as part of
+// this module's code.
+const sorted = (after: string, order: string): string =>
   [
-    `select ${COLUMNS} from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) order by`,
+    `select ${COLUMNS} from "badges" where ($1::text is null or "code" = $1) and ($2::text is null or "colour" = $2) and ($3::text is null or strpos(translate("code", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($3::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and ($4::text is null or strpos(translate("colour", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), translate($4::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')) > 0) and`,
+    after,
+    "order by",
     order,
     `limit $5 offset $6`,
   ].join(" ");
@@ -56,10 +64,25 @@ const sorted = (order: string): string =>
 // never put together from what a request said.
 const SORTED: Readonly<Record<BadgeSort["by"], readonly [ascending: string, descending: string]>> =
   {
-    code: [sorted(`"code" collate "C"`), sorted(`"code" collate "C" desc`)],
+    code: [
+      sorted(
+        `($7::jsonb is null or "code" collate "C" > ($7::jsonb->>'code')::text collate "C")`,
+        `"code" collate "C"`,
+      ),
+      sorted(
+        `($7::jsonb is null or "code" collate "C" < ($7::jsonb->>'code')::text collate "C")`,
+        `"code" collate "C" desc`,
+      ),
+    ],
     colour: [
-      sorted(`"colour" collate "C" nulls last, "code" collate "C"`),
-      sorted(`"colour" collate "C" desc nulls last, "code" collate "C"`),
+      sorted(
+        `($7::jsonb is null or ("colour" collate "C" > ($7::jsonb->>'colour')::text collate "C" or ("colour" collate "C" is null and ($7::jsonb->>'colour')::text collate "C" is not null) or ("colour" collate "C" is not distinct from ($7::jsonb->>'colour')::text collate "C" and "code" collate "C" > ($7::jsonb->>'code')::text collate "C")))`,
+        `"colour" collate "C" nulls last, "code" collate "C"`,
+      ),
+      sorted(
+        `($7::jsonb is null or ("colour" collate "C" < ($7::jsonb->>'colour')::text collate "C" or ("colour" collate "C" is null and ($7::jsonb->>'colour')::text collate "C" is not null) or ("colour" collate "C" is not distinct from ($7::jsonb->>'colour')::text collate "C" and "code" collate "C" > ($7::jsonb->>'code')::text collate "C")))`,
+        `"colour" collate "C" desc nulls last, "code" collate "C"`,
+      ),
     ],
   };
 
@@ -149,7 +172,7 @@ export const createPostgresBadgeRepository = (client: SqlClient): BadgeRepositor
     (await client.query(text, values)).rows as readonly Row[];
 
   return {
-    list: async ({ limit, offset, filter = {}, sort }) => {
+    list: async ({ limit, offset, after, filter = {}, sort }) => {
       // One value for each filter and each `.contains`, and null where the list is not narrowed by it:
       // the statement is the same text whatever was asked.
       const narrowed = [
@@ -158,11 +181,16 @@ export const createPostgresBadgeRepository = (client: SqlClient): BadgeRepositor
         filter["code.contains"] ?? null,
         filter["colour.contains"] ?? null,
       ];
+      // Where the list is read on from, as JSON, and null from its start: every
+      // statement of the list takes it, whichever order it is in. The total is of
+      // every row the list has, wherever the page starts.
+      const from = after === undefined ? null : JSON.stringify(after);
       const [items, counted] = await Promise.all([
         rows(sort === undefined ? LIST : SORTED[sort.by][sort.descending === true ? 1 : 0], [
           ...narrowed,
           limit,
           offset,
+          from,
         ]),
         rows(COUNT, narrowed),
       ]);

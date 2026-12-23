@@ -473,7 +473,7 @@ const arrival = (c: Context): Arrived => {
  *
  *     app.route("/products", createProductRoutes(repository, audit));
  *
- *   GET    /             a page of records: ?limit (1 to 200, default 50), ?offset, ?sort, and its filters; as CSV for an Accept of text/csv
+ *   GET    /             a page of records: ?limit (1 to 200, default 50), ?offset or ?after, ?sort, and its filters; as CSV for an Accept of text/csv
  *   GET    /:productKey  one record, with its version as its ETag, or 404
  *   POST   /             create from a JSON body: 201 with a Location, 422 with issues, or 409; from a text/csv one, every record or none
  *   PUT    /:productKey  replace from a JSON body: 200, 422 with issues, 404, 409, or 412

@@ -327,6 +327,16 @@ fn address(example: &ResourceExample, record: &Value) -> String {
 /// What a list says of a query parameter that is not one of its filters.
 const NOT_A_FILTER: &str = "Not something this list can be narrowed by";
 
+/// Whether text is a uuid, in either case: what a list narrowed by one takes,
+/// and nothing else.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
 /// A list narrowed to each plain value a record holds, which still has the
 /// record, and to another, which is empty. Which fields narrow a list is the
 /// generator's to say, so every one is tried: each either finds the record or
@@ -338,8 +348,18 @@ async fn narrowed_by_what_it_holds(app: &Router, collection: &str, record: &Valu
 
     for (name, value) in fields {
         // The value as a query spells it, and one of the same kind that this
-        // record does not hold.
+        // record does not hold. Of a uuid that is another uuid, with its last
+        // digit changed: a list narrowed by a uuid refuses text that is not
+        // one, and this asks for a record the list does not have.
         let (text, another) = match value {
+            Value::String(text) if is_uuid(text) => (
+                text.clone(),
+                format!(
+                    "{}{}",
+                    &text[..35],
+                    if text.ends_with('0') { '1' } else { '0' }
+                ),
+            ),
             Value::String(text) => (text.clone(), format!("{text}x")),
             Value::Bool(held) => (held.to_string(), (!held).to_string()),
             Value::Number(number) if number.is_i64() => (
@@ -349,9 +369,9 @@ async fn narrowed_by_what_it_holds(app: &Router, collection: &str, record: &Valu
             _ => continue,
         };
 
-        // A list reads these three for itself. A field called one of them is
+        // A list reads these four for itself. A field called one of them is
         // not a filter, whatever kind of value it holds.
-        if matches!(name.as_str(), "limit" | "offset" | "sort") {
+        if matches!(name.as_str(), "limit" | "offset" | "after" | "sort") {
             continue;
         }
 
@@ -1200,7 +1220,7 @@ async fn export_of(app: &Router, example: &ResourceExample) {
             _ => continue,
         };
 
-        if !matches!(name.as_str(), "limit" | "offset" | "sort") {
+        if !matches!(name.as_str(), "limit" | "offset" | "after" | "sort") {
             queries.push(format!("{}={}", encoded(name), encoded(&text)));
         }
     }
