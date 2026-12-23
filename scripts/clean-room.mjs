@@ -9,7 +9,7 @@
 // This one packs what would be published, goes somewhere Node cannot find
 // this repository from, gets the tool the way `npm create formation` would,
 // installs with npm from the public registry, and then walks the journey that
-// README.md, the created project's own README and skills/formation/SKILL.md
+// README.md, the created project's own README and the skill in skills/formation
 // promise, with the settings a user has on the first day: no DATA_DIR, no
 // DATABASE_URL, the documented scripts.
 //
