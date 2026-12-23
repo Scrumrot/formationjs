@@ -726,6 +726,10 @@ describe("the front, asked over HTTP", () => {
     // file would be one it could not show.
     expect(await coded("gzip;q=0, identity")).toBeNull();
     expect(await coded("identity, GZIP ; Q=0.000")).toBeNull();
+    // Named twice, and refused once. Which of the two was meant is not said,
+    // and the file as it is can be read by a caller that meant either.
+    expect(await coded("gzip, gzip;q=0")).toBeNull();
+    expect(await coded("gzip;q=0, gzip;q=1")).toBeNull();
   });
 
   it("reads Accept-Encoding as the Rust server does: a weight as HTTP writes one, and a line of ASCII", async () => {

@@ -338,21 +338,29 @@ const sendJson = (
  * Which coding a caller would rather have is no question here, where there are
  * two answers and one of them (the file as it is) every caller reads.
  *
+ * Every naming of gzip is asked, and one refusal among them is a refusal:
+ * `gzip, gzip;q=0` does not say which of the two was meant, and the file as
+ * it is can be read by a caller that meant either. The first naming used to
+ * settle it, and such a caller was sent the compressed copy.
+ *
  * Read line by line, as the Rust server reads it: a line that is not printable
  * ASCII is no text to it, and says nothing, where `trim` here took \xa0 for a
  * blank and read gzip. The blanks about a part are spaces and tabs alone.
  */
-const readsGzip = (request: IncomingMessage): boolean =>
-  (request.headersDistinct["accept-encoding"] ?? [])
+const readsGzip = (request: IncomingMessage): boolean => {
+  const named = (request.headersDistinct["accept-encoding"] ?? [])
     .filter((line) => /^[\t\x20-\x7e]*$/.test(line))
     .flatMap((line) => line.split(","))
-    .some((coding) => {
-      const [name, ...said] = coding
-        .split(";")
-        .map((part) => part.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase());
+    .map((coding) =>
+      coding.split(";").map((part) => part.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase()),
+    )
+    .filter(([name]) => name === "gzip");
 
-      return name === "gzip" && !said.some((part) => /^q=0(?:\.0{0,3})?$/.test(part));
-    });
+  return (
+    named.length > 0 &&
+    named.every(([, ...said]) => !said.some((part) => /^q=0(?:\.0{0,3})?$/.test(part)))
+  );
+};
 
 const sendFile = (
   request: IncomingMessage,
