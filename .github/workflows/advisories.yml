@@ -17,6 +17,7 @@ on:
   pull_request:
     paths:
       - "pnpm-lock.yaml"
+      - "site/package-lock.json"
       - "packages/*/package.json"
       - "packages/project/templates/**"
       - "examples/**/Cargo.lock"

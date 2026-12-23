@@ -15,9 +15,10 @@
 //   floors     the lowest version every range in a template lets in, and
 //              every range a package published from here asks its own
 //              installer for: that is what arrives beside the CLI
-//   resolved   every package pnpm-lock.yaml holds, and every crate in the
-//              lock files of the Rust examples: what the tests ran against,
-//              and what this repository's own tools are
+//   resolved   every package pnpm-lock.yaml holds, every package the docs
+//              site's own lock file holds, and every crate in the lock files
+//              of the Rust examples: what the tests ran against, what builds
+//              the site, and what this repository's own tools are
 //   providers  the Terraform providers the templates' lock files pin
 //
 // Any one of them with an advisory fails the run, whatever its severity and
@@ -145,6 +146,35 @@ const npmResolved = [...held.matchAll(/^  '?((?:@[^/@'\s]+\/)?[^@'\s]+)@(\d[^:'\
   ([, name, version]) => ({ ecosystem: "npm", name, version, where: "pnpm-lock.yaml" }),
 );
 
+/**
+ * Every package the docs site's lock file holds. The site is installed by npm
+ * and apart from the workspace (site/README.md says why), so pnpm-lock.yaml
+ * says nothing of it. Its build asks `npm audit`, and only when a pull request
+ * touches the site: six advisories on a package under its SVG optimiser were
+ * met that way, by the first pull request to touch the site after they were
+ * published, and would have waited for one. Asked here, they are met the day
+ * after.
+ *
+ * A package is under `node_modules/` however deep, and named by what follows
+ * the last of those. A link is this repository's own package and has no
+ * version to ask about.
+ */
+const SITE_LOCK = "site/package-lock.json";
+const siteResolved = Object.entries(
+  JSON.parse(readFileSync(join(root, SITE_LOCK), "utf8")).packages ?? {},
+).flatMap(([path, { version, link }]) =>
+  path.includes("node_modules/") && link !== true && typeof version === "string"
+    ? [
+        {
+          ecosystem: "npm",
+          name: path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length),
+          version,
+          where: SITE_LOCK,
+        },
+      ]
+    : [],
+);
+
 const cargoResolved = walk(join(root, "examples"))
   .filter((path) => path.endsWith("Cargo.lock"))
   .flatMap((path) =>
@@ -177,6 +207,7 @@ const questions = [
     [
       ...floors.filter((entry) => entry.version !== undefined),
       ...npmResolved,
+      ...siteResolved,
       ...cargoResolved,
       ...providers,
     ].map((entry) => [`${entry.ecosystem} ${entry.name}@${entry.version}`, entry]),
@@ -271,12 +302,13 @@ const report = [
     (entry) => `${entry.where}: "${entry.name}": "${entry.range}" lets in ${entry.version}`,
   ),
   ...lines(npmResolved, (entry) => `pnpm-lock.yaml holds ${entry.name}@${entry.version}`),
+  ...lines(siteResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
   ...lines(cargoResolved, (entry) => `${entry.where} holds ${entry.name}@${entry.version}`),
   ...lines(providers, (entry) => `${entry.where} pins ${entry.name}@${entry.version}`),
 ];
 
 console.log(
-  `Asked about ${floors.length} ranges in the templates and published packages, ${npmResolved.length} packages and ${cargoResolved.length} crates in the lock files, and ${providers.length} Terraform providers.`,
+  `Asked about ${floors.length} ranges in the templates and published packages, ${npmResolved.length} packages, ${siteResolved.length} of the docs site's and ${cargoResolved.length} crates in the lock files, and ${providers.length} Terraform providers.`,
 );
 
 if (report.length > 0) {
