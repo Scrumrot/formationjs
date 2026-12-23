@@ -73,6 +73,11 @@ in every brief.
 - Build: `node node_modules/typescript/bin/tsc --build`
 - Format: `node node_modules/prettier/bin/prettier.cjs --check <paths>`
 - Tests, one path: `node node_modules/vitest/vitest.mjs run <path>`
+- Docs: `node scripts/check-docs.mjs` and `node scripts/shown-commands.mjs`, which need
+  `site/node_modules`. A site page is written from a section of the README, a skill file
+  or a template's README (`site/sources.json`) and describes the release, not `main`.
+  After changing such a section, read the page against it and `--accept "<page>"`, or
+  the Site workflow goes red
 - Everything CI runs, and whether the base images are current: `pnpm verify`
   (eleven steps, about an hour; one run at a time on a machine). Before a
   push, run the fast ones, recreate the examples a template change touches
@@ -90,6 +95,8 @@ in every brief.
   quarters of an hour to wait for. So put work that reaches the same jobs in
   one pull request, and do not add a path to a rule to save a run.
   `gh workflow run CI --ref <branch>` runs every job for a branch
+- After a push, read every workflow of the head commit (`gh pr checks <n>`): CI, Site
+  and Advisories. Green CI alone is not a green pull request
 - Rust in an example or a created project needs Rust 1.94 or newer (sqlx).
   Where the default toolchain is older, set `RUSTUP_TOOLCHAIN`
 - A project created outside the repository needs a copy of `.prettierrc.json`
@@ -110,6 +117,9 @@ in every brief.
   commit the regenerated example with the change; never edit one by hand
 - Do not search the whole tree recursively (`node_modules` is huge): search
   named folders
+- A change to what a UI emitter or an app template draws is looked at in a browser
+  before it is pushed: light, dark, a phone's width, and the contrast of text measured.
+  The tests run in jsdom and have passed faults that one look found
 
 ### Where Things Are
 
@@ -141,5 +151,7 @@ in every brief.
   made directly than briefed
 - An agent given a brief leaves its work uncommitted, and reports what it ran
   with the last lines, what it did not run, and what it left on the machine
+- Never `git stash`: worktrees share one stash. A test that times out while other
+  suites run is load, so run its file alone before believing it
 - A review is for what the internet, a sign-in or a deployment touches, and
   reads the named files and the diff, not the repository

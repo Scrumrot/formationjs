@@ -1149,6 +1149,25 @@ For the per-rule tests the runner is Vitest, which every created project already
 is the same generator with other imports (`plan.md` §7) and is offered where a form or a
 resource is written into an app that exists, since that app chose its runner long ago.
 
+And for what an app looks like, which the owner asked for on 2026-12-18 (every created app
+looked like every other, and changing that meant editing a generated file, which `sync`
+then leaves alone for good):
+
+- **Layout and theme, as data. Built, for Material UI** (2026-12-22). `theme` under `web`
+  is six tokens (light or dark, two colours, a corner, a density, a font), and `sync`
+  writes the theme from them. `layout` on a resource is its form's sections (a title, one
+  to three columns, the fields in order) and its table's columns. A field no section names
+  is drawn after them and the run says which, so a field added to the schema is never
+  lost to a layout written before it. Structured on purpose: sections and columns, and no
+  free placing. Layout is also built for shadcn/ui. Not built: a theme for shadcn/ui,
+  whose colours are the app's own stylesheet; a colour for a dark page given outright (it
+  is worked out from the one colour, lightened until text in it reads); a layout for a
+  nested value's own fields; the order of a page's filters.
+- **Something to drag them with.** An editor that reads and writes those two keys and
+  nothing else, so that what it makes is a diff of the config and every app it can draw is
+  one the generators already write. Not begun. It would bring a dependency for the
+  dragging, named to the owner before it is added.
+
 And for `formation suggest`, which the owner asked to have grow (2026-12-04). Each is the
 same split as what it does today: code says what is possible, the model judges what a name
 means, code decides, and a person takes the suggestion or does not. None of it is read by

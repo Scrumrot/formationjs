@@ -35,6 +35,11 @@ pixels from 0 to 32, and a font a family as CSS writes one. No font is fetched o
 An unknown token is refused. The key needs `app`, and is refused for `shadcn`, whose
 colours are the CSS variables of a stylesheet the app owns.
 
+A colour is the one given on a light page. On a dark one (`dark`, and the dark half of
+`system`) a colour too dark for text to be read in is written as the nearest lighter one
+that reads at 4.5 to 1 on a dialog, and the module says so. The app's page also takes the
+theme's own background under a dark theme, where it was a light grey whatever the theme.
+
 A project created from `fullstack`, `rust-fullstack` or `rust-fullstack-single` now has
 `"theme": { "mode": "light" }` and an entry (`main.tsx`) that hands the theme to MUI's
 `ThemeProvider`, which draws what it drew before. A project created earlier is unchanged

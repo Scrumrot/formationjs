@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "3ac101e2a4b9c7b8"
+    "packages/cli/src/config-schema.ts": "e96f01c660c5b762"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -28,7 +28,7 @@
     "README.md#What you get": "d7f49aed6f8fd87d"
   },
   "guides/projects.md": {
-    "packages/project/templates/fullstack/base/README.md#What is here": "01defc07d6667c37",
+    "packages/project/templates/fullstack/base/README.md#What is here": "1abc0dcbe9e474c2",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "5934a06d288361a8",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "e7236315c1f251c8",
     "packages/project/TEMPLATES.md#What a template is": "287a8028284b4bdf",
@@ -57,7 +57,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "0adee553e12a0edb"
+    "skills/formation/reference/config.md#The config file": "da4d9448c01e3ae9"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
