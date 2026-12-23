@@ -106,7 +106,7 @@ const asked = async (): Promise<Held> => {
   return caller.kind === "identified"
     ? {
         kind: "signed-in",
-        viewer: { kind: "signed-in", roles: caller.roles },
+        viewer: { kind: "signed-in", subject: caller.subject, roles: caller.roles },
         // The certificate's subject, whole, as the service knows them. It is
         // long, and it is exactly what the roles are written down against, so
         // somebody who is missing a role can read off the bar what to ask for.

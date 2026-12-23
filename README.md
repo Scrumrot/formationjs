@@ -201,10 +201,12 @@ Under both, an error replaces the description under a control while it is showin
 
 ### Regenerating
 
-Generated files are yours to edit. formation records a hash of what it wrote in
-`.formation/manifest.json`; re-running regenerates files you have not touched and refuses
-(writing nothing) if any file was edited, unless you pass `--force`. Commit the manifest so
-the rule holds for your teammates too.
+formation records a hash of what it wrote in `.formation/manifest.json`; re-running
+regenerates files you have not touched and refuses (writing nothing) if any file was
+edited, unless you pass `--force`. So code of your own goes in a file beside a generated
+one, and each says so at its top. A migration is the one file written once: it is yours to
+edit, and no run writes it again. Commit the manifest so the rule holds for your teammates
+too.
 
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
@@ -646,7 +648,10 @@ The created service applies each file as one transaction, so a file must not hol
 `BEGIN` or `COMMIT`, nor a statement that cannot run inside a transaction. Starting the
 server sets up a database that has no tables at all. Any other database is left alone:
 with migrations pending the server stops and says to run `npm run migrate`, which is also
-what brings in a database that has tables and no record of what was applied to it.
+what brings in a database that has tables and no record of what was applied to it. The
+exception is `npm run dev` with no `DATABASE_URL`: it applies what is pending to the
+embedded database, a migration that deletes data included, and starts the API again when
+`sync` writes one.
 
 Two tests are behind it. For a series of schema changes, a database migrated step by step
 is compared, catalog to catalog in a real Postgres, with one created fresh from the final
@@ -1114,15 +1119,15 @@ With `--auth oidc` the app signs somebody in, and nothing about it assumes how t
 who they are: that is the identity provider's business (a password, a second factor, a
 certificate on a card). `src/web/session.ts` is the app's half, the authorization code
 flow with PKCE as a public client. The token is kept in memory only, so a reload asks the
-provider again, without a click. The viewer's roles are not read out of the token: the app
-asks the service (`/whoami`) and shows a page or a button only to a viewer the service's
-own rule lets through. A request answered 401 on any page sends the app back to asking
-the viewer to sign in. `npm run dev` starts a provider to develop against beside the two
-halves (`dev/identity.ts`): it asks for no password, offers the roles the project's rules
-name, listens on the developer's machine only and sends a browser back only there, so
-trying the app as each kind of user needs no Keycloak installed. Set `OIDC_ISSUER` and it
-is not started, and both halves use the real one. With `--auth none`, which is the
-default, nobody signs in and none of this is in the project.
+provider again, without a click. The viewer's subject and roles are not read out of the
+token: the app asks the service (`/whoami`) and shows a page or a button only to a viewer
+the service's own rule lets through. A request answered 401 on any page sends the app back
+to asking the viewer to sign in. `npm run dev` starts a provider to develop against beside
+the two halves (`dev/identity.ts`): it asks for no password, offers the roles the
+project's rules name, listens on the developer's machine only and sends a browser back
+only there, so trying the app as each kind of user needs no Keycloak installed. Set
+`OIDC_ISSUER` and it is not started, and both halves use the real one. With `--auth none`,
+which is the default, nobody signs in and none of this is in the project.
 
 A language is a template of its own and not a layer of another: nothing of a Node
 project (its manifest, its compiler settings, its entry point) is a file a Rust crate
@@ -2381,8 +2386,9 @@ answered 422 at create.
   is checked two ways: against the OpenAPI specification's own schema, and by validating
   the server's real answers against what the document says of each.
 
-What this does not do yet (authorization, relations between resources, a filter by any
-of several values, a search across fields or with an index behind it) is listed in
+What this does not do yet (rules about records in Rust, or in the pages of an app; a
+table of its own for a nested list, or for a link between two resources; a filter by any
+of several values; a search across fields or with an index behind it) is listed in
 [`docs/product.md`](./docs/product.md), with the plan for the whole project generator this
 is the first server-side piece of.
 

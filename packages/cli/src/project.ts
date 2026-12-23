@@ -80,7 +80,7 @@ import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
 import type { DeliveredFile } from "./deliver.js";
-import { RECORDS, deliver, withHeader } from "./deliver.js";
+import { RECORDS, deliver } from "./deliver.js";
 import {
   componentsAliasFor,
   componentsAliasNear,
@@ -89,6 +89,7 @@ import {
 } from "./generate.js";
 import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
+import { withHeader } from "./header.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
 import type { ViewTarget } from "./pipeline.js";
 import { grantsOf, settleRecords, statedRecords } from "./records.js";
@@ -2002,7 +2003,7 @@ export const generateProject = async (
       ? []
       : [
           {
-            file: withHeader(inMigrations(planned.migration)),
+            file: withHeader(inMigrations(planned.migration), "once"),
             what: "the next migration",
             key: ["server", "migrations"],
             named: false,

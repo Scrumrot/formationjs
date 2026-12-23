@@ -211,6 +211,7 @@ export type { AssembledDetailsPage, DetailsPageInput } from "./assemble-details-
 export { assembleDetailsPage } from "./assemble-details-page.js";
 
 export {
+  article,
   camelCase,
   capitalize,
   isIdentifier,
@@ -218,6 +219,8 @@ export {
   pascalCase,
   singularize,
   splitWords,
+  startingWithArticle,
+  withArticle,
 } from "./casing.js";
 
 export type { Held, RemoteList, RemotePaging, RemoteRecord, RemoteRoutes } from "./routes.js";

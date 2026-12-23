@@ -21,7 +21,7 @@ import {
   namesCaller,
   nounOf,
 } from "@formationjs/server-kit";
-import { tsString } from "@formationjs/core";
+import { tsString, article } from "@formationjs/core";
 
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
 
@@ -217,8 +217,6 @@ const exportsCsv = (input: ClientAdapterInput): boolean =>
  */
 const importsCsv = (input: ClientAdapterInput): boolean =>
   supports(input.resource, "create") && isOurs(input);
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /**
  * Whether any reply carries a record or a page of them, and so whether the

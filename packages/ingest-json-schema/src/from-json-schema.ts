@@ -2525,6 +2525,64 @@ const wordsOrList = (
   };
 };
 
+/**
+ * What is said of a choice between objects whose schema says something of
+ * fields itself, beside its alternatives.
+ *
+ * A union is its variants, and each is read from the alternative alone, so a
+ * `note` stated once for all of them was in none and nothing said so. Only what
+ * some alternative does not say the same way is named: what each has from a
+ * base they share is in every variant already. Nor is a statement of the
+ * discriminator, which an alternative always narrows; that it is required is
+ * a rule like any other, and is asked after.
+ */
+const besideAlternatives = (
+  record: JsonRecord,
+  alternatives: readonly JsonRecord[],
+  discriminator: string,
+  context: Context,
+): readonly Diagnostic[] => {
+  const required = alternatives.map((alternative) => new Set(requiredOf(alternative)));
+  const names = distinct([
+    ...Object.entries(propertiesOf(record))
+      .filter(
+        ([name, schema]) =>
+          name !== discriminator &&
+          !alternatives.every((alternative) => same(own(propertiesOf(alternative), name), schema)),
+      )
+      .map(([name]) => name),
+    ...requiredOf(record).filter((name) => !required.every((held) => held.has(name))),
+  ]);
+
+  return names.length === 0
+    ? []
+    : [
+        diagnose(
+          context,
+          "schema/unsupported-node",
+          `Not generated: what the schema says of ${cited(names.map((name) => `"${String(name)}"`).join(", "))} beside its alternatives (oneOf/anyOf), in "properties" or "required" of its own. Only what each alternative says is generated. To have it generated, state it in every alternative.`,
+        ),
+      ];
+};
+
+/**
+ * What is said of an alternative that lists alternatives of its own. A variant
+ * is an object with one list of fields, as a root is (`alternativesPassedOver`),
+ * and its list was passed over the same way.
+ */
+const alternativesWithin = (
+  alternative: JsonRecord,
+  called: string,
+  context: Context,
+): readonly Diagnostic[] =>
+  ALTERNATIVES.filter((keyword) => listAt(alternative, keyword).length > 0).map((keyword) =>
+    diagnose(
+      context,
+      "schema/unsupported-node",
+      `Not generated: the alternatives ("${keyword}") listed inside the alternative whose ${called}. What is generated of it is the "properties" beside them, and a value that fits none of them is accepted. To have the choice generated, put it in a property of its own.`,
+    ),
+  );
+
 const alternativesShape = (
   record: JsonRecord,
   branches: readonly unknown[],
@@ -2591,10 +2649,23 @@ const alternativesShape = (
   const variants = records.map((branch) =>
     withUnkept(branch, objectShape(branch, { ...context, trail }), context),
   );
+  const within = resolved.flatMap((branch) => {
+    const pin = pinnedValue(
+      own(propertiesOf(branch.record), discriminator),
+      context.root,
+      branch.trail,
+    );
+
+    return alternativesWithin(branch.record, `"${cited(discriminator)}" is ${shown(pin)}`, context);
+  });
 
   return {
     shape: { kind: "union", discriminator, variants: variants.map((variant) => variant.shape) },
-    diagnostics: variants.flatMap((variant) => variant.diagnostics),
+    diagnostics: [
+      ...besideAlternatives(record, records, discriminator, context),
+      ...within,
+      ...variants.flatMap((variant) => variant.diagnostics),
+    ],
   };
 };
 
@@ -2876,6 +2947,34 @@ export const readsAsObject = (schema: unknown, document: unknown): boolean => {
   return normalized.kind !== "unsupported" && looksLikeObject(normalized.record);
 };
 
+/**
+ * What is said of a root that lists alternatives beside its own properties.
+ *
+ * A form and a table are made from one list of fields, so a root is read as
+ * the object it is and its `oneOf` or `anyOf` has no place to go. A list of
+ * one never gets here: it was joined with the rest of the root (`itself`).
+ * Below the root the alternatives are read, as a union, or refused by name,
+ * but for those of an alternative (`alternativesWithin`); here they were
+ * passed over with nothing said, and a schema whose whole point was the
+ * choice came out as the few fields every choice shares.
+ */
+const alternativesPassedOver = (
+  record: JsonRecord,
+  fields: readonly FieldNode[],
+  context: Context,
+): readonly Diagnostic[] =>
+  ALTERNATIVES.filter((keyword) => listAt(record, keyword).length > 0).map((keyword) =>
+    diagnose(
+      context,
+      "schema/unsupported-node",
+      `Not generated: the alternatives the schema lists at its root ("${keyword}"). ${
+        fields.length === 0
+          ? 'It has no "properties" beside them, so there are no fields.'
+          : 'What is generated is the "properties" beside them, and a value that fits none of the alternatives is accepted.'
+      } To have the choice generated, put it in a property of its own.`,
+    ),
+  );
+
 export const fromJsonSchema = (
   document: unknown,
   options: JsonSchemaIngestOptions = {},
@@ -2929,6 +3028,7 @@ export const fromJsonSchema = (
   const all = [
     // The root is an object like any nested one, and states rules like one.
     ...unkept(normalized.record, "object", context),
+    ...alternativesPassedOver(normalized.record, fields, context),
     ...diagnostics,
     ...blankAllowed(fields, options.source),
   ];

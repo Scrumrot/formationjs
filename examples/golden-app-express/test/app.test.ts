@@ -45,6 +45,7 @@ import {
   TRY_LOCK_MIGRATIONS,
   UNLOCK_MIGRATIONS,
   WAITING_TO_MIGRATE,
+  applyingNotice,
   auditExtension,
   auditNotice,
   closedWithin,
@@ -52,6 +53,7 @@ import {
   databaseUrlIsEmpty,
   inALine,
   migrate,
+  migratesEmbedded,
   migrationStatus,
   openConfiguredDatabase,
   openDatabase,
@@ -5119,6 +5121,43 @@ describe("a database the server sets up itself", () => {
 
       expect(await setUp(database, "migrations")).toEqual({ kind: "left", pending: [] });
     }));
+});
+
+// The one start that migrates a database with something in it, and how
+// narrow that is kept.
+describe("a start that migrates the embedded database", () => {
+  const developing = ["node", "src/server.ts", "--migrate-embedded"];
+
+  it("is one that asks to by name, with no DATABASE_URL", () => {
+    expect(migratesEmbedded(developing, {})).toBe(true);
+    expect(migratesEmbedded(["node", "dist/server.js"], {})).toBe(false);
+  });
+
+  it("is never one that is pointed at a database, whatever it asks for", () => {
+    ["postgres://localhost/app", ""].forEach((url) =>
+      expect(migratesEmbedded(developing, { DATABASE_URL: url }), url).toBe(false),
+    );
+  });
+
+  it("names each file it is about to apply, and says nothing with none", () => {
+    expect(applyingNotice(["0002_drop_note.sql", "0003_add_due.sql"]).join("\n")).toContain(
+      "Applying 0002_drop_note.sql, 0003_add_due.sql from migrations/ to the embedded database",
+    );
+    expect(applyingNotice([])).toEqual([]);
+  });
+
+  it("is what npm run dev asks for, and no other script", () => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8")) as Readonly<{
+      scripts: Readonly<Record<string, string>>;
+    }>;
+    const asking = Object.entries(scripts).filter(([, script]) =>
+      script.includes("--migrate-embedded"),
+    );
+
+    // A script of the project's own may ask for it too, if it is one to
+    // develop with. What is deployed is started by `start`, or as the image is.
+    expect(asking.map(([name]) => name).filter((name) => !name.startsWith("dev"))).toEqual([]);
+  });
 });
 
 // The extension that records statements (`auditExtension`, in

@@ -8,6 +8,7 @@ import type { ServerStack } from "@formationjs/registry";
 import { describe, expect, it } from "vitest";
 
 import { PRODUCES } from "./describe.js";
+import { headerFor } from "./header.js";
 import type { GeneratedResource, ResourceOptions, ResourceRequest } from "./resource.js";
 import {
   checkWebOut,
@@ -290,7 +291,7 @@ describe("the same emitters, the same text", () => {
   it("exports the folder through an index a browser can be sent whole", async () => {
     const { web } = await twins();
 
-    expect(inWeb(web, "index.ts").split("\n").slice(1)).toEqual([
+    expect(inWeb(web, "index.ts").replace(headerFor("index.ts"), "").split("\n")).toEqual([
       'export { productSchema } from "./schema";',
       'export { productInputSchema } from "./model";',
       'export type { Product, ProductInput, ProductKey } from "./model";',

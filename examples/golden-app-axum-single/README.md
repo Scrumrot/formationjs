@@ -210,11 +210,11 @@ the schema and sync. Set `TEST_DATABASE_URL` to a Postgres database and the same
 also run over the Postgres repositories, in a schema of their own that the migrations set
 up.
 
-A generated file is yours to edit. formation records what it wrote in
-`.formation/manifest.json`: syncing again regenerates the files you have not touched and
-refuses, writing nothing, if you have edited one it would change (`--force` overwrites).
-Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays it out, so formatting
-the project does not count as editing it.
+Code of your own goes in a file beside a generated one, and not in it. formation records
+what it wrote in `.formation/manifest.json`: syncing again regenerates the files you have
+not touched and refuses, writing nothing, if you have edited one it would change
+(`--force` overwrites). Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays
+it out, so formatting the project does not count as editing it.
 
 ## Changing it
 

@@ -18,6 +18,7 @@ import {
   legible,
   notNormalized,
   patternRegExp,
+  withArticle,
 } from "@formationjs/core";
 
 import { isReservedName } from "./reserved.js";
@@ -394,7 +395,7 @@ const resolveKey = (
     return {
       kind: "problem",
       problem: unusable(
-        `"${name}" cannot identify a record: a key is a string or a whole number, and this is ${field.shape.kind === "number" ? "a fractional number" : `a ${field.shape.kind}`}.${requested === undefined ? " Name another field with --key." : ""}`,
+        `"${name}" cannot identify a record: a key is a string or a whole number, and this is ${field.shape.kind === "number" ? "a fractional number" : `${withArticle(field.shape.kind)}`}.${requested === undefined ? " Name another field with --key." : ""}`,
         field.path,
       ),
     };
@@ -1084,7 +1085,7 @@ const labelOf = (
         : {
             diagnostics: [
               unlabelled(
-                `"label" names "${legible(stated)}", which holds ${field.shape.kind === "string" ? "a secret" : `a ${field.shape.kind}`} and not one line of text or a number, so it cannot stand for a record where another one points at it. Name a field of text or a number, or leave "label" out and the key is shown.`,
+                `"label" names "${legible(stated)}", which holds ${field.shape.kind === "string" ? "a secret" : `${withArticle(field.shape.kind)}`} and not one line of text or a number, so it cannot stand for a record where another one points at it. Name a field of text or a number, or leave "label" out and the key is shown.`,
               ),
             ],
           };
@@ -1134,8 +1135,8 @@ const referenceOf = (
   if (to === undefined) {
     return refuse(
       others === undefined
-        ? `"${legible(name)}" points at a ${legible(stated.resource)}, and which resources there are is only known in a project: this schema was read alone. List both schemas in one formation.config.json and run \`formation sync\`, or take "x-formation-references" off the field.`
-        : `"${legible(name)}" points at a ${legible(stated.resource)}, and this project has no resource of that name. It has ${known.map((candidate) => candidate.name).join(", ")}. A resource is named as its schema is: by its title, the name it is selected by, or the "name" its entry in formation.config.json gives it.`,
+        ? `"${legible(name)}" points at ${withArticle(legible(stated.resource))}, and which resources there are is only known in a project: this schema was read alone. List both schemas in one formation.config.json and run \`formation sync\`, or take "x-formation-references" off the field.`
+        : `"${legible(name)}" points at ${withArticle(legible(stated.resource))}, and this project has no resource of that name. It has ${known.map((candidate) => candidate.name).join(", ")}. A resource is named as its schema is: by its title, the name it is selected by, or the "name" its entry in formation.config.json gives it.`,
     );
   }
 
@@ -1143,13 +1144,13 @@ const referenceOf = (
 
   if (name === self.key.name) {
     return refuse(
-      `"${legible(name)}" is the key of a ${self.name} and cannot also be the key of a ${to.name}: a record's own key is not another record's to delete or change. Give the ${self.name} a field of its own for the ${to.name} it points at.`,
+      `"${legible(name)}" is the key of ${withArticle(self.name)} and cannot also be the key of ${withArticle(to.name)}: a record's own key is not another record's to delete or change. Give the ${self.name} a field of its own for the ${to.name} it points at.`,
     );
   }
 
   if (held !== to.key.type) {
     return refuse(
-      `"${legible(name)}" points at a ${to.name}, whose key "${legible(to.key.name)}" is ${KEY_KINDS[to.key.type]}, and this field is not. A field that points at a record holds that record's key, so the two are one type.`,
+      `"${legible(name)}" points at ${withArticle(to.name)}, whose key "${legible(to.key.name)}" is ${KEY_KINDS[to.key.type]}, and this field is not. A field that points at a record holds that record's key, so the two are one type.`,
     );
   }
 
@@ -1165,7 +1166,7 @@ const nestedReferences = (fields: readonly FieldNode[]): readonly Diagnostic[] =
     .filter((field) => field.references !== undefined && field.path.length > 1)
     .map((field) =>
       unreferable(
-        `"${legible(field.path.join("."))}" points at a ${legible(field.references?.resource ?? "")} from inside a nested value. Only a record's own fields can: a nested value is stored whole, in one column, and nothing can hold part of it to another table. Move the field to the top of the schema, or take "x-formation-references" off it.`,
+        `"${legible(field.path.join("."))}" points at ${withArticle(legible(field.references?.resource ?? ""))} from inside a nested value. Only a record's own fields can: a nested value is stored whole, in one column, and nothing can hold part of it to another table. Move the field to the top of the schema, or take "x-formation-references" off it.`,
         field.path,
       ),
     );

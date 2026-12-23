@@ -6,8 +6,8 @@ import type { Viewer } from "./pages";
 // every route is open, and every request is sent as it is. This file is where
 // that changes. Whatever signing in comes to here (a redirect to an identity
 // provider, a certificate the browser already holds), the rest of the app
-// knows only what `Session` says: whether somebody is looking yet, the roles
-// they hold, and what to send requests with.
+// knows only what `Session` says: whether somebody is looking yet, who the
+// service knows them as, the roles they hold, and what to send requests with.
 //
 // It is the one place a request goes out through, so it is also the one place
 // to see a refusal that is about the session and not about a page: a 401 from

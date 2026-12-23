@@ -115,7 +115,8 @@ import {
   writes,
 } from "@formationjs/server-kit";
 
-import { deliver, withHeader } from "./deliver.js";
+import { deliver } from "./deliver.js";
+import { withHeader } from "./header.js";
 import {
   componentsAliasFor,
   componentsAliasNear,
@@ -1506,7 +1507,7 @@ const generateCalled = (
         {
           name: resource.name,
           folder: resource.slug,
-          files: [...emitted.files, ...views.value.files].map(withHeader),
+          files: [...emitted.files, ...views.value.files].map((file) => withHeader(file)),
           called: { path: routes.collection },
           ...views.value.described,
         },
@@ -1729,7 +1730,7 @@ export const generateResource = async (
     const served: GeneratedResource = {
       name: resource.name,
       folder: emitted.folder,
-      files: emitted.files.map(withHeader),
+      files: emitted.files.map((file) => withHeader(file)),
       ...(emitted.mount === undefined ? {} : { module: emitted.mount }),
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
       // A table is SQL, whatever the service is written in, and a
@@ -1766,7 +1767,7 @@ export const generateResource = async (
         ...served,
         web: {
           folder: webFolder,
-          files: [...web.files, ...views.value.files].map(withHeader),
+          files: [...web.files, ...views.value.files].map((file) => withHeader(file)),
         },
         ...views.value.described,
       },
@@ -1827,7 +1828,7 @@ export const generateResource = async (
     {
       name: resource.name,
       folder,
-      files: [...emitted.files, ...views.value.files].map(withHeader),
+      files: [...emitted.files, ...views.value.files].map((file) => withHeader(file)),
       ...(emitted.mount === undefined ? {} : { mount: emitted.mount }),
       ...(emitted.components === undefined ? {} : { components: emitted.components }),
       ...(emitted.table === undefined ? {} : { table: emitted.table }),

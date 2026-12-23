@@ -499,7 +499,8 @@ Each one ends with something a golden project checks.
   over it (a template may now stand on another: it is read as the lower one's files with
   its own on top), mounting the generated module that lists every resource's page.
   Created with `--auth oidc`, its app signs somebody in at an OpenID Connect provider
-  (code flow with PKCE, the token in memory only) and learns the viewer's roles from the
+  (code flow with PKCE, the token in memory only) and learns the viewer's subject and
+  roles from the
   service's own `/whoami`, so a page and its buttons follow the service's rules and not a
   second reading of a token; a provider to develop against is started with `npm run dev`.
   Its app is deployed from the project's one image, started a third way: a front on

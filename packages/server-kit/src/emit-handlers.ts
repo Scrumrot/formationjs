@@ -1,5 +1,5 @@
 import type { FieldNode } from "@formationjs/core";
-import { jsonText, tsString, ZOD_DATE, ZOD_DATE_TIME } from "@formationjs/core";
+import { jsonText, tsString, ZOD_DATE, ZOD_DATE_TIME, article } from "@formationjs/core";
 import type {
   Audited,
   ContainsField,
@@ -3656,8 +3656,6 @@ const summaries = (resource: Resource): Readonly<Record<Operation, string>> => (
   ].join("\n"),
   delete: "remove   204, 404, 409, or 412",
 });
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /**
  * `guard` is what the binding carries: present only for a resource that asks

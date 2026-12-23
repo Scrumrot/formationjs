@@ -148,6 +148,12 @@ describe("the module that lists an app's pages", () => {
       expect(source).toContain('export const callerPath: string | undefined = "/whoami";');
     });
 
+    it("hands a page who is looking by the subject the service knows them by, and nobody by none", () => {
+      expect(source).toContain(
+        'export type Viewer = | Readonly<{ kind: "anonymous" }> | Readonly<{ kind: "signed-in"; subject: string; roles: readonly string[] }>;',
+      );
+    });
+
     it("says how, for the app's own sign-in to be held against", () => {
       expect(source).toContain('export const authentication: string | undefined = "oidc";');
     });

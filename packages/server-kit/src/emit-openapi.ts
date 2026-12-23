@@ -1,4 +1,4 @@
-import { jsonText, splitWords, tsString } from "@formationjs/core";
+import { jsonText, splitWords, tsString, startingWithArticle, article } from "@formationjs/core";
 import type {
   FilterKind,
   KeyType,
@@ -113,8 +113,6 @@ const pluralNoun = (resource: Resource): string =>
   splitWords(resource.plural)
     .map((word) => word.toLowerCase())
     .join(" ");
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 const capitalized = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
@@ -398,7 +396,7 @@ const requestBody = (names: ServerNames): Json => ({
  */
 const createBody = (resource: Resource, names: ServerNames): Json => ({
   required: true,
-  description: `A ${nounOf(resource)} as JSON; or, sent as \`${CSV_MEDIA_TYPE}\`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the \`'\` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to ${MAX_CSV_BYTES} bytes, and ${CSV_LIMIT} records.`,
+  description: `${startingWithArticle(nounOf(resource))} as JSON; or, sent as \`${CSV_MEDIA_TYPE}\`, a file of them to take in: every one, or none. The file is UTF-8, with or without a byte order mark. Its first row names the columns, each a field a create takes, once; a field with no column is left out. Each row after it is a record, read as the list's CSV writes one, with the \`'\` that list puts before a formula taken off. An empty cell leaves its field out, or is null where the field cannot be left out. Up to ${MAX_CSV_BYTES} bytes, and ${CSV_LIMIT} records.`,
   content: {
     "application/json": { schema: ref(names.inputType) },
     [CSV_MEDIA_TYPE]: { schema: { type: "string" } },

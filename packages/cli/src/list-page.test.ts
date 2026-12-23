@@ -749,7 +749,7 @@ describe("one record, read on its own", () => {
   it("reads into a group that may be absent only where it is there, and says so where it is not", () => {
     expect(record).toContain("{record.discharge !== undefined ? (");
     expect(record).toContain(
-      '(<Typography variant="body2" color="text.secondary">Not set</Typography>)}',
+      '(<Typography variant="body2" sx={{ color: "text.secondary" }}>Not set</Typography>)}',
     );
   });
 

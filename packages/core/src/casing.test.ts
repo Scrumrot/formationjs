@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { camelCase, labelFromName, pascalCase, singularize } from "./casing.js";
+import {
+  camelCase,
+  labelFromName,
+  pascalCase,
+  singularize,
+  startingWithArticle,
+  withArticle,
+} from "./casing.js";
 import { pathExpr, ref } from "./component-ir.js";
 
 describe("casing", () => {
@@ -29,6 +36,58 @@ describe("singularize", () => {
     expect(singularize("Status")).toBe("Status");
     expect(singularize("Analysis")).toBe("Analysis");
     expect(singularize("Address")).toBe("Address");
+  });
+});
+
+describe("an article before a name", () => {
+  it("is an before a vowel letter, in either case, and a before any other", () => {
+    expect(["InvoiceReading", "order", "Task", "uuid"].map(withArticle)).toEqual([
+      "an InvoiceReading",
+      "an order",
+      "a Task",
+      "a uuid",
+    ]);
+  });
+
+  it.each([
+    "User",
+    "Unit",
+    "Union",
+    "union",
+    "URL",
+    "UUID",
+    "Utility",
+    "Usage",
+    "Euro",
+    "OneTimeCode",
+    "one",
+    "Unix",
+    "UnifiedView",
+  ])("is a before %s, whose vowel letter is not said as a vowel", (name) => {
+    expect(withArticle(name)).toBe(`a ${name}`);
+  });
+
+  it.each([
+    "Uninvited",
+    "Upload",
+    "Umbrella",
+    "Invoice",
+    "Hour",
+    // "un" before an "i" as the negative, and "on" before a word that starts with "e".
+    "UnimprovedLot",
+    "UnidentifiedVehicle",
+    "Unissued",
+    "OnEvent",
+    "Onerous",
+  ])("is an before %s", (name) => {
+    expect(withArticle(name)).toBe(`an ${name}`);
+  });
+
+  it("starts a sentence with a capital, and leaves the name as it is", () => {
+    expect(["InvoiceReading", "task"].map(startingWithArticle)).toEqual([
+      "An InvoiceReading",
+      "A task",
+    ]);
   });
 });
 

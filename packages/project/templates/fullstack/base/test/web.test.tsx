@@ -22,15 +22,18 @@ import type { Session } from "../src/web/session";
 // so they keep passing as resources are added and when the project starts
 // asking who is calling. What one page *means* is yours to test beside these.
 
+/** Who that caller is, to the service and to the app alike. */
+const SUBJECT = "a test";
+
 /**
  * A caller who holds every role the project's rules name. It is who the
  * service is told is calling, in a project that asks, so that what these tests
  * are about is the app and not who was let in.
  */
-const everyRole: Identify = () => Promise.resolve({ kind: "identified", subject: "a test", roles });
+const everyRole: Identify = () => Promise.resolve({ kind: "identified", subject: SUBJECT, roles });
 
 /** The same person, as the app knows them. */
-const EVERYBODY: Viewer = { kind: "signed-in", roles };
+const EVERYBODY: Viewer = { kind: "signed-in", subject: SUBJECT, roles };
 
 /** The project's service, listening, for as long as one test runs. Answers with where. */
 const served = async (): Promise<string> => {

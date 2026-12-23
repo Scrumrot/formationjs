@@ -1,5 +1,5 @@
 import type { Diagnostic, FieldNode, FieldShape } from "@formationjs/core";
-import { flattenFields, isIdentifier, jsonText, tsString } from "@formationjs/core";
+import { flattenFields, isIdentifier, jsonText, tsString, article } from "@formationjs/core";
 import type { Resource } from "@formationjs/resource";
 import { inputFields, statedDefault, supports } from "@formationjs/resource";
 
@@ -17,8 +17,6 @@ import { keyText, keyTypeText, nounOf } from "./names.js";
  * accepts" cannot drift from "what the form sends", because both are read off
  * one schema.
  */
-
-const article = (noun: string): string => (/^[aeiou]/.test(noun) ? "an" : "a");
 
 /**
  * `schema.omit({ … })`, or the schema itself when the server owns nothing in it.

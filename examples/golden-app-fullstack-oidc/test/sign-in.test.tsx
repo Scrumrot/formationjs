@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -161,6 +161,13 @@ describe.runIf(authentication !== undefined)("signing in", () => {
     // Signed in: the name the provider gave, and a way out.
     expect(await screen.findByText(SOMEBODY)).toBeDefined();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeDefined();
+    // And every page is told who that is, by the name the service knows them by.
+    const { useSession } = await import("../src/web/session");
+    const { result } = renderHook(useSession);
+
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ viewer: { kind: "signed-in", subject: SOMEBODY } }),
+    );
     // Put back where they were, with the provider's answer gone from the
     // address: a reload must not offer the same code twice.
     expect(`${window.location.pathname}${window.location.search}`).toBe("/somewhere?kept=yes");
@@ -197,7 +204,9 @@ describe.runIf(authentication !== undefined)("signing in", () => {
     stage.revoke();
 
     const { pages } = await import("../src/web/pages");
-    const asking = pages.find((page) => page.shownTo({ kind: "signed-in", roles }));
+    const asking = pages.find((page) =>
+      page.shownTo({ kind: "signed-in", subject: SOMEBODY, roles }),
+    );
 
     // A page that asks the service for something, opened now. A project with
     // no page has nothing that would find out.

@@ -186,7 +186,7 @@ const asked = async (token: string): Promise<Asked> => {
     kind: "answered",
     viewer:
       caller.kind === "identified"
-        ? { kind: "signed-in", roles: caller.roles }
+        ? { kind: "signed-in", subject: caller.subject, roles: caller.roles }
         : { kind: "anonymous" },
   };
 };

@@ -3873,6 +3873,12 @@ describe("migrations", () => {
     inProject(async (project) => {
       const first = "migrations/0001_create_tasks.sql";
 
+      // It says so itself, and a file that is written again says the opposite.
+      expect(await project.read(first)).toContain("This file is yours: edit it freely.");
+      expect(await project.read("src/app.ts")).toContain(
+        "// edited: code of your own goes in a file beside it.",
+      );
+
       await writeFile(join(project.root, first), "-- corrected by hand\n", "utf8");
       await changeSchema(project, withEstimate);
 
@@ -5393,7 +5399,9 @@ describe("the full-stack template", () => {
 
     // Replaced: one command starts both halves.
     expect(manifest.scripts["dev"]).toBe("node scripts/dev.mjs");
-    expect(manifest.scripts["dev:api"]).toBe("tsx watch --env-file=dev.env src/server.ts");
+    expect(manifest.scripts["dev:api"]).toBe(
+      "tsx watch --clear-screen=false --env-file=dev.env --include=migrations/*.sql src/server.ts --migrate-embedded",
+    );
     expect(manifest.scripts["build"]).toBe("npm run build:api && npm run build:web");
     // Kept.
     expect(manifest.scripts["sync"]).toBe("formation sync");

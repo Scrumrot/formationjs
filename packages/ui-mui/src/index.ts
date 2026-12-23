@@ -425,6 +425,14 @@ const pointed: UiAdapter["pointed"] = ({ label, link }) =>
 
 // ---- Chrome ----------------------------------------------------------------
 
+/**
+ * The palette's quieter text, on a `Typography`. By `sx` and never by its
+ * `color` prop: that one takes a palette path in MUI 7 and not in MUI 9, which
+ * knows `textSecondary` and passes `text.secondary` over with nothing said, by
+ * the compiler either. The text was then drawn as dark as what it stands beside.
+ */
+const QUIET: PropBinding = exprProp("sx", object({ color: lit("text.secondary") }));
+
 const heading = (node: FieldNode): readonly ElementNode[] => [
   element(
     "Typography",
@@ -433,13 +441,7 @@ const heading = (node: FieldNode): readonly ElementNode[] => [
   ),
   ...(node.description === undefined
     ? []
-    : [
-        element(
-          "Typography",
-          [staticProp("variant", "body2"), staticProp("color", "text.secondary")],
-          [text(node.description)],
-        ),
-      ]),
+    : [element("Typography", [staticProp("variant", "body2"), QUIET], [text(node.description)])]),
 ];
 
 const stack = (children: readonly ElementNode[], props: readonly PropBinding[] = []): ElementNode =>
@@ -878,11 +880,7 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, em
 
 /** Said where something is not there: quieter than a value, so it is not taken for one. */
 const quiet = (words: string): ElementNode =>
-  element(
-    "Typography",
-    [staticProp("variant", "body2"), staticProp("color", "text.secondary")],
-    [text(words)],
-  );
+  element("Typography", [staticProp("variant", "body2"), QUIET], [text(words)]);
 
 /**
  * A group's name, or a list's. A level under the dialog's title where it is
@@ -1532,11 +1530,7 @@ const detailsPage: UiAdapter["detailsPage"] = ({ title, back, loading, problem, 
       // A status, so that a screen reader is told the page is not empty but waiting.
       element(
         "Typography",
-        [
-          staticProp("variant", "body2"),
-          staticProp("role", "status"),
-          exprProp("sx", object({ color: lit("text.secondary") })),
-        ],
+        [staticProp("variant", "body2"), staticProp("role", "status"), QUIET],
         [text(loading.label)],
       ),
     ),

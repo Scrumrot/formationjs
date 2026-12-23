@@ -732,6 +732,10 @@ its own. Every operation a resource has must be covered: nothing is granted by l
 it out, and `formation sync` stops and says which is missing. The project is created
 with `"read"` and `"write"` open to whoever is signed in.
 
+A rule is about an operation on a resource. There is none about which of its records a
+caller is given: `"records"`, which says that in a project with a TypeScript API, is
+refused here.
+
 The rules are generated into each resource's `handlers.rs` as a table of constants
 (`MAY_CREATE` and the rest), and every handler asks its own before it looks at anything
 else about the request. A caller the service could not identify is answered `401`, with

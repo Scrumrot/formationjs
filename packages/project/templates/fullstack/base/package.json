@@ -1,7 +1,7 @@
 {
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "dev:api": "tsx watch --env-file=dev.env src/server.ts",
+    "dev:api": "tsx watch --clear-screen=false --env-file=dev.env --include=migrations/*.sql src/server.ts --migrate-embedded",
     "dev:web": "vite",
     "build": "npm run build:api && npm run build:web",
     "build:api": "esbuild src/server.ts src/migrate.ts src/web-server.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",

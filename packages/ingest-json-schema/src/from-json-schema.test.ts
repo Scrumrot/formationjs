@@ -1982,6 +1982,112 @@ describe("unions", () => {
     expect(fieldAt(form, "pay").shape).toMatchObject({ discriminator: "kind" });
   });
 
+  describe("at the root, beside its properties", () => {
+    const said = (document: object) => {
+      const outcome = fromJsonSchema(document, { name: "Payment" });
+
+      return {
+        fields:
+          outcome.kind === "ok" ? outcome.value.fields.map((field) => field.path.join(".")) : [],
+        passedOver: outcome.diagnostics.filter(({ code }) => code === "schema/unsupported-node"),
+      };
+    };
+    const root = object({ id: { type: "string", minLength: 1 } });
+    const alternatives = [variant("card", "pan"), variant("bank", "iban")];
+
+    it.each(["oneOf", "anyOf"])("says that a %s is not generated, and what is", (keyword) => {
+      const { fields, passedOver } = said({ ...root, [keyword]: alternatives });
+
+      expect(fields).toEqual(["id"]);
+      expect(passedOver).toEqual([
+        {
+          severity: "warning",
+          code: "schema/unsupported-node",
+          message: `Not generated: the alternatives the schema lists at its root ("${keyword}"). What is generated is the "properties" beside them, and a value that fits none of the alternatives is accepted. To have the choice generated, put it in a property of its own.`,
+        },
+      ]);
+    });
+
+    it("says it of alternatives that only name what is required, and of a root with no properties", () => {
+      expect(
+        said({ ...root, oneOf: [{ required: ["id"] }, { required: ["other"] }] }).passedOver,
+      ).toHaveLength(1);
+
+      const bare = said({ type: "object", oneOf: alternatives });
+
+      expect(bare.fields).toEqual([]);
+      expect(bare.passedOver[0]?.message).toContain("so there are no fields.");
+    });
+
+    it("says nothing of a list of one, which is read, or of an empty list", () => {
+      const one = said({ ...root, oneOf: [variant("card", "pan")] });
+
+      expect([...one.fields].sort()).toEqual(["id", "kind", "pan"]);
+      expect(one.passedOver).toEqual([]);
+      expect(said({ ...root, oneOf: [] }).passedOver).toEqual([]);
+    });
+  });
+
+  describe("below the root, where a part of the schema has no place in the union", () => {
+    const passedOver = (pay: object, $defs: object = {}) =>
+      ingest({ ...object({ pay }), $defs }).diagnostics.filter(
+        ({ code }) => code === "schema/unsupported-node",
+      );
+    const alternatives = [variant("card", "pan"), variant("bank", "iban")];
+
+    it.each(["oneOf", "anyOf"])("names the properties stated beside a %s", (keyword) => {
+      expect(
+        passedOver({
+          ...object({ note: { type: "string" }, kind: { type: "string" } }, ["note", "kind"]),
+          [keyword]: alternatives,
+        }),
+      ).toEqual([
+        {
+          severity: "warning",
+          code: "schema/unsupported-node",
+          path: ["pay"],
+          message:
+            'Not generated: what the schema says of "note" beside its alternatives (oneOf/anyOf), in "properties" or "required" of its own. Only what each alternative says is generated. To have it generated, state it in every alternative.',
+        },
+      ]);
+    });
+
+    it("names one an alternative states another way, and one only the schema requires", () => {
+      const said = passedOver({
+        ...object({ pan: { type: "string", maxLength: 4 } }, ["iban"]),
+        oneOf: alternatives,
+      });
+
+      expect(said).toHaveLength(1);
+      expect(said[0]?.message).toContain('says of "pan", "iban" beside');
+    });
+
+    it("says nothing where every alternative says the same, itself or by what it is made of", () => {
+      const Named = object({ name: { type: "string" } }, ["name"]);
+      const named = (alternative: object) => ({
+        allOf: [{ $ref: "#/$defs/Named" }, alternative],
+      });
+
+      expect(passedOver({ ...Named, oneOf: alternatives.map(named) }, { Named })).toEqual([]);
+      expect(passedOver({ type: "object", oneOf: alternatives })).toEqual([]);
+    });
+
+    it("says that an alternative's own alternatives are not generated, and of which", () => {
+      const said = passedOver({
+        oneOf: [
+          { ...variant("card", "pan"), anyOf: [variant("a", "x"), variant("b", "y")] },
+          variant("bank", "iban"),
+        ],
+      });
+
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatchObject({ severity: "warning", path: ["pay"] });
+      expect(said[0]?.message).toContain(
+        'the alternatives ("anyOf") listed inside the alternative whose "kind" is "card"',
+      );
+    });
+  });
+
   it("degrades alternatives with nothing to choose between them", () => {
     const form = ingest(object({ value: { anyOf: [{ type: "string" }, { type: "number" }] } }));
 
