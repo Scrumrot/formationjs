@@ -43,7 +43,7 @@
 # two go together: both Debian here. And it has to have `useradd`, or a user
 # of its own, in which case the `RUN useradd` below goes and `USER` names
 # that one's number.
-ARG RUST_IMAGE=rust:1-slim@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819
+ARG RUST_IMAGE=rust:1-slim@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
 ARG RUNTIME_IMAGE=debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
 
 FROM ${RUST_IMAGE} AS build

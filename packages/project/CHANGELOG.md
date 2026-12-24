@@ -1,5 +1,747 @@
 # @formationjs/project
 
+## 0.6.0
+
+### Minor Changes
+
+- acff0ec: Full-stack apps that ask who is calling: when the service answers 500 or more, or not at all, to the question of who somebody is, the app says it is waiting for the service and asks again for up to twenty seconds. It used to put a signed-in viewer back at Sign in whenever the service restarted. A 401 or a 403 is still an answer, and nobody is taken to be anybody meanwhile.
+
+  The sign-in provider a project develops against gives a script a token of its own (the client-credentials grant), for the clients the project's `dev.env` names in `DEV_CLIENTS`. It names none as created. The provider is also no longer started by `npm run dev:identity` where `OIDC_ISSUER` names a real one.
+
+- decbf05: `"data"` under `"web"` in `formation.config.json` is a known key: what the generated pages keep answers in, one cache for a caller. Nothing can be asked for with it yet. The registry names two libraries, `tanstack-query` and `redux-toolkit`, and both are on its roadmap, so a config that names either is refused at `web.data` and nothing is written. A project with no `"data"` is written exactly as it was.
+
+  What is behind the key is built: a module of hooks for each resource (`queries.ts`) that its two pages read and write through, a module beside the pages (`data.tsx`) that holds one cache for whoever is looking, and the pages drawn under it. None of it is reached from a config until a library is let through, and no package is installed.
+
+  A client's adapter can now name the update's second method (`revised`), so that whatever has to know every method that writes can.
+
+- 82c2bc5: A form can be given a field it does not ask for, and what a record shows can be chosen:
+  `given` and `details` under a resource's `layout`.
+
+  A message belongs to a thread, and the screen that writes one knows which. The generated
+  form drew a control for the thread's id all the same.
+
+  ```json
+  {
+    "schema": "schemas/message.json",
+    "layout": {
+      "given": ["threadId"],
+      "details": ["body", "author", "sentAt"]
+    }
+  }
+  ```
+
+  - `given` is top-level fields a client writes. The form draws no control for one. It takes
+    their values as a required prop, `<MessageForm given={{ threadId }} onSubmit={save} />`,
+    typed from the schema, and checks and sends them with what is typed. What the schema or
+    the server says of one is the form's own error, under the field's label. It works with
+    every `state` and every `ui`.
+  - The resource's list page has no value to give, so it has no New button and no Import, and
+    the run says so. Edit stays, with the record's own values.
+  - A given value is sent as it was given, a group that holds only `false` too. An edit
+    neither removes a field the schema names from the record nor adds one the record did
+    not have. Two things are the schema's and stay so. A missing field it states a default
+    for is saved with that default, as one left out of any request is. And a group is read
+    by the fields it names: a key beyond them, which only a Zod `looseObject` keeps, is
+    not sent back by an edit, in a given group as in a drawn one.
+  - `details` is what one record read on its own shows, in order. A field not named is not
+    shown. Without it the details are the form's sections, as before.
+  - Refused, each with what to write instead: a name that is no top-level field, a given
+    field the server fills in, a field in both `given` and a section of `form`, a detail
+    with nothing to show as text, and a name twice.
+
+  A resource with neither is written exactly as it was. For whoever writes an adapter:
+  `StateAdapterInput` has an optional `given`, and a state adapter that is handed one answers
+  with `binding.given`. One that does not know of it writes a form that is given nothing.
+
+- 3d8b4cc: GraphQL, the first step: a project's resources as a GraphQL schema, as text. `graphSchemaOf` and `graphSchemaText` in `@formationjs/server-kit` make the schema document for a project's resources. It reads only: one record, a list with the filters, the sort and the cursor the routes give it, and the record a reference points at. Where a list has a cursor under some sorts and none under others, `next`, `after` and `sort` say which. Nothing serves it yet and nothing is installed for it.
+
+  What GraphQL cannot say is left out and reported as a warning, never approximated: a field whose name is no GraphQL name, a value that may be one of several shapes, a file. A choice is an `enum` only where every option is a GraphQL name, and its plain type otherwise, with the options in its description. A whole number is `Int` only where its stated bounds fit 32 bits. Two resources whose names would meet in the schema are an error (`graphql/name-taken`).
+
+  A list in the FormIR now says where its schema lets an item be null: `nullableItems` on a shape of kind `array`, set by the JSON Schema reader, which a Zod module is read through too (`z.array(z.string().nullable())`). Nothing generated before this changes for it. The GraphQL schema reads it, so that such a list is `[String]` and every other is `[String!]`.
+
+  `formation.config.json` has a new key under `server`: `"graphql"`. It takes `"none"`, which is what leaving it out means, and a project that says it is written exactly the files it was. `"graph"` and `"subgraph"` are named in the registry as planned and are refused until they are built.
+
+- acff0ec: What an app wrote by hand to draw a generated form or record on a screen of its own.
+
+  - **The client's answer as the form's outcome.** Every resource of a project with a form
+    and a client that saves it has an `outcome.ts`:
+    `onSubmit={async (data) => answerOutcome(await client.create(data))}`. What the server
+    found wrong goes to its field, and the rest is said under the form in the words the
+    resource's own pages use. A second argument replaces any of those sentences.
+  - **A form that starts again.** What is typed is kept when `given` changes and when the form
+    is drawn again, under every `state`. With the new prop `startsAgain` the form is emptied
+    each time it is drawn and each time `given` holds something else.
+  - **A save that is answered late.** What a submit is answered with after the form was reset is
+    about something the form no longer holds, and is dropped, under every `state`: it was shown
+    on whatever the form was on by then. The form can be sent again as soon as it is reset, and
+    "submitting" is then the new submit's alone. `onSubmit` is handed a second argument, a
+    function that says whether the form still holds what was sent, to ask before emptying it.
+    A number begun since and not finished (`3e`, a lone `-`) counts as typed. On a list
+    page, a save answered after its dialog was cancelled and the form opened on another record
+    no longer shuts that one, and Save pressed on a row that was out of date counts as typing
+    in it does: the form is not put on the newer record under it, so a refusal is said.
+  - **Details that leave out what is blank.** `"detailsBlank": "hide"` under a resource's
+    `layout` leaves out a field that holds nothing, its name with it, on the record's page and
+    in `<Name>Details`. `false` and `0` are values and are shown. `"show"`, the default, is
+    what was written before.
+
+  Every form's state module changes for the late answers, and its `onSubmit` type with it, and
+  so does the hook of every list page with a form (`use<Name>ListPage.ts`). What a state module
+  holds beside its form is named after the form (`profileFormResets`), so that it is not in the
+  way of a schema exported by a short name: one exported as `resolver` did not compile under
+  react-hook-form, and now does. The other files a resource already had are written exactly as
+  they were where none of the rest is used; `outcome.ts` is a new one beside them. For whoever writes a state adapter: the handler
+  given to `handleSubmit` takes the second argument. For whoever writes a UI adapter: `details` is handed one more kind of part (`held`), and may be handed `present` on
+  an entry and on a list's item, `filled` on a list, and `blank` on the record.
+
+- 66d3be2: Where a resource's fields go is data in the config: `layout` on a resource entry.
+
+  A generated form listed a schema's fields in the schema's order, in one column, and the
+  only way to change that was to edit the generated file, which the next `formation sync`
+  then refused to write over. `layout` says it in `formation.config.json` instead:
+
+  ```json
+  {
+    "schema": "schemas/supplier.json",
+    "layout": {
+      "form": [
+        {
+          "title": "Company",
+          "columns": 2,
+          "fields": ["name", "taxId", "notes"],
+          "wide": ["notes"]
+        },
+        { "title": "Contact", "columns": 2, "fields": ["email", "phone"] }
+      ],
+      "list": ["name", "status", "email"]
+    }
+  }
+  ```
+
+  `form` is the form's sections in order, each with its fields, an optional title, one to
+  three columns and the fields that take a whole row. `list` is the table's columns. It is
+  structure and never position, and the same layout is drawn under `mui`, `mui@7`, `mui@9`
+  and `shadcn`. Columns become one on a narrow screen. A record's own page is read in the
+  same sections, and the dialog the form opens in widens with its columns.
+
+  A field the form's layout does not name is never dropped: it is drawn after the sections,
+  and the run says which (`project/layout-unplaced`). A name that is not a field the form
+  or the table can show, a field named twice and an unknown key are each refused with
+  `project/config-invalid` at their place in the config. Only top-level fields are placed.
+  With no `layout` a resource is written byte for byte as it was.
+
+  For an adapter written outside this repository: `UiAdapter` has a new member,
+  `formSection`, which draws one section. An adapter without it no longer compiles.
+
+- 77e2326: A list is read on from a cursor.
+
+  A list was paged by `offset` alone. A record created or deleted between two pages moved
+  every record after it, and the next page showed one twice or left one out. Now a page
+  says where the one after it starts:
+
+  - A page is `{ items, total, next? }`. `next` is a cursor, there exactly when at least one
+    record follows the page in the order the list is in.
+  - `GET /<plural>?after=<cursor>` answers the records that follow that place, in the `sort`
+    asked for or the list's own order. `limit` works as before, and `total` still counts
+    everything the filters leave.
+  - Read from `next` to `next`, a list shows once every record that was there when the
+    reading began and is still there. A record written meanwhile may be shown or not. Under
+    a `sort` by a field the write changes (`updatedAt`, on every write) it takes its new
+    place, and is shown again or not at all.
+  - Where a new record lands in the list's own order turns on whether records are stamped
+    with the moment they were made (a read-only `createdAt`). Where they are, a new record
+    is usually after the place reached and not always: two made in one millisecond come in
+    the order of their keys, and Postgres stamps a record when its transaction began. To
+    watch such a list for new records, read on from an earlier `next` and drop what was
+    already seen, since a record can land just behind the last place. Where they are not,
+    the list is in the order of its keys and a new record lands anywhere in it, so one may
+    sort before any place a reader has kept and is never shown to it. Watch such a list by
+    reading it again, or give the schema a `createdAt`. A stamp that is a day and not a
+    moment leaves the records of one day in key order, and the same is so among them. The
+    generated comments, the client's and the OpenAPI description of `after` say which of
+    the three a list is.
+  - Not every order has a cursor, and not every list. A cursor holds the key of the page's
+    last record and what that record holds in the sort field, and has to fit a URL. So
+    both have to be short: a uuid, a number, a date, or text the schema holds to a
+    `maxLength` of 256 or fewer. A list sorted by text with no `maxLength`, or one over
+    256, is read on by `offset` alone: a page of it says no `next` whether or not records
+    follow, and `after` is a 422 that says
+    `Cannot be given in this order, which is read on by offset`. Wherever an order has a
+    cursor, a page with no `next` is the last. The OpenAPI description names the sorts
+    that have none, and the client's `list` does not compile with `after` beside one.
+  - A resource whose key is text with no `maxLength`, or one over 256, has no cursor in
+    any order, its own included, since every cursor holds the key. Its pages have no
+    `next`, `after` is always a 422, the OpenAPI description has neither, and the
+    client's `list` takes no `after` and its page type has no `next`. Its list is read on
+    by `offset`, as before this release. Give the key a `maxLength` of 256 or fewer to
+    have a cursor. A key the server mints is a uuid, and always has one.
+  - A cursor is good for the order it was made under. With another `sort`, with an `offset`
+    beside it, or where it is not a cursor these routes made, the answer is a 422 at `after`.
+  - A cursor is opaque and not signed. It names a place (the last record's key, and what that
+    record holds in the field the list is sorted by) and grants nothing a filter could not
+    ask for. Every value in one is held to what a record could hold before a repository sees
+    it.
+  - The client's `list` takes `after`, and the `page` of its `ok` reply has `next`. A list
+    asked for as CSV reads `after` the same way and has nowhere to say `next`.
+  - The same in Rust (`--api axum`), cursor for cursor: the two are held to the same answers.
+  - The generated list page still pages by offset.
+
+  For a repository of your own, in TypeScript: the list query has an optional `after`, a
+  place typed `<Name>Place` (the key, and the fields an order reads), and the routes now ask
+  for one record more than a page shows, to learn whether a page follows (not under a sort
+  that has no cursor, where they ask for the page alone). Until a repository
+  reads `after`, a list read by cursor starts over on every page. In Rust the page struct
+  has a new `next`, which a repository of your own answers `None` before it compiles. The
+  list query struct has a new `after` (an `Option<<Name>Place>`), and nothing makes a
+  repository read it: until yours does, a list read by cursor starts over on every page
+  there too, and the compiler does not say so. For a resource with no cursor the query
+  has `after` all the same, for code that calls the repository itself, the routes never
+  ask with it or for a record more than the page, and the page has no `next` in either
+  language.
+
+  What else changes for a project that regenerates:
+
+  - A field named `after` no longer narrows a list, since the parameter is now the list's
+    own.
+  - A project created earlier has a `test/app.test.ts` (Rust: `tests/app.rs`) that asks a
+    list for each value a record holds, and expects the record back or a refusal that says
+    the field is no filter. A field named `after` is now refused as no cursor, and that
+    test fails. Take the template's new test with `formation upgrade`: `sync` alone does
+    not write it.
+  - In Rust a resource's module now declares `<Name>Place`. A nested type that had that
+    name (an object or a choice in a field called `place`, or the items of a list called
+    `places`) is `<Name>Place2` after regenerating, so rename its uses.
+  - A URL with two question marks before its query (`/orders??limit=1`) names a parameter
+    `?limit`. The TypeScript routes read it as `limit`, and now refuse it with a 422 at
+    `?limit`, as the Rust routes always did.
+
+- 1db256a: A list can be followed: `"follow": true` on a resource entry.
+
+  ```json
+  { "schema": "schemas/message.json", "follow": true }
+  ```
+
+  The list's own address then also answers `Accept: text/event-stream`: the records it has,
+  then each new one, on a connection that stays open. A new one is sent within about two
+  seconds. Where the list keeps no record from anybody who may list it, one that the same
+  process stored is usually sent within about a tenth of a second.
+  `client.follow(query, onEvent, signal)` reads it with `fetch`. Every batch is read from the
+  repository for the caller as they are at that moment, with `access` and `records` asked
+  again, and is put on record first where reads are. Who is calling and `access` are asked
+  once more when the batch has come, before it is put on record or sent: its statement waits
+  for as long as the process is busy, and a token can run out in that time. A caller who may
+  no longer by then is closed on with none of it sent. The three TypeScript frameworks send the
+  same bytes. The OpenAPI document describes it.
+
+  It sends new records only. It does not say that a record was changed or deleted, or that one
+  stopped being the caller's. A write that takes more than 30 seconds to become visible can be
+  missed, and a record can be sent again after a reconnect. It needs a required `createdAt`
+  the server fills, as a date and time. A Rust API follows by turns (another note says how).
+  With no `follow` a resource is written byte for byte as it was.
+
+  Every repository of a followed resource has a new member, `follow`. One written by hand
+  does not compile without it.
+
+  Every followed list is asked for again every two seconds: its turn. What a write does besides
+  depends on the list's `records`.
+
+  - No record is kept from anybody (no `records`, or a `read` of `"all"`): a create ends the
+    wait of the streams in its own process, and tells them only that there was one. Each then
+    asks for itself, at most ten times a second.
+  - Some are (a `read` that names a field): the list keeps to its turn, and a write makes
+    nobody look. Nothing that would end a wait is generated for it. One write or a few move
+    nothing: what a caller is sent, and when, is the same.
+  - Some are, and the entry says `"wake": "shows-writes"` beside `"follow": true`: the list is
+    woken like the first. A caller who is not given the record is sent nothing for it, and the
+    records they are sent are the same ones. When their own next record comes can differ, by at
+    most a tenth of a second and what two looks take: finding out who is calling, the wait for a
+    place, and the statement. So somebody who follows the list can measure that something was
+    written, and about when. Never what it was, by whom or for whom. Every `sync` says so
+    (`resource/follow-shows-writes`).
+
+  ```json
+  { "schema": "schemas/alert.json", "follow": true, "wake": "shows-writes" }
+  ```
+
+  `"wake": "never"` holds a list of the first kind to its turn. `"wake"` is one of the two
+  words, beside `"follow": true`, or it is left out: anything else is refused when the config
+  is read (`project/config-invalid`). Several processes change none of it: a wake is within one
+  process. All the followed lists of a process share four statements at a time, and a turn that
+  waits goes before a look that waits. A turn can still wait for a statement already under way,
+  as under any load on the database.
+
+  A connection remembers each record it sent until that is 30 seconds old, up to 10,000 of
+  them, and a process remembers at most 200,000 between all the connections of all its
+  followed lists, and up to 400 more for each connection. One that finds no room left is still
+  sent a page or two and then rests for half a minute, as one does at 10,000, and misses
+  nothing for it. Where there is no room, a connection is sent a few hundred closely stamped
+  records and then rests half a minute, again and again until it has read what there is: 150
+  readers who opened a list of 8,000 such records together took up to a minute and a half,
+  where one alone took under a second. New records come after those. Followers with no name
+  share at most half of the room, so they cannot take what signed-in followers are given.
+  Signed-in followers can still fill it between them, since a caller may have six connections
+  to a list that remember 10,000 each. A share for each caller would be the next step where a
+  deployment needs one, and is not built. Without that bound, followers who need no sign-in
+  and one large import took a service past its memory: 200 followers of one list and 10,000
+  records made at once held 241 MiB of heap, and 482 MiB with two such lists, where Node stops
+  at 268 MiB in the 512 MiB a created project's container is given. With it they hold 45 MiB
+  and 70 MiB, and each further list with 200 followers up to 24 MiB more. `following.room`, in
+  the last argument of `createApp`, shares out another number. It is told whether a connection
+  is somebody's, and one that does not read that keeps no half from followers with no name. A
+  stream ends after a quarter of an hour whether or not anybody reads it, and holds nothing
+  after that.
+
+  What no list is closed against is load. Where 200 records or more come within about half a
+  minute, whoever is given them reads them a page of 200 after another, again each turn, through
+  the same four statements. The turns of other followers can then come later by the time that
+  takes: 40 milliseconds with 12 followers, and seconds with 198, measured with a file of 1,000
+  records. So a large import can show to somebody who is not given it, in when their turns come.
+  The README says the rest.
+
+  A process that stops waits for its streams and then cuts them. To close them in order,
+  `createApp` takes a last argument, `following`, with a signal (`leaving`), where a list is
+  followed. A project's `src/server.ts` is written once, when nothing is followed yet, so a new
+  project adds the lines as an existing one does, and `sync` gives them until they are there
+  (`project/follow-unclosed`):
+
+  ```ts
+  const leaving = new AbortController(); // above the call of createApp
+
+  createApp(postgresRepositories(database.client), INFO, identify, undefined, {
+    leaving: leaving.signal,
+  });
+
+  leaving.abort(); // first in `stop`
+  ```
+
+  `client.follow` ends as `cut` when it has read nothing for 20 seconds. The service writes
+  something every two while its process keeps up, so that is a connection whose other end is
+  gone and nobody said so. With many streams and slow statements a turn comes round every
+  streams times statement time over four, which has to stay well under 20 seconds. A client
+  can be given its own `wait`, for a test.
+
+  The `vite.config.ts` of a new full-stack project cuts an answer off when the service stops in
+  the middle of it. Vite leaves the browser waiting. An existing project gets it with
+  `formation upgrade`, or by copying `configure` under `server.proxy["/api"]`.
+
+- acff0ec: The pages of an app go by a resource's `records`. Where a rule says whose a record is to
+  update or to delete, Edit and Remove are left out of the rows that are not the viewer's,
+  and Edit of a record in view that is not. They were offered on every record, and the
+  service answered `403`.
+
+  The service decides, as it did, and nothing generated for it changes. A page goes by
+  the record as it was read: where that has changed since, a button may be missing, or may be
+  there and be refused, until the list is read again. Where the viewer has no subject the
+  button is offered. A resource with no such rule is written exactly as it was.
+
+  For whoever writes a UI adapter: a table's action may carry `offered`, the expression that
+  says whether its button is drawn in that row. In a list page, `may.edit` and `may.remove`
+  take a function of the record as well as a yes or no, for a resource with such a rule.
+
+- cb44b84: A resource can say which of its records a caller is given, and not only who may ask.
+
+  `access` knows a caller and an operation and nothing of the record, so "only its author"
+  and "the members of its thread" could not be written. Two things are new for that, read
+  and held against the schemas at `formation sync` and kept by what is generated for a
+  TypeScript API (Hono, Express, Fastify), in memory and in Postgres.
+
+  A keyword for a schema: `"x-formation-caller": "creator"` on a field says the server writes
+  into it who created the record. The field is one of the record's own, required, read-only
+  and plain text (`"type": "string", "readOnly": true`; `z.string().readonly()` with
+  `.meta({ "x-formation-caller": "creator" })` in Zod), in a project that identifies its
+  callers, on a resource whose `create` is not open to `"anyone"`. Anything else is refused
+  (`resource/caller-unusable`), and any other word in the keyword is refused as an unusable
+  keyword is.
+
+  A key for a resource's entry in `formation.config.json`, beside `access`:
+
+  ```json
+  {
+    "schema": "schemas/message.json",
+    "access": { "read": "signed-in", "write": "signed-in" },
+    "records": { "read": "threadId", "write": "author" }
+  }
+  ```
+
+  `read` is which records a caller sees, and `write` which they may change (`update` and
+  `delete` apart, where they differ). Each is `"all"`, or the name of one field of the
+  record: one the server fills with who created it, a required list of text that names the
+  callers it is for, or, for `read` only and one step only, a field a client writes that
+  points at another record (`x-formation-references`), which gives the record to whoever is
+  given that one.
+  `records` only narrows what `access` opens. A caller is known by their subject and nothing
+  else.
+
+  What a service generated with it answers:
+
+  - A record that is not a caller's to read is a record there is not. It is in no list, on
+    no page after a cursor, in no total and in no CSV, whatever the list is narrowed or
+    ordered by, and a read, a replace, a revise and a delete of it are the `404` of a key
+    nobody has, in the same words and whatever `If-Match` they carry. Never a `403`.
+  - A write that names such a record, in a field that points at one, is the `422` of a write
+    that names nothing, one record at a time or in a file. A replace or a revise that leaves
+    such a field as the record has it is not asked about it again: a caller who has lost
+    sight of what a record of theirs points at can still change the rest of it.
+  - A record a caller is given and may not change is a `403`, or the `404` where `access`
+    would not have let them read it.
+  - A create writes its caller into the field marked for it, whatever the body says, and
+    puts them in the list `read` names where the body did not (a `422` at that field if
+    that is more than the list may hold).
+  - A replace or a revise that would take its writer out of the list `read` names, or point
+    a record whose `read` goes through another at a different one, is a `422` at that field.
+  - A caller whose subject storage would not hand back as it is (empty, over 512
+    characters, with U+0000 or half a surrogate pair in it, or beginning with U+FEFF, which
+    the embedded Postgres reads as the mark of a byte order and leaves out) is a `403`
+    wherever a rule would look for them.
+
+  How it is kept. A repository method that reads or writes a record takes the caller's
+  subject first, and the repository of a resource with a rule has no `update`: every write
+  is a `revise`, which is shown the record as it is held. Where a rule says whose a record
+  is to delete, `remove` takes `parting` as a required argument, and `removed` carries the
+  `leave` that `parting` answered with (`<Name>Leave`, a type only the handlers make a
+  value of). A repository of a project's own whose remove answers `removed` and never
+  asked has nothing to answer with, and does not compile; one that calls `parting` passes
+  on `parted.leave`. That is all the compiler holds: asking about the record as it is
+  held, before anything is deleted, deleting only the version shown, deleting nothing
+  where the answer is anything but `removed`, and answering with the leave given for that
+  record remain the repository's to get right. In Postgres the rule is a clause
+  of every statement over the resource's rows, the count and the writes included, with the
+  subject in a parameter of its own; in memory it is the same test, and a field that names
+  a record not every caller is given asks the repository that holds that record
+  (`seen`, wired by the app module). The app module publishes the rules as the config spells
+  them (`records`), the OpenAPI document says of a `404` that it is one answer for a record
+  that is not the caller's and one there is not, and the generated client can reply
+  `forbidden` from each method that has to know who is calling: every method where `read`
+  is not `"all"`, and otherwise a create that signs its caller, a create or an update
+  where a field a client writes points at a hidden record, and an update or a delete with
+  a rule of its own (so not a list or a read under `"read": "all"`). A resource with no `records`,
+  or with `"all"` said for each, and no field marked for the caller is generated as it was,
+  byte for byte; a project's `src/app.ts` gains the `records` export, empty.
+
+  A created project's tests hold it, for every resource with a rule that a record can be
+  created in through the API: two callers and a record that is one's, with each answer the
+  other gets held equal to the answer for a record that does not exist; and where an update
+  and a delete go by different rules, a caller who passes one of the two, where one can be
+  found, held to exactly that one. A resource with a rule that is only listed and read, or
+  that publishes no example, is asked nothing, and the run counts it as skipped, naming it
+  under `vitest run --reporter verbose`: green tests say nothing of its records. A resource
+  keyed by a field its client writes is asked less, and skipped by name the same way: its
+  example is one record, so the two cases that make several are left out (the two rules
+  told apart, and who a record says made it). They are in `test/app.test.ts`, which `sync` does not
+  rewrite: a project created earlier gets the rules kept and not these tests of them, until
+  that file is brought up to a newly created project's.
+
+  What stops a sync, each with `project/records-unusable` at the rule it is about: `records`
+  in a project with no `auth`; `read`, or a rule for a write the resource has, left unsaid;
+  a field that is not there, is nested, may be blank or is none of the three kinds; text a
+  client sends; a list or a reference that is read-only (no request fills it); a list whose
+  items' own rules would refuse some caller's name; `"all"` in a resource with a field of
+  that name a rule could have meant; a write rule that goes through another record; a
+  `read` that goes through to records that are everybody's, through two records, or to a
+  resource whose own rule is refused; a rule over an operation open to `"anyone"`, and a
+  create or an update open to `"anyone"` where a field a client writes points at hidden
+  records (a read-only one does not count: no caller names a record in it); records that
+  are not everybody's under a key a client chooses or a whole-number key; a resource that
+  points at such records and states no `records` of its own (the sentence offers the field
+  as `read` only where the field can be the rule; `access` is held after); and `access` that is wider than the hidden
+  records it reaches. Whether a caller is given the record a field points at is asked of
+  that record's `records` and never of its `access`, so reading, listing or deleting a
+  resource whose `read` goes through another, and creating or updating one whose field
+  names a hidden record, have to be open to nobody that reading the other is not open to.
+  Where the resource reached has no `read` and no `list` at all, nothing says who may be
+  told of one of its records, and that is refused too.
+
+  What it warns of, with the same code: a field that holds the key of a hidden record and
+  is not what `read` goes through. Whoever is given the record is shown that key (under
+  `"read": "all"`, every caller), and so learns that a record with it is there.
+
+  What it does not do: keep a record a caller is given from showing the keys it holds, of
+  records they are not given too; hand out copies from the in-memory repository, which
+  gives the record it holds; tell two issuers that vouch for one subject apart; say anything to a
+  cache (no `Cache-Control`); hold a hidden record and a missing one to the same time to
+  answer; or keep a delete of a record others point at from saying what points (`409`).
+  `"api": "axum"` refuses both the key and the keyword, in a sentence, until the Rust output
+  keeps them.
+
+  The JSON Schema of `formation.config.json` describes the new key.
+
+  Five more names are refused for a resource (`resource/name-reserved`), since the generated
+  modules now mean something by them: `RecordRule`, `ReturnType`, `SEEN`, `TAKEN`, and
+  `Reflect`, which a schema with a field named as something every object inherits already
+  leaned on.
+
+- fc723ef: Small things, each met while an app was being designed on formation.
+
+  - **A page is told who is looking.** The `Viewer` a generated `pages.tsx` hands its pages
+    has a `subject` beside its roles where somebody is signed in: the name the service knows
+    them by, as `/whoami` answers it. An app created before this has to pass it on. Its
+    `src/web/session.ts` stops compiling after the next `sync`, at the one place that makes a
+    viewer: `{ kind: "signed-in", subject: caller.subject, roles: caller.roles }`.
+  - **`npm run dev` outlives a `sync`.** In a new project with a TypeScript API, the
+    development start applies pending migrations to the embedded database, whatever it holds,
+    and starts again when a file arrives in `migrations/`. It names each file before it
+    applies it, since one may delete data, and the watcher no longer clears the terminal
+    when it starts again, so the names stay. It never applies one this way with `DATABASE_URL`
+    set, and `npm start` never does. A project created earlier keeps its own `package.json`
+    and `src/server.ts` until it is upgraded.
+  - **"An InvoiceReading".** Diagnostics and generated comments put "an" before a name that
+    begins with a vowel letter, and "a" before one said as "you" or "won" (User, Unit, URL).
+    `article`, `withArticle` and `startingWithArticle` in
+    `@formationjs/core` are the one place that decides it.
+  - **A created project's README says what `"records"` is**, where it said there were no rules
+    about records. A Rust project's says that it has none.
+  - **The header of a generated file says what is so.** It said "This file is yours: edit it
+    freely" over files that a run writes again and an edit stops. It says that now, and that
+    code of your own goes in a file beside it. A migration, written once, keeps the old words.
+    The next run changes the first lines of every generated file.
+  - **A root `oneOf` or `anyOf` beside `properties` is reported** (`schema/unsupported-node`, a
+    warning). It was left out with nothing said, and still is not generated. So are the
+    `properties` and `required` stated beside a nested choice between objects, and a choice
+    listed inside one of its alternatives.
+  - **Quieter text is quieter under MUI 9.** A form's descriptions, "Not set" on a record and
+    "Finding out who you are..." were drawn as dark as the text beside them: MUI 9 passes over
+    `color="text.secondary"` on a `Typography`. It is written with `sx` now, which MUI 7
+    reads the same.
+
+- 66d3be2: What an app looks like is data in the config: `theme` under `web`.
+
+  Every generated app looked the same, and the only theme was whatever the project wrote
+  by hand. `theme` is a small closed set of tokens, each optional:
+
+  ```json
+  {
+    "web": {
+      "ui": "mui",
+      "list": "page",
+      "app": "src/web/pages.tsx",
+      "theme": {
+        "mode": "system",
+        "primary": "#0b6e4f",
+        "secondary": "#c2410c",
+        "radius": 10,
+        "density": "compact",
+        "font": "Inter, system-ui, sans-serif"
+      }
+    }
+  }
+  ```
+
+  `formation sync` writes a module that makes Material UI's theme from them, `theme.ts`
+  beside the module of pages, and writes it again on every run. Each value is held to its
+  rule when the config is read: a colour is `#rgb` or `#rrggbb`, a corner a whole number of
+  pixels from 0 to 32, and a font a family as CSS writes one. No font is fetched or bundled.
+  An unknown token is refused. The key needs `app`, and is refused for `shadcn`, whose
+  colours are the CSS variables of a stylesheet the app owns.
+
+  A colour is the one given on a light page. On a dark one (`dark`, and the dark half of
+  `system`) a colour too dark for text to be read in is written as the nearest lighter one
+  that reads at 4.5 to 1 on a dialog, and the module says so. The app's page also takes the
+  theme's own background under a dark theme, where it was a light grey whatever the theme.
+
+  A project created from `fullstack`, `rust-fullstack` or `rust-fullstack-single` now has
+  `"theme": { "mode": "light" }` and an entry (`main.tsx`) that hands the theme to MUI's
+  `ThemeProvider`, which draws what it drew before. A project created earlier is unchanged
+  until it adds the key. It then edits its own `main.tsx` once: import `ThemeProvider` from
+  `@mui/material` and `theme` from `./theme`, and wrap `<CssBaseline />` and `<App />`.
+
+  `formation upgrade` carries the template's new `main.tsx` into such a project and does not
+  change its config. Where the entry it wrote imports `./theme` and the config has no
+  `theme`, the run now says so, with the line to add: until it is added the app does not
+  compile.
+
+- 77e2326: A list is narrowed by a uuid.
+
+  `GET /messages?threadId=<uuid>` was a 422: a uuid was sorted by and never filtered by, so
+  "the messages of this thread" could not be asked. Now every top-level uuid field a client
+  sends, the record's key apart, narrows a list by its exact value, as text and whole
+  numbers do.
+
+  - A uuid is the number it spells. It is found in capitals and in small letters alike, by
+    the in-memory repositories and by Postgres, from TypeScript and from Rust.
+  - A value that is no uuid is a 422 at that parameter (`Must be a uuid`), answered before
+    any repository is asked. Postgres would have answered such a value with an error.
+  - The client's `<Name>Filter` type has the field, and the OpenAPI description has the
+    parameter, as `format: uuid`.
+  - The generated list page has no control for it. A key is nothing a person types, and the
+    control that picks a record by what it is called is not in the bar of filters yet.
+
+  Regenerate a resource to get it. A repository of your own has one more optional member in
+  its filter type to answer for.
+
+  A project created earlier also takes the template's new test with `formation upgrade`,
+  which `sync` alone does not write. Its `test/app.test.ts` (Rust: `tests/app.rs`) asks a
+  list for a value that is no uuid and expects an empty list. A uuid field that now narrows
+  a list answers that with a 422, so the old test fails for any resource that points at
+  another.
+
+- acff0ec: A project whose `web` section names an `app` gets a second module beside it,
+  `resource-map.tsx`: what the app is made of, for a screen that is no resource's own page.
+
+  `resources[name]` holds each resource's title and path, key, client maker, form, details,
+  pages, the fields its form is `given`, what it points at and whether it can be followed,
+  each typed as the resource's own files type it. `givenExactly(...fields)` names the
+  resources whose form is given those fields and no others. `Create` is a resource's form
+  with the save, the server's errors and the emptying done (not of what somebody typed since), and `DetailsOf` draws a record of
+  any resource from the pair `Create` answers with. A schema added to the config is in the
+  map after the next sync, with nothing written by hand.
+
+  It is a new file. `pages.tsx` does not import it and is written as it was.
+
+- dce0c57: A project refuses a write that a page of another site had a browser send. It took one
+  before, and this changes what a project answers, so read on before you sync.
+
+  A page on any site can have a browser send a `POST` to an address it knows: a form, or
+  `fetch` with `mode: "no-cors"`. The browser sends it with whatever it holds for that address.
+  With `"auth": "client-certificate"` that is the person's certificate, so the request arrived
+  as theirs, and the routes read its body as JSON whatever the request called it. A record was
+  made. A page cannot send `Content-Type: application/json` to another site without asking
+  first, and nothing here answers that asking, which is why the body came as `text/plain`.
+
+  Two rules refuse it now, each enough by itself, in TypeScript and in Rust alike, whichever
+  way a project asks who is calling.
+
+  **The routes read a body only under its own type.** A `POST`, `PUT` or `PATCH` with a body is
+  read as JSON only with `Content-Type: application/json` (any case, parameters such as
+  `charset` allowed), and a list's import as CSV only with `text/csv`. Anything else is
+  answered `415` before a byte of the body is read:
+
+  ```json
+  {
+    "error": "unsupported_media_type",
+    "message": "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json."
+  }
+  ```
+
+  That is what a project refuses now that it took before:
+
+  - a body with no `Content-Type` at all, which `curl -d` without `-H` does not send as JSON
+    (it says `application/x-www-form-urlencoded`), and which a script may have left out;
+  - `text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`;
+  - a type that ends in `+json`, such as `application/merge-patch+json`. A `PATCH` here is
+    taken as `application/json`.
+
+  The generated client, the pages and the import already send `application/json` and
+  `text/csv`, so an app made here is not changed by it. The OpenAPI document describes the
+  `415` on every operation with a body. A request is still refused for who is calling (`401`,
+  `403`) and for a record that is not there (`404`) before its type is asked.
+
+  This rule is generated code. An existing project gains it with `formation sync`.
+
+  **Where a browser's request arrives, a write from elsewhere is refused.** A request by any
+  method but `GET`, `HEAD` and `OPTIONS` is answered `403`, with `"error": "cross_site"` and a
+  sentence, where the browser says it comes from another site:
+
+  - with `Sec-Fetch-Site`, only `same-origin` and `none` pass. `same-site` does not: a sibling
+    under the same registered name is somebody else;
+  - with no `Sec-Fetch-Site` and an `Origin`, the `Origin` has to be the host the request was
+    addressed to (`Host`), under `http` or `https`;
+  - with neither, it passes. A program that is no browser sends neither, and is not what this
+    is about: `curl`, a script and another service go on as before.
+
+  It is the rule Go's `http.CrossOriginProtection` keeps. No setting turns it off, and there is
+  no list of other origins to let in: a page of another origin that is to write here calls
+  from its own server, or is served from this origin. It is kept by what serves the app
+  (`src/front.ts`, or `src/listen.rs` in a Rust project) and by the service's own listener
+  (`src/listen.ts`, `src/listen.rs`), from one writing of it: `src/cross-site.ts`, or
+  `src/cross_site.rs`. The two are held to one table of cases by their tests.
+
+  This rule is in files a project is created with, which `formation sync` does not write.
+  A project created before this has the first rule after a sync and not this one, until it is
+  upgraded:
+
+  ```bash
+  npx @formationjs/cli@latest upgrade --dry-run    # what would change, and what would not
+  npx @formationjs/cli@latest upgrade
+  ```
+
+  That adds `src/cross-site.ts` and its test (`src/cross_site.rs` and `tests/cross_site.rs`
+  in a Rust project), and takes the listener and what serves the app with the rule in them
+  (`src/listen.ts`, `src/front.ts`, `src/listen.rs`, `src/lib.rs`), merging where the
+  project edited one.
+
+  A resource can no longer be called `UNSUPPORTED`: the generated handlers now declare a
+  constant of that name, and `formation add` refuses it as it refuses `Record`
+  (`resource/name-reserved`).
+
+  One test of an existing Rust project fails after a sync alone:
+  `a_body_that_is_not_json_is_told_so` in `tests/app.rs` sends its broken body with no
+  `Content-Type`, and is now answered `415` where it expects `400`. The upgrade brings the
+  test as it is now. By hand, add `.header(header::CONTENT_TYPE, "application/json")` to its
+  request. An existing TypeScript project's own tests pass after a sync as they are.
+
+  The development server of a full-stack project gives no page of another origin leave to
+  ask (`cors: false` in the created `vite.config.ts`). Left as Vite has it, a page on another
+  port of the same machine could read the service's answers as whoever is developing. Nothing
+  deployed was affected. A project that exists gets this by `formation upgrade`.
+
+### Patch Changes
+
+- 68739c4: Full-stack apps: a request that names gzip more than once and refuses it once is sent the
+  file as it is. `Accept-Encoding: gzip, gzip;q=0` does not say which of the two was meant,
+  and the first naming settled it: the caller was sent the compressed copy. One refusal among
+  the namings is now a refusal, in the TypeScript web server and in the Rust one.
+- 37a0844: What formation draws before anybody chose a colour can be read, and a list's heading fits
+  a phone.
+
+  Three faults were seen in a browser, in an app made from the `fullstack` template with no
+  colour of its own. What formation writes by default is now held to WCAG 2, level AA, in
+  light and in dark: 4.5 to 1 for text.
+
+  **A dark page's red for an error.** After the next `formation sync`, the `theme.ts` of a
+  project whose `theme` says `"mode": "dark"` or `"mode": "system"` has a red of its own in
+  its dark palette:
+
+  ```ts
+  error: { main: "#f8857c", dark: "#f44336" }
+  ```
+
+  No token sets it, so it was MUI's own (`#f44336`), and that could not be read in two
+  places. The line under a field that says what is wrong with it, with the field's label,
+  was 3.13 to 1 in a dialog, and is 4.74. The word on "Remove" was white on that red at
+  3.68 to 1, and is black on the lighter one at 7.5, and at 5.18 under a pointer. `main` is
+  MUI's red held to the rule a `primary` of yours is held to on a dark page, so the two
+  cannot come apart. With `"mode": "system"` and no colour the module said
+  `colorSchemes: { light: true, dark: true }`, and now says what its dark scheme is. A
+  project with `"mode": "light"`, or no `mode`, is written as it was: MUI's red there is
+  4.98 to 1. For another red, make a theme of your own over the generated one
+  (`createTheme(theme, { ... })`), as for anything the tokens do not reach.
+
+  **A list page's heading.** After the next sync every `<Entity>ListPage.tsx` is written
+  again. The row that holds a page's heading and its buttons wraps, and so does the group
+  of buttons in it. At 390 pixels wide, a heading with Export, Import and New beside it
+  pushed the last button off the page and the page 43 pixels sideways. The buttons now go
+  under the heading, and under one another where they are wider than the page. Where they
+  fit on one row nothing moves. Under `shadcn` it is the same change, by `flex-wrap`.
+
+  **The page's own background.** A new project's `src/web/App.tsx` draws the page on the
+  theme's `background.default`, in light as it already did in dark. It drew a light page
+  on a grey of its own (`grey.50`), and MUI's blue, which every outlined and text button is
+  written in, was 4.41 to 1 there. On the theme's white it is 4.6. That file is the
+  project's own, written when the project is created and never by a sync, so a project made
+  before this keeps its grey. To have the change, make the frame's `sx` in `App.tsx` this:
+
+  ```tsx
+  <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
+  ```
+
+  A `primary` of your own is still written as you gave it on a light page, and nothing
+  checks it there.
+
+- The Rust templates build on `rust:1-slim` as it is today. The tag had moved on from the image the templates pinned.
+- acff0ec: `formation upgrade` keeps the range a project has for `@formationjs/cli`, where it used to write its own over it, and warns when that range leaves out the version that ran. `--cli` still sets another. It says of each file what became of it, lists every line of `package.json` it changed, and gives one path a line for what was deleted and not brought back. The command it suggests with `--from` holds every flag the project was created with, and for a project made from a checkout it says to run that checkout's. It says that `.formation/merged-from.json` has to be committed, as a created project's README now does.
+- Updated dependencies [acff0ec]
+- Updated dependencies [82c2bc5]
+- Updated dependencies [3d8b4cc]
+- Updated dependencies [acff0ec]
+- Updated dependencies [66d3be2]
+- Updated dependencies [1db256a]
+- Updated dependencies [acff0ec]
+- Updated dependencies [cb44b84]
+- Updated dependencies [aa8e72d]
+- Updated dependencies [fc723ef]
+- Updated dependencies [66d3be2]
+  - @formationjs/core@0.6.0
+
 ## 0.5.2
 
 ### Patch Changes
