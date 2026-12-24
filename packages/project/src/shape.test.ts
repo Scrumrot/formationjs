@@ -10,7 +10,7 @@ import { parseConfig, serializeConfig, withResource } from "./config.js";
 //
 // What needs the schema (is this name a field) or the stack (is a theme
 // written for this library) is asked where the project is generated, and is
-// `project-look.test.ts`'s in the CLI.
+// the `project-look-*.test.ts` files' in the CLI.
 
 const parse = (value: unknown) => parseConfig(JSON.stringify(value), "formation.config.json");
 

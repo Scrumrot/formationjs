@@ -126,7 +126,7 @@ const refusals = (result: RunResult): readonly (readonly [string, string, string
  * A project with everything a generated web side imports installed, but for
  * the library a cache is: that is installed nowhere, and is not until its
  * package has been approved. The files of a synced project are compiled as if
- * they were in it, from memory, as `project-look.test.ts` compiles a layout.
+ * they were in it, from memory, as `project-look.test-kit.ts` compiles a layout.
  */
 const EXAMPLE = join(REPOSITORY, "examples/golden-app-fullstack/");
 const AT = "unwritten-data";

@@ -45,8 +45,9 @@ import type { RunResult } from "./run.js";
 // it. Something that did would have it built with it, and
 // `scripts/check-packages.mjs` refuses a package that ships one.
 //
-// `project-data.test.ts`, `project-look.test.ts` and `project-web.test.ts`
-// are older than this file and keep helpers of their own, which differ.
+// `project-data.test.ts`, the `project-look-*.test.ts` files (with a kit of
+// their own, `project-look.test-kit.ts`) and `project-web.test.ts` are older
+// than this file and keep helpers of their own, which differ.
 
 export const fixture = (name: string): string =>
   fileURLToPath(new URL(`../../../examples/golden-api/schemas/${name}`, import.meta.url));
