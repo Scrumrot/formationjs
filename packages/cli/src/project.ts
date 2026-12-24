@@ -142,7 +142,8 @@ import type { PruneScope } from "./write.js";
  */
 
 // Partial, not exhaustive, like the adapter maps in `resource.ts`: a planned
-// API framework has no composer. `project.test.ts` pins the other direction.
+// API framework has no composer. `project-create.test.ts` pins the other
+// direction.
 export const appComposers: Readonly<Partial<Record<ApiFrameworkId, AppComposer>>> = {
   hono: composeHonoApp,
   express: composeExpressApp,

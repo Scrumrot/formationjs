@@ -12,7 +12,7 @@ import { builtIn, partIds, parts, readTemplate, templateIds, templates } from ".
 // A template that is not this package's own: what makes a directory one, and
 // everything a directory can get wrong on the way. That a project created
 // from such a directory is the project the same template creates from inside
-// the package is the CLI's test (packages/cli/src/project.test.ts).
+// the package is the CLI's test (packages/cli/src/project-template.test.ts).
 
 const available = templateIds.filter((id) => templates[id].status === "available");
 
