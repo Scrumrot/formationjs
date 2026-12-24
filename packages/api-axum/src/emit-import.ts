@@ -64,7 +64,7 @@ export const fileTypes = (names: RustNames): readonly string[] => [
   "",
   `/// Whether a request's \`Content-Type\` says its body is a file of records: whether`,
   `/// its type is \`${CSV_MEDIA_TYPE}\`, in any case and whatever parameters follow it. Any other`,
-  "/// body is a create's, read as JSON as it always was.",
+  "/// body is a create's, read as JSON where it says it is JSON (`sends_json`).",
   "pub fn sends_csv(content_type: Option<&str>) -> bool {",
   "content_type.is_some_and(|value| {",
   "value.split(';').next().unwrap_or_default().trim_matches([' ', '\\t']).eq_ignore_ascii_case(",

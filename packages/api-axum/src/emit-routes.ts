@@ -304,8 +304,14 @@ const fileOf = (names: RustNames): readonly string[] => [
 
 const bodyOf = (names: RustNames): readonly string[] => [
   "/// A request body as the handlers take one: read up to the limit they declare",
-  "/// and no further, as UTF-8 whatever a header claims, and parsed as JSON.",
-  "/// Whatever is wrong with it is a value, and theirs to answer.",
+  "/// and no further, as UTF-8 whatever a header claims of its letters, and",
+  "/// parsed as JSON. Whatever is wrong with it is a value, and theirs to answer.",
+  "///",
+  "/// Only a body the request says is JSON (`handlers::sends_json`). Any other is",
+  "/// not read at all, and is `Unsupported`: asked first, before a byte of it is",
+  "/// taken, so that a body a page of another site had a browser send, which",
+  "/// cannot be called JSON, is never parsed. axum's own `Json` asks the same of",
+  "/// a request, and answers one it refuses itself, in words of its own.",
   "///",
   "/// Nothing is read until this is awaited, and a route does not await it: it",
   "/// hands the handlers the future, and they wait for it only after they have",
@@ -324,6 +330,10 @@ const bodyOf = (names: RustNames): readonly string[] => [
   "/// in place of any the app has set for every route: this is the one the",
   "/// handlers declare.",
   `async fn body_of(mut request: Request) -> ${names.body} {`,
+  "if !handlers::sends_json(request.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
+  `return ${names.body}::Unsupported;`,
+  "}",
+  "",
   "DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);",
   "",
   "let bytes = match Bytes::from_request(request, &()).await {",
@@ -643,7 +653,7 @@ const handlersFor = (
       // The body is handed over unread: a future the handler waits for once it
       // knows the caller may go on, and never where it refuses first.
       // A body whose `Content-Type` is `text/csv` is a file of records, and any
-      // other is a create's, read as JSON as it always was.
+      // other is a create's, which `body_of` reads as JSON where it says it is.
       "let answer = if handlers::sends_csv(headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
       `handlers::create_from_csv(${caller}&*repository, file_of(request)).await`,
       "} else {",

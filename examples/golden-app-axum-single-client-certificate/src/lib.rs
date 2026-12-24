@@ -5,14 +5,15 @@
 //
 // `app` and everything under `resources` are generated: `formation sync`
 // writes them from `formation.config.json` and the schemas it names. This
-// file, `auth`, `database`, `listen`, `logging`, `settings` and `timeout` are
-// yours.
+// file, `auth`, `cross_site`, `database`, `listen`, `logging`, `settings` and
+// `timeout` are yours.
 //
 // So are `web`, the built app as this program serves it once it is told where
 // that is, and `told`, what the app is told where it runs.
 
 pub mod app;
 pub mod auth;
+pub mod cross_site;
 pub mod database;
 pub mod listen;
 pub mod logging;

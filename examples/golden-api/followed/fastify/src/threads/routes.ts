@@ -11,8 +11,10 @@ import {
   MAX_CSV_BYTES,
   TIMED_OUT,
   TOO_LARGE,
+  UNSUPPORTED,
   createThreadHandlers,
   sendsCsv,
+  sendsJson,
   unidentified,
 } from "./handlers";
 import type { Arrived, Audit, AuditEntry, Identify, ThreadAnswer } from "./handlers";
@@ -97,8 +99,15 @@ const outOfTime = (cause: unknown): boolean =>
  * `TIMED_OUT` for one the request ran out of time before reading, and
  * `MALFORMED` for one that is not JSON or was not sent: what each is answered
  * with is the handlers' to say.
+ *
+ * Only a body the request says is JSON (`sendsJson`). Any other is not read
+ * at all, and `UNSUPPORTED` is passed in its place: asked first, before a
+ * byte of it is taken, so that a body a page of another site had a browser
+ * send, which cannot be called JSON, is never parsed.
  */
 const bodyOf = async (payload: IncomingMessage): Promise<unknown> => {
+  if (!sendsJson(payload.headers["content-type"])) return UNSUPPORTED;
+
   try {
     const text = await textOf(payload);
 

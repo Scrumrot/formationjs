@@ -11,6 +11,7 @@ import {
   authentication,
   callerPath,
   createApp,
+  examples,
   grants,
   listable,
   memoryRepositories,
@@ -241,8 +242,22 @@ const RICHARD = "CN=ROE.RICHARD.R.0987654321,OU=STAFF,OU=PKI,OU=Example,O=Exampl
 /** What the proxy writes of a certificate of Jane's: a name, its value, the next name. */
 const JANES = [SUBJECT_HEADER, JANE, ISSUER_HEADER, PEOPLE];
 
+/** What a request was answered. */
+type Answered = Readonly<{ status: number; said: unknown }>;
+
 /** Asks who is calling, with header lines exactly as given, and reads the answer. */
-type Asking = (lines: readonly string[]) => Promise<Readonly<{ status: number; said: unknown }>>;
+type Asking = (lines: readonly string[]) => Promise<Answered>;
+
+/**
+ * Sends one request to what serves the app, with header lines exactly as
+ * given and this body where there is one, and reads the answer.
+ */
+type Sending = (
+  method: string,
+  path: string,
+  lines: readonly string[],
+  body?: string,
+) => Promise<Answered>;
 
 /** What both halves are told of the proxy's headers where the project is deployed. */
 const TOLD = {
@@ -255,7 +270,9 @@ const TOLD = {
  * is what the process that serves the app has for settings: the names of the
  * proxy's headers, unless a test says it was left without them.
  */
-const behindTheApp = async (told: Readonly<Record<string, string>> = TOLD): Promise<Asking> => {
+const sendingBehindTheApp = async (
+  told: Readonly<Record<string, string>> = TOLD,
+): Promise<Sending> => {
   const sending = sentOnFrom(told);
 
   if (sending.kind === "invalid") throw new Error(sending.problems.join("\n"));
@@ -300,33 +317,46 @@ const behindTheApp = async (told: Readonly<Record<string, string>> = TOLD): Prom
 
   const { port } = server.address() as AddressInfo;
 
-  return (lines) =>
+  return (method, path, lines, body) =>
     new Promise((resolve, reject) => {
       request(
         {
           host: "127.0.0.1",
           port,
-          path: `/api${callerPath ?? ""}`,
+          method,
+          path,
           agent: false,
           // Given as lines, nothing is joined and nothing is put in order:
           // `fetch` would make one header of two before they left.
-          headers: ["Host", "app.test", ...lines],
+          headers: [
+            "Host",
+            "app.test",
+            ...lines,
+            ...(body === undefined ? [] : ["Content-Length", String(Buffer.byteLength(body))]),
+          ],
         },
         (response) => {
           text(response).then(
-            (body) =>
+            (answer) =>
               resolve({
                 status: response.statusCode ?? 0,
                 // A Node that refuses a request itself says nothing after the head.
-                said: body === "" ? undefined : (JSON.parse(body) as unknown),
+                said: answer === "" ? undefined : (JSON.parse(answer) as unknown),
               }),
             reject,
           );
         },
       )
         .on("error", reject)
-        .end();
+        .end(body);
     });
+};
+
+/** The same, to ask who is calling and nothing else. */
+const behindTheApp = async (told: Readonly<Record<string, string>> = TOLD): Promise<Asking> => {
+  const sending = await sendingBehindTheApp(told);
+
+  return (lines) => sending("GET", `/api${callerPath ?? ""}`, lines);
 };
 
 describe.runIf(authentication !== undefined && callerPath !== undefined)(
@@ -409,6 +439,111 @@ describe.runIf(authentication !== undefined && callerPath !== undefined)(
       // after the head: the service's answer never is, here.
       expect(answer.status).toBe(431);
       expect(answer.said).not.toEqual(expect.objectContaining({ kind: "identified" }));
+    });
+  },
+);
+
+// ---- A write from another site -----------------------------------------------
+//
+// A certificate is not something a page sends. The browser shows it to
+// whatever stands in front of this app for every request it makes there,
+// whichever page had it make the request, and the proxy writes its headers
+// on that request as on any other. So a page on some other site, open in
+// the browser of somebody the service knows, can have that browser send a
+// write here, and what arrives says it is theirs.
+//
+// A browser can be had to send two things across sites without asking
+// first: a form, and a request that reads no answer (`fetch` with
+// `mode: "no-cors"`). Either carries a body of the page's choosing, under
+// one of three types, none of them JSON. And a browser says of every such
+// request where it comes from: `Sec-Fetch-Site`, and `Origin`.
+//
+// Two things refuse it, each by itself. What serves the app takes no write
+// a browser says is from another site (`src/cross-site.ts`), and the
+// generated routes read a body as JSON only when it says it is JSON. These
+// send what such a page would have a browser send, through what serves the
+// app, with the proxy's lines on it, and ask afterwards what the service
+// holds.
+
+/** A resource whose example can be created, and listed to see whether it was. */
+const made = examples.find(
+  ({ resource, operations }) => operations.includes("create") && listable.includes(resource),
+);
+
+/** What a browser writes on a request a page of another site had it send. */
+const FROM_ELSEWHERE = ["Origin", "https://elsewhere.example", "Sec-Fetch-Site", "cross-site"];
+
+describe.runIf(authentication !== undefined && made !== undefined)(
+  "a write that a page of another site had the browser send",
+  () => {
+    const path = `/api/${made?.resource ?? ""}`;
+    const body = JSON.stringify(made?.bodies.create);
+    /** How many records the service holds, asked as Jane. */
+    const held = async (sending: Sending): Promise<unknown> =>
+      ((await sending("GET", path, JANES)).said as Readonly<{ total?: unknown }>).total;
+
+    it("is taken when the app's own page sends it, which is what the rest are compared with", async () => {
+      const sending = await sendingBehindTheApp();
+      const answer = await sending(
+        "POST",
+        path,
+        [...JANES, "Sec-Fetch-Site", "same-origin", "Content-Type", "application/json"],
+        body,
+      );
+
+      expect(answer.status).toBe(201);
+      expect(await held(sending)).toBe(1);
+    });
+
+    it("is refused by what serves the app, with the certificate's lines on it, and makes no record", async () => {
+      const sending = await sendingBehindTheApp();
+      // As `fetch(url, { method: "POST", mode: "no-cors", credentials:
+      // "include", body })` sends it: a body that reads as JSON, called text.
+      const answer = await sending(
+        "POST",
+        path,
+        [...JANES, ...FROM_ELSEWHERE, "Content-Type", "text/plain;charset=UTF-8"],
+        body,
+      );
+
+      expect({ status: answer.status, held: await held(sending) }).toEqual({
+        status: 403,
+        held: 0,
+      });
+      expect(answer.said).toMatchObject({ error: "cross_site" });
+    });
+
+    it("is refused by what serves the app whatever it calls its body", async () => {
+      const sending = await sendingBehindTheApp();
+      const answer = await sending(
+        "POST",
+        path,
+        [...JANES, ...FROM_ELSEWHERE, "Content-Type", "application/json"],
+        body,
+      );
+
+      expect({ status: answer.status, held: await held(sending) }).toEqual({
+        status: 403,
+        held: 0,
+      });
+    });
+
+    it("is refused by the routes for what it calls its body, were it to get past what serves the app", async () => {
+      const sending = await sendingBehindTheApp();
+      // What a browser too old to say where a request comes from would send:
+      // the same body under the same type, and neither header.
+      const answer = await sending(
+        "POST",
+        path,
+        [...JANES, "Content-Type", "text/plain;charset=UTF-8"],
+        body,
+      );
+
+      expect({ status: answer.status, held: await held(sending) }).toEqual({
+        status: 415,
+        held: 0,
+      });
+      expect(answer.said).toMatchObject({ error: "unsupported_media_type" });
     });
   },
 );

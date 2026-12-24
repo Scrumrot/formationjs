@@ -214,6 +214,7 @@ import {
   authorityInCompose,
   besideCluster,
   callerFault as callerFaultOf,
+  elsewhereFault as elsewhereFaultOf,
   identityFilledIn,
   identityMistold,
   keysBesideOf,
@@ -961,6 +962,15 @@ const pageFault = (base) => (front || single ? pageFaultOf(SIGN_IN, base) : unde
 const callerFault = (base, api) => callerFaultOf(SIGN_IN, base, api);
 
 /**
+ * What is wrong with what a program answers a write that a page of another
+ * site had a browser send, at `base` with its API under `api`, or nothing
+ * (`sign-ins.mjs`). Sent as somebody the program lets in, three ways, and
+ * none may be taken. Asked of every project, whoever it asks: a browser's
+ * request arrives at each of them.
+ */
+const elsewhereFault = (base, api) => elsewhereFaultOf(SIGN_IN, base, api);
+
+/**
  * `cargo run`, with settings, until it listens or has ended. What comes back
  * is which, and a way to stop it. A program that is listening says where,
  * and one that ended says what it ended with and everything it had said.
@@ -1066,6 +1076,12 @@ await step(
       const caller = await callerFault(base, "");
 
       if (caller !== undefined) return caller;
+
+      // And a write from another site, which it refuses and stores nothing
+      // of: the list below is asked after it.
+      const elsewhere = await elsewhereFault(base, "");
+
+      if (elsewhere !== undefined) return elsewhere;
 
       const created = await ask(`${base}/tasks`, { method: "POST", headers: writing, body: task });
       const listed = await ask(`${base}/tasks`, { headers: somebody });
@@ -1418,6 +1434,11 @@ if (docker.status !== 0) {
 
       if (caller !== undefined) return caller;
 
+      // And a write from another site, as the image runs: refused.
+      const elsewhere = await elsewhereFault(`http://127.0.0.1:${port}`, API);
+
+      if (elsewhere !== undefined) return elsewhere;
+
       const user = sh("docker", ["exec", container, "id", "-u"]).stdout.trim();
 
       if (user === "0" || user === "") return `it runs as user "${user}"`;
@@ -1764,6 +1785,20 @@ if (docker.status !== 0) {
         const handedOn = front ? await callerFault(appAddress(), "/api") : undefined;
 
         if (handedOn !== undefined) return `through what serves the app: ${handedOn}`;
+
+        // A write that a page of another site had a browser send, as
+        // somebody the service lets in. Of the program a browser's request
+        // arrives at: what serves the app, where that is a program of its
+        // own, which is what has to refuse it, since the service behind is
+        // told nothing of where a request came from. And of the service
+        // itself, which refuses the same wherever it is reached.
+        const elsewhere = front ? await elsewhereFault(appAddress(), "/api") : undefined;
+
+        if (elsewhere !== undefined) return `through what serves the app: ${elsewhere}`;
+
+        const elsewhereDirect = await elsewhereFault(address(), API);
+
+        if (elsewhereDirect !== undefined) return elsewhereDirect;
 
         // The record, written the way the app writes one where there is an
         // app: to what serves it, under `/api`. With a server of its own
@@ -2137,6 +2172,11 @@ if (docker.status !== 0) {
       const caller = await callerFault(base, API);
 
       if (caller !== undefined) return `through the Service: ${caller}\n${state()}`;
+
+      // And a write from another site, as somebody they let in: refused.
+      const elsewhere = await elsewhereFault(base, API);
+
+      if (elsewhere !== undefined) return `through the Service: ${elsewhere}\n${state()}`;
 
       const created = await ask(`${base}${TASKS}`, {
         method: "POST",

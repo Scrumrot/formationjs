@@ -954,6 +954,27 @@ app has been run behind one real proxy, AWS's load balancer, with certificates m
 the purpose (below, under what was applied to AWS). The service alone has not, and
 nothing has been run with a real card: the tests stand where the proxy would be.
 
+A certificate is shown by the browser whichever page had the request sent, so with this
+way of asking a page on another site could have a signed-in person's browser write a
+record: a form, or `fetch` with `mode: "no-cors"`, with the body called `text/plain`. A
+created project refuses that twice over, whichever way it asks who is calling, and either
+refusal is enough by itself. Where a browser's request arrives (`src/front.ts` in a whole
+app, and the service's own listener, `src/listen.ts` or `src/listen.rs`), a request by
+any method but `GET`, `HEAD` and `OPTIONS` is answered `403` where the browser says it
+comes from elsewhere: a `Sec-Fetch-Site` that is not `same-origin` or `none` (`same-site`
+does not pass: a sibling of the site is somebody else), or, with no `Sec-Fetch-Site`, an
+`Origin` that is not the `Host` the request was addressed to. A request with neither is
+no browser's, and passes: `curl`, a script and another service go on as before. It is the
+rule Go's `http.CrossOriginProtection` keeps, written once in each language
+(`src/cross-site.ts`, `src/cross_site.rs`) and held to one table of cases by both. No
+setting turns it off, and there is no list of other origins to let in. And the generated
+routes read a body as JSON only under `Content-Type: application/json`, and a file of
+records only under `text/csv`: anything else is a `415` before the body is read, so the
+three types a page can send without asking first are not read at all. Each project's
+README has the cases under A write from another site. The first rule is in files a
+project is created with, so a project created before it has only the second after a
+sync, and both after `formation upgrade` (below).
+
 `rust-service` has the rules and both ways of asking. The rules are the same ones in
 the same config, generated into each resource's `handlers.rs` as a table of constants
 that every handler asks first, with the same `401`, `403` and `/whoami`.
@@ -1197,7 +1218,8 @@ else, since it is the part the internet reaches first. It serves the built app f
 list read once at start, so nothing a request names is looked up on the disk; hands
 `/api` to the service, which then needs no address a browser can reach; and sends the
 page with a Content-Security-Policy that has no `unsafe-inline` in it (MUI's styles are
-let in by a number made for each answer). What it hands the service is a short list of
+let in by a number made for each answer). A write that a browser says a page of another
+site had it send is answered `403` there and never handed on (Who may call it, above). What it hands the service is a short list of
 headers and no other: what says what a body is, the version a save names (`If-Match`,
 without which a save through the app would go over whatever is there), what says who is
 calling in that project
@@ -2520,9 +2542,14 @@ answered 422 at create.
   default by every repository. Only a field that every record must have and none of those
   fill is asked of your code, through one typed function (`managed`).
 - **Errors a form can show.** A rejected body answers 422 with each failing value's dotted
-  path (`lines.0.sku`), the same path a generated form binds that field by. A body that is
-  not JSON answers 400, and one over 100 kB (`MAX_BODY_BYTES` in `handlers.ts`) answers
-  413, on either framework.
+  path (`lines.0.sku`), the same path a generated form binds that field by. A body is
+  read only where the request says it is JSON (`Content-Type: application/json`, a
+  `charset` allowed), and a file of records only as `text/csv`: anything else answers 415
+  with a sentence, and is not read. That refuses a type ending in `+json` and a body with
+  no type, and it is half of what stops a page on another site writing a record through
+  somebody's browser (Who may call it, above). A body that says it is JSON and is not
+  answers 400, and one over 100 kB (`MAX_BODY_BYTES` in `handlers.ts`) answers 413, on
+  either framework.
 - **A client that cannot disagree with the server.** `client.ts` imports only types, and
   they are the server's own: the record from the model, an issue from the handlers. A
   reply's record is typed as it travels, as `<Name>Wire`: the record with every `Date` as

@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import type { Hono } from "hono";
 
+import { refusingElsewhere } from "./cross-site";
 import type { Serving } from "./settings";
 import { answeredWithin, closing, limitsOf, stoppedWithin } from "./timeout";
 
@@ -68,6 +69,12 @@ export const listen = (app: Hono, serving: Serving): Promise<Listening> =>
         });
       },
     );
+    // A write that a browser says a page of another site had it send is
+    // answered here, and the app never hears of it: see `src/cross-site.ts`.
+    // First, while the only thing listening is the app: what is listed below
+    // is listed ahead of this, and is asked of every request, refused or not.
+    refusingElsewhere(server);
+
     // How it stops, which is not left to Node's own `close`: that waits for
     // ever on a client that has not finished asking. See `stoppedWithin`, in
     // `src/timeout.ts`.

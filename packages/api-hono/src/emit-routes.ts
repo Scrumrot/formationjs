@@ -329,8 +329,15 @@ const bodyOf: readonly string[] = [
   " *",
   " * A body some middleware of the app's has already read cannot be read again.",
   " * Hono kept what was read, so that is used, under whatever limit applied then.",
+  " *",
+  " * Only a body the request says is JSON (`sendsJson`). Any other is not read",
+  " * at all, and `UNSUPPORTED` is passed in its place: asked first, before a",
+  " * byte of it is taken, so that a body a page of another site had a browser",
+  " * send, which cannot be called JSON, is never parsed.",
   " */",
   "const bodyOf = async (c: Context): Promise<unknown> => {",
+  `if (!sendsJson(c.req.header("Content-Type"))) return UNSUPPORTED;`,
+  "",
   "try {",
   "const text = c.req.raw.bodyUsed ? await c.req.text() : await textOf(c.req.raw.body);",
   "",
@@ -474,7 +481,7 @@ const routes = (
   // A body is handed over as a way of reading it. The handlers call it once
   // they know the caller may, so one who may not is refused with it unread.
   // A body whose `Content-Type` is `text/csv` is a file of records, and any other
-  // is a create's, read as JSON as it always was.
+  // is a create's, which `bodyOf` reads as JSON where it says it is JSON.
   create: [
     `app.post("/", async (c) =>`,
     "send(",
@@ -555,7 +562,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     `import { Hono } from "hono";`,
     `import type { Context } from "hono";`,
     "",
-    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
+    `import { ${[...(readsBody(resource) ? ["MALFORMED", "MAX_BODY_BYTES", ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), "TIMED_OUT", "TOO_LARGE", "UNSUPPORTED"] : []), ...(follows(resource) ? ["EVENT_HEADERS", "asksForEvents"] : []), server.names.handlersFactory, ...(supports(resource, "create") ? ["sendsCsv"] : []), ...(readsBody(resource) ? ["sendsJson"] : []), ...(guarded && recorded ? [UNIDENTIFIED] : [])].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${[...(recorded ? [ARRIVED_TYPE, AUDIT_TYPE] : follows(resource) ? [ARRIVED_TYPE] : []), ...(guarded && recorded ? [AUDIT_ENTRY_TYPE] : []), ...(follows(resource) ? [FOLLOWING_TYPE] : []), ...(guarded ? [IDENTIFY_TYPE] : []), follows(resource) ? server.names.followAnswerType : server.names.answerType].join(", ")} } from "./${server.handlersModule}";`,
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",

@@ -297,7 +297,7 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
       });
     });
 
-    it("is a body whose type is CSV in any case, and any other is a create's", async () => {
+    it("is a body whose type is CSV in any case, a create's where it is JSON, and not read under any other", async () => {
       const ask = await framework.serving(memoryRepositories(managed));
       const csv = async (type: string): Promise<Answer> => {
         const response = await ask("/products", {
@@ -313,7 +313,16 @@ describe.each(FRAMEWORKS)("$name", (framework) => {
         status: 422,
         body: { issues: [{ row: 1, path: "nothing" }] },
       });
-      expect(await csv("text/plain")).toEqual({ status: 400, body: { error: "malformed" } });
+      // Called JSON it is a create's body, and this one is not JSON.
+      expect(await csv("application/json")).toEqual({ status: 400, body: { error: "malformed" } });
+      // Called anything else it is not read: one of the three types a page
+      // of another site can send without asking first, and no type at all.
+      expect(await csv("text/plain")).toMatchObject({
+        status: 415,
+        body: { error: "unsupported_media_type" },
+      });
+      expect(await csv("multipart/form-data")).toMatchObject({ status: 415 });
+      expect(await csv("")).toMatchObject({ status: 415 });
     });
 
     it("stores every record of a file or none of them", async () => {

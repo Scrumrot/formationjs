@@ -168,13 +168,55 @@ describe("the paths follow the operations", () => {
 
     // A list answers 422 too: a query parameter it does not have is refused.
     expect(statusesOf(collection, "get")).toEqual(["200", "422"]);
-    expect(statusesOf(collection, "post")).toEqual(["201", "400", "413", "422"]);
+    expect(statusesOf(collection, "post")).toEqual(["201", "400", "413", "415", "422"]);
     expect(statusesOf(one, "get")).toEqual(["200", "404"]);
     // What writes over a record can be held to a version of it: 412 where it
     // is not that one, and 409 where it was written to each time.
-    expect(statusesOf(one, "put")).toEqual(["200", "400", "404", "409", "412", "413", "422"]);
-    expect(statusesOf(one, "patch")).toEqual(["200", "400", "404", "409", "412", "413", "422"]);
+    expect(statusesOf(one, "put")).toEqual([
+      "200",
+      "400",
+      "404",
+      "409",
+      "412",
+      "413",
+      "415",
+      "422",
+    ]);
+    expect(statusesOf(one, "patch")).toEqual([
+      "200",
+      "400",
+      "404",
+      "409",
+      "412",
+      "413",
+      "415",
+      "422",
+    ]);
     expect(statusesOf(one, "delete")).toEqual(["204", "404", "409", "412"]);
+  });
+
+  it("says what a body has to be called to be read, with the sentence the answer carries", () => {
+    const { collection, one } = paths([field("total", text)]);
+    const described = (item: unknown, method: string): string =>
+      JSON.stringify(
+        (
+          item as Readonly<
+            Record<string, Readonly<{ responses: Readonly<Record<string, unknown>> }>>
+          >
+        )[method]?.responses["415"],
+      );
+
+    // A create names both types it takes, and a replace the one.
+    expect(described(collection, "post")).toContain("neither `application/json` nor `text/csv`");
+    expect(described(one, "put")).toContain("was not `application/json`");
+    expect(described(one, "put")).not.toContain("text/csv");
+    expect(described(one, "patch")).toBe(described(one, "put"));
+    ["post", "put"].forEach((method) => {
+      const said = described(method === "post" ? collection : one, method);
+
+      expect(said).toContain('"error":{"const":"unsupported_media_type"}');
+      expect(said).toContain('"required":["error","message"]');
+    });
   });
 
   it("says which version a record is, and where one is sent back", () => {
@@ -216,7 +258,14 @@ describe("the paths follow the operations", () => {
   it("says a create can conflict only when the client chooses the key", () => {
     const minted = paths([field("sku", text)], { key: "sku" });
 
-    expect(statusesOf(minted.collection, "post")).toEqual(["201", "400", "409", "413", "422"]);
+    expect(statusesOf(minted.collection, "post")).toEqual([
+      "201",
+      "400",
+      "409",
+      "413",
+      "415",
+      "422",
+    ]);
     // A key the server mints cannot already be taken.
     expect(statusesOf(paths([field("total", text)]).collection, "post")).not.toContain("409");
   });

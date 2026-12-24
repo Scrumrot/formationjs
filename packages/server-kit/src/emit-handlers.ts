@@ -154,6 +154,27 @@ export { CSV_LIMIT } from "./emit-import.js";
 /** The media type a list is asked for as CSV by, and answered in. */
 export const CSV_MEDIA_TYPE = "text/csv";
 
+/** The one media type a body is read as JSON under: see `jsonRequestHelpers`. */
+export const JSON_MEDIA_TYPE = "application/json";
+
+/** What a body that was not read for what it was called is refused by, in every output. */
+export const UNSUPPORTED_ERROR = "unsupported_media_type";
+
+/**
+ * The sentence such a body is refused with (415), in every output: what was
+ * wrong and what to send. `both` is whether the route's resource also takes
+ * a file of records, which is then named too.
+ *
+ * It is the one refusal of a body that carries a sentence. The others are
+ * about what a body holds, and whoever wrote the body can read the word. This
+ * one is met by somebody with a body that is right, sent by hand: `curl -d`
+ * calls it a form unless it is told otherwise.
+ */
+export const unsupportedMessage = (both: boolean): string =>
+  `The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: ${JSON_MEDIA_TYPE}${
+    both ? `, or a file of records, with Content-Type: ${CSV_MEDIA_TYPE}` : ""
+  }.`;
+
 /**
  * The columns of a list answered as CSV: a record's top-level fields, in the
  * order its JSON has them. A key formation adds comes first, as it does in a
@@ -337,6 +358,10 @@ const problemType = (
           `Readonly<{ error: "malformed" }>`,
           `Readonly<{ error: "timed_out" }>`,
           `Readonly<{ error: "too_large" }>`,
+          // The one refusal that carries a sentence: it is what somebody who
+          // sent a body by hand (`curl -d`, which calls it a form) is told,
+          // and the word alone does not say what to send.
+          `Readonly<{ error: "${UNSUPPORTED_ERROR}"; message: string }>`,
         ]
       : []),
     ...(refusesRequests(resource)
@@ -381,7 +406,7 @@ const problemStatuses = (
   ...(readsBody(resource) ? [408] : []),
   ...(conflicts(resource) ? [409] : []),
   ...(conditional(resource) ? [412] : []),
-  ...(readsBody(resource) ? [413] : []),
+  ...(readsBody(resource) ? [413, 415] : []),
   ...(refusesRequests(resource) ? [422] : []),
 ];
 
@@ -1965,6 +1990,8 @@ const helpers = (resource: Resource, names: ServerNames): readonly string[] => [
         " */",
         `export const TIMED_OUT = Symbol("timed_out");`,
         "",
+        ...jsonRequestHelpers(names, takesCsv(resource)),
+        "",
         `const NOT_JSON: ${names.answerType} = { status: 400, body: { error: "malformed" } };`,
         `const OVER_LIMIT: ${names.answerType} = { status: 413, body: { error: "too_large" } };`,
         `const OUT_OF_TIME: ${names.answerType} = { status: 408, body: { error: "timed_out" } };`,
@@ -2648,6 +2675,69 @@ const unidentified = (resource: Resource, audited: Audited | undefined): readonl
   "});",
 ];
 
+/**
+ * What a binding asks of a request before it reads its body as JSON, exported
+ * from the handlers module so that every binding asks the same thing, and what
+ * it passes in place of a body it did not read.
+ *
+ * A body is JSON where the request says so, and is read as nothing else. It
+ * used to be read as JSON whatever it was called. A page on any site can have
+ * a browser send a body of its choosing to an address it knows, with whatever
+ * the browser holds for that address (a certificate, a cookie), as long as
+ * the body goes under one of three types: `text/plain`,
+ * `application/x-www-form-urlencoded` and `multipart/form-data`. Text that
+ * reads as JSON is easily sent as the first. Any other type has the browser
+ * ask the server first (a preflight), which nothing generated here answers. So
+ * a route that reads only what is called `application/json` cannot be written
+ * to by a page of another site. It is one of two things that each refuse such
+ * a write: the other is where a browser's request arrives, in a project
+ * (`src/cross-site.ts`).
+ *
+ * Only `application/json` itself, with whatever parameters (a `charset`).
+ * Not a type that ends in `+json`: every one of those is some other format's
+ * name for itself (`application/merge-patch+json` says how a body is applied,
+ * and a PATCH here does not apply one that way), and the generated client
+ * sends the one type.
+ *
+ * `both` is whether a create also takes a file of records, which the
+ * sentence of the refusal then names too.
+ */
+const jsonRequestHelpers = (names: ServerNames, both: boolean): readonly string[] => [
+  "/**",
+  " * Whether a request's `Content-Type` says its body is JSON: whether its type is",
+  " * `application/json`, in any case and whatever parameters follow it. A body is",
+  " * read as JSON under that and under nothing else: not under no type at all, not",
+  " * under one that ends in `+json`, and not under the three a browser will send",
+  " * for a page of another site without asking the server first (`text/plain`,",
+  " * `application/x-www-form-urlencoded`, `multipart/form-data`). That is what",
+  " * this is for: a page of another site cannot have somebody's browser write",
+  " * here with what the browser holds for this address.",
+  " *",
+  " * A header that holds anything but printable ASCII, spaces and tabs is read as",
+  " * none, as an `Accept` is: the Rust output cannot read such a header as text.",
+  " */",
+  "export const sendsJson = (contentType: string | undefined): boolean =>",
+  "contentType !== undefined &&",
+  String.raw`/^[\t\x20-\x7e]*$/.test(contentType) &&`,
+  String.raw`(contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() ===`,
+  `"${JSON_MEDIA_TYPE}";`,
+  "",
+  "/**",
+  " * What a binding passes in place of a body it did not read, because the request",
+  " * did not say it was JSON (`sendsJson`). It asks before it reads, so nothing of",
+  " * such a body is parsed, counted or held.",
+  " */",
+  `export const UNSUPPORTED = Symbol("${UNSUPPORTED_ERROR}");`,
+  "",
+  `const NOT_SAID_JSON: ${names.answerType} = {`,
+  "status: 415,",
+  "body: {",
+  `error: "${UNSUPPORTED_ERROR}",`,
+  `message: ${JSON.stringify(unsupportedMessage(both))},`,
+  "},",
+  "};",
+];
+
 /** Binds `id` from the text in the URL, answering 404 first when it cannot be a key. */
 const readKey: readonly string[] = [
   "const id = keyOf(raw);",
@@ -2658,9 +2748,10 @@ const readKey: readonly string[] = [
 
 /**
  * Reads the body, and answers one the binding could not hand over, from the
- * marker it passed instead. The time is asked about first, and then the size:
- * a binding that stopped reading, at the moment or at the limit, has no way to
- * know whether the rest would have been JSON.
+ * marker it passed instead. What the request called its body is asked about
+ * first: one that did not say it was JSON was not read at all. Then the time,
+ * and then the size: a binding that stopped reading, at the moment or at the
+ * limit, has no way to know whether the rest would have been JSON.
  *
  * It is read here and no sooner. A handler is handed a way of reading the
  * body (`sent`) and not the body, and every line emitted ahead of this one
@@ -2671,6 +2762,8 @@ const readKey: readonly string[] = [
 const readBody: readonly string[] = [
   "const body = await sent();",
   "",
+  // First: of such a body nothing was read, so nothing else is known of it.
+  "if (body === UNSUPPORTED) return NOT_SAID_JSON;",
   "if (body === TIMED_OUT) return OUT_OF_TIME;",
   "if (body === TOO_LARGE) return OVER_LIMIT;",
   "if (body === MALFORMED) return NOT_JSON;",
@@ -3905,9 +3998,10 @@ export const emitHandlers = (
           " * and before the repository is asked anything. Whatever refuses a request",
           " * without its body does so with the body unread. One that could not be",
           " * handed over resolves as what was wrong with it, and is answered:",
-          " * `MALFORMED` for one that was not JSON (400), `TOO_LARGE` for one over",
-          " * `MAX_BODY_BYTES` (413), `TIMED_OUT` for one the request ran out of time",
-          " * before reading (408).",
+          " * `UNSUPPORTED` for one whose `Content-Type` did not say it was JSON, which",
+          " * was not read (415, see `sendsJson`), `MALFORMED` for one that was not JSON",
+          " * (400), `TOO_LARGE` for one over `MAX_BODY_BYTES` (413), `TIMED_OUT` for one",
+          " * the request ran out of time before reading (408).",
           " *",
           " * A 422 is for a body the schema rejects, and also for one it accepts that no",
           " * storage could hold. Both are refused before a repository is asked, so a",

@@ -245,6 +245,41 @@ try {
     `a request under /api reached the service as ${reached.method} ${reached.url}`,
   );
 
+  // A write that a browser says a page of another site had it send, with
+  // everything on it that says who is calling: answered by the front, and
+  // the service is never asked. What stands where the service would be
+  // answers whatever reaches it with 200, so a 403 that names the rule is
+  // the front's own, as built. So is the same from a sibling of this site.
+  const elsewhere = await fetch(`${base}/api/tasks`, {
+    method: "POST",
+    body: "{}",
+    headers: {
+      ...sent,
+      "content-type": "text/plain;charset=UTF-8",
+      origin: "https://elsewhere.example",
+      "sec-fetch-site": "cross-site",
+    },
+  });
+  const refusal = await elsewhere.json().catch(() => ({}));
+  const sibling = await fetch(`${base}/api/tasks`, {
+    method: "POST",
+    body: "{}",
+    headers: { ...sent, "sec-fetch-site": "same-site" },
+  });
+
+  expect(
+    elsewhere.status === 403 && refusal.error === "cross_site",
+    `a write a browser says is from another site was answered ${elsewhere.status} (${JSON.stringify(refusal).slice(0, 200)}), and not refused by the front`,
+  );
+  expect(
+    elsewhere.headers.get("x-content-type-options") === "nosniff",
+    "the front's refusal of a write from another site came without its fixed headers",
+  );
+  expect(
+    sibling.status === 403,
+    `a write a browser says is from a sibling of this site was answered ${sibling.status}`,
+  );
+
   // The service gone: the app still loads, and says of each request that the
   // service did not answer.
   await service.close();

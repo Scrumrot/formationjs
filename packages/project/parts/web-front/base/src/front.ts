@@ -12,6 +12,8 @@ import { request as overHttps } from "node:https";
 import { extname, join, relative, sep } from "node:path";
 import { gzipSync } from "node:zlib";
 
+import { REFUSED, REFUSED_STATUS, fromElsewhere } from "./cross-site";
+
 // What a browser's requests meet once the app is deployed: the built app, and
 // the way through to the service. `src/web-server.ts` is the entry point that
 // listens with this, and `npm run dev` does not use it at all (Vite serves the
@@ -23,11 +25,12 @@ import { gzipSync } from "node:zlib";
 // address a browser can reach, and one thing in front of this (an Ingress, a
 // load balancer) is the whole way in.
 //
-// Node's own modules and nothing else. It is the part of the project the
-// internet reaches first, so there is nothing in it that an audit has to
-// follow into somebody else's package.
+// Node's own modules and nothing else, but for one file beside this one
+// that imports nothing either (`src/cross-site.ts`). It is the part of the
+// project the internet reaches first, so there is nothing in it that an
+// audit has to follow into somebody else's package.
 //
-// Five things are decided here:
+// Six things are decided here:
 //
 //   - Nothing a request names is ever looked up on the disk. The built app is
 //     read once, when the process starts, and a request is answered from that
@@ -50,6 +53,12 @@ import { gzipSync } from "node:zlib";
 //     decides who is calling from them, and this must not be where two
 //     headers of one name turn into one. See "What the service is sent",
 //     below.
+//   - A write that a browser says a page of another site had it send goes
+//     no further: it is answered here, 403, and the service is never asked.
+//     A browser shows a certificate, and sends a cookie, with a request
+//     whichever page had it sent, so what would arrive at the service says
+//     it is from somebody who never asked for it. The rule, and what it
+//     goes by, is `src/cross-site.ts`.
 
 /** One file of the built app, as it will be sent. */
 export type BuiltFile = Readonly<{
@@ -507,10 +516,18 @@ const OF_THE_BODYS_END = ["content-length"];
  * Nothing else is, because nothing else is read. The generated routes answer
  * in one language whatever `Accept-Language` says, and compress nothing
  * whatever `Accept-Encoding` says. They read no
- * cookie, no `Origin` (the app and the service are one origin to a browser,
- * which is what `/api` is for), no `If-None-Match` nor the rest of
- * `If-Match`'s kin, and no `User-Agent`. A header that nothing reads is one only an attacker has a
+ * cookie, no `If-None-Match` nor the rest of `If-Match`'s kin, and no
+ * `User-Agent`. A header that nothing reads is one only an attacker has a
  * use for.
+ *
+ * Nor are `Origin` and `Sec-Fetch-Site`, which are read, and here: this
+ * server is what a browser's request reaches, and a write a browser says
+ * comes from another site is refused before anything is sent on
+ * (`src/cross-site.ts`). The service asks the same of a request that reaches
+ * it directly, and goes by the host the request is addressed to. Behind this
+ * server that is the service's own host, which is no page's origin: an
+ * `Origin` sent on by itself would have the service refuse every write a
+ * browser makes.
  *
  * Two that the routes do read are left off on purpose: `X-Request-Id` and
  * `X-Amzn-Trace-Id`, an id something in front gave a request. The routes
@@ -719,8 +736,8 @@ const bringsBody = (raw: readonly string[]): boolean => {
  * request, before anything is answered.
  *
  * Nearly every answer this server gives of its own is such a one: a write
- * to the app (405), too many header lines (431), a file, the page, its own
- * health. None of them reads what the request brought. And one handed on
+ * from another site (403), a write to the app (405), too many header lines
+ * (431), a file, the page, its own health. None of them reads what the request brought. And one handed on
  * from the service is, when the service refused before reading (401, 413),
  * which it says by closing its own connection to here. That closing is
  * about the connection between this server and the service, and is not
@@ -1056,6 +1073,14 @@ export const front =
     if (!settings.leaving() && bringsBody(request.rawHeaders)) closesEarly(request, response);
 
     Object.entries(ALWAYS).forEach(([name, value]) => response.setHeader(name, value));
+
+    // A write that a browser says a page of another site had it send, to
+    // whatever path: answered here, and the service is not asked. Ahead of
+    // every other answer, so that such a request is told this and learns
+    // nothing else of what is at the address. See `src/cross-site.ts`.
+    if (fromElsewhere(method, request.rawHeaders)) {
+      return sendJson(response, REFUSED_STATUS, REFUSED, head);
+    }
 
     switch (answer.kind) {
       case "passed":

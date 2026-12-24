@@ -198,11 +198,11 @@ checked, each by name:
 Beside `templates/` the package has `parts/`. A part is files that more than one of the
 CLI's templates are put together from, kept once:
 
-| Part        | What it holds                                                                                                                                                                                                                                              |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `web-app`   | The React app and how it is built and worked on: `index.html`, the Vite and TypeScript settings, `src/web/` with a `session.ts` for each way of signing in, `scripts/dev.mjs`, and with `oidc` an identity provider to develop against (`dev/`).           |
-| `web-front` | The Node program that serves the built app once it is deployed and hands `/api` to the service (`src/web-server.ts`, `src/front.ts`), what it tells the app in the page it serves (`src/front-settings.ts`), and the tests of both.                        |
-| `web-door`  | What puts the way in to a cluster in front of what serves the app and not in front of the service: the load balancer's target (`door.yaml`, `door-target.tf`) and, with `client-certificate`, the two `identity.yaml` about the proxy that checks callers. |
+| Part        | What it holds                                                                                                                                                                                                                                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `web-app`   | The React app and how it is built and worked on: `index.html`, the Vite and TypeScript settings, `src/web/` with a `session.ts` for each way of signing in, `scripts/dev.mjs`, and with `oidc` an identity provider to develop against (`dev/`).                                                            |
+| `web-front` | The Node program that serves the built app once it is deployed and hands `/api` to the service (`src/web-server.ts`, `src/front.ts`), the rule it refuses a write from another site by (`src/cross-site.ts`), what it tells the app in the page it serves (`src/front-settings.ts`), and the tests of each. |
+| `web-door`  | What puts the way in to a cluster in front of what serves the app and not in front of the service: the load balancer's target (`door.yaml`, `door-target.tf`) and, with `client-certificate`, the two `identity.yaml` about the proxy that checks callers.                                                  |
 
 A part is laid out as a template is, `base/` and a directory for each choice, and is read
 by the same code: a project created with `--auth oidc` gets `auth/oidc` of the template
@@ -421,6 +421,22 @@ serves some other way hands `axum::serve` the router as
 and answers as it should, and its entries have no `peer`, which the project's own tests
 notice (`tests/app.rs`, written against `listen.rs`). In TypeScript there is nothing to
 do: each binding reads the address off Node's socket.
+
+And one thing whatever a browser's request arrives at owes every route, in either
+language: it refuses a write that a browser says a page of another site had it send. The
+generated routes do half of that themselves (a body is read only under
+`application/json`, or `text/csv`). The other half is not theirs to do, because a
+program in front may not hand them `Origin` or `Sec-Fetch-Site`, and formation's own
+front does not. So it is kept where a request arrives: `src/cross-site.ts`
+(`fromElsewhere`, and `refusingElsewhere` for a server a framework made) and
+`src/cross_site.rs` (`refuses`, and `from_here_only` as a layer), which the service
+template's `listen` modules and the `web-front` part call. A template that listens some
+other way, or serves its app with something else, calls one of them before anything
+answers, for every method but `GET`, `HEAD` and `OPTIONS`. The two writings are held to
+one table of cases (`test/cross-site.test.ts`, `tests/cross_site.rs`), and a test of
+`@formationjs/project` holds the copies to each other. A project's own tests send such a
+write over a socket and count the records, so a listener that left the rule out fails
+them.
 
 Two things about `Identify` and `Caller` that an `auth` layer is written to, in either
 language:

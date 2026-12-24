@@ -128,8 +128,28 @@ describe("what a template is made of", () => {
   });
 
   it("the examples of each language are gone through by the job named for them", () => {
-    expect(blocks["golden-apps"]).toContain("run: pnpm golden:app\n");
+    expect(blocks["golden-apps"]).toContain("run: pnpm golden:app ${{ matrix.app }}\n");
     expect(blocks.rust).toContain("run: pnpm golden:app:rust\n");
+  });
+
+  // The TypeScript projects are gone through one to a runner, by name. A
+  // project the script makes and this list leaves out would be gone through
+  // by nobody, with every job green.
+  it("every project the script makes has a runner of its own, and so has the showcase", () => {
+    const script = readFileSync(new URL("./golden-app.mjs", import.meta.url), "utf8");
+    const made = [...script.matchAll(/^ {2,4}(?:\{ )?directory: "examples\/([a-z-]+)"/gm)].map(
+      ([, name]) => name,
+    );
+    const listed = [.../^ {10}- ([a-z-]+)$/gm[Symbol.matchAll](blocks["golden-apps"] ?? "")].map(
+      ([, name]) => name,
+    );
+
+    expect(made.length).toBeGreaterThan(6);
+    expect(listed).toEqual([...made, "showcase"]);
+    // What a project's own runner checks is that project's files and no other's.
+    expect(blocks["golden-apps"]).toContain(
+      "run: git diff --exit-code -- examples/${{ matrix.app }}\n",
+    );
   });
 });
 

@@ -1769,6 +1769,9 @@ async fn a_body_that_is_not_json_is_told_so() {
         let request = Request::builder()
             .method("POST")
             .uri(format!("/{}", example.resource))
+            // Called JSON, which is what has it read at all: one that is
+            // called anything else is refused for that, unread (415).
+            .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from("{ not json"))
             .expect("a request that can be built");
         let response = app
@@ -2007,6 +2010,22 @@ async fn every_attempt_to_change_a_record_is_put_on_record() {
         // of what such a record is read for. It made no record, so it names none.
         send(&app, "POST", &collection, Some(&json!([]))).await;
         expected.push(entry("create", None, 422));
+
+        // And so is one refused for what it called its body, which was not
+        // read: on record as the 415 it was answered with. (One refused for
+        // the site its page is of reaches no route, and is on no record:
+        // that is `listen::serve`'s, and this app is asked without it.)
+        answer_to(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri(&collection)
+                .header(header::CONTENT_TYPE, "text/plain;charset=UTF-8")
+                .body(Body::from(example.create.to_string()))
+                .expect("a request that can be built"),
+        )
+        .await;
+        expected.push(entry("create", None, 415));
 
         if has("read") {
             // Reading changes nothing. It leaves nothing either, unless the
@@ -5032,4 +5051,299 @@ async fn a_pool_with_a_connection_still_out_is_given_up_on_in_time() {
     // Given back, there is nothing left to wait for.
     drop(out);
     assert!(database::close(&pool, Duration::from_secs(5)).await);
+}
+
+// ---- A write from another site ---------------------------------------------
+//
+// A page on any site can have a browser send a write to an address it knows:
+// a form, or a request that reads no answer (`fetch` with `mode: "no-cors"`).
+// The browser sends it with whatever it holds for the address, a certificate
+// first of all: with `"auth": "client-certificate"` who is calling is nothing
+// the page has to know or send. Such a request carries a body of the page's
+// choosing under one of three types, none of them JSON, and the browser says
+// on it where it comes from (`Sec-Fetch-Site`, and `Origin`).
+//
+// Two things refuse it, each by itself, and these hold both, asked of this
+// service directly, where a browser can be pointed as at any address:
+//
+// - what the service listens with (`listen::serve`) takes no write that a
+//   browser says comes from another site (`src/cross_site.rs`, which
+//   `tests/cross_site.rs` holds case by case);
+// - the generated routes read a body as JSON only where it says it is JSON,
+//   and answer any other 415 with nothing read.
+
+/// What a browser writes on a request that a page of another site had it send.
+const FROM_ELSEWHERE: [(&str, &str); 2] = [
+    ("Origin", "https://elsewhere.example"),
+    ("Sec-Fetch-Site", "cross-site"),
+];
+
+/// What `fetch` calls a body of text it is given, with no type said.
+const AS_TEXT: &str = "text/plain;charset=UTF-8";
+
+/// One request over a connection of its own, with these header lines beside
+/// the ones a request cannot do without, and what it was answered: the
+/// status, and the body as JSON.
+async fn sent_over(
+    server: SocketAddr,
+    method: &str,
+    path: &str,
+    lines: &[(&str, &str)],
+    body: &str,
+) -> (u16, Value) {
+    let mut stream = TcpStream::connect(server)
+        .await
+        .expect("a server that takes connections");
+    let said: String = lines
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: app.test\r\nConnection: close\r\n{said}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .expect("a request that can be sent");
+
+    let (answer, _) = until_closed(&mut stream, Duration::from_secs(5))
+        .await
+        .expect("an answer, and then the connection closed");
+    let (head, said) = answer.split_once("\r\n\r\n").unwrap_or((&answer, ""));
+
+    (
+        head.split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .unwrap_or(0),
+        serde_json::from_str(said).unwrap_or(Value::Null),
+    )
+}
+
+/// Every example that can be created, and listed to see whether it was.
+fn made_and_listed() -> Vec<ResourceExample> {
+    app::examples()
+        .into_iter()
+        .filter(|example| {
+            example.operations.contains(&"create") && example.operations.contains(&"list")
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_write_that_a_page_of_another_site_had_a_browser_send_is_refused_and_stores_nothing() {
+    for example in made_and_listed() {
+        let server = listening(served()).await;
+        let path = format!("/{}", example.resource);
+        let body = example.create.to_string();
+        // The write, with these lines, and how many records there are after.
+        let written = async |lines: &[(&str, &str)]| {
+            let (status, said) = sent_over(server, "POST", &path, lines, &body).await;
+            let (_, listed) = sent_over(server, "GET", &path, &[], "").await;
+
+            (status, said["error"].clone(), listed["total"].clone())
+        };
+        let own = [
+            ("Sec-Fetch-Site", "same-origin"),
+            ("Content-Type", "application/json"),
+        ];
+
+        // From a page of this origin, and from what is no browser at all,
+        // which says neither header.
+        assert_eq!(written(&own).await, (201, Value::Null, json!(1)), "{path}");
+        assert_eq!(
+            written(&[("Content-Type", "application/json")]).await,
+            (201, Value::Null, json!(2)),
+            "{path}"
+        );
+        // As `fetch(url, { method: "POST", mode: "no-cors", credentials:
+        // "include", body })` sends it: a body that reads as JSON, called
+        // text.
+        assert_eq!(
+            written(&[FROM_ELSEWHERE[0], FROM_ELSEWHERE[1], ("Content-Type", AS_TEXT)]).await,
+            (403, json!("cross_site"), json!(2)),
+            "{path}"
+        );
+        // Whatever it calls its body: the listener does not ask.
+        assert_eq!(
+            written(&[
+                FROM_ELSEWHERE[0],
+                FROM_ELSEWHERE[1],
+                ("Content-Type", "application/json")
+            ])
+            .await,
+            (403, json!("cross_site"), json!(2)),
+            "{path}"
+        );
+        // From a sibling of this site too, which is somebody else.
+        assert_eq!(
+            written(&[
+                ("Sec-Fetch-Site", "same-site"),
+                ("Content-Type", "application/json")
+            ])
+            .await,
+            (403, json!("cross_site"), json!(2)),
+            "{path}"
+        );
+        // And where a browser says only where the page is, and that is not
+        // here: one too old for `Sec-Fetch-Site` still says `Origin` on a
+        // write.
+        assert_eq!(
+            written(&[FROM_ELSEWHERE[0], ("Content-Type", "application/json")]).await,
+            (403, json!("cross_site"), json!(2)),
+            "{path}"
+        );
+        // What gets past the listener, with neither header on it, is refused
+        // by the routes for what it calls its body, with nothing read.
+        assert_eq!(
+            written(&[("Content-Type", AS_TEXT)]).await,
+            (415, json!("unsupported_media_type"), json!(2)),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_body_that_does_not_say_it_is_json_is_not_read_as_json() {
+    for example in made_and_listed() {
+        let app = served();
+        let path = format!("/{}", example.resource);
+        // A write of this body under this type, or under none, in process.
+        let sent = async |method: &str, at: &str, kind: Option<&str>, body: &Value| {
+            let request = Request::builder().method(method).uri(at);
+            let request = match kind {
+                Some(kind) => request.header(header::CONTENT_TYPE, kind),
+                None => request,
+            }
+            .body(Body::from(body.to_string()))
+            .expect("a request that can be built");
+
+            answer_to(&app, request).await
+        };
+
+        // A form's three types, no type at all, and JSON under another name.
+        for kind in [
+            Some(AS_TEXT),
+            Some("application/x-www-form-urlencoded"),
+            Some("multipart/form-data"),
+            Some("application/merge-patch+json"),
+            Some("application/jsonx"),
+            None,
+        ] {
+            let answer = sent("POST", &path, kind, &example.create).await;
+
+            assert_eq!(
+                answer.status,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "{path}, sent as {kind:?}"
+            );
+            assert_eq!(
+                answer.body["error"],
+                json!("unsupported_media_type"),
+                "{path}, sent as {kind:?}"
+            );
+        }
+
+        assert_eq!(
+            send(&app, "GET", &path, None).await.body["total"],
+            json!(0),
+            "{path}"
+        );
+
+        // JSON said with a character set, in any case of letters, is JSON.
+        let created = sent(
+            "POST",
+            &path,
+            Some("Application/JSON; charset=utf-8"),
+            &example.create,
+        )
+        .await;
+
+        assert_eq!(created.status, StatusCode::CREATED, "{path}");
+
+        if !example.operations.contains(&"update") {
+            continue;
+        }
+
+        // And the same for a body that replaces a record, or changes one.
+        let one = address(&example, &created.body);
+
+        for method in ["PUT", "PATCH"] {
+            assert_eq!(
+                sent(method, &one, Some(AS_TEXT), &example.replace)
+                    .await
+                    .status,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "{method} {one}"
+            );
+        }
+
+        if example.operations.contains(&"read") {
+            assert_eq!(
+                send(&app, "GET", &one, None).await.body,
+                created.body,
+                "{one}"
+            );
+        }
+
+        assert_eq!(
+            sent("PUT", &one, Some("application/json"), &example.replace)
+                .await
+                .status,
+            StatusCode::OK,
+            "{one}"
+        );
+    }
+}
+
+// The routes' rule rests on one thing a browser does: a page of another site
+// that would send `application/json` has to ask first (`OPTIONS`, a
+// preflight), and goes on only where the answer names its origin. Nothing in
+// this project answers that way. Were something added that does (a CORS layer
+// with every origin let in), JSON would stop being a type that only this
+// app's own pages can send, and what the service listens with would be the
+// one refusal left. So this fails on the day that is added.
+#[tokio::test]
+async fn a_page_of_another_site_that_asks_first_is_given_no_leave_to_send_json() {
+    for example in made_and_listed() {
+        let app = served();
+        let path = format!("/{}", example.resource);
+        let lets = |answer: &Answer| -> Vec<String> {
+            answer
+                .headers
+                .keys()
+                .map(|name| name.as_str().to_string())
+                .filter(|name| name.starts_with("access-control-"))
+                .collect()
+        };
+        let asked = answer_to(
+            &app,
+            Request::builder()
+                .method("OPTIONS")
+                .uri(&path)
+                .header("origin", "https://elsewhere.example")
+                .header("sec-fetch-site", "cross-site")
+                .header("access-control-request-method", "POST")
+                .header("access-control-request-headers", "content-type")
+                .body(Body::empty())
+                .expect("a request that can be built"),
+        )
+        .await;
+        // Nor is an answer to a read one that a page elsewhere is let look at.
+        let listed = answer_to(
+            &app,
+            Request::builder()
+                .method("GET")
+                .uri(&path)
+                .header("origin", "https://elsewhere.example")
+                .body(Body::empty())
+                .expect("a request that can be built"),
+        )
+        .await;
+
+        assert_eq!(lets(&asked), Vec::<String>::new(), "{path}");
+        assert_eq!(lets(&listed), Vec::<String>::new(), "{path}");
+    }
 }

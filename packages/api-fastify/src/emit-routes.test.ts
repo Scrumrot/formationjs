@@ -93,7 +93,7 @@ describe("the operations decide what is emitted", () => {
     expect(writing).toContain("app.addContentTypeParser(");
     expect(writing).toContain('import type { IncomingMessage } from "node:http";');
     expect(writing).toContain(
-      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers, sendsCsv } from "./handlers";',
+      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, UNSUPPORTED, createOrderHandlers, sendsCsv, sendsJson } from "./handlers";',
     );
   });
 
@@ -109,6 +109,25 @@ describe("the operations decide what is emitted", () => {
       "await handlers.create(() => bodyOf(request.raw), arrival(request, reply))",
     );
     expect(writing).not.toContain("request.body");
+  });
+
+  // A body was read as JSON whatever the request called it, and a page of
+  // another site can have a browser send one as text. So the type is asked
+  // first, of every body, and one that is not called JSON is not read.
+  it("asks what a body is called before it reads one, and reads none that is not called JSON", () => {
+    const source = routes([field("total", text)]);
+    const reading = source.slice(source.indexOf("const bodyOf = "));
+
+    expect(reading).toContain(
+      'if (!sendsJson(payload.headers["content-type"])) return UNSUPPORTED;',
+    );
+    // Ahead of the read.
+    expect(reading.indexOf("UNSUPPORTED")).toBeGreaterThan(-1);
+    expect(reading.indexOf("UNSUPPORTED")).toBeLessThan(reading.indexOf("textOf(payload)"));
+    // And nothing parses JSON anywhere else in the module.
+    expect(source.slice(0, source.indexOf("const bodyOf = "))).not.toMatch(
+      /JSON\.parse\((?!body\))/,
+    );
   });
 
   it("promises a 409 of a create only where the client mints the key", () => {

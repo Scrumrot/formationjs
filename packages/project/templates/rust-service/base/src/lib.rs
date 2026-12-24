@@ -5,11 +5,12 @@
 //
 // `app` and everything under `resources` are generated: `formation sync`
 // writes them from `formation.config.json` and the schemas it names. This
-// file, `auth`, `database`, `listen`, `logging`, `settings` and `timeout` are
-// yours.
+// file, `auth`, `cross_site`, `database`, `listen`, `logging`, `settings` and
+// `timeout` are yours.
 
 pub mod app;
 pub mod auth;
+pub mod cross_site;
 pub mod database;
 pub mod listen;
 pub mod logging;

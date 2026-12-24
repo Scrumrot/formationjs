@@ -15,6 +15,8 @@
 //   SIGN_INS            each way of asking that is walked, and what a project
 //                       created that way is told, says and answers
 //   callerFault         who a program takes a caller for, at one address
+//   elsewhereFault      what a program answers a write that a page of
+//                       another site had a browser send, at one address
 //   pageFault           what a page is told about signing in
 //   readmeFault         that a README gives the lines the journey runs as
 //                       its own
@@ -371,6 +373,77 @@ export const callerFault = async (signIn, base, api) => {
   return page.status === 200 && page.text.toLowerCase().includes("<!doctype html")
     ? undefined
     : `/whoami at the root, where the app is, answered ${answered(page)} and not the app's page: ${page.text.slice(0, 200)}`;
+};
+
+/**
+ * What is wrong with what a program answers a write that a page of another
+ * site had a browser send, or nothing. Asked at `base`, with the API under
+ * `api`, of every project: one that asks nobody refuses such a write as the
+ * others do.
+ *
+ * Each write is sent as `signIn.somebody`, whom the program lets in, because
+ * that is the finding: a browser shows a certificate, and sends a cookie,
+ * for a request whichever page had it sent, so such a write arrives as
+ * somebody's. Three are sent, and none may be taken:
+ *
+ * - as `fetch(url, { method: "POST", mode: "no-cors", credentials: "include",
+ *   body })` sends one: text that reads as JSON, called text, from a page the
+ *   browser says is of another site. Refused where it arrives: 403, and
+ *   `cross_site`.
+ * - called JSON, from a sibling of this site. Refused there too.
+ * - the first again with what the browser says of it taken off, which is what
+ *   would be left to the routes. Refused by them for what it calls its body:
+ *   415, and `unsupported_media_type`.
+ *
+ * And the list holds as many records after as before, where it says how
+ * many. A status alone would also be what a program answers that stored the
+ * record and then said no.
+ */
+export const elsewhereFault = async (signIn, base, api) => {
+  const at = `${base}${api}/tasks`;
+  const body = JSON.stringify({ title: "Not this page's to write" });
+  const AS_TEXT = "text/plain;charset=UTF-8";
+  const held = async () => (await ask(at, { headers: signIn.somebody })).body?.total;
+  const written = (headers) =>
+    ask(at, { method: "POST", headers: { ...signIn.somebody, ...headers }, body });
+  const before = await held();
+  const sent = [
+    {
+      what: "from a page of another site, as text",
+      reply: await written({
+        "content-type": AS_TEXT,
+        origin: "https://elsewhere.example",
+        "sec-fetch-site": "cross-site",
+      }),
+      status: 403,
+      error: "cross_site",
+    },
+    {
+      what: "from a sibling of this site, as JSON",
+      reply: await written({ "content-type": "application/json", "sec-fetch-site": "same-site" }),
+      status: 403,
+      error: "cross_site",
+    },
+    {
+      what: "that says nothing of where it is from, as text",
+      reply: await written({ "content-type": AS_TEXT }),
+      status: 415,
+      error: "unsupported_media_type",
+    },
+  ];
+  const taken = sent.find(
+    ({ reply, status, error }) => reply.status !== status || reply.body?.error !== error,
+  );
+
+  if (taken !== undefined) {
+    return `a create ${taken.what}, with ${signIn.carrying ?? "nothing to say who sent it"}, was to be answered ${taken.status} (${taken.error}), and ${api}/tasks answered ${answered(taken.reply)}: ${taken.reply.text.slice(0, 200)}`;
+  }
+
+  const after = await held();
+
+  return typeof before !== "number" || after === before
+    ? undefined
+    : `${api}/tasks held ${before} before three writes it refused, and ${after} after`;
 };
 
 /**

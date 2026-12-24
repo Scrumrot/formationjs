@@ -28,15 +28,15 @@
     "README.md#What you get": "66dd481a91dd24b0"
   },
   "guides/projects.md": {
-    "packages/project/templates/fullstack/base/README.md#What is here": "ff55560fa3c11471",
+    "packages/project/templates/fullstack/base/README.md#What is here": "03f9cf56aa87bd15",
     "packages/project/templates/fullstack/base/README.md#Add a resource": "c532affd0f0613da",
     "packages/project/templates/fullstack/base/README.md#When a schema changes": "c74e5b204515d5d5",
     "packages/project/TEMPLATES.md#What a template is": "287a8028284b4bdf",
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources.md": {
-    "README.md#The server side": "f72d4233b4a1e5ac",
-    "skills/formation/reference/server.md#Generate an entity's server side": "82c6ca2406b10b28"
+    "README.md#The server side": "b4a85d5d20aa9460",
+    "skills/formation/reference/server.md#Generate an entity's server side": "23787079f7aedc20"
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "71729d35f3085dd6",
@@ -44,7 +44,7 @@
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
-    "README.md#Who may call it": "911b5f96e2efc52b",
+    "README.md#Who may call it": "1b0d039b9d4d6dec",
     "packages/project/templates/fullstack/base/README.md#Signing in": "e3defaa5ad1ee9b9",
     "packages/project/templates/fullstack/base/README.md#Who is calling": "f316387a7f6d0c41"
   },

@@ -69,9 +69,12 @@ export {
 export {
   CSV_LIMIT,
   CSV_MEDIA_TYPE,
+  JSON_MEDIA_TYPE,
   DECIMAL_PATTERN,
   DEFAULT_LIMIT,
   MAX_BODY_BYTES,
+  UNSUPPORTED_ERROR,
+  unsupportedMessage,
   MAX_LIMIT,
   WHOLE_PATTERN,
   emitHandlers,

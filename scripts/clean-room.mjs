@@ -123,6 +123,7 @@ import {
   authorityInCompose,
   besideCluster,
   callerFault,
+  elsewhereFault,
   identityFilledIn,
   identityMistold,
   keysBesideOf,
@@ -1502,10 +1503,15 @@ const journey = (variant) => {
           // that asks nobody. A create by nobody is among what is asked, and is
           // refused, so the count below is not changed by it.
           const caller = await callerFault(signIn, base, "");
+          // And what it answers a write that a page of another site had a
+          // browser send, as somebody it lets in: refused, three ways, and
+          // nothing stored, so the count below is not changed by it either.
+          const elsewhere = await elsewhereFault(signIn, base, "");
 
           return {
             expect: [
               [caller === undefined, caller],
+              [elsewhere === undefined, elsewhere],
               [health.status === 200 && health.body?.ok === true, answered("GET /health", health)],
               [
                 empty.status === 200 && empty.body?.total === 0,
@@ -2292,9 +2298,12 @@ const inContainers = (variant) => {
               const listed = await ask(`${base}/tasks`, as(somebody));
               // Who it takes a caller for, as the image runs.
               const caller = await callerFault(signIn, base, "");
+              // And a write from another site, as the image runs: refused.
+              const elsewhere = await elsewhereFault(signIn, base, "");
               const logs = await run(`docker logs ${mark}`, context);
 
               return verdict({ command: started.command, cwd: context, output: logs.output }, [
+                [elsewhere === undefined, elsewhere],
                 [health.status === 200, answered("GET /health", health)],
                 [created.status === 201, answered("POST /tasks", created)],
                 [listed.body?.total === 1, answered("GET /tasks", listed)],
@@ -2550,6 +2559,15 @@ const inContainers = (variant) => {
                     // browser where to sign in.
                     const caller = await callerFault(signIn, base, "");
                     const handedOn = await callerFault(signIn, frontBase, "/api");
+                    // A write that a page of another site had a browser
+                    // send, as somebody the service lets in. Through what
+                    // serves the app, which is where a browser's request
+                    // arrives in this project and what has to refuse it:
+                    // the service behind is told nothing of where a request
+                    // came from. And of the service directly, which refuses
+                    // the same by itself.
+                    const elsewhere = await elsewhereFault(signIn, frontBase, "/api");
+                    const elsewhereDirect = await elsewhereFault(signIn, base, "");
                     const shown = await pageFault(signIn, frontBase);
                     const logs = await run(`${compose} logs --no-color web`, context);
 
@@ -2574,6 +2592,8 @@ const inContainers = (variant) => {
                         ],
                         [caller === undefined, caller],
                         [handedOn === undefined, `through what serves the app: ${handedOn}`],
+                        [elsewhere === undefined, `through what serves the app: ${elsewhere}`],
+                        [elsewhereDirect === undefined, `of the server itself: ${elsewhereDirect}`],
                         [shown === undefined, shown],
                       ],
                       {},
@@ -2930,9 +2950,12 @@ const inContainers = (variant) => {
               // Who the servers take a caller for, through the Service.
               const caller = async () => {
                 const fault = await callerFault(signIn, base, "");
+                // And a write from another site, as somebody they let in.
+                const elsewhere = await elsewhereFault(signIn, base, "");
 
                 return held({ command: `GET ${base}/whoami`, cwd: context, output: "" }, [
                   [fault === undefined, `through the Service: ${fault}`],
+                  [elsewhere === undefined, `through the Service: ${elsewhere}`],
                 ]);
               };
 

@@ -174,6 +174,7 @@ newer.
 | `src/settings.rs`               | where it listens and how long a request is given, from settings            | you                                 |
 | `src/timeout.rs`                | what happens to a request that takes too long                              | you                                 |
 | `src/listen.rs`                 | serving connections: how long one has to ask, and how a stop goes          | you                                 |
+| `src/cross_site.rs`             | the rule that refuses a write a page of another site had sent              | you                                 |
 | `src/logging.rs`                | how what the server says about itself is written                           | you                                 |
 | `src/lib.rs`                    | the crate's modules                                                        | you                                 |
 | `.cargo/config.toml`            | what `cargo run` sets: this machine alone                                  | you                                 |
@@ -610,8 +611,8 @@ every caller for nobody, and the process says so when it starts. That is the saf
 for the two to disagree: a header the service was told of and this was not is a header
 the service is never sent. No `Authorization` is handed on, and no cookie. `SENT_ON` in
 `web/src/front.ts` is the first two, with why each is on the list and what was left
-off (no `Accept`, no `Origin`, no `User-Agent`: nothing the project is created with
-reads one). Where the body ends is not on a list at all. What serves the app says it to
+off (no `Accept`, no `User-Agent`: nothing the project is created with
+reads one). `Origin` and `Sec-Fetch-Site` are left off too: they are read here, to refuse a write from another site, and are nothing the service has to be told. Where the body ends is not on a list at all. What serves the app says it to
 the service itself, for every request, from how the body arrived: in chunks, or by its
 length. Left to what a request says of itself, a body can reach the service as a second
 request that nothing here read, with a certificate's subject written in it by the caller
@@ -2527,7 +2528,7 @@ for byte.
 What each operation answers is in `src/resources/<name>/handlers.rs`, which has no web
 framework in it. It is the same API formation generates in TypeScript, status for status
 and message for message: a 422 lists each failing value at its dotted path
-(`lines.0.sku`), a body that is not JSON is a 400, one over 100 kB a 413, a key already
+(`lines.0.sku`), a body that does not say it is JSON is a 415, one that says so and is not is a 400, one over 100 kB a 413, a key already
 taken a 409.
 
 ## Who is calling
@@ -2737,6 +2738,116 @@ answers `403` to a caller who holds none. The tests read the rules from `app::GR
 which is generated from the config, so a rule changed there is held to on the next run.
 `npm test`, in `web/`, holds the app to the same rules as the pages carry them: who is
 shown which page.
+
+## A write from another site
+
+A page on any site can have a browser send a write to an address it knows: a form, or
+`fetch` with `mode: "no-cors"`. The page reads no answer, and needs none. The browser
+sends the request with whatever it holds for that address. Where a project goes by a
+certificate, that is the person's certificate, which the browser shows whichever page
+asked, so the request arrives as theirs. Where it goes by a token, the token is in a
+header that only this app's own pages write, and a page elsewhere has none to send.
+
+This project refuses such a write whichever way it asks who is calling, in two places.
+Either is enough by itself.
+
+**Where a request arrives.** A request by any method but `GET`, `HEAD` and `OPTIONS` is
+answered `403` where a browser says it comes from somewhere else:
+
+| What the request carries             | What happens to it                                                                |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `Sec-Fetch-Site`                     | passes as `same-origin` or `none`. Refused as anything else, `same-site` included |
+| no `Sec-Fetch-Site`, and an `Origin` | passes where `Origin` is `http://` or `https://` and then the request's `Host`    |
+| neither                              | passes: no browser sent it                                                        |
+
+```json
+{
+  "error": "cross_site",
+  "message": "A browser sent this request for a page of another site, and it would change something here. A write is taken from this app's own pages, and from a program that is no browser."
+}
+```
+
+A browser writes both headers itself, and a page cannot set either. Every current browser sends `Sec-Fetch-Site` with every request to an address it reached over HTTPS, or on this machine, and `Origin` with every write wherever it is sent, so over plain HTTP it is the second line of the table that refuses. `same-site` is refused because a sibling under
+the same registered name (`other.example.com` beside `app.example.com`) is somebody else's
+page. A header sent twice is refused. A program that is no browser (`curl`, a script,
+another service) sends neither header and is taken as before: this stops a browser being
+used by a page, and a program with a certificate or a token of its own is the caller it
+says it is. It is the rule Go's `http.CrossOriginProtection` keeps.
+
+The rule is `refuses`, in `src/cross_site.rs`. `listen::serve` (`src/listen.rs`) asks it
+of every request on every connection, before the router, so a refused request reaches no
+route. A router asked without `listen::serve`, as most of `tests/app.rs` asks it, is not
+behind the rule: it is the listener's.
+
+No setting turns it off, and there is no list of other origins to let in. An app on
+another origin that is to write here calls from its own server, which sends no such
+header, or is served from this origin. To let an origin in all the same, let it go on
+ahead of both steps, in `refuses` in `src/cross_site.rs`: an exact match on the one `Origin`
+the request names, with its cases added to the test. `is_here` alone is not the place.
+It is asked only where a browser sends no `Sec-Fetch-Site`, and every current one sends
+it. A page there that sends JSON also needs its preflight answered, for that origin and
+no other.
+
+Two things it does not do. It does not compare the scheme: behind whatever ends TLS this
+program cannot know which one a request came by, so with no `Sec-Fetch-Site` a page at
+`http://` this host passes for one at `https://`. A browser that sends `Sec-Fetch-Site`
+calls that page `cross-site`, and it is refused. And it holds `Origin` to `Host` as
+text, so a proxy in front that rewrites `Host` has a write from a browser that sends no
+`Sec-Fetch-Site` refused. Have the proxy keep `Host`.
+
+**In this project a browser's request arrives at what serves the app**
+(`web/src/front.ts`), and that is where the rule matters most. It keeps the same rule,
+written once more in TypeScript (`fromElsewhere`, in `web/src/cross-site.ts`, and that
+is the copy an origin would be let in by), for every path and not `/api` alone, and
+answers the `403` itself, under the headers every answer of its carries: the service is
+never asked. It reads `Origin` and `Sec-Fetch-Site` and hands on neither, so the service
+behind it is told nothing of where a request came from, and takes what the front took.
+The service keeps the rule all the same, for whatever reaches it directly.
+
+While developing, the browser asks Vite's server, which passes `/api` on as the browser
+sent it, `Host` included (`web/vite.config.ts` says why `changeOrigin` is left unset). So
+a write from the app on `npm run dev` passes, and one from a page on another port of this
+machine is refused: another port is another origin.
+
+**In the routes.** A body is read as JSON only where the request says it is JSON:
+`Content-Type: application/json`, in any case of letters, with or without a parameter such
+as `charset`. A list that takes a file reads one only as `text/csv`. Anything else is
+answered `415`, before a byte of the body is read:
+
+```json
+{
+  "error": "unsupported_media_type",
+  "message": "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json."
+}
+```
+
+A page of another site can send a body under three types without asking first
+(`text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`), and none of
+them is read. To send `application/json` its browser asks here first (`OPTIONS`, a
+preflight), and nothing in this project answers that with leave to go on. So do not add a
+CORS package that lets every origin in: with one, the first rule is the only one left. A
+body with no `Content-Type` is refused too, and so is a type that ends in `+json`
+(`application/merge-patch+json`): a `PATCH` here is sent as `application/json`. Who is
+calling is still asked first, so a caller who is not let in is told `401` or `403`
+whatever they called the body.
+
+`curl -d` by itself calls its body `application/x-www-form-urlencoded`. Say what it is:
+
+```bash
+curl -X POST http://localhost:3000/tasks \
+  -H 'content-type: application/json' \
+  -d '{ "title": "Write the docs" }'
+```
+
+The generated client and the generated pages send `application/json` with every body, and
+`text/csv` with a file, so nothing made here is refused by it.
+
+**What is put on record.** A write the routes refuse for its type is on record like any
+other attempt, as the `415` it was answered with. A write refused where it arrives is
+not: no route was asked, so nothing was tried on a record, and nothing here writes a line
+about it.
+
+**What holds it.** `tests/cross_site.rs` holds the rule case by case, from one table of cases that the TypeScript templates' test reads too, so a service in either language answers a request alike, and asks a server that `listen::serve` started. `tests/app.rs` sends such writes to that server over a socket, counts the records afterwards, sends a body under each type that is not JSON, and asks as a page elsewhere would ask first. `web/test/cross-site.test.ts` holds the front's writing of the rule to the same table, `web/test/front.test.ts` asks what serves the app with something standing where the service is that counts what reaches it, and `web/test/in-front.test.tsx` sends the write through what serves the app to this service as `cargo build` left it, and counts the records.
 
 ## Who changed what
 
