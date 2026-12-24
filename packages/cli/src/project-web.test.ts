@@ -552,6 +552,96 @@ describe("a Rust project's web side, as its resources come and go", () => {
 // below changes where something is written or whether it is, which used to
 // put what was already written out of the run's reach: it stayed on disk and
 // was dropped from the record, so no later run removed it either.
+describe("a sync refused for files somebody changed, in both kinds of project", () => {
+  /** A line of somebody's own at the end of each file, and what the next sync says of each. */
+  const standingAfter = async (
+    root: string,
+    edited: readonly string[],
+  ): Promise<Readonly<Record<string, string>>> => {
+    await Promise.all(
+      edited.map(async (path) =>
+        writeFile(join(root, path), `${await readFile(join(root, path), "utf8")}// mine\n`, "utf8"),
+      ),
+    );
+
+    const synced = await executeSync(run, root);
+
+    expect([...(synced.blocked ?? [])].sort()).toEqual([...edited].sort());
+    // The config and the schemas are as they were: only the edits stand.
+    expect((synced.standing ?? []).filter((entry) => entry.moved)).toEqual([]);
+
+    return Object.fromEntries((synced.standing ?? []).map(({ path, belongs }) => [path, belongs]));
+  };
+
+  // The mark is set where a file is made, long before it is given a folder,
+  // a header and its imports' endings. Each of those makes the file again,
+  // and one that left the mark behind would call every screen a derived file.
+  it("says a page, a table, a record and a form draw, and nothing else of a TypeScript project does", () =>
+    inDirectory(async (directory) => {
+      const twin = await projectOf(directory, "twin", "service", "none", (config) => ({
+        ...config,
+        // With its imports ended, which is one more making of every file.
+        server: { ...config.server, imports: "js" },
+        web: TWIN_WEB,
+      }));
+
+      sound(await executeSync(run, twin.root));
+
+      const drawn = [
+        "TaskListPage.tsx",
+        "TaskListTable.tsx",
+        "TaskDetails.tsx",
+        "TaskDetailsPage.tsx",
+        "TaskForm/TaskForm.tsx",
+        "TaskForm/controls.tsx",
+      ].map((file) => `${TWIN_OUT}/tasks/${file}`);
+      const derived = [
+        ...[
+          "handlers.ts",
+          "routes.ts",
+          "repository.postgres.ts",
+          "client.ts",
+          "index.ts",
+          "useTaskListPage.ts",
+          "useTaskDetailsPage.ts",
+          "TaskForm/store.ts",
+          "TaskForm/schema.ts",
+          "TaskForm/index.ts",
+        ].map((file) => `${TWIN_OUT}/tasks/${file}`),
+        // What mounts the pages, and what maps them, are no page.
+        TWIN_PAGES,
+        TWIN_MAP,
+        "src/app.ts",
+      ];
+
+      expect(await standingAfter(twin.root, [...drawn, ...derived])).toEqual({
+        ...Object.fromEntries(drawn.map((path) => [path, "drawn"])),
+        ...Object.fromEntries(derived.map((path) => [path, "derived"])),
+      });
+    }));
+
+  it("says the same of a Rust project's web side, and of no file of the crate", () =>
+    inRustProject(async (project) => {
+      sound(await executeSync(run, project.root));
+
+      const drawn = ["TaskListPage.tsx", "TaskDetails.tsx", "TaskForm/TaskForm.tsx"].map(
+        (file) => `${WEB_OUT}/tasks/${file}`,
+      );
+      const derived = [
+        "src/resources/tasks/handlers.rs",
+        "src/resources/tasks/repository.rs",
+        `${WEB_OUT}/tasks/client.ts`,
+        `${WEB_OUT}/tasks/useTaskListPage.ts`,
+        PAGES,
+      ];
+
+      expect(await standingAfter(project.root, [...drawn, ...derived])).toEqual({
+        ...Object.fromEntries(drawn.map((path) => [path, "drawn"])),
+        ...Object.fromEntries(derived.map((path) => [path, "derived"])),
+      });
+    }));
+});
+
 describe("a Rust project's web side, as the config changes where it is written", () => {
   const removed = (result: RunResult): readonly string[] => withStatus(result, "removed");
   const MOVED = "web/src/generated";

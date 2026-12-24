@@ -143,6 +143,17 @@ describe("delivering generated files", () => {
       expect(await run({ files: next })).toEqual({
         kind: "blocked",
         edited: ["src/orders/table.sql"],
+        standing: [
+          {
+            path: "src/orders/table.sql",
+            // Formation's line goes, as "-", and the project's is what stands.
+            diff: "@@ -1 +1 @@\n--- regenerated\n+-- mine now",
+            belongs: "derived",
+            // What would be written is no longer what was: the run had a
+            // change of its own for this file.
+            moved: true,
+          },
+        ],
       });
       // The untouched file is not regenerated either: a new model beside an
       // old table is exactly the half-written state the rule exists to prevent.
@@ -195,6 +206,120 @@ describe("delivering generated files", () => {
         ".formation/manifest.json",
         "src/orders/model.ts",
         "src/orders/table.sql",
+      ]);
+    }));
+});
+
+describe("what stands in the way of a refused run", () => {
+  // Two files that draw, by their names. Only one is marked as drawing.
+  const PAGE = "export const OrderListPage = () => null;\n";
+  const TABLE_OF = "export const OrderListTable = () => null;\n";
+  const screens: readonly GeneratedFile[] = [
+    { path: "OrderListPage.tsx", content: PAGE, draws: true },
+    { path: "OrderListTable.tsx", content: TABLE_OF },
+  ];
+  const standing = (delivery: Delivery): unknown =>
+    delivery.kind === "blocked" ? delivery.standing : delivery.kind;
+
+  it("says a file draws a screen by the mark it was handed over with, and never by its name", () =>
+    inProject(async ({ run, edit }) => {
+      await run({ files: screens });
+      await edit("src/orders/OrderListPage.tsx", `${PAGE}// mine\n`);
+      await edit("src/orders/OrderListTable.tsx", `${TABLE_OF}// mine\n`);
+
+      // Each has a new first line to write, so formation's side has moved too.
+      const next = screens.map((file) => ({ ...file, content: `// new\n${file.content}` }));
+
+      expect(standing(await run({ files: next }))).toEqual([
+        {
+          path: "src/orders/OrderListPage.tsx",
+          diff: "@@ -1,2 +1,2 @@\n-// new\n export const OrderListPage = () => null;\n+// mine",
+          belongs: "drawn",
+          moved: true,
+        },
+        {
+          path: "src/orders/OrderListTable.tsx",
+          diff: "@@ -1,2 +1,2 @@\n-// new\n export const OrderListTable = () => null;\n+// mine",
+          // The same kind of name and no mark: the closed answer.
+          belongs: "derived",
+          moved: true,
+        },
+      ]);
+    }));
+
+  it("lists every file in the way, in the order of the files, and none that is not", () =>
+    inProject(async ({ run, edit }) => {
+      await run({ files: [...files, ...screens] });
+      await edit("src/orders/OrderListTable.tsx", "// mine\n");
+      await edit("src/orders/model.ts", "// mine\n");
+
+      const delivery = await run({ files: [...files, ...screens] });
+
+      expect(delivery.kind === "blocked" && delivery.edited).toEqual([
+        "src/orders/model.ts",
+        "src/orders/OrderListTable.tsx",
+      ]);
+      expect(delivery.kind === "blocked" && delivery.standing.map((entry) => entry.path)).toEqual([
+        "src/orders/model.ts",
+        "src/orders/OrderListTable.tsx",
+      ]);
+    }));
+
+  it("says of a file formation never wrote that it has no record, whatever would be written there", () =>
+    inProject(async ({ run, edit }) => {
+      // Nothing was ever run here: the file is somebody's own.
+      await edit("src/orders/OrderListPage.tsx", "// here before formation\n");
+
+      expect(standing(await run({ files: screens }))).toEqual([
+        {
+          path: "src/orders/OrderListPage.tsx",
+          diff: "@@ -1 +1 @@\n-export const OrderListPage = () => null;\n+// here before formation",
+          // Not `drawn`: it is not a drawing of formation's that somebody changed.
+          belongs: "unrecorded",
+          // And nothing is on record for formation's text to have moved from.
+          moved: false,
+        },
+      ]);
+    }));
+
+  it("says formation's own text moved only where it is not what the record holds", () =>
+    inProject(async ({ run, edit }) => {
+      await run({ files: screens });
+      await edit("src/orders/OrderListPage.tsx", "// mine\n");
+
+      const same = await run({ files: screens });
+      const changed = await run({
+        files: [{ path: "OrderListPage.tsx", content: `${PAGE}// new\n`, draws: true }],
+      });
+
+      expect(
+        [same, changed].map(
+          (delivery) => delivery.kind === "blocked" && delivery.standing.map(({ moved }) => moved),
+        ),
+      ).toEqual([[false], [true]]);
+    }));
+
+  it("does not call a JSON file moved that an older version recorded by a hash of its text", () =>
+    inProject(async ({ cwd, run, edit }) => {
+      const text = '{\n  "tables": []\n}\n';
+
+      await edit("src/orders/snapshot.json", '{ "tables": ["mine"] }\n');
+      await mkdir(join(cwd, ".formation"), { recursive: true });
+      await writeFile(
+        join(cwd, ".formation/manifest.json"),
+        JSON.stringify({ version: 1, files: { "src/orders/snapshot.json": hashOf(text) } }),
+        "utf8",
+      );
+
+      // The record is of the text, as it once was for every file. What would
+      // be written is that text, so formation's side has not moved.
+      expect(standing(await run({ files: [{ path: "snapshot.json", content: text }] }))).toEqual([
+        {
+          path: "src/orders/snapshot.json",
+          diff: '@@ -1,3 +1 @@\n-{\n-  "tables": []\n-}\n+{ "tables": ["mine"] }',
+          belongs: "derived",
+          moved: false,
+        },
       ]);
     }));
 });
@@ -259,6 +384,14 @@ describe("a run that writes into two folders", () => {
       expect(await run({ files: next, ...beside(cwd) })).toEqual({
         kind: "blocked",
         edited: ["web/orders/client.ts"],
+        standing: [
+          {
+            path: "web/orders/client.ts",
+            diff: "@@ -1 +1 @@\n-export const c = 1;\n+// mine now",
+            belongs: "derived",
+            moved: false,
+          },
+        ],
       });
       // The first folder had no edited file in it, and was not written
       // either: routes of one run before a client of another is the
@@ -280,6 +413,14 @@ describe("a run that writes into two folders", () => {
       expect(await run(beside(cwd, next))).toEqual({
         kind: "blocked",
         edited: ["src/orders/table.sql"],
+        standing: [
+          {
+            path: "src/orders/table.sql",
+            diff: '@@ -1,3 +1 @@\n-create table "t" (\n-  "id" uuid\n-);\n+-- mine now',
+            belongs: "derived",
+            moved: false,
+          },
+        ],
       });
       expect(await onDisk("web/orders/model.ts")).toBe("export const b = 1;\n");
     }));

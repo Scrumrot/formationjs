@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Delivery } from "./deliver.js";
+import type { Delivery, Standing } from "./deliver.js";
 import type { RunResult } from "./run.js";
 import { crashedRun, deliveredRun, printRun } from "./run.js";
 
@@ -83,6 +83,23 @@ describe("how a delivery ends, as a run", () => {
       diagnostics,
     });
     expect(run({ kind: "unformattable", diagnostics }).problem).toBe("bug");
+  });
+
+  it("carries what stands in the way of a refused run, beside the paths", () => {
+    const standing: readonly Standing[] = [
+      {
+        path: "src/tasks/TaskListPage.tsx",
+        diff: "@@ -1 +1 @@\n-a\n+b",
+        belongs: "drawn",
+        moved: false,
+      },
+    ];
+    const result = run({ kind: "blocked", edited: ["src/tasks/TaskListPage.tsx"], standing });
+
+    expect(result).toMatchObject({ ok: false, problem: "blocked", files: [] });
+    // The paths are still a list of paths: what read `blocked` before reads it now.
+    expect(result.blocked).toEqual(["src/tasks/TaskListPage.tsx"]);
+    expect(result.standing).toEqual(standing);
   });
 
   it("reports an error nothing expected as a bug, as a run", () => {
@@ -254,6 +271,162 @@ describe("a run on a terminal", () => {
     expect(text).toContain("Nothing was sent");
     expect(text).toContain('"model": "a-model"');
     expect(text).not.toContain("Sent to");
+  });
+
+  /** What a refusal says, which is on the stream a pipe does not take: colours off, a line each. */
+  const complained = (result: RunResult): readonly string[] => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    // One spy for the whole test, so what an earlier run said is put away.
+    error.mockClear();
+    expect(printRun(result)).toBe(1);
+
+    return error.mock.calls.map((call) => String(call[0] ?? "").replace(/\u001b\[\d+m/g, ""));
+  };
+
+  const refused = (
+    standing: readonly Standing[],
+    command: RunResult["command"] = "sync",
+  ): RunResult => ({
+    ok: false,
+    command,
+    files: [],
+    diagnostics: [],
+    problem: "blocked",
+    blocked: standing.map((entry) => entry.path),
+    standing,
+  });
+
+  const page: Standing = {
+    path: "src/resources/tasks/TaskListPage.tsx",
+    diff: "@@ -69,3 +69,3 @@\n             >\n-              New task\n+              Start a task\n             </Button>",
+    belongs: "drawn",
+    moved: false,
+  };
+
+  it("shows a refused file's lines under its path, then where such a change belongs", () => {
+    expect(complained(refused([page]))).toEqual([
+      "Refusing to overwrite a file changed since formation wrote it:",
+      "  src/resources/tasks/TaskListPage.tsx",
+      "    @@ -69,3 +69,3 @@",
+      "                 >",
+      "    -              New task",
+      "    +              Start a task",
+      "                 </Button>",
+      '    This file draws a screen. Order, sections and columns are "layout" on the resource in',
+      '    formation.config.json. Colours are "theme" under "web" with Material UI, and the app\'s',
+      "    own stylesheet with shadcn. A part of your own goes in a component beside it.",
+      // What `--force` costs, said where it is offered.
+      "Nothing was written. --force replaces the file and discards these lines.",
+    ]);
+  });
+
+  it("says of each file what it is: a drawing, what follows from the schema, or no file of formation's", () => {
+    const lines = complained(
+      refused([
+        page,
+        {
+          path: "src/resources/tasks/handlers.ts",
+          diff: "@@ -1 +1 @@\n-a\n+b",
+          belongs: "derived",
+          moved: false,
+        },
+        { path: "src/app.ts", diff: "@@ -1 +1 @@\n-a\n+b", belongs: "unrecorded", moved: false },
+      ]),
+    );
+    const under = (path: string, many: number): readonly string[] =>
+      lines.slice(lines.indexOf(`  ${path}`) + 4, lines.indexOf(`  ${path}`) + 4 + many);
+
+    expect(lines[0]).toBe("Refusing to overwrite files changed since formation wrote them:");
+    // Every key a file that is no drawing can follow from, the theme's among
+    // them: the theme module is such a file, and nothing of a resource feeds it.
+    expect(under("src/resources/tasks/handlers.ts", 3)).toEqual([
+      '    It follows from the schema and from formation.config.json: "access", "records" and',
+      '    "operations" on a resource, and "theme" under "web" for the theme. Change those, or',
+      "    put code of your own in a file beside it.",
+    ]);
+    expect(under("src/app.ts", 2)).toEqual([
+      "    formation has no record of writing this file.",
+      "Nothing was written. --force replaces the files and discards these lines.",
+    ]);
+    // A handler is never told that its lines are a matter of layout.
+    expect(lines.filter((line) => line.includes("draws a screen"))).toHaveLength(1);
+  });
+
+  it("says so where formation's own text for the file has changed as well", () => {
+    const sentence =
+      "    formation's own text for this file has changed too, so some of these lines may be";
+
+    expect(complained(refused([page])).includes(sentence)).toBe(false);
+    expect(complained(refused([{ ...page, moved: true }])).slice(-4)).toEqual([
+      "    own stylesheet with shadcn. A part of your own goes in a component beside it.",
+      sentence,
+      "    formation's.",
+      "Nothing was written. --force replaces the file and discards these lines.",
+    ]);
+  });
+
+  it("shows forty lines of a file and counts the rest, so that the way on stays in sight", () => {
+    const diff = ["@@ -1,50 +1,50 @@", ...Array.from({ length: 50 }, (_, at) => `+line ${at}`)];
+    const lines = complained(refused([{ ...page, diff: diff.join("\n") }]));
+
+    expect(lines.slice(2, 4)).toEqual(["    @@ -1,50 +1,50 @@", "    +line 0"]);
+    // Forty of the fifty-one, the last of them the thirty-ninth line added.
+    expect(lines.slice(41, 44)).toEqual([
+      "    +line 38",
+      "    and 11 more lines. --json has all of them.",
+      '    This file draws a screen. Order, sections and columns are "layout" on the resource in',
+    ]);
+    expect(lines.filter((line) => line.startsWith("    +line"))).toHaveLength(39);
+
+    // Forty is shown whole, and one over is one line more.
+    expect(
+      complained(refused([{ ...page, diff: diff.slice(0, 40).join("\n") }])).some((line) =>
+        line.includes("more line"),
+      ),
+    ).toBe(false);
+    expect(complained(refused([{ ...page, diff: diff.slice(0, 41).join("\n") }]))).toContain(
+      "    and 1 more line. --json has all of them.",
+    );
+  });
+
+  it("names no config where the run had none: a form or a resource written by flags", () => {
+    const told = (command: RunResult["command"], belongs: Standing["belongs"]): string =>
+      complained(refused([{ ...page, belongs }], command))
+        // After the headline, the path and the five lines of the file.
+        .slice(7, -1)
+        .map((line) => line.trim())
+        .join(" ");
+
+    expect(told("generate", "drawn")).toBe(
+      "This file draws a screen. What it draws follows from the schema and the flags the command was given, and a part of your own goes in a component beside it.",
+    );
+    expect(told("resource", "derived")).toBe(
+      "It follows from the schema and the flags the command was given. Change those, or put code of your own in a file beside it.",
+    );
+    expect(told("add", "derived")).toContain("formation.config.json");
+  });
+
+  it("prints what a refused file's line holds as its number, and does not obey it", () => {
+    const lines = complained(
+      refused([
+        { ...page, path: "src/a\u001b[2Jb.tsx", diff: "@@ -1 +1 @@\n-a\n+\u001b[8mhidden" },
+      ]),
+    );
+
+    expect(lines[1]).toBe("  src/a<U+001B>[2Jb.tsx");
+    expect(lines[4]).toBe("    +<U+001B>[8mhidden");
+  });
+
+  it("names the files and no more for a refusal that says nothing of what stands", () => {
+    const { standing: _standing, ...bare } = refused([page]);
+
+    expect(complained(bare)).toEqual([
+      "Refusing to overwrite a file changed since formation wrote it:",
+      "  src/resources/tasks/TaskListPage.tsx",
+      "Nothing was written. Re-run with --force to replace it.",
+    ]);
   });
 
   it("says what a suggest that was not answered had sent", () => {

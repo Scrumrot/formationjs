@@ -101,7 +101,20 @@ export type StateBinding = Readonly<{
 }>;
 
 /** A file to write, relative to the form's folder. Unformatted — the CLI runs Prettier. */
-export type GeneratedFile = Readonly<{ path: string; content: string }>;
+export type GeneratedFile = Readonly<{
+  path: string;
+  content: string;
+  /**
+   * Only draws a screen. Absent on every other file, and absent is the closed answer.
+   *
+   * A file that draws decides nothing a server holds to: not who is calling,
+   * not which records are theirs, not what is stored. That is what a run says
+   * of it when somebody has changed it (`Standing` in the CLI's `deliver.ts`).
+   * An emitter that says nothing has said the file is not one of these, so a
+   * new kind of file is closed until somebody opens it on purpose.
+   */
+  draws?: true;
+}>;
 
 export type StateAdapterInput = Readonly<{
   /** The form, with the fields it holds values for: those that are typed or picked. */

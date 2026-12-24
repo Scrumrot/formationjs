@@ -49,6 +49,14 @@ type Answer = Readonly<{
     ok?: boolean;
     name?: string;
     problem?: string;
+    /** Only from a refused run: the files in the way, and what stands in each. */
+    blocked?: readonly string[];
+    standing?: readonly Readonly<{
+      path: string;
+      diff: string;
+      belongs: string;
+      moved: boolean;
+    }>[];
     files?: readonly Listed[];
     diagnostics?: readonly Readonly<{
       severity?: string;
@@ -238,6 +246,54 @@ describe("generating", () => {
       expect(await readFile(join(cwd, "src/server/products/table.sql"), "utf8")).toContain(
         'create table "products"',
       );
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a run refused for a file somebody changed", () => {
+  /** A line of somebody's own at the end of a file. */
+  const changed = async (path: string): Promise<void> =>
+    writeFile(path, `${await readFile(path, "utf8")}// mine\n`, "utf8");
+
+  it("is told which lines stand in the way, and that a form's file draws where its store does not", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-"));
+
+    try {
+      await copyFile(join(project, "schemas/product.json"), join(cwd, "product.json"));
+
+      const client = await connect(cwd);
+      const args = { schema: "product.json", state: "zustand", ui: "mui", out: "src/forms" };
+      const first = await call(client, "generate_form", args);
+      const paths = first.value.files?.map((file) => file.path) ?? [];
+      const store = paths.find((path) => path.endsWith("/store.ts")) ?? "";
+      const form = paths.find((path) => /Form\/[^/]+Form\.tsx$/.test(path)) ?? "";
+
+      await changed(join(cwd, store));
+      await changed(join(cwd, form));
+
+      const refused = await call(client, "generate_form", args);
+
+      expect(refused.failed).toBe(true);
+      expect(refused.value).toMatchObject({ ok: false, problem: "blocked", files: [] });
+      expect(refused.value.blocked).toEqual([store, form]);
+      // What an agent decides by: whose each line is, and where a change
+      // like it goes. Before this a refusal was two paths and `force`.
+      expect(refused.value.standing).toEqual([
+        {
+          path: store,
+          diff: expect.stringMatching(/^@@ [^\n]+ @@\n(?: [^\n]*\n)+\+\/\/ mine$/),
+          belongs: "derived",
+          moved: false,
+        },
+        {
+          path: form,
+          diff: expect.stringMatching(/^@@ [^\n]+ @@\n(?: [^\n]*\n)+\+\/\/ mine$/),
+          belongs: "drawn",
+          moved: false,
+        },
+      ]);
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -745,6 +801,28 @@ describe("a whole project", () => {
       expect(Object.keys(manifest.files)).toEqual(
         expect.arrayContaining(["src/resources/products/model.ts", "src/resources/books/model.ts"]),
       );
+    }));
+
+  it("says what stands in the way of a sync, and that a handler's lines follow from the schema", () =>
+    inShop(async ({ root, client }) => {
+      const handlers = "src/resources/tasks/handlers.ts";
+      const before = await readFile(join(root, handlers), "utf8");
+
+      await writeFile(join(root, handlers), `${before}// mine\n`, "utf8");
+
+      const synced = await call(client, "sync_project", {});
+
+      expect(synced.failed).toBe(true);
+      expect(synced.value.problem).toBe("blocked");
+      expect(synced.value.standing).toEqual([
+        {
+          path: handlers,
+          diff: expect.stringMatching(/\n\+\/\/ mine$/),
+          belongs: "derived",
+          moved: false,
+        },
+      ]);
+      expect(await readFile(join(root, handlers), "utf8")).toBe(`${before}// mine\n`);
     }));
 
   it("lists the files a sync removed, which have no size any more", () =>

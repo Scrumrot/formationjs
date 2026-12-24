@@ -4,7 +4,7 @@ import type { TemplateChoices } from "@formationjs/project";
 import pc from "picocolors";
 
 import { messageOf } from "./cause.js";
-import type { DeliveredFile, Delivery, TemplateOutcome } from "./deliver.js";
+import type { Belongs, DeliveredFile, Delivery, Standing, TemplateOutcome } from "./deliver.js";
 import { listed } from "./deliver.js";
 import { printDiagnostics } from "./report.js";
 import { shownFirst } from "./shown.js";
@@ -103,6 +103,14 @@ export type RunResult = Readonly<{
   problem?: RunProblem;
   /** For `blocked`: the files that were edited, relative to the working directory. */
   blocked?: readonly string[];
+  /**
+   * For `blocked`: what stands in the way in each of those files, in their
+   * order. The lines the file holds against what the run would write, where
+   * a change like them belongs, and whether formation's own text for the file
+   * has changed as well (`Standing` in `deliver.ts`). Whole here, however
+   * long: only a terminal is shown the first lines of each.
+   */
+  standing?: readonly Standing[];
   /** The command line that reproduces this run. */
   reproduce?: string;
   /** What to type next, for a run that leaves the user somewhere new. */
@@ -166,6 +174,7 @@ export const deliveredRun = (
       return {
         ...failedRun(identity, "blocked", diagnostics),
         blocked: delivery.edited,
+        standing: delivery.standing,
       };
     case "outside":
       // The caller's to fix, like a path of the config that leads out: the
@@ -333,11 +342,6 @@ const printSuggested = (result: RunResult, suggested: Suggested): number => {
 };
 
 /**
- * For a terminal: diagnostics on stderr, the outcome on stdout. Returns the
- * exit code. `dryRun` is the caller's own flag: a run that only removes files
- * has no `planned` file to show that it was one.
- */
-/**
  * One line of a diff, coloured by what it says of its line. The text is a
  * file's, which is somebody else's: made visible before it is coloured, so
  * that a colour code a file holds is printed as its number and not obeyed.
@@ -354,11 +358,91 @@ const painted = (line: string): string => {
         : pc.dim(text);
 };
 
+/**
+ * Where a change like the one that stands belongs, said to a person. One
+ * sentence for each answer, and no `default`: a new answer has to have words.
+ *
+ * Said two ways, because a run is asked for two ways. A project's run (`sync`,
+ * `add`, `upgrade`, `create`) is told what to write by its config, so the
+ * sentence names the keys. `generate` and `resource` are told by flags, and
+ * a sentence that sent somebody to a formation.config.json would send them to
+ * a file that is not there.
+ *
+ * Two things the project's sentences have to stay true of. "theme" is a
+ * Material UI theme and is refused beside shadcn, so the sentence of a drawing
+ * names both kits: naming the key alone sent a shadcn project to a config
+ * error. And the theme module is no drawing, yet it follows from "theme" and
+ * from nothing of a resource, so what a file follows from names that key too.
+ */
+const BELONGS: Readonly<Record<Belongs, (alone: boolean) => string>> = {
+  drawn: (alone) =>
+    alone
+      ? "This file draws a screen. What it draws follows from the schema and the flags the command was given, and a part of your own goes in a component beside it."
+      : 'This file draws a screen. Order, sections and columns are "layout" on the resource in formation.config.json. Colours are "theme" under "web" with Material UI, and the app\'s own stylesheet with shadcn. A part of your own goes in a component beside it.',
+  derived: (alone) =>
+    alone
+      ? "It follows from the schema and the flags the command was given. Change those, or put code of your own in a file beside it."
+      : 'It follows from the schema and from formation.config.json: "access", "records" and "operations" on a resource, and "theme" under "web" for the theme. Change those, or put code of your own in a file beside it.',
+  unrecorded: () => "formation has no record of writing this file.",
+};
+
+const MOVED =
+  "formation's own text for this file has changed too, so some of these lines may be formation's.";
+
+/**
+ * How many lines of one file a refusal prints before it gives a count of the
+ * rest. A file rewritten from top to bottom is every line twice, and several
+ * of those would push the sentence that says what to do off the screen. The
+ * JSON document has them all.
+ */
+const SHOWN = 40;
+
+/** What a sentence under a file is indented by, and how wide it is let run. */
+const UNDER = "    ";
+const WIDTH = 86;
+
+/** A sentence as lines no wider than `WIDTH`, broken between words. */
+const wrapped = (text: string): readonly string[] =>
+  text.split(" ").reduce<readonly string[]>((lines, word) => {
+    const last = lines[lines.length - 1];
+
+    return last === undefined || `${last} ${word}`.length > WIDTH
+      ? [...lines, word]
+      : [...lines.slice(0, -1), `${last} ${word}`];
+  }, []);
+
+/**
+ * One file that stands in the way: its lines, then where a change like them
+ * belongs. The lines are the file's, which is somebody else's text, and go
+ * through `painted`. The sentences are this program's own.
+ */
+const printStanding = (standing: Standing, alone: boolean): void => {
+  const lines = standing.diff === "" ? [] : standing.diff.split("\n");
+  const more = lines.length - SHOWN;
+
+  complain(`  ${seen(standing.path)}`);
+  lines.slice(0, SHOWN).forEach((line) => complain(`${UNDER}${painted(line)}`));
+  if (more > 0) {
+    complain(
+      pc.dim(`${UNDER}and ${more} more line${more === 1 ? "" : "s"}. --json has all of them.`),
+    );
+  }
+  [...wrapped(BELONGS[standing.belongs](alone)), ...(standing.moved ? wrapped(MOVED) : [])].forEach(
+    (line) => complain(`${UNDER}${line}`),
+  );
+};
+
+/**
+ * For a terminal: diagnostics on stderr, the outcome on stdout. Returns the
+ * exit code. `dryRun` is the caller's own flag: a run that only removes files
+ * has no `planned` file to show that it was one.
+ */
 export const printRun = (result: RunResult, dryRun: boolean = false): number => {
   printDiagnostics(result.diagnostics);
 
   if (result.problem === "blocked") {
     const edited = result.blocked ?? [];
+    const standing = result.standing;
     const one = edited.length === 1;
 
     complain(
@@ -366,8 +450,25 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
         `Refusing to overwrite ${one ? "a file" : "files"} changed since formation wrote ${one ? "it" : "them"}:`,
       ),
     );
-    edited.forEach((path) => complain(`  ${seen(path)}`));
-    complain(pc.dim(`Nothing was written. Re-run with --force to replace ${one ? "it" : "them"}.`));
+
+    if (standing === undefined) {
+      // A run that says which files and not what stands in them: none that
+      // this program makes, and a value of this type may still be one.
+      edited.forEach((path) => complain(`  ${seen(path)}`));
+      complain(
+        pc.dim(`Nothing was written. Re-run with --force to replace ${one ? "it" : "them"}.`),
+      );
+    } else {
+      const alone = result.command === "generate" || result.command === "resource";
+
+      standing.forEach((entry) => printStanding(entry, alone));
+      // What `--force` costs is said where it is offered: the lines above.
+      complain(
+        pc.dim(
+          `Nothing was written. --force replaces the file${one ? "" : "s"} and discards these lines.`,
+        ),
+      );
+    }
   }
 
   if (result.checked !== undefined) return printChecked(result, result.checked);

@@ -1156,8 +1156,8 @@ is the same generator with other imports (`plan.md` §7) and is offered where a 
 resource is written into an app that exists, since that app chose its runner long ago.
 
 And for what an app looks like, which the owner asked for on 2026-12-18 (every created app
-looked like every other, and changing that meant editing a generated file, which `sync`
-then leaves alone for good):
+looked like every other, and changing that meant editing a generated file, which stops
+every later `sync` until the edit is taken out or forced away):
 
 - **Layout and theme, as data. Built, for Material UI** (2026-12-22). `theme` under `web`
   is six tokens (light or dark, two colours, a corner, a density, a font), and `sync`
@@ -1297,14 +1297,20 @@ question the registry already asks, and is listed there as `planned` before it i
   it and writes the result, and where it no longer applies the run stops as it does today
   and shows both sides. Three things have to hold before it is built. Every run names the
   files that carry an edit, so that nobody reads one as generated. A file that asks who
-  the caller is or which records are theirs (the handlers, the repositories, `auth.ts`)
-  either cannot carry one or says so at each run, because the laws and the golden tests
-  vouch for what the generator writes and not for what was changed after. And an edit
-  the generator could have been asked for is a gap to close in the generator first. The
-  first step is reading: what the first showcase had to write beside its generated files,
-  whether a kept edit would have been the better answer for any of it, and what a refused
-  `sync` should say in the meantime (the lines that stand in the way, and where such a
-  change belongs). Not begun.
+  the caller is or which records are theirs (the handlers, the repositories) cannot carry
+  one, and no flag opens it, because the laws and the golden tests vouch for what the
+  generator writes and not for what was changed after. And an edit the generator could
+  have been asked for is a gap to close in the generator first. The first step was
+  reading: what the first showcase had to write beside its generated files, and whether
+  a kept edit would have been the better answer for any of it. It would not: each of
+  those files names a missing export, a missing read or a missing screen, which are gaps
+  in the generator. **The refusal is built** (2026-12-24). A refused run shows
+  the lines that stand in the way, whose each is, and where such a change belongs
+  (`standing` in the result). Every generated file is marked where it is made as one
+  that only draws a screen, or is not. Six kinds are: a form and its controls, a table, a
+  record, and the two pages. Only those will be able to carry an edit, and a law holds
+  the list and that no such file is part of what a server loads (`laws/drawing.test.ts`).
+  Recording an edit and applying it at each run is not begun.
 - **A data layer for the pages: TanStack Query, then Redux Toolkit** (asked for
   2026-12-23). The `state` choice is about a form's own state, and Redux is not offered
   there: a form's keystrokes in a store shared by the whole app is what its own
