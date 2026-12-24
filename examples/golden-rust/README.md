@@ -91,8 +91,10 @@ pnpm golden:rust
    seventh connection of a caller, a place given up at a hang-up, four statements at
    once; a token that expires while a statement waits for one of those four places, at a
    turn and at the first answer; what four followers remember between them over one burst,
-   and that it is given back; and a connection nobody reads, which gives up what it holds
-   when its life is over. Then twenty-five faults are planted, one at a time, in a copy of
+   and that it is given back; that twenty followers with no name, each left unread where it
+   rests, keep no room from a reader who has one; and a connection nobody reads, which gives
+   up what it holds when its life is over. Then twenty-eight faults are planted, one at a
+   time, in a copy of
    the generated Rust,
    and each has to be found: by the compiler, by a test named for it, or by a story named
    for it.

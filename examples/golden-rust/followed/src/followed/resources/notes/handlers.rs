@@ -2310,22 +2310,26 @@ struct NoteOpen {
 /// wherever that is: when the connection is closed, when whoever asked hangs
 /// up, when its life is over, and when a request is dropped before it is
 /// answered.
+///
+/// `named` is whether it is somebody's. Nobody in particular has less room to
+/// share: half of what the process has.
 struct NoteFollowing {
     open: std::sync::Arc<std::sync::Mutex<NoteOpen>>,
     id: u64,
     following: crate::followed::app::Following,
     remembered: usize,
+    named: bool,
 }
 
 impl NoteFollowing {
     /// How many sent records this connection may remember by now.
     fn room(&self) -> usize {
-        self.following.room(self.remembered)
+        self.following.room(self.named, self.remembered)
     }
 
     /// Says how many it remembers by now.
     fn remembers(&mut self, count: usize) {
-        self.following.remembers(self.remembered, count);
+        self.following.remembers(self.named, self.remembered, count);
         self.remembered = count;
     }
 }
@@ -2337,7 +2341,7 @@ impl std::ops::Drop for NoteFollowing {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .held
             .remove(&self.id);
-        self.following.remembers(self.remembered, 0);
+        self.following.remembers(self.named, self.remembered, 0);
     }
 }
 
@@ -2404,6 +2408,7 @@ impl NoteFollowers {
             id,
             following: self.following.clone(),
             remembered: 0,
+            named: whose.is_some(),
         })
     }
 }

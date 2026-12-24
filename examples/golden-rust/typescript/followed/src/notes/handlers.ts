@@ -251,15 +251,20 @@ export type NoteFollowAnswer =
  * how many it may: what the others leave of the 200,000 a process remembers
  * between all who follow. A connection with no room left rests until what it
  * holds has grown old, so that many followers and one large import cannot take
- * the memory the process has. The app makes one and hands it to every resource;
- * a resource handed none makes its own.
+ * the memory the process has. `named` is whether the connection is somebody's:
+ * a list that asks who is calling says so of a caller it knows, and nothing is
+ * said for anybody else. The one made here keeps half of the room from those
+ * with no name, so that followers who need no sign-in cannot take what a
+ * signed-in follower is given. One of a deployment's own may leave `named`
+ * unread, and then shares its room first come, first served. The app makes one
+ * and hands it to every resource; a resource handed none makes its own.
  */
 export type Following = Readonly<{
   leaving?: AbortSignal;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   gate?: <T>(ask: () => Promise<T>) => Promise<T>;
-  room?: (was: number, is: number) => number;
+  room?: (was: number, is: number, named?: boolean) => number;
 }>;
 
 /**
@@ -1910,14 +1915,27 @@ const atMost = (most: number): NonNullable<Following["gate"]> => {
  * connection says how many it remembered and how many it does now, and is told
  * how many it may: what the others leave. How many are remembered changes as
  * connections come, read and go: the one thing here that does.
+ *
+ * Connections with no name hold half of it between them at the most, whatever
+ * is free, so that a list anybody may follow cannot take the room of a
+ * signed-in follower. And what they hold counts against the others only up to
+ * that half: a connection may go two pages past its room, and counted in full
+ * those pages would come out of the half that is kept from them. Those with a
+ * name share the rest first come, first served.
  */
 const roomFor = (most: number): NonNullable<Following["room"]> => {
-  const remembered = { count: 0 };
+  const remembered = { named: 0, nameless: 0 };
+  const half = Math.floor(most / 2);
 
-  return (was, is) => {
-    remembered.count += is - was;
+  return (was, is, named = false) => {
+    remembered[named ? "named" : "nameless"] += is - was;
 
-    return Math.max(most - (remembered.count - is), 0);
+    return Math.max(
+      named
+        ? most - Math.min(remembered.nameless, half) - (remembered.named - is)
+        : Math.min(most - remembered.named, half) - (remembered.nameless - is),
+      0,
+    );
   };
 };
 
@@ -2023,9 +2041,10 @@ const followed = (
     // How many of the records it sent this connection remembers, which the process
     // counts between all its connections. Said whenever it changes, and answered with
     // how many it may remember. All of them are given back when the connection ends.
+    // And whether it is somebody's: nobody in particular has less room to share.
     const mine = { count: 0 };
     const remembers = (count: number): number => {
-      const most = room(mine.count, count);
+      const most = room(mine.count, count, whose !== undefined);
 
       mine.count = count;
 

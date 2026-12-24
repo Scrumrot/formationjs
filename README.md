@@ -2073,14 +2073,23 @@ new records, the next can be half a minute late.
 A connection remembers each record it sent until that record is 30 seconds old, up to 10,000
 of them. A process remembers at most 200,000 between all the connections of all its followed
 lists, and up to 400 more for each connection: one that finds no room left is still sent a
-page or two, and then rests for half a minute as one does at 10,000. So where many follow, the
-next record after a burst of a few hundred can be half a minute late too, and nobody misses
-one for it. The bound is there because followers who need no sign-in and one large import
+page or two, and then rests for half a minute as one does at 10,000. Nobody misses a record
+for it. Where there is no room, a connection is sent a few hundred closely stamped records and
+then rests half a minute, again and again until it has read what there is: 150 readers who
+opened a list of 8,000 such records together took up to a minute and a half, where one alone
+took under a second. New records come after those. Followers with no name share at most half
+of the room, so they cannot take what signed-in followers are given. Signed-in followers can
+still fill it between them: a caller may have six connections to a list that remember 10,000
+each. A share for each caller would be the next step where a deployment needs one, and is not
+built.
+The bound is there because followers who need no sign-in and one large import
 could otherwise take a service past the memory its container is given. Measured with 200
 followers of one list and 10,000 records made at once: 241 MiB of a TypeScript service's
 heap without the bound and 45 MiB with it, where Node stops at a heap of 268 MiB in the 512 MiB
 a created project's container has. Each further followed list with 200 followers adds up to
-80,000 records, 24 MiB. `docs/product.md` has the other figures.
+80,000 records, 24 MiB. So about ten followed lists, each full of followers, bring a
+TypeScript service to that heap limit again: give such a deployment's container more memory,
+or hand `createApp` a `room` that shares out fewer. `docs/product.md` has the other figures.
 
 It needs a list whose records carry a required `createdAt` the server fills, as a date and
 time. `sync` refuses the rest with `resource/follow-unusable`. Each open stream costs one statement every two seconds. Where a
@@ -2093,7 +2102,9 @@ nothing in front speaks HTTP/2. A stream ends after a quarter of an hour, whethe
 anybody is reading it, and gives up its place and what it remembers then. `createApp` takes a
 last argument, `following`, with the
 clock and the pause for tests, `room`, which shares out what the connections remember where
-200,000 is not what a deployment has memory for, and `leaving`, a signal that closes every
+200,000 is not what a deployment has memory for (it is told whether a connection is
+somebody's, and one that does not read that keeps no half from followers with no name), and
+`leaving`, a signal that closes every
 stream in order when the process is about to stop. A project's `src/server.ts` is written once, before anything is
 followed, so `sync` gives the three lines that pass it (`project/follow-unclosed`) until they
 are there. Without them a stop waits for the streams and then cuts them, and the client goes

@@ -1384,28 +1384,20 @@ describe("a process that holds followed lists", () => {
     expect(warned).not.toHaveBeenCalled();
   });
 
-  // One connection remembers up to 10,000 of the records it sent, and 200 may follow
-  // each list. With nothing counted for the process, followers and one large import
-  // hold more than a container is given. So the app has one number for all its lists.
-  // Eleven follow each of two here, and each list holds 12,000 records of one moment:
-  // 224,400 remembered where each connection has what it would alone, which is under
-  // what either list could have with a room of its own.
-  it("remembers no more between the followers of all its lists than a process has room for", async () => {
-    const ROOM = 200_000;
-    const PAGE = 200;
-    const { identify } = people();
-    const { following, turn } = time();
-    const repositories = memoryRepositories();
+  const PAGE = 200;
+  /** So many messages of one moment, as a statement of a followed list finds them. */
+  const burstOf = (count: number) => {
     const MADE = new Date().toISOString();
-    const all = Array.from({ length: 12_000 }, (_, at) => ({
+    const all = Array.from({ length: count }, (_, at) => ({
       id: `00000000-0000-4000-8000-${String(at + 1).padStart(12, "0")}`,
       threadId: THREAD,
       body: "One of many",
       author: "ada",
       createdAt: MADE,
     }));
+
     // The list's own order: by the moment, which they share, and then by the key.
-    const burst = async (
+    return async (
       _subject: string,
       { limit, after }: Parameters<Repositories["messages"]["follow"]>[1],
     ) => {
@@ -1414,6 +1406,32 @@ describe("a process that holds followed lists", () => {
 
       return all.slice(from, from + limit);
     };
+  };
+  /** How many records a connection is sent before a turn comes with nothing in it: it rests. */
+  const toARest = async (stream: Stream, sent: number = 0): Promise<number> => {
+    const text = await stream.next();
+
+    if (text === undefined) throw new Error("Closed before it rested");
+
+    return text === NOTHING
+      ? sent
+      : toARest(stream, sent + (text.match(/^data: \{"id"/gm) ?? []).length);
+  };
+
+  // One connection remembers up to 10,000 of the records it sent, and 200 may follow
+  // each list. With nothing counted for the process, followers and one large import
+  // hold more than a container is given. So the app has one number for all its lists.
+  // Eleven follow each of two here, and each list holds 12,000 records of one moment:
+  // 224,400 remembered where each connection has what it would alone, which is under
+  // what either list could have with a room of its own. Every one of them has a name,
+  // so all of the room is theirs: those with none would have half of it between them
+  // (`laws/following.test.ts`).
+  it("remembers no more between the followers of all its lists than a process has room for", async () => {
+    const ROOM = 200_000;
+    const { identify } = people();
+    const { following, turn } = time();
+    const repositories = memoryRepositories();
+    const burst = burstOf(12_000);
     const app = createApp(
       {
         ...repositories,
@@ -1426,16 +1444,6 @@ describe("a process that holds followed lists", () => {
       following,
     );
     const ask: Ask = async (path, init) => app.request(path, init);
-    /** How many records a connection is sent before a turn comes with nothing in it: it rests. */
-    const toARest = async (stream: Stream, sent: number = 0): Promise<number> => {
-      const text = await stream.next();
-
-      if (text === undefined) throw new Error("Closed before it rested");
-
-      return text === NOTHING
-        ? sent
-        : toARest(stream, sent + (text.match(/^data: \{"id"/gm) ?? []).length);
-    };
     const eleven = ["ada", "ada", "ada", "ada", "ada", "ada", "eve", "eve", "eve", "eve", "eve"];
     /** Eleven follow each list until they rest, and then hang up: how many each was sent by then. */
     const round = async (): Promise<readonly number[]> => {
@@ -1466,6 +1474,44 @@ describe("a process that holds followed lists", () => {
     expect(Math.min(...remembered)).toBeGreaterThanOrEqual(PAGE);
     // They have gone, and all of the room is there again for as many more.
     expect((await round()).reduce((sum, count) => sum + count, 0)).toBeGreaterThanOrEqual(ROOM);
+  });
+
+  // A deployment may hand the app a room of its own (`following.room`). A connection
+  // says whether it is somebody's as a third thing, which the app's own room goes by.
+  // One written to take two is still what an app is handed, and the typecheck of this
+  // file is what holds that. It is told what each connection held and holds, and what
+  // it answers is what that connection may remember.
+  it("takes a room of a deployment's own that is told nothing of who has a name", async () => {
+    const counted = { now: 0 };
+    const room = (was: number, is: number): number => {
+      counted.now += is - was;
+
+      return PAGE;
+    };
+    const { identify } = people();
+    const { following, turn } = time();
+    const repositories = memoryRepositories();
+    const app = createApp(
+      { ...repositories, messages: { ...repositories.messages, follow: burstOf(1_000) } },
+      INFO,
+      identify,
+      quiet,
+      { ...following, room },
+    );
+    const stream = await followed(async (path, init) => app.request(path, init), "ada");
+
+    // A turn, for when it rests.
+    turn();
+
+    // Room for a page: it rests at the page that took it past that.
+    expect(await toARest(stream)).toBe(2 * PAGE);
+    expect(counted.now).toBe(2 * PAGE);
+
+    await stream.hangUp();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Gone, and what it held is given back to the deployment's count.
+    expect(counted.now).toBe(0);
   });
 
   /** An app whose statements for either list go on until they are let end, in the order they were asked. */

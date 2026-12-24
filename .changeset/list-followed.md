@@ -72,13 +72,22 @@ A connection remembers each record it sent until that is 30 seconds old, up to 1
 them, and a process remembers at most 200,000 between all the connections of all its
 followed lists, and up to 400 more for each connection. One that finds no room left is still
 sent a page or two and then rests for half a minute, as one does at 10,000, and misses
-nothing for it. Without that bound, followers who need no sign-in and one large import took
-a service past its memory: 200 followers of one list and 10,000 records made at once held
-241 MiB of heap, and 482 MiB with two such lists, where Node stops at 268 MiB in the 512 MiB
-a created project's container is given. With it they hold 45 MiB and 70 MiB, and each
-further list with 200 followers up to 24 MiB more. `following.room`, in the last argument
-of `createApp`, shares out another number. A stream ends after a quarter of an hour whether
-or not anybody reads it, and holds nothing after that.
+nothing for it. Where there is no room, a connection is sent a few hundred closely stamped
+records and then rests half a minute, again and again until it has read what there is: 150
+readers who opened a list of 8,000 such records together took up to a minute and a half,
+where one alone took under a second. New records come after those. Followers with no name
+share at most half of the room, so they cannot take what signed-in followers are given.
+Signed-in followers can still fill it between them, since a caller may have six connections
+to a list that remember 10,000 each. A share for each caller would be the next step where a
+deployment needs one, and is not built. Without that bound, followers who need no sign-in
+and one large import took a service past its memory: 200 followers of one list and 10,000
+records made at once held 241 MiB of heap, and 482 MiB with two such lists, where Node stops
+at 268 MiB in the 512 MiB a created project's container is given. With it they hold 45 MiB
+and 70 MiB, and each further list with 200 followers up to 24 MiB more. `following.room`, in
+the last argument of `createApp`, shares out another number. It is told whether a connection
+is somebody's, and one that does not read that keeps no half from followers with no name. A
+stream ends after a quarter of an hour whether or not anybody reads it, and holds nothing
+after that.
 
 What no list is closed against is load. Where 200 records or more come within about half a
 minute, whoever is given them reads them a page of 200 after another, again each turn, through

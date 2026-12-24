@@ -81,8 +81,12 @@ export type Factory = (
   following: Readonly<{
     wait: (milliseconds: number, signal: AbortSignal) => Promise<void>;
     now: () => number;
-    /** How many sent records a connection may remember, told how many it did and does. */
-    room?: (was: number, is: number) => number;
+    /**
+     * How many sent records a connection may remember, told how many it did and
+     * does, and whether it is somebody's. A list that asks nobody who they are
+     * says nothing of that.
+     */
+    room?: (was: number, is: number, named?: boolean) => number;
   }>,
 ) => Handlers;
 

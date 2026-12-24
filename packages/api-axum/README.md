@@ -37,7 +37,15 @@ is asked in one place. The crate then also needs `http-body` 1 and tokio with `r
 `following`: `Following::default()`, or one told what says the process is about to stop
 (`until`), how many sent records the process remembers between all its connections
 (`remembering`, 200,000 where nothing is said, and up to 400 more a connection) or handed a
-clock of a test's own (`timed_by`). What a connection holds ends with its life of a quarter
+clock of a test's own (`timed_by`). Where there is no room, a connection is sent a few
+hundred closely stamped records and then rests half a minute, again and again until it has
+read what there is: on a TypeScript service, which has the same turn, 150 readers who opened
+a list of 8,000 such records together took up to a minute and a half, where one alone took
+under a second. New records come after those. Followers with no name share at most half of
+the room, so they cannot take what signed-in followers are given. Signed-in followers can
+still fill it between them, since a caller may have six connections to a list that remember
+10,000 each. A share for each caller would be the next step where a deployment needs one, and
+is not built. What a connection holds ends with its life of a quarter
 of an hour, whether or not anybody reads it: a task of its own waits for that, so the crate
 needs tokio's `rt`. A stream cut at a turn is said on the error output, by the id of its
 request where reads are put on record. It keeps to its turns. Nothing

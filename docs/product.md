@@ -1603,13 +1603,31 @@ decision that has not been made.
   connections of a process remember between them is bounded as well (from a review of
   2026-12-24): 200,000 sent records for all its followed lists, and up to 400 more for each
   connection, since one that finds no room is still given a page before it rests and the
-  page that found the room gone is remembered with it. One connection may remember 10,000
-  and 200 may follow a list, so before this 200 followers who need no sign-in and one file
-  of 10,000 records made a process remember two million. Measured as heap in use after a
+  page that found the room gone is remembered with it. Where there is no room, a connection
+  is sent a few hundred closely stamped records and then rests half a minute, again and
+  again until it has read what there is. The recheck of that review measured it on the
+  TypeScript server, with nobody attacking: 150 signed-in readers who opened a list of 8,000
+  notes stamped ten a second together took up to a minute and a half (19 were current after
+  about 10 seconds, 77 by 45, 93 by 75 and all by 90), where one alone took 0.63 seconds.
+  New records come after those. Followers with no name share at most half of the room, so
+  they cannot take what signed-in followers are given. The recheck found that they could:
+  35 connections that need no sign-in, each of which read 1.3 MB of an open list and
+  stopped, held the room, and a note made five seconds after a burst of 500 then reached a
+  caught-up follower of a guarded list after 29.1 seconds in TypeScript and 27.2 in Rust,
+  against 1.1 and 1.2 with nobody attacking. With the half kept from them it came after 1.6
+  and 1.1 seconds. Signed-in followers can still fill the room between them: a caller may
+  have six connections to a list that remember 10,000 each. That was not run. A share for
+  each caller would be the next step where a deployment needs one, and is not built. One
+  connection may remember 10,000 and 200 may follow a list, so before this 200 followers who
+  need no sign-in and one file of 10,000 records made a process remember two million.
+  Measured as heap in use after a
   forced collection, on Node 22, with 200 followers of a list and 10,000 records of one
   moment: 241 MiB for one list and 482 MiB for two without the bound, where Node 26 stops
   at a heap of 268 MiB in the 512 MiB a created project's container is given; 45 MiB for
-  one list (272,000 remembered) and 70 MiB for two (352,000) with it. Each further list
+  one list (272,000 remembered) and 70 MiB for two (352,000) with it. Those were taken
+  before followers with no name were held to half the room: followers with a name can
+  still reach them, and those with none now remember 100,000 between them and up to 400
+  more each. Each further list
   with 200 followers adds up to 80,000 records, about 24 MiB, so a service whose every
   one of ten followed lists is full of followers is at that heap again: such a deployment
   gives its container more, or hands `createApp` a `room` that shares out fewer. A
@@ -1630,7 +1648,7 @@ decision that has not been made.
   from a place, asked in one place, and a turn is handed the answer to "may they list" as a
   value that cannot be copied or kept. `examples/golden-rust` tells the Rust handlers the
   stories the law tells the TypeScript ones (`laws/stories.ts`) and holds the two chunk for
-  chunk, asks the running service what Hono answers, and plants twenty-five faults in a copy of
+  chunk, asks the running service what Hono answers, and plants twenty-eight faults in a copy of
   the generated Rust, each found by the compiler, a named test or a named story. A review
   of 2026-12-24 found four things in the first of it, all closed: who is calling is asked
   once more when a statement's records have come, as in TypeScript; the process has the

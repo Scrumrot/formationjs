@@ -617,6 +617,12 @@ impl FollowClock for Elapsed {
 /// the process is given. A connection that finds no room left rests, as one
 /// does that has sent all it will remember, and goes on when the records it
 /// holds have grown old. A copy is the same count.
+///
+/// It is two counts: what connections with a name remember, and what those
+/// with none do. Those with no name may hold half of the room between them and
+/// no more, so that followers of a list that asks for no sign-in cannot take
+/// what a signed-in follower is given. Those with a name share the rest first
+/// come, first served.
 #[derive(Clone)]
 pub struct Following {
     leaving: Option<tokio::sync::watch::Receiver<bool>>,
@@ -624,6 +630,7 @@ pub struct Following {
     gate: std::sync::Arc<tokio::sync::Semaphore>,
     most: usize,
     remembered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    nameless: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl std::default::Default for Following {
@@ -639,6 +646,7 @@ impl std::default::Default for Following {
             gate: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
             most: 200_000,
             remembered: std::sync::Arc::default(),
+            nameless: std::sync::Arc::default(),
         }
     }
 }
@@ -666,24 +674,42 @@ impl Following {
     }
 
     /// How many sent records a connection may remember that remembers `mine` by
-    /// now: what the others leave of what the process has room for.
-    pub(crate) fn room(&self, mine: usize) -> usize {
-        let others = self
-            .remembered
-            .load(std::sync::atomic::Ordering::Relaxed)
-            .saturating_sub(mine);
+    /// now: what the others leave of what the process has room for. `named` is
+    /// whether it is somebody's.
+    ///
+    /// One that is nobody's has what the others with no name leave of half the
+    /// room, or of what those with a name have left free where that is less. One
+    /// that is somebody's has what the others with a name leave of all the room
+    /// less what those with none hold. That is counted up to the half and no
+    /// further: a connection may go two pages past its room, and counted in full
+    /// those pages would come out of the half that is kept from them.
+    pub(crate) fn room(&self, named: bool, mine: usize) -> usize {
+        let half = self.most / 2;
+        let of_named = self.remembered.load(std::sync::atomic::Ordering::Relaxed);
+        let of_nameless = self.nameless.load(std::sync::atomic::Ordering::Relaxed);
 
-        self.most.saturating_sub(others)
+        if named {
+            (self.most - of_nameless.min(half)).saturating_sub(of_named.saturating_sub(mine))
+        } else {
+            self.most
+                .saturating_sub(of_named)
+                .min(half)
+                .saturating_sub(of_nameless.saturating_sub(mine))
+        }
     }
 
-    /// Says that a connection which remembered `was` records remembers `is` by now.
-    /// Added before it is taken away, so that the count is never short of what it
-    /// was for a moment.
-    pub(crate) fn remembers(&self, was: usize, is: usize) {
-        self.remembered
-            .fetch_add(is, std::sync::atomic::Ordering::Relaxed);
-        self.remembered
-            .fetch_sub(was, std::sync::atomic::Ordering::Relaxed);
+    /// Says that a connection which remembered `was` records remembers `is` by now,
+    /// and whether it is somebody's. Added before it is taken away, so that the
+    /// count is never short of what it was for a moment.
+    pub(crate) fn remembers(&self, named: bool, was: usize, is: usize) {
+        let count = if named {
+            &self.remembered
+        } else {
+            &self.nameless
+        };
+
+        count.fetch_add(is, std::sync::atomic::Ordering::Relaxed);
+        count.fetch_sub(was, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Runs `end` once so many milliseconds are over, whether or not anybody is

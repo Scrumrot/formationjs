@@ -193,7 +193,13 @@ export const wakeShowsWrites = (resource: Resource, kept: Kept | undefined): boo
  *   past the heap Node has there (`docs/product.md` has the figures). A
  *   connection that finds no room left rests as one past `sent` does, and has
  *   never less room than one page, so that each of them still moves on: so up
- *   to two pages a connection are remembered past this number.
+ *   to two pages a connection are remembered past this number. Connections
+ *   with no name, which a list open to anybody has, may hold half of it
+ *   between them and no more. A review filled all of it from an open list
+ *   with some thirty connections that read a little and stopped, and each
+ *   follower of a guarded list was then sent a page or two each half minute.
+ *   Whoever has a name still shares the other half with everybody who has one:
+ *   a share for each caller is not built.
  * - `life`: how long a connection is kept. One that outlived every token and
  *   every deployment would be asked who it is by nothing but itself, and a
  *   caller identified by a certificate has no token to expire.
@@ -277,8 +283,13 @@ export const followingType = (woken: boolean): readonly string[] => [
   ` * how many it may: what the others leave of the ${FOLLOW.remembered.toLocaleString("en-US")} a process remembers`,
   " * between all who follow. A connection with no room left rests until what it",
   " * holds has grown old, so that many followers and one large import cannot take",
-  " * the memory the process has. The app makes one and hands it to every resource;",
-  " * a resource handed none makes its own.",
+  " * the memory the process has. `named` is whether the connection is somebody's:",
+  " * a list that asks who is calling says so of a caller it knows, and nothing is",
+  " * said for anybody else. The one made here keeps half of the room from those",
+  " * with no name, so that followers who need no sign-in cannot take what a",
+  " * signed-in follower is given. One of a deployment's own may leave `named`",
+  " * unread, and then shares its room first come, first served. The app makes one",
+  " * and hands it to every resource; a resource handed none makes its own.",
   ...(woken
     ? [
         " *",
@@ -296,7 +307,7 @@ export const followingType = (woken: boolean): readonly string[] => [
   woken
     ? "gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;"
     : "gate?: <T>(ask: () => Promise<T>) => Promise<T>;",
-  "room?: (was: number, is: number) => number;",
+  "room?: (was: number, is: number, named?: boolean) => number;",
   "}>;",
   "",
 ];
@@ -310,6 +321,15 @@ export const followingType = (woken: boolean): readonly string[] => [
  * most it can be made to hold is their product for every followed list, by
  * followers who may need no sign-in and one file of records. It is a count and
  * nothing else: which records they are stays with each connection.
+ *
+ * Two counts, since a review: what connections with a name remember, and what
+ * those with none do. With one count the room went to whoever came first, and
+ * a connection nobody reads keeps what it holds until its life ends. So
+ * anybody could fill it from a list that asks for no sign-in, and slow the
+ * followers of one that does. Those with no name now have half between them at
+ * the most. What they hold is counted against the others only up to that half:
+ * each may go two pages past its room, and counted in full those pages would
+ * come out of the half that is kept from them.
  */
 export const roomFunction: readonly string[] = [
   "/**",
@@ -317,14 +337,27 @@ export const roomFunction: readonly string[] = [
   " * connection says how many it remembered and how many it does now, and is told",
   " * how many it may: what the others leave. How many are remembered changes as",
   " * connections come, read and go: the one thing here that does.",
+  " *",
+  " * Connections with no name hold half of it between them at the most, whatever",
+  " * is free, so that a list anybody may follow cannot take the room of a",
+  " * signed-in follower. And what they hold counts against the others only up to",
+  " * that half: a connection may go two pages past its room, and counted in full",
+  " * those pages would come out of the half that is kept from them. Those with a",
+  " * name share the rest first come, first served.",
   " */",
   `const roomFor = (most: number): NonNullable<${FOLLOWING_TYPE}["room"]> => {`,
-  "const remembered = { count: 0 };",
+  "const remembered = { named: 0, nameless: 0 };",
+  "const half = Math.floor(most / 2);",
   "",
-  "return (was, is) => {",
-  "remembered.count += is - was;",
+  "return (was, is, named = false) => {",
+  'remembered[named ? "named" : "nameless"] += is - was;',
   "",
-  "return Math.max(most - (remembered.count - is), 0);",
+  "return Math.max(",
+  "named",
+  "? most - Math.min(remembered.nameless, half) - (remembered.named - is)",
+  ": Math.min(most - remembered.named, half) - (remembered.nameless - is),",
+  "0,",
+  ");",
   "};",
   "};",
   "",
@@ -1008,9 +1041,14 @@ const following = (
     "// How many of the records it sent this connection remembers, which the process",
     "// counts between all its connections. Said whenever it changes, and answered with",
     "// how many it may remember. All of them are given back when the connection ends.",
+    ...(guarded
+      ? ["// And whether it is somebody's: nobody in particular has less room to share."]
+      : []),
     "const mine = { count: 0 };",
     "const remembers = (count: number): number => {",
-    "const most = room(mine.count, count);",
+    guarded
+      ? "const most = room(mine.count, count, whose !== undefined);"
+      : "const most = room(mine.count, count);",
     "",
     "mine.count = count;",
     "",

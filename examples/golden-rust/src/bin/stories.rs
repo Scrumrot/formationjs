@@ -136,13 +136,17 @@ fn main() {
                     claimed: None,
                 };
                 // A process to itself, for each story: one connection is open at a time,
-                // so the room a story says there is, is all this one's.
+                // so the room a story says there is, is all this one's. Nobody is asked
+                // who they are here, and a connection with no name has half of what a
+                // process remembers. So the process is given twice what the story says.
                 let following = Following::default().timed_by(Told);
                 let followers = SightingFollowers::new(match told["room"].as_u64() {
                     None => following,
-                    Some(room) => {
-                        following.remembering(usize::try_from(room).unwrap_or(usize::MAX))
-                    }
+                    Some(room) => following.remembering(
+                        usize::try_from(room)
+                            .unwrap_or(usize::MAX)
+                            .saturating_mul(2),
+                    ),
                 });
                 let answered = runtime.block_on(follow(
                     &followers,

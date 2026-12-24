@@ -55,7 +55,15 @@ with 200 followers who need no sign-in on each of two lists and 10,000 rows made
 each, the service was killed for its memory after 51 seconds without the bound, and peaked
 at 77 MiB with it. Past 200,000 a connection
 that finds no room is still sent a page or two and then rests for half a minute, so up to
-400 more are remembered for each connection. `Following::default().remembering(..)` sets
+400 more are remembered for each connection. Where there is no room, a connection is sent a
+few hundred closely stamped records and then rests half a minute, again and again until it
+has read what there is: on a TypeScript service, which has the same turn, 150 readers who
+opened a list of 8,000 such records together took up to a minute and a half, where one alone
+took under a second. New records come after those. Followers with no name share at most half
+of the room, so they cannot take what signed-in followers are given. Signed-in followers can
+still fill it between them, since a caller may have six connections to a list that remember
+10,000 each. A share for each caller would be the next step where a deployment needs one, and
+is not built. `Following::default().remembering(..)` sets
 another number. What a connection holds (its place, what it remembers, and the headers of
 its request) ends after its 15 minutes whether or not anybody reads it. A stream that fails
 at a turn says so on the error output, by the id of its request where reads are put on

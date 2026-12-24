@@ -1330,6 +1330,9 @@ struct ReadingOpen {
 /// wherever that is: when the connection is closed, when whoever asked hangs
 /// up, when its life is over, and when a request is dropped before it is
 /// answered.
+///
+/// Nobody is asked who they are here, so it is counted with the connections
+/// that have no name, which share half the room the process has.
 struct ReadingFollowing {
     open: std::sync::Arc<std::sync::Mutex<ReadingOpen>>,
     id: u64,
@@ -1340,12 +1343,12 @@ struct ReadingFollowing {
 impl ReadingFollowing {
     /// How many sent records this connection may remember by now.
     fn room(&self) -> usize {
-        self.following.room(self.remembered)
+        self.following.room(false, self.remembered)
     }
 
     /// Says how many it remembers by now.
     fn remembers(&mut self, count: usize) {
-        self.following.remembers(self.remembered, count);
+        self.following.remembers(false, self.remembered, count);
         self.remembered = count;
     }
 }
@@ -1357,7 +1360,7 @@ impl std::ops::Drop for ReadingFollowing {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .held
             .remove(&self.id);
-        self.following.remembers(self.remembered, 0);
+        self.following.remembers(false, self.remembered, 0);
     }
 }
 

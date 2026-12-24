@@ -230,10 +230,13 @@ describe("a list that can be followed, in Rust", () => {
 
   // One number of remembered records for the process, which every list is handed
   // with what following is given, and a connection's share of it given back when
-  // the connection is dropped.
+  // the connection is dropped. It is counted apart for connections that are
+  // nobody's, which have half of it between them: a list that asks nobody who
+  // they are says so of every connection, and one that asks says what it found.
   it.each(SETTINGS)(
     "remembers by what the process has room for, and gives it back, $name",
     ({ setting }) => {
+      const named = setting === GUARDED || setting === ON_RECORD ? "self.named" : "false";
       const output = emitted({ follow: true }, setting);
       const handlers = fileOf(output, "handlers.rs");
       const mounted = output.mount;
@@ -249,6 +252,13 @@ describe("a list that can be followed, in Rust", () => {
         "let most = room.clamp(FOLLOW_PAGE, FOLLOW_SENT);",
       );
       expect(itemIn(handlers, "async fn look(")).toContain("self.place.room()");
+      expect(declared).toContain("pub(crate) fn room(&self, named: bool, mine: usize) -> usize {");
+      expect(declared).toContain("let half = self.most / 2;");
+      // What those with no name hold is counted against the others up to the half.
+      expect(declared).toContain("(self.most - of_nameless.min(half))");
+      expect(handlers).toContain(`self.following.room(${named}, self.remembered)`);
+      expect(handlers).toContain(`self.following.remembers(${named}, self.remembered, count);`);
+      expect(count(handlers, "named: whose.is_some(),")).toBe(named === "false" ? 0 : 1);
       // Dropped, a connection gives up its place and then what it remembered.
       expect(
         handlers
@@ -256,7 +266,7 @@ describe("a list that can be followed, in Rust", () => {
           .split("\n")
           .slice(0, 10)
           .join("\n"),
-      ).toContain("self.following.remembers(self.remembered, 0);");
+      ).toContain(`self.following.remembers(${named}, self.remembered, 0);`);
       expect(count(handlers, ".place.remembers(")).toBe(2);
     },
   );

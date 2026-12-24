@@ -31,7 +31,11 @@ use golden_rust::followed::app::{
     Audit, AuditEntry, AuditError, AuditOperation, Caller, FollowClock, Following, Identify,
     IdentifyError, memory_app_following,
 };
-use golden_rust::followed::resources::notes::repository::MemoryNoteRepository;
+use golden_rust::followed::resources::notes::model::{Note, NoteInput};
+use golden_rust::followed::resources::notes::repository::{
+    MemoryNoteRepository, NoteCreated, NoteFollowQuery, NoteListQuery, NotePage, NoteRepository,
+    NoteStorageError,
+};
 use golden_rust::followed::resources::notes::routes::note_routes;
 use golden_rust::followed::resources::readings::model::Reading;
 use golden_rust::followed::resources::readings::repository::{
@@ -1142,6 +1146,9 @@ async fn read_to_a_rest(body: &mut Body) -> usize {
 /// One connection remembers up to 10,000 of the records it sent, and 200 may
 /// follow each list. With no number for the process, followers who need no
 /// sign-in and one file of records held more than its container is given.
+///
+/// The readings ask nobody who they are, so these four have no name, and half
+/// of the room is all they have between them.
 #[tokio::test]
 async fn remembers_no_more_between_all_who_follow_than_the_process_has_room_for() {
     const ROOM: usize = 2_000;
@@ -1190,10 +1197,11 @@ async fn remembers_no_more_between_all_who_follow_than_the_process_has_room_for(
         remembered.iter().all(|count| (PAGE..MANY).contains(count)),
         "{remembered:?}"
     );
-    // Between them, what the process has room for, and no more than two pages
-    // each past it: the one that found the room gone, and the one before it.
+    // Between them, the half of the room that followers with no name have, and
+    // no more than two pages each past it: the one that found the room gone, and
+    // the one before it.
     assert!(
-        remembered.iter().sum::<usize>() <= ROOM + 2 * PAGE * FOLLOWERS,
+        remembered.iter().sum::<usize>() <= ROOM / 2 + 2 * PAGE * FOLLOWERS,
         "{remembered:?}"
     );
     // And nothing was missed for it, or sent twice.
@@ -1206,13 +1214,15 @@ async fn remembers_no_more_between_all_who_follow_than_the_process_has_room_for(
 /// (its `Drop` gives up its place and nothing else).
 #[tokio::test]
 async fn has_room_again_for_what_a_connection_remembered_once_it_has_hung_up() {
+    // What followers with no name have between them, which these are: half of
+    // what the process is given.
     const ROOM: usize = 1_000;
 
     let app = reading_routes(
         Burst { count: 3_000 },
         Kept::default(),
         Following::default()
-            .remembering(ROOM)
+            .remembering(2 * ROOM)
             .timed_by(Told::at(AFTER_MADE)),
     );
     // Four read until each rests: between them they remember all there is room
@@ -1235,4 +1245,111 @@ async fn has_room_again_for_what_a_connection_remembered_once_it_has_hung_up() {
     let mut alone = opened(&app, "/", None, 1).await;
 
     assert!(read_to_a_rest(&mut alone[0]).await >= ROOM);
+}
+
+/// The same burst as notes, which a caller has to be a reader to follow. Their
+/// keys are text, written so that they sort as they are numbered.
+impl NoteRepository for Burst {
+    async fn list(&self, _query: NoteListQuery) -> Result<NotePage, NoteStorageError> {
+        Ok(NotePage {
+            items: Vec::new(),
+            total: 0,
+            next: None,
+        })
+    }
+
+    async fn follow(&self, query: NoteFollowQuery) -> Result<Vec<Note>, NoteStorageError> {
+        let from = match &query.after {
+            Some(place) if place.held["createdAt"].as_str().unwrap() >= MADE => {
+                place.key.parse::<i64>().unwrap()
+            }
+            _ => 0,
+        };
+
+        Ok((from + 1..=self.count)
+            .take(query.limit)
+            .map(|number| Note {
+                id: format!("{number:08}"),
+                text: "One of many".to_string(),
+                room: None,
+                created_at: MADE.to_string(),
+            })
+            .collect())
+    }
+
+    async fn create(&self, _input: NoteInput) -> Result<NoteCreated, NoteStorageError> {
+        Err("nothing is made here".into())
+    }
+
+    async fn create_all(&self, _inputs: Vec<NoteInput>) -> Result<usize, NoteStorageError> {
+        Err("nothing is made here".into())
+    }
+}
+
+/// Fault: a connection of somebody's is counted with those that are nobody's
+/// (the place of a list that asks who is calling says `named: false`). And:
+/// followers with no name may hold all the room that is free, not half of it.
+/// And: what they hold is counted against the others in full, so that the two
+/// pages each of them may go past its room come out of the other half.
+///
+/// A review filled the room from a list anybody may follow, with connections
+/// that read a little and stopped. Nothing ends such a connection before its
+/// life does, so each kept what it held, and whoever followed a list that asks
+/// for a sign-in was sent a page or two each half minute. The numbers each is
+/// sent before it rests are the ones the TypeScript handlers give
+/// (laws/following.test.ts), which holds the two to one arithmetic.
+#[tokio::test]
+async fn keeps_room_for_whoever_has_a_name_from_followers_who_have_none() {
+    const ROOM: usize = 4_000;
+    const NAMELESS: usize = 20;
+    const HERS: usize = 1_500;
+
+    // One room for both lists, as an app hands every resource the same one.
+    let following = Following::default()
+        .remembering(ROOM)
+        .timed_by(Told::at(AFTER_MADE));
+    let open = reading_routes(Burst { count: 9_000 }, Kept::default(), following.clone());
+    let guarded = note_routes(
+        Burst { count: HERS as i64 },
+        Kept::default(),
+        Callers::default(),
+        following,
+    );
+    // Twenty with no name follow the open list, one after another, and each
+    // stops reading where it first rests. Nobody reads them again, so they keep
+    // what they hold.
+    let mut bodies = Vec::new();
+    let mut rested = Vec::new();
+
+    for _ in 0..NAMELESS {
+        let mut body = opened(&open, "/", None, 1).await.remove(0);
+
+        rested.push(read_to_a_rest(&mut body).await);
+        bodies.push(body);
+    }
+
+    // The first had half the room and the page that took it past that. Each of
+    // the others had a page, and the one that found the room gone: 9,800 between
+    // them, which is more than twice what the process has room for in all.
+    assert_eq!(rested[0], ROOM / 2 + PAGE);
+    assert_eq!(rested[1..], [2 * PAGE; NAMELESS - 1]);
+
+    // A reader follows the notes. The half that is hers to share with others who
+    // have a name is all there, whatever those twenty went past theirs by: she
+    // is sent every note before a turn of hers comes with nothing in it.
+    let mut ann = opened(&guarded, "/", READER, 1).await;
+    let mut sent = 0;
+
+    loop {
+        let text = chunk(&mut ann[0]).await.unwrap().unwrap();
+        let notes = text.matches("data: {\"id\"").count();
+
+        sent += notes;
+
+        if notes == 0 || text.contains("event: current") {
+            break;
+        }
+    }
+
+    assert_eq!(sent, HERS);
 }

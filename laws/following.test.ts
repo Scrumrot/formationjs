@@ -1908,6 +1908,9 @@ const bursting = (create: Factory, following: Partial<Parameters<Factory>[1]> = 
 
 describe("what all who follow remember between them", () => {
   const ROOM = 2_000;
+  // Nobody is asked who they are by the list followed here, so every connection to
+  // it has no name, and half of the room is what such connections have between them.
+  const THEIRS = ROOM / 2;
   const REMEMBERED = "const FOLLOW_REMEMBERED = 200_000;";
   /** The handlers of a process that has room for `ROOM`, as they are or with something in them changed. */
   const withRoom = (name: string, changed: (text: string) => string = (text) => text) =>
@@ -1957,18 +1960,18 @@ describe("what all who follow remember between them", () => {
 
     // Each rested with the burst unfinished, having had room for a page at the least.
     expect(rested.filter((count) => count >= FOLLOW.page && count < MANY)).toHaveLength(4);
-    // Between them, what there is room for, and no more than two pages each past it:
-    // the page that found the room gone, and the one before it.
+    // Between them, what there is room for with no name, and no more than two pages
+    // each past it: the page that found the room gone, and the one before it.
     expect(rested.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(
-      ROOM + 2 * FOLLOW.page * 4,
+      THEIRS + 2 * FOLLOW.page * 4,
     );
     // Every record once, in the list's order.
     expect(sent).toEqual([keys, keys, keys, keys]);
   });
 
   it("is given back when a connection ends", async () => {
-    // Alone again, with all the room there is.
-    expect(await afterFour(await withRoom("room"))).toBeGreaterThanOrEqual(ROOM);
+    // Alone again, with all the room there is for a connection with no name.
+    expect(await afterFour(await withRoom("room"))).toBeGreaterThanOrEqual(THEIRS);
   });
 
   it("is a law that can fail", async () => {
@@ -1993,6 +1996,196 @@ describe("what all who follow remember between them", () => {
     expect(await afterFour(await without("room-kept", GIVEN_BACK, ""))).toBeLessThanOrEqual(
       2 * FOLLOW.page,
     );
+  });
+});
+
+// ---- What those with no name leave for whoever has one -----------------------
+//
+// A review of the number above filled it. It was one count for every list of a
+// process, and went to whoever came first. A connection nobody reads keeps what it
+// holds until its life ends. So some thirty connections to a list anybody may
+// follow, each read a little way and then left alone, held all of it for a quarter
+// of an hour, and whoever followed a list that asks for a sign-in was sent a page or
+// two each half minute. Connections with no name now have half the room between
+// them, and what they hold counts against the others only up to that half.
+//
+// Here a process has room for 4,000 and two lists: one anybody may follow, of 9,000
+// records of one moment, and one that asks who is calling, of 1,500. The numbers
+// are the ones examples/golden-rust/tests/following.rs asks the Rust handlers
+// for, and it is answered the same, which holds the two to one arithmetic.
+
+describe("what followers with no name leave for whoever has one", () => {
+  const ROOM = 4_000;
+  const NAMELESS = 20;
+  const HERS = 1_500;
+  type Change = (text: string) => string;
+  /** What makes the room a process shares out, as generated handlers hold it. */
+  type RoomFor = (most: number) => NonNullable<Parameters<Factory>[1]["room"]>;
+  /**
+   * The handlers of a list anybody may follow and of one that asks who is calling,
+   * as they are or with something in them changed. And what makes the room a
+   * process hands to both: the `roomFor` of the first, which is written into an
+   * app from the same lines.
+   */
+  const both = async (name: string, open: Change = (text) => text, guarded: Change = open) => {
+    const path = join(folder, `${name}-open.mjs`);
+
+    writeFileSync(path, `${open(runnable(loaded.listed))}\nexport { roomFor };\n`);
+
+    const made = (await import(pathToFileURL(path).href)) as Readonly<{
+      createReadingHandlers: Factory;
+      roomFor: RoomFor;
+    }>;
+
+    return {
+      open: made.createReadingHandlers,
+      roomFor: made.roomFor,
+      guarded: await keptAs(`${name}-guarded`, guarded(loaded.kept.runs)),
+    };
+  };
+  /** A list of so many records of one moment, as a statement of either list finds them. */
+  const burst = (count: number) => {
+    const rows = Array.from({ length: count }, (_, one) => ({
+      id: numbered(one + 1),
+      stamp: START,
+      seen: START,
+    })).sort(inOrder);
+
+    return async ({ limit, after }: Asked): Promise<readonly Reading[]> => {
+      const from =
+        after === undefined
+          ? undefined
+          : { id: after.id, stamp: Date.parse(after.createdAt ?? ""), seen: 0 };
+
+      return rows
+        .filter((row) => from === undefined || inOrder(from, row) < 0)
+        .slice(0, limit)
+        .map(({ id, stamp }) => ({ id, celsius: 20, createdAt: new Date(stamp).toISOString() }));
+    };
+  };
+  /**
+   * Twenty with no name follow the open list, one after another. Each is read until
+   * a turn comes with nothing in it, which is a connection that rests, and no
+   * further: nobody reads it again, so it keeps what it holds. Then Ada follows the
+   * list that asks who she is.
+   *
+   * How many each of the twenty had been sent by then, and how many she was before
+   * a turn of hers came with nothing in it.
+   */
+  const crowded = async ({ open, guarded, roomFor }: Awaited<ReturnType<typeof both>>) => {
+    const clock = { at: START + 1_000 };
+    const following = {
+      now: () => clock.at,
+      // A turn is waited for by moving the clock. No life ends here.
+      wait: (milliseconds: number): Promise<void> =>
+        milliseconds > 10 * LATE
+          ? new Promise(() => undefined)
+          : Promise.resolve(void (clock.at += milliseconds)),
+      // One room for both lists, as an app hands every resource the same one.
+      room: roomFor(ROOM),
+    };
+    const anybodys = open({ follow: burst(9_000) }, following);
+    const hers = guarded(
+      {
+        follow: (_subject, asked) => burst(HERS)(asked),
+        create: async () => {
+          throw new Error("Nothing is made through these handlers");
+        },
+      },
+      undefined,
+      following,
+    );
+    const decoder = new TextDecoder();
+    /** How many records a connection is sent before a chunk has none, or says it has caught up. */
+    const toARest = async (
+      reader: ReadableStreamDefaultReader<Uint8Array>,
+      sent: number = 0,
+    ): Promise<number> => {
+      const { done, value } = await reader.read();
+
+      if (done) throw new Error("Closed before it rested");
+
+      const events = eventsIn(decoder.decode(value));
+      const records = events.filter(({ event }) => event === undefined).length;
+
+      return records === 0 || events.some(({ event }) => event === "current")
+        ? sent + records
+        : toARest(reader, sent + records);
+    };
+    const nameless = await Array.from({ length: NAMELESS }).reduce<
+      Promise<
+        readonly Readonly<{ reader: ReadableStreamDefaultReader<Uint8Array>; rested: number }>[]
+      >
+    >(async (before) => {
+      const all = await before;
+      const reader = (await anybodys.follow("/readings", { request: "a" })).events.getReader();
+
+      return [...all, { reader, rested: await toARest(reader) }];
+    }, Promise.resolve([]));
+    const ada = (
+      await hers.follow(
+        async () => ({ kind: "identified", subject: ADA, roles: [] }),
+        "/readings",
+        { request: "b" },
+      )
+    ).events.getReader();
+    const sent = await toARest(ada);
+
+    await Promise.all([ada, ...nameless.map(({ reader }) => reader)].map((one) => one.cancel()));
+
+    return { rested: nameless.map(({ rested }) => rested), sent };
+  };
+  // What holds it, in the text of the handlers: a list that asks who is calling says
+  // whether somebody is, those with no name have half at the most, and what they
+  // hold is counted against the others up to that half.
+  const SAID = "room(mine.count, count, whose !== undefined)";
+  const HALF_AT_MOST = "Math.min(most - remembered.named, half)";
+  const UP_TO_HALF = "Math.min(remembered.nameless, half)";
+  /** Handlers with one of those taken out: what is put in its place, in the text that has it. */
+  const without =
+    (what: string, instead: string): Change =>
+    (text) => {
+      expect(text.split(what)).toHaveLength(2);
+
+      return text.replace(what, () => instead);
+    };
+
+  it("is half the room, whatever they hold past their own half", async () => {
+    const { rested, sent } = await crowded(await both("shared"));
+
+    // The first had half the room and the page that took it past that. Each of the
+    // others had a page, and the one that found the room gone: 9,800 between them,
+    // which is more than twice what the process has room for in all.
+    expect(rested).toEqual([
+      ROOM / 2 + FOLLOW.page,
+      ...Array.from({ length: NAMELESS - 1 }, () => 2 * FOLLOW.page),
+    ]);
+    // The half that is Ada's to share with others who have a name is all there: she
+    // is sent every record before a turn of hers comes with nothing in it.
+    expect(sent).toBe(HERS);
+  });
+
+  it("is a law that can fail", async () => {
+    const same: Change = (text) => text;
+    // A list that asks who is calling and does not say that somebody is: `named` is
+    // left out, and she is counted with those who have no name.
+    const unsaid = await crowded(
+      await both("named-unsaid", same, without(SAID, "room(mine.count, count)")),
+    );
+    // Followers with no name who may hold all the room that is free.
+    const all = await crowded(
+      await both("no-half", without(HALF_AT_MOST, "(most - remembered.named)"), same),
+    );
+    // And what they hold counted in full against the others, so that the two pages
+    // each of them may go past its room come out of the other half.
+    const eaten = await crowded(
+      await both("past-the-half", without(UP_TO_HALF, "remembered.nameless"), same),
+    );
+
+    // A page, and the one that found the room gone, and then she rests.
+    expect(unsaid.sent).toBe(2 * FOLLOW.page);
+    expect(all.rested[0]).toBe(ROOM + FOLLOW.page);
+    expect(eaten.sent).toBe(2 * FOLLOW.page);
   });
 });
 

@@ -552,7 +552,7 @@ const FAULTS: readonly Fault[] = [
   {
     fault: "what a connection remembers is not counted",
     files: [READINGS],
-    from: "        self.following.remembers(self.remembered, count);\n        self.remembered = count;\n",
+    from: "        self.following.remembers(false, self.remembered, count);\n        self.remembered = count;\n",
     to: "        let _ = count;\n",
     found: {
       by: "a test",
@@ -562,11 +562,48 @@ const FAULTS: readonly Fault[] = [
   {
     fault: "what a connection remembered is not given back when it is gone",
     files: [READINGS],
-    from: "        self.following.remembers(self.remembered, 0);\n",
+    from: "        self.following.remembers(false, self.remembered, 0);\n",
     to: "",
     found: {
       by: "a test",
       called: "has_room_again_for_what_a_connection_remembered_once_it_has_hung_up",
+    },
+  },
+  // The room is one number for every list of a process, and a list anybody may
+  // follow filled it: connections that read a little and stopped kept what they
+  // held, and followers of a list that asks for a sign-in were sent a page or two
+  // each half minute. So those with no name have half of it between them. Three
+  // things hold that, and one test finds each taken out.
+  {
+    fault: "a connection of somebody's is counted with those that are nobody's",
+    files: [NOTES],
+    from: "            named: whose.is_some(),\n",
+    to: "            named: false,\n",
+    found: {
+      by: "a test",
+      called: "keeps_room_for_whoever_has_a_name_from_followers_who_have_none",
+    },
+  },
+  {
+    fault: "followers with no name may hold all the room that is free",
+    files: ["app.rs"],
+    from: "                .min(half)\n",
+    to: "",
+    found: {
+      by: "a test",
+      called: "keeps_room_for_whoever_has_a_name_from_followers_who_have_none",
+    },
+  },
+  {
+    // Each connection may go two pages past its room. Twenty with no name are then
+    // 9,800 where their half is 2,000, and counted in full they leave nothing.
+    fault: "what followers with no name hold past their half is taken from the others",
+    files: ["app.rs"],
+    from: "            (self.most - of_nameless.min(half)).saturating_sub(of_named.saturating_sub(mine))\n",
+    to: "            self.most.saturating_sub(of_nameless).saturating_sub(of_named.saturating_sub(mine))\n",
+    found: {
+      by: "a test",
+      called: "keeps_room_for_whoever_has_a_name_from_followers_who_have_none",
     },
   },
   {
