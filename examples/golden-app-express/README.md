@@ -129,6 +129,7 @@ skipped.
 | `src/server.ts`            | the entry point: database, migrations, listen                     | you                                 |
 | `src/auth.ts`              | how a caller is identified, where the project asks who is calling | you                                 |
 | `src/listen.ts`            | putting the app on a port: the one file that knows it is Express  | you                                 |
+| `src/cross-site.ts`        | the rule that refuses a write a page of another site had sent     | you                                 |
 | `src/database.ts`          | which Postgres, and applying migrations                           | you                                 |
 | `src/settings.ts`          | where it listens and how long a request is given, from settings   | you                                 |
 | `src/timeout.ts`           | what happens to a request that takes too long                     | you                                 |
@@ -657,6 +658,102 @@ identifies nobody.
 `npm test` checks the rules as they are written: every operation that is not open to
 anyone answers `401` to a caller it cannot identify, and every one that asks for a role
 answers `403` to a caller who holds none.
+
+## A write from another site
+
+A page on any site can have a browser send a write to an address it knows: a form, or
+`fetch` with `mode: "no-cors"`. The page reads no answer, and needs none. The browser
+sends the request with whatever it holds for that address. With
+`"auth": "client-certificate"` that is the person's certificate, which the browser shows
+whichever page asked, so the request arrives as theirs. With `"auth": "oidc"` the token is
+in a header that only this app's own pages write, and a page elsewhere has none to send.
+
+This project refuses such a write whichever way it asks who is calling, in two places.
+Either is enough by itself.
+
+**Where a request arrives.** A request by any method but `GET`, `HEAD` and `OPTIONS` is
+answered `403` where a browser says it comes from somewhere else:
+
+| What the request carries             | What happens to it                                                                |
+| ------------------------------------ | --------------------------------------------------------------------------------- |
+| `Sec-Fetch-Site`                     | passes as `same-origin` or `none`. Refused as anything else, `same-site` included |
+| no `Sec-Fetch-Site`, and an `Origin` | passes where `Origin` is `http://` or `https://` and then the request's `Host`    |
+| neither                              | passes: no browser sent it                                                        |
+
+```json
+{
+  "error": "cross_site",
+  "message": "A browser sent this request for a page of another site, and it would change something here. A write is taken from this app's own pages, and from a program that is no browser."
+}
+```
+
+A browser writes both headers itself, and a page cannot set either. Every current browser sends `Sec-Fetch-Site` with every request to an address it reached over HTTPS, or on this machine, and `Origin` with every write wherever it is sent, so over plain HTTP it is the second line of the table that refuses. `same-site` is refused because a sibling under
+the same registered name (`other.example.com` beside `app.example.com`) is somebody else's
+page. A header sent twice is refused. A program that is no browser (`curl`, a script,
+another service) sends neither header and is taken as before: this stops a browser being
+used by a page, and a program with a certificate or a token of its own is the caller it
+says it is. It is the rule Go's `http.CrossOriginProtection` keeps.
+
+The rule is `fromElsewhere`, in `src/cross-site.ts`: a file of its own that imports two of
+Node's types and nothing that runs. `src/listen.ts` puts it ahead of everything the server answers with
+(`refusingElsewhere`), so a refused request reaches no route and nothing of the
+framework's.
+
+No setting turns it off, and there is no list of other origins to let in. An app on
+another origin that is to write here calls from its own server, which sends no such
+header, or is served from this origin. To let an origin in all the same, let it go on
+ahead of both steps, in `fromElsewhere` in `src/cross-site.ts`: an exact match on the one `Origin`
+the request names, with its cases added to the test. `isHere` alone is not the place.
+It is asked only where a browser sends no `Sec-Fetch-Site`, and every current one sends
+it. A page there that sends JSON also needs its preflight answered, for that origin and
+no other.
+
+Two things it does not do. It does not compare the scheme: behind whatever ends TLS this
+program cannot know which one a request came by, so with no `Sec-Fetch-Site` a page at
+`http://` this host passes for one at `https://`. A browser that sends `Sec-Fetch-Site`
+calls that page `cross-site`, and it is refused. And it holds `Origin` to `Host` as
+text, so a proxy in front that rewrites `Host` has a write from a browser that sends no
+`Sec-Fetch-Site` refused. Have the proxy keep `Host`.
+
+**In the routes.** A body is read as JSON only where the request says it is JSON:
+`Content-Type: application/json`, in any case of letters, with or without a parameter such
+as `charset`. A list that takes a file reads one only as `text/csv`. Anything else is
+answered `415`, before a byte of the body is read:
+
+```json
+{
+  "error": "unsupported_media_type",
+  "message": "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json."
+}
+```
+
+A page of another site can send a body under three types without asking first
+(`text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`), and none of
+them is read. To send `application/json` its browser asks here first (`OPTIONS`, a
+preflight), and nothing in this project answers that with leave to go on. So do not add a
+CORS package that lets every origin in: with one, the first rule is the only one left. A
+body with no `Content-Type` is refused too, and so is a type that ends in `+json`
+(`application/merge-patch+json`): a `PATCH` here is sent as `application/json`. Who is
+calling is still asked first, so a caller who is not let in is told `401` or `403`
+whatever they called the body.
+
+`curl -d` by itself calls its body `application/x-www-form-urlencoded`. Say what it is:
+
+```bash
+curl -X POST http://localhost:3000/tasks \
+  -H 'content-type: application/json' \
+  -d '{ "title": "Write the docs" }'
+```
+
+The generated client and the generated pages send `application/json` with every body, and
+`text/csv` with a file, so nothing made here is refused by it.
+
+**What is put on record.** A write the routes refuse for its type is on record like any
+other attempt, as the `415` it was answered with. A write refused where it arrives is
+not: no route was asked, so nothing was tried on a record, and nothing here writes a line
+about it.
+
+**What holds it.** `test/cross-site.test.ts` holds the rule case by case, from one table of cases that the Rust templates' test reads too, so a service in either language answers a request alike. `test/app.test.ts` sends such writes to the service over a socket, counts the records afterwards, sends a body under each type that is not JSON, and asks as a page elsewhere would ask first.
 
 ## Who changed what
 

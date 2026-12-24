@@ -248,6 +248,58 @@ describe("the program, serving the app as well as its API", () => {
     },
   );
 
+  // A write that a page of another site had the browser send. A browser
+  // sends a form, or a request that reads no answer (`fetch` with
+  // `mode: "no-cors"`), wherever a page tells it to, with whatever it holds
+  // for that address: a certificate first of all, which no page has to
+  // know. Such a request has a body of the page's choosing under one of
+  // three types, none of them JSON, and the browser says on it where it
+  // comes from. Two things refuse
+  // it, each by itself: what the program listens with
+  // (`../src/cross_site.rs`), and the API's routes.
+  it.skipIf(written === undefined)(
+    "takes a write from the app's own page, and none a browser says is from another site",
+    async ({ skip }) => {
+      const app = await site();
+      const at = `${app.url}/api${written?.page.path ?? ""}`;
+      const body = JSON.stringify(written?.create);
+      const sent = async (headers: Readonly<Record<string, string>>): Promise<number> =>
+        (await app.fetch(at, { method: "POST", headers, body })).status;
+      const held = async (): Promise<unknown> =>
+        ((await (await app.fetch(at)).json()) as Readonly<{ total?: unknown }>).total;
+      const own = await sent({
+        "sec-fetch-site": "same-origin",
+        "content-type": "application/json",
+      });
+
+      // A resource that takes no create has no such route: nothing to refuse.
+      if (own === 405) return skip();
+
+      expect({ status: own, held: await held() }).toEqual({ status: 201, held: 1 });
+      // As `fetch(url, { method: "POST", mode: "no-cors", credentials:
+      // "include", body })` sends it: a body that reads as JSON, called text.
+      expect({
+        status: await sent({
+          origin: "https://elsewhere.example",
+          "sec-fetch-site": "cross-site",
+          "content-type": "text/plain;charset=UTF-8",
+        }),
+        held: await held(),
+      }).toEqual({ status: 403, held: 1 });
+      // Whatever it calls its body, and from a sibling of this site too.
+      expect({
+        status: await sent({ "sec-fetch-site": "same-site", "content-type": "application/json" }),
+        held: await held(),
+      }).toEqual({ status: 403, held: 1 });
+      // And were it to get past that, with neither header on it: the API
+      // reads a body as JSON only where it says it is JSON.
+      expect({
+        status: await sent({ "content-type": "text/plain;charset=UTF-8" }),
+        held: await held(),
+      }).toEqual({ status: 415, held: 1 });
+    },
+  );
+
   it("does not start told of a folder with no built app in it, and says which", async () => {
     const empty = mkdtempSync(join(tmpdir(), "no-app-"));
 

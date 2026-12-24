@@ -820,7 +820,10 @@ describe("the front, asked over HTTP", () => {
       "X-Amzn-Mtls-Clientcert-Subject: CN=SOMEBODY.ELSE,OU=STAFF,C=US",
       "Content-Type: application/json",
       "Cookie: session=1",
-      "Origin: https://elsewhere.example",
+      // As the app's own page says them. They are read here, to refuse a
+      // write from another site (`src/cross-site.ts`), and go no further.
+      "Origin: http://app.test",
+      "Sec-Fetch-Site: same-origin",
       "User-Agent: a browser",
       "Accept: */*",
       "X-Anything: at all",
@@ -1175,6 +1178,85 @@ describe("the front, asked over HTTP", () => {
     });
     expect(asked).not.toHaveBeenCalled();
     expect((await fetch(`${at}/api/tasks`)).status).toBe(200);
+  });
+
+  // A write that a page of another site had the browser send: a form, or a
+  // request that reads no answer. The browser shows a certificate with it,
+  // and sends a cookie, whichever page it was, and says on it where it comes
+  // from. The rule is `src/cross-site.ts`, which `./cross-site.test.ts`
+  // holds case by case. These are that the front keeps it, ahead of the
+  // service.
+  it("answers a write from another site itself, 403 and a sentence, and the service is never asked", async () => {
+    const { at, asked } = await watched();
+    const answer = await fetch(`${at}/api/tasks`, {
+      method: "POST",
+      headers: {
+        origin: "https://elsewhere.example",
+        "sec-fetch-site": "cross-site",
+        "content-type": "text/plain;charset=UTF-8",
+      },
+      body: '{"title":"not theirs to make"}',
+    });
+
+    expect(answer.status).toBe(403);
+    expect(await answer.json()).toEqual({
+      error: "cross_site",
+      message: expect.stringMatching(/another site/) as unknown,
+    });
+    expect(asked()).toBe(0);
+    // Said with what every answer of this server's says.
+    expect(answer.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("refuses a sibling of this site, an origin that is not the one asked, and every method that changes something", async () => {
+    const { at, asked } = await watched();
+    const sent = async (method: string, headers: Readonly<Record<string, string>>) =>
+      (await fetch(`${at}/api/tasks/1`, { method, headers })).status;
+
+    expect(await sent("POST", { "sec-fetch-site": "same-site" })).toBe(403);
+    expect(await sent("PUT", { "sec-fetch-site": "cross-site" })).toBe(403);
+    expect(await sent("PATCH", { "sec-fetch-site": "cross-site" })).toBe(403);
+    expect(await sent("DELETE", { "sec-fetch-site": "cross-site" })).toBe(403);
+    // A browser too old to say the first still says where the page is.
+    expect(await sent("POST", { origin: "https://elsewhere.example" })).toBe(403);
+    expect(await sent("DELETE", { origin: "null" })).toBe(403);
+    expect(asked()).toBe(0);
+  });
+
+  it("refuses such a write wherever it is addressed: it is told that, and nothing else of what is here", async () => {
+    const { at } = await staged();
+    const elsewhere = { "sec-fetch-site": "cross-site" };
+
+    // Not that the app takes no write (405), nor that nothing is there.
+    expect((await fetch(`${at}/tasks`, { method: "POST", headers: elsewhere })).status).toBe(403);
+    expect((await fetch(`${at}/healthz`, { method: "POST", headers: elsewhere })).status).toBe(403);
+  });
+
+  it("hands on a write from the app's own page, one that no browser sent, and every read", async () => {
+    const { at, asked } = await watched();
+    const host = new URL(at).host;
+    const sent = async (method: string, headers: Readonly<Record<string, string>>) => {
+      const answer = await fetch(`${at}/api/tasks`, { method, headers });
+
+      return { status: answer.status, reached: ((await answer.json()) as Reached).headers };
+    };
+    const own = await sent("POST", {
+      origin: `http://${host}`,
+      "sec-fetch-site": "same-origin",
+    });
+
+    expect(own.status).toBe(200);
+    // Read here and left here: the service is addressed as itself, where an
+    // origin of the app's is somebody else's.
+    expect(own.reached).not.toHaveProperty("origin");
+    expect(own.reached).not.toHaveProperty("sec-fetch-site");
+    expect((await sent("POST", {})).status).toBe(200);
+    expect((await sent("POST", { origin: `http://${host}` })).status).toBe(200);
+    expect((await sent("POST", { "sec-fetch-site": "none" })).status).toBe(200);
+    // A read is anybody's to ask: what it is answered is the service's to say.
+    expect((await sent("GET", { "sec-fetch-site": "cross-site" })).status).toBe(200);
+    expect(asked()).toBe(5);
   });
 
   it("hands back the service's refusals as they are", async () => {

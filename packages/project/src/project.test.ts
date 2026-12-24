@@ -1495,6 +1495,7 @@ describe("what this package's templates are put together from", () => {
       "web-app: auth/oidc/test/waited.test.tsx",
       "web-front: auth/client-certificate/test/front-settings.test.ts",
       "web-front: auth/oidc/test/front-settings.test.ts",
+      "web-front: base/test/cross-site.test.ts",
       "web-front: base/test/front-settings.test.ts",
       "web-front: base/test/front.test.ts",
     ]);
@@ -1527,6 +1528,145 @@ describe("what this package's templates are put together from", () => {
     expect(outside).toEqual([]);
   });
 
+  // A write that a page of another site had a browser send is refused where
+  // a browser's request arrives, and what arrives first differs by project:
+  // a TypeScript service's listener, the Node program in front of a service
+  // of either language, a Rust service's listener. So the rule is written
+  // three times, in two languages, and a rule kept in three places is three
+  // rules the day one of them is changed alone. These hold them to one.
+  it("keeps one rule against a write from another site, wherever a project keeps it", async () => {
+    const [service, front, rust] = [
+      builtIn("service").root,
+      part("web-front").root,
+      builtIn("rust-service").root,
+    ];
+    const held = (root: string, path: string): Promise<string> =>
+      readFile(join(root, "base", path), "utf8");
+    const [rule, itsTest, inFront, inFrontTest, inRust, inRustTest] = await Promise.all([
+      held(service, "src/cross-site.ts"),
+      held(service, "test/cross-site.test.ts"),
+      held(front, "src/cross-site.ts"),
+      held(front, "test/cross-site.test.ts"),
+      held(rust, "src/cross_site.rs"),
+      held(rust, "tests/cross_site.rs"),
+    ]);
+
+    // The two in TypeScript are one file, and one test: byte for byte. A
+    // whole app has the part's laid over the service's, and it has to be
+    // the same file whichever is on top.
+    expect(inFront).toBe(rule);
+    expect(inFrontTest).toBe(itsTest);
+    // Which imports nothing but types of Node's, so that it can stand in
+    // the program the internet reaches first.
+    expect(rule.match(/^import .*$/gm)).toEqual([
+      'import type { EventEmitter } from "node:events";',
+      'import type { RequestListener } from "node:http";',
+    ]);
+
+    // The two languages are held to one list of cases: each line a request
+    // and what becomes of it, the same lines in the same order in both
+    // tests. The rule in each is whatever passes them.
+    const casesIn = (source: string, opens: string, closes: string): readonly string[] => {
+      const from = source.indexOf(opens);
+
+      return from < 0
+        ? []
+        : source
+            .slice(from + opens.length, source.indexOf(closes, from))
+            .split("\n")
+            .map((line) => line.trim())
+            .filter((line) => line !== "");
+    };
+    const cases = casesIn(itsTest, "const CASES = `", "`;");
+
+    expect(casesIn(inRustTest, 'const CASES: &str = r##"', '"##;')).toEqual(cases);
+    expect(cases.length).toBeGreaterThan(70);
+    expect(cases.every((line) => /^\S+ +\|.*\| (?:passes|refused)$/.test(line))).toBe(true);
+    // Both verdicts, by each header, and the sibling of this site by name.
+    expect(cases.filter((line) => line.endsWith("| refused")).length).toBeGreaterThan(40);
+    expect(cases.filter((line) => line.endsWith("| passes")).length).toBeGreaterThan(20);
+    expect(cases.some((line) => /^POST +\| same-site +\| - .*\| refused$/.test(line))).toBe(true);
+
+    // And both answer a refused write the same: the status, the word and
+    // the sentence.
+    const sentence = /message:\s*"([^"]+)"/.exec(rule)?.[1];
+
+    expect(sentence).toMatch(/another site/);
+    expect(inRust).toContain(`pub const MESSAGE: &str = "${sentence ?? ""}";`);
+    expect(rule).toContain('error: "cross_site",');
+    expect(inRust).toContain('pub const ERROR: &str = "cross_site";');
+    expect(rule).toContain("export const REFUSED_STATUS = 403;");
+    expect(inRust).toContain("StatusCode::FORBIDDEN,");
+
+    // Each is kept where requests arrive: the three listeners of a
+    // TypeScript service, the Node program in front, and the Rust listener.
+    const keeping = await Promise.all([
+      ...["hono", "express", "fastify"].map((api) =>
+        readFile(join(service, "api", api, "src/listen.ts"), "utf8"),
+      ),
+      held(front, "src/front.ts"),
+      held(rust, "src/listen.rs"),
+    ]);
+
+    expect(
+      keeping.map((source) =>
+        /refusingElsewhere\(|fromElsewhere\(|cross_site::refuses\(/.test(source),
+      ),
+    ).toEqual([true, true, true, true, true]);
+  });
+
+  it("gives no page of another origin leave at the development server", async () => {
+    // Vite answers a preflight from any other port of this machine, for every
+    // method, unless it is told not to. That made the routes' rule about a
+    // body's type stop nothing from such a page, and let it read the API as
+    // whoever is developing. The app asks under its own origin.
+    const configs = await Promise.all(
+      ["base", "auth/client-certificate"].map((layer) =>
+        readFile(join(part("web-app").root, layer, "vite.config.ts"), "utf8"),
+      ),
+    );
+
+    expect(
+      configs.map((config) => /\n {2}server: \{\n(?: {4}\/\/.*\n)* {4}cors: false,\n/.test(config)),
+    ).toEqual([true, true]);
+  });
+
+  it("says where another origin would be let in, and which answer carries no fixed headers", async () => {
+    const said = (template: string, layer: string): Promise<string> =>
+      readFile(join(builtIn(template).root, layer, "README.md"), "utf8");
+    const bases = await Promise.all(
+      ["service", "fullstack", "rust-service", "rust-fullstack", "rust-fullstack-single"].map(
+        (template) => said(template, "base"),
+      ),
+    );
+
+    // The function the READMEs used to name is asked only of a request with
+    // no `Sec-Fetch-Site`, which no current browser sends. Whoever changed it
+    // as told still had the other origin refused, and the next thing to try
+    // is loosening the first step for every site.
+    expect(bases.map((readme) => /let it go on\s+ahead of both steps/.test(readme))).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(bases.filter((readme) => /change `is_?[hH]ere`/.test(readme))).toEqual([]);
+
+    // In one container the refusal is made where connections are taken, and
+    // what writes the site's fixed headers is never asked. The paragraph that
+    // lists the answers without them is in each sign-in's layer too.
+    const single = await Promise.all(
+      ["base", "auth/client-certificate", "auth/oidc"].map((layer) =>
+        said("rust-fullstack-single", layer),
+      ),
+    );
+
+    expect(
+      single.map((readme) => /Nor\s+does the `403` for a write from another site/.test(readme)),
+    ).toEqual([true, true, true]);
+  });
+
   it("says nothing in a part of what language the service is written in", async () => {
     // A part goes in front of whatever service a template has. A file of it
     // that names `src/auth.ts` is wrong in a project whose service is a
@@ -1554,9 +1694,11 @@ describe("what this package's templates are put together from", () => {
 
     // Each file is in the one it belongs to.
     expect(await pathsOf("web-front")).toEqual([
+      "src/cross-site.ts",
       "src/front-settings.ts",
       "src/front.ts",
       "src/web-server.ts",
+      "test/cross-site.test.ts",
       "test/front-settings.test.ts",
       "test/front.test.ts",
     ]);
@@ -4219,9 +4361,13 @@ describe("the whole-app template over the Rust service, as one container", () =>
     ).toEqual([
       "web/.dockerignore",
       "web/Dockerfile",
+      // The rule that refuses a write from another site, as the Node program
+      // keeps it. The service keeps its own, in both shapes (`src/cross_site.rs`).
+      "web/src/cross-site.ts",
       "web/src/front-settings.ts",
       "web/src/front.ts",
       "web/src/web-server.ts",
+      "web/test/cross-site.test.ts",
       "web/test/front-settings.test.ts",
       "web/test/front.test.ts",
       "web/test/in-front.test.tsx",

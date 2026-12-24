@@ -63,6 +63,7 @@ sent it with a token, in `Authorization: Bearer …`.
 | `src/settings.rs`              | where it listens and how long a request is given, from settings            | you                                 |
 | `src/timeout.rs`               | what happens to a request that takes too long                              | you                                 |
 | `src/listen.rs`                | serving connections: how long one has to ask, and how a stop goes          | you                                 |
+| `src/cross_site.rs`            | the rule that refuses a write a page of another site had sent              | you                                 |
 | `src/logging.rs`               | how what the server says about itself is written                           | you                                 |
 | `src/web.rs`                   | the built app, served by the service: what each request is answered with   | you                                 |
 | `src/told.rs`                  | what the app is told where it runs: where somebody signs in                | you                                 |
@@ -307,7 +308,9 @@ to sign in by the same process, from `OIDC_ISSUER` and `OIDC_CLIENT_ID`
   names. Beside it, on every answer the program makes, the API's too: no framing, no
   guessing at a file's type, no referrer, and `Strict-Transport-Security`. The two
   answers the HTTP library writes by itself carry none of them, since nothing here sees
-  them: 400 for what is not HTTP, and 431 for a request with too many header lines. Change what is
+  them: 400 for what is not HTTP, and 431 for a request with too many header lines. Nor
+  does the `403` for a write from another site, which is answered where connections are
+  taken, before `src/web.rs` is asked (see "A write from another site"). Change what is
   let in in `policy_for`, in `src/web.rs`.
 - **Tells the app what its settings say.** `src/told.rs` names what is read from this
   process's settings and written into the page, where `served()` in

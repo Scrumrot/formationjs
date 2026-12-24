@@ -11,8 +11,10 @@ import {
   MAX_CSV_BYTES,
   TIMED_OUT,
   TOO_LARGE,
+  UNSUPPORTED,
   createCustomerHandlers,
   sendsCsv,
+  sendsJson,
 } from "./handlers";
 import type { Arrived, Audit, CustomerAnswer } from "./handlers";
 import type { CustomerRepository } from "./repository";
@@ -66,10 +68,11 @@ const decodable = (path: string): string =>
   });
 
 /**
- * Reads a body as text, whatever type the request claims for it, so that it is
- * `bodyOf` that parses it. Left to `express.json()`, a body that is not JSON
- * would be answered by Express, in its own words, before a route was asked.
- * It reads up to the limit the handlers declare, and no further.
+ * Reads a body as text, so that it is `bodyOf` that parses it. Left to
+ * `express.json()`, a body that is not JSON would be answered by Express, in
+ * its own words, before a route was asked. It reads up to the limit the
+ * handlers declare, and no further. Whatever type the request claims: `bodyOf`
+ * has asked that by the time this is run, and runs it for JSON alone.
  */
 const asText = text({ type: () => true, limit: MAX_BODY_BYTES });
 
@@ -127,29 +130,38 @@ const outOfTime = (cause: unknown): boolean =>
  * was ended before it began has no body to parse, which is no refusal at all.
  * So the request itself is asked what it was ended with (`errored`), and
  * asked first.
+ *
+ * Only a body the request says is JSON (`sendsJson`). Any other is not read
+ * at all, and `UNSUPPORTED` is passed in its place: asked first, before a
+ * byte of it is taken, so that a body a page of another site had a browser
+ * send, which cannot be called JSON, is never parsed.
+ * That holds for a body an app-wide parser has already read too: a form that
+ * `express.urlencoded()` turned into a value is not a create's body.
  */
 const bodyOf = (request: Request, response: Response): Promise<unknown> =>
-  new Promise((resolve) => {
-    asText(request, response, (refused?: unknown) => {
-      if (refused !== undefined) {
-        // The parser stopped reading where it refused. What is still on its way is
-        // let run out unread, which is what Express does before it answers an error
-        // itself: a connection left holding a body nobody reads serves nothing else.
-        request.unpipe();
-        request.resume();
-      }
+  !sendsJson(request.get("Content-Type"))
+    ? Promise.resolve(UNSUPPORTED)
+    : new Promise((resolve) => {
+        asText(request, response, (refused?: unknown) => {
+          if (refused !== undefined) {
+            // The parser stopped reading where it refused. What is still on its way is
+            // let run out unread, which is what Express does before it answers an error
+            // itself: a connection left holding a body nobody reads serves nothing else.
+            request.unpipe();
+            request.resume();
+          }
 
-      resolve(
-        outOfTime(request.errored) || outOfTime(refused)
-          ? TIMED_OUT
-          : refused === undefined
-            ? jsonOf(request.body)
-            : tooLarge(refused)
-              ? TOO_LARGE
-              : MALFORMED,
-      );
-    });
-  });
+          resolve(
+            outOfTime(request.errored) || outOfTime(refused)
+              ? TIMED_OUT
+              : refused === undefined
+                ? jsonOf(request.body)
+                : tooLarge(refused)
+                  ? TOO_LARGE
+                  : MALFORMED,
+          );
+        });
+      });
 
 /**
  * Reads a body as bytes, whatever type the request claims for it, up to the

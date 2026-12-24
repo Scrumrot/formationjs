@@ -42,6 +42,11 @@
 // request is answered just the same, and its entry in the record says nothing
 // of where it came from.
 //
+// And each request is held to one rule before the app is handed it: a write
+// that a browser says a page of another site had it send is answered here,
+// 403, and the app never hears of it. The rule, and why it is kept where
+// connections are taken, is `src/cross_site.rs`.
+//
 // Stopping is in `serve`, step by step, each step with a bound.
 
 use std::io;
@@ -57,6 +62,7 @@ use hyper_util::service::TowerToHyperService;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
+use crate::cross_site;
 use crate::timeout::Work;
 
 /// The longest a request's header lines are waited for, whatever a request is
@@ -172,7 +178,20 @@ pub async fn serve(
                 // way in could have put one: a request's extensions are
                 // made here, and not sent.
                 request.extensions_mut().insert(ConnectInfo(peer));
-                next.run(request)
+
+                // A write from another site goes no further. Asked here, of
+                // every request on every connection, so that nothing put
+                // around the app (its clock, an app in front of it) and no
+                // route can be reached by one. See `src/cross_site.rs`.
+                let elsewhere = cross_site::refuses(request.method(), request.headers());
+
+                async move {
+                    if elsewhere {
+                        cross_site::refused()
+                    } else {
+                        next.run(request).await
+                    }
+                }
             }));
             // Without upgrades: a route that turns a connection into
             // something else (a WebSocket) is not handed it, and this

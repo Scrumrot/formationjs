@@ -6499,3 +6499,212 @@ describe.skipIf(closedWrites.length === 0).concurrent("a caller who may not writ
     },
   );
 });
+
+// ---- A write from another site -----------------------------------------------
+//
+// A page on any site can have a browser send a write to an address it
+// knows: a form, or a request that reads no answer (`fetch` with
+// `mode: "no-cors"`). The browser sends it with whatever it holds for the
+// address, a certificate first of all: with `"auth": "client-certificate"`
+// who is calling is nothing the page has to know or send. Such a request
+// carries a body of the page's choosing under one of three types, none of
+// them JSON, and the browser says on it where it comes from
+// (`Sec-Fetch-Site`, and `Origin`).
+//
+// Two things refuse it, each by itself, and these hold both, asked of this
+// service directly, where a browser can be pointed as at any address:
+//
+// - what the service listens with takes no write that a browser says comes
+//   from another site (`src/cross-site.ts`, which `test/cross-site.test.ts`
+//   holds case by case);
+// - the generated routes read a body as JSON only where it says it is JSON,
+//   and answer any other 415 with nothing read.
+
+/** A resource whose example can be created, and listed to see whether it was. */
+const MADE = creatable.find(({ resource }) => listable.includes(resource));
+
+/** What a browser writes on a request that a page of another site had it send. */
+const FROM_ELSEWHERE = { origin: "https://elsewhere.example", "sec-fetch-site": "cross-site" };
+
+/** What `fetch` calls a body of text it is given, with no type said. */
+const AS_TEXT = "text/plain;charset=UTF-8";
+
+describe.skipIf(MADE === undefined)(
+  "a write that a page of another site had a browser send",
+  () => {
+    const path = `/${MADE?.resource ?? ""}`;
+    const body = JSON.stringify(MADE?.bodies.create);
+    /** The write, with these headers, and how many records there are afterwards. */
+    const written = async (
+      ask: Ask,
+      headers: Readonly<Record<string, string>>,
+      method = "POST",
+      at = path,
+    ): Promise<Readonly<{ status: number; error: unknown; held: unknown }>> => {
+      const answer = await ask(at, { method, headers, body });
+      const said = read(await answer.text());
+      const listed = (await (await ask(path)).json()) as Page;
+
+      return {
+        status: answer.status,
+        error:
+          typeof said === "object" && said !== null && "error" in said ? said.error : undefined,
+        held: listed.total,
+      };
+    };
+
+    it("is taken from a page of this origin, and from what is no browser at all", async () => {
+      const ask = await serving(memoryRepositories());
+
+      expect(
+        await written(ask, { "sec-fetch-site": "same-origin", "content-type": "application/json" }),
+      ).toMatchObject({ status: 201, held: 1 });
+      // A program says neither header, and is asked for nothing more than its
+      // body's type.
+      expect(await written(ask, { "content-type": "application/json" })).toMatchObject({
+        status: 201,
+        held: 2,
+      });
+    });
+
+    it("is refused where the browser says it comes from another site, and stores nothing", async () => {
+      const ask = await serving(memoryRepositories());
+
+      // As `fetch(url, { method: "POST", mode: "no-cors", credentials:
+      // "include", body })` sends it: a body that reads as JSON, called text.
+      expect(await written(ask, { ...FROM_ELSEWHERE, "content-type": AS_TEXT })).toEqual({
+        status: 403,
+        error: "cross_site",
+        held: 0,
+      });
+      // And whatever it calls its body: the listener does not ask.
+      expect(
+        await written(ask, { ...FROM_ELSEWHERE, "content-type": "application/json" }),
+      ).toMatchObject({ status: 403, held: 0 });
+    });
+
+    it("is refused from a sibling of this site too, which is somebody else", async () => {
+      const ask = await serving(memoryRepositories());
+
+      expect(
+        await written(ask, { "sec-fetch-site": "same-site", "content-type": "application/json" }),
+      ).toMatchObject({ status: 403, held: 0 });
+    });
+
+    it("is refused where a browser says only where the page is, and that is not here", async () => {
+      const ask = await serving(memoryRepositories());
+
+      // A browser too old for `Sec-Fetch-Site` still says `Origin` on a write.
+      expect(
+        await written(ask, {
+          origin: "https://elsewhere.example",
+          "content-type": "application/json",
+        }),
+      ).toMatchObject({ status: 403, held: 0 });
+    });
+
+    it("is refused by the routes for a body that does not say it is JSON, with nothing read", async () => {
+      const ask = await serving(memoryRepositories());
+
+      // What gets past the listener: a request with neither header on it.
+      expect(await written(ask, { "content-type": AS_TEXT })).toEqual({
+        status: 415,
+        error: "unsupported_media_type",
+        held: 0,
+      });
+      // A form's two other types, and no type at all.
+      expect(
+        await written(ask, { "content-type": "application/x-www-form-urlencoded" }),
+      ).toMatchObject({ status: 415, held: 0 });
+      expect(await written(ask, { "content-type": "multipart/form-data" })).toMatchObject({
+        status: 415,
+        held: 0,
+      });
+      // JSON under any other name is not what the routes were told to read.
+      expect(await written(ask, { "content-type": "application/merge-patch+json" })).toMatchObject({
+        status: 415,
+        held: 0,
+      });
+      // And JSON said with a character set, in any case, is JSON.
+      expect(
+        await written(ask, { "content-type": "Application/JSON; charset=utf-8" }),
+      ).toMatchObject({ status: 201, held: 1 });
+    });
+
+    // What is on record of such a write, which the README says in so many
+    // words. One the routes refused is an attempt like any other, on record
+    // as the 415 it was answered with. One refused where it arrived reached
+    // no route, so nothing is on record of it: nothing was tried on a record.
+    it("is on record as the 415 the routes answered with, and not at all where it reached no route", async () => {
+      const kept = keeping();
+      const ask = await serving(memoryRepositories(), everyRole, kept.audit);
+      // The list that `written` reads after each write is on record too
+      // where the project puts reads there, so the creates are picked out.
+      const creates = (): readonly unknown[] =>
+        kept
+          .entries()
+          .filter((entry) => entry.operation === "create")
+          .map((entry) => entry.status);
+
+      expect((await written(ask, { ...FROM_ELSEWHERE, "content-type": AS_TEXT })).status).toBe(403);
+      expect(creates()).toEqual([]);
+      expect((await written(ask, { "content-type": AS_TEXT })).status).toBe(415);
+      expect(creates()).toEqual([415]);
+    });
+
+    // The routes' rule rests on one thing a browser does: a page of another
+    // site that would send `application/json` has to ask first (`OPTIONS`,
+    // a preflight), and goes on only where the answer names its origin.
+    // Nothing in this project answers that way. Were something added that
+    // does (a CORS package with every origin let in), JSON would stop being
+    // a type that only this app's own pages can send, and what the service
+    // listens with would be the one refusal left. So this fails on the day
+    // that is added, and whoever added it reads this first.
+    it("gives a page of another site that asks first no leave to send JSON", async () => {
+      const ask = await serving(memoryRepositories());
+      const lets = (answer: Response): readonly string[] =>
+        [...answer.headers.keys()].filter((name) => name.startsWith("access-control-"));
+      const asked = await ask(path, {
+        method: "OPTIONS",
+        headers: {
+          origin: "https://elsewhere.example",
+          "sec-fetch-site": "cross-site",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+      });
+      // Nor is an answer to a read one that a page elsewhere is let look at.
+      const listed = await ask(path, { headers: { origin: "https://elsewhere.example" } });
+
+      expect(lets(asked)).toEqual([]);
+      expect(lets(listed)).toEqual([]);
+    });
+
+    it.runIf(MADE?.operations.includes("update") === true)(
+      "is refused the same for a body that replaces a record, or changes one",
+      async () => {
+        const ask = await serving(memoryRepositories());
+        const made = await send(ask, "POST", path, MADE?.bodies.create);
+        const key = (made.body as Readonly<Record<string, unknown>>)[MADE?.key ?? ""];
+        const one = `${path}/${encodeURIComponent(String(key))}`;
+        const replaced = JSON.stringify(MADE?.bodies.replace);
+        const sent = async (method: string, headers: Readonly<Record<string, string>>) =>
+          (await ask(one, { method, headers, body: replaced })).status;
+
+        expect(made.status).toBe(201);
+        expect(await sent("PUT", { "content-type": AS_TEXT })).toBe(415);
+        expect(await sent("PATCH", { "content-type": AS_TEXT })).toBe(415);
+        expect(await sent("PUT", { ...FROM_ELSEWHERE, "content-type": "application/json" })).toBe(
+          403,
+        );
+        expect(await sent("PATCH", { ...FROM_ELSEWHERE, "content-type": "application/json" })).toBe(
+          403,
+        );
+        // The record is as it was made.
+        expect((await send(ask, "GET", one)).body).toEqual(made.body);
+        // And the same body is taken from where the first was.
+        expect(await sent("PUT", { "content-type": "application/json" })).toBe(200);
+      },
+    );
+  },
+);

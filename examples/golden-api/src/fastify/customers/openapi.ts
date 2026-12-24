@@ -313,6 +313,22 @@ export const customerOpenApi = (mount = "/customers") => {
                 },
               },
             },
+            "415": {
+              description:
+                "The request's `Content-Type` was neither `application/json` nor `text/csv`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      error: { const: "unsupported_media_type" },
+                      message: { type: "string" },
+                    },
+                    required: ["error", "message"],
+                  },
+                },
+              },
+            },
             "422": {
               description:
                 "The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most 100 of them, with how many in all in `total`.",
@@ -490,6 +506,22 @@ export const customerOpenApi = (mount = "/customers") => {
                 },
               },
             },
+            "415": {
+              description:
+                "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      error: { const: "unsupported_media_type" },
+                      message: { type: "string" },
+                    },
+                    required: ["error", "message"],
+                  },
+                },
+              },
+            },
             "422": {
               description:
                 "The body was rejected. Each issue names the value at fault by its dotted path.",
@@ -605,6 +637,22 @@ export const customerOpenApi = (mount = "/customers") => {
                     type: "object",
                     properties: { error: { const: "too_large" } },
                     required: ["error"],
+                  },
+                },
+              },
+            },
+            "415": {
+              description:
+                "The request's `Content-Type` was not `application/json`, or there was none, and the body was not read. A type that ends in `+json` is not `application/json`.",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      error: { const: "unsupported_media_type" },
+                      message: { type: "string" },
+                    },
+                    required: ["error", "message"],
                   },
                 },
               },

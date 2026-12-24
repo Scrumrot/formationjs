@@ -3796,6 +3796,107 @@ describe("a body at the edge of what is taken", () => {
     ]);
   });
 
+  // What a request calls its body decides whether the body is read at all:
+  // as JSON only where it is called `application/json`. It is half of what
+  // stops a page of another site writing a record through somebody's browser
+  // (such a page can send a body as text, or as a form, without asking
+  // first), so the two services have to draw the line in the same place: a
+  // type one reads and the other does not is a way in through one of them.
+  // Sent as bytes, so that nothing on the way gives the body a type it was
+  // not given here.
+  it("is read only where the request calls it JSON, type for type, in the same words", async () => {
+    const rust = await rustService();
+    const ts = orders.typescript();
+    const body = new Uint8Array(Buffer.from(JSON.stringify(orders.example.create)));
+    const UNREAD = [
+      // The three a page can send without asking first, and none at all.
+      undefined,
+      "text/plain;charset=UTF-8",
+      "application/x-www-form-urlencoded",
+      "multipart/form-data; boundary=x",
+      // JSON under another name, and names that JSON's is part of.
+      "application/merge-patch+json",
+      "application/problem+json",
+      "application/jsonx",
+      "application/json-seq",
+      "text/json",
+      "json",
+      "application",
+      "*/*",
+      // More than one type said, whichever is first.
+      "application/json, text/plain",
+      "text/plain, application/json",
+      "text/plain; application/json",
+    ];
+    const READ = [
+      "application/json",
+      "APPLICATION/JSON",
+      "Application/Json; charset=utf-8",
+      "application/json;charset=UTF-8",
+      "application/json ; charset=utf-8",
+      "application/json;",
+      "application/json; charset=utf-8; boundary=x",
+    ];
+    const called = async (
+      ask: Ask,
+      type: string | undefined,
+      method = "POST",
+      path = "/orders",
+    ) => {
+      const response = await ask(path, {
+        method,
+        ...(type === undefined ? {} : { headers: { "content-type": type } }),
+        body,
+      });
+      const text = await response.text();
+
+      return response.status < 300 ? String(response.status) : `${response.status} ${text}`;
+    };
+    const answers = await [...UNREAD, ...READ].reduce<
+      Promise<readonly Readonly<{ type: string | undefined; typescript: string; rust: string }>[]>
+    >(
+      async (earlier, type) => [
+        ...(await earlier),
+        { type, typescript: await called(ts, type), rust: await called(rust, type) },
+      ],
+      Promise.resolve([]),
+    );
+    const unread =
+      '415 {"error":"unsupported_media_type","message":"The body was not read: the request\'s Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json, or a file of records, with Content-Type: text/csv."}';
+
+    expect(answers.map(({ type, rust }) => [type, rust])).toEqual(
+      answers.map(({ type, typescript }) => [type, typescript]),
+    );
+    expect(answers.map(({ type, rust }) => [type, rust])).toEqual([
+      ...UNREAD.map((type) => [type, unread]),
+      ...READ.map((type) => [type, "201"]),
+    ]);
+
+    // The same for a body that replaces a record, or changes one: asked of a
+    // key that could be a record's, the body's type is refused before the
+    // record is looked for, and of text that is no key, the key is.
+    const nowhere = "/orders/00000000-0000-4000-8000-000000000000";
+    const others = await Promise.all(
+      (
+        [
+          ["PUT", nowhere],
+          ["PATCH", nowhere],
+          ["PUT", "/orders/not-a-key"],
+          ["PATCH", "/orders/not-a-key"],
+        ] as const
+      ).map(async ([method, path]) => ({
+        asked: `${method} ${path}`,
+        typescript: await called(ts, "text/plain", method, path),
+        rust: await called(rust, "text/plain", method, path),
+      })),
+    );
+
+    expect(others.map(({ asked, rust: said }) => [asked, said])).toEqual(
+      others.map(({ asked, typescript }) => [asked, typescript]),
+    );
+    expect(others.map(({ rust: said }) => said.slice(0, 3))).toEqual(["415", "415", "404", "404"]);
+  });
+
   /** A device whose reading is a list nested to a depth, the record itself being the first level. */
   const deviceNestedTo = (depth: number): string =>
     JSON.stringify(devices.example.create).replace(

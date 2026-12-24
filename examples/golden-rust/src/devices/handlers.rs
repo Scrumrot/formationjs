@@ -386,6 +386,9 @@ pub enum DeviceProblem {
     Malformed,
     TimedOut,
     TooLarge,
+    UnsupportedMediaType {
+        message: &'static str,
+    },
     Invalid {
         issues: Vec<DeviceIssue>,
     },
@@ -451,6 +454,7 @@ impl DeviceAnswer {
             DeviceAnswer::Refused(DeviceProblem::Conflict) => 409,
             DeviceAnswer::Refused(DeviceProblem::Changed) => 412,
             DeviceAnswer::Refused(DeviceProblem::TooLarge) => 413,
+            DeviceAnswer::Refused(DeviceProblem::UnsupportedMediaType { .. }) => 415,
             DeviceAnswer::Refused(
                 DeviceProblem::Invalid { .. } | DeviceProblem::InvalidFile { .. },
             ) => 422,
@@ -469,6 +473,8 @@ impl DeviceAnswer {
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceBody {
     Json(Value),
+    /// The request did not say it was JSON (`sends_json`), and it was not read.
+    Unsupported,
     /// It was not JSON.
     Malformed,
     /// It was more than `MAX_BODY_BYTES`.
@@ -485,6 +491,33 @@ pub enum DeviceBody {
 /// reading there. The number is declared here, beside the answer, so that
 /// whatever binds these handlers refuses at the same size.
 pub const MAX_BODY_BYTES: usize = 102_400;
+
+/// Whether a request's `Content-Type` says its body is JSON: whether its type is
+/// `application/json`, in any case and whatever parameters follow it. A body is
+/// read as JSON under that and under nothing else: not under no type at all, not
+/// under one that ends in `+json`, and not under the three a browser will send
+/// for a page of another site without asking the server first (`text/plain`,
+/// `application/x-www-form-urlencoded`, `multipart/form-data`). That is what
+/// this is for: a page of another site cannot have somebody's browser write
+/// here with what the browser holds for this address. The other thing that
+/// refuses such a write is where a request arrives (`src/cross_site.rs`, in a
+/// project).
+///
+/// A binding asks this before it reads a body, and hands over
+/// `DeviceBody::Unsupported` in place of one it did not read.
+pub fn sends_json(content_type: Option<&str>) -> bool {
+    content_type.is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim_matches([' ', '\t'])
+            .eq_ignore_ascii_case("application/json")
+    })
+}
+
+/// What a body that was not read for what it was called is told (415).
+const NOT_SAID_JSON: &str = "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json, or a file of records, with Content-Type: text/csv.";
 
 /// A file of records, as a binding hands it over: its bytes, or what was
 /// wrong with it. Bytes and not text: a file that is not UTF-8 is refused on
@@ -506,7 +539,7 @@ pub const MAX_CSV_BYTES: usize = 5_242_880;
 
 /// Whether a request's `Content-Type` says its body is a file of records: whether
 /// its type is `text/csv`, in any case and whatever parameters follow it. Any other
-/// body is a create's, read as JSON as it always was.
+/// body is a create's, read as JSON where it says it is JSON (`sends_json`).
 pub fn sends_csv(content_type: Option<&str>) -> bool {
     content_type.is_some_and(|value| {
         value
@@ -2017,9 +2050,16 @@ fn undatable(input: &DeviceInput) -> Vec<DeviceIssue> {
 
 /// A body as an input every storage can hold, or what is wrong with it.
 fn accepted(body: DeviceBody) -> Result<DeviceInput, DeviceProblem> {
-    // The size is asked about first: a binding that stopped reading at the
-    // limit has no way to know whether the rest would have been JSON.
+    // What the request called its body is asked about first: one that did not
+    // say it was JSON was not read at all. Then the time and the size: a binding
+    // that stopped reading at the limit has no way to know whether the rest
+    // would have been JSON.
     let body = match body {
+        DeviceBody::Unsupported => {
+            return Err(DeviceProblem::UnsupportedMediaType {
+                message: NOT_SAID_JSON,
+            });
+        }
         DeviceBody::TimedOut => return Err(DeviceProblem::TimedOut),
         DeviceBody::TooLarge => return Err(DeviceProblem::TooLarge),
         DeviceBody::Malformed => return Err(DeviceProblem::Malformed),
@@ -2403,6 +2443,11 @@ pub async fn revise<R: DeviceRepository>(
     // What can be said of the request alone is said before the record is asked
     // for, as on a replace.
     let body = match body.await {
+        DeviceBody::Unsupported => {
+            return Ok(DeviceAnswer::Refused(DeviceProblem::UnsupportedMediaType {
+                message: NOT_SAID_JSON,
+            }));
+        }
         DeviceBody::TimedOut => return Ok(DeviceAnswer::Refused(DeviceProblem::TimedOut)),
         DeviceBody::TooLarge => return Ok(DeviceAnswer::Refused(DeviceProblem::TooLarge)),
         DeviceBody::Malformed => return Ok(DeviceAnswer::Refused(DeviceProblem::Malformed)),

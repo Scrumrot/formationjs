@@ -43,12 +43,14 @@ import {
   CSV_MEDIA_TYPE,
   DECIMAL_PATTERN,
   DEFAULT_LIMIT,
+  JSON_MEDIA_TYPE,
   MAX_BODY_BYTES,
   MAX_LIMIT,
   csvColumns,
   csvFilename,
   csvSpelled,
   nounOf,
+  unsupportedMessage,
 } from "@formationjs/server-kit";
 
 import type { AccessSource } from "./emit-access.js";
@@ -123,7 +125,16 @@ const problem = (resource: Resource, names: RustNames, guarded: boolean): readon
         `#[serde(tag = "error", rename_all = "snake_case")]`,
         `pub enum ${names.problem} {`,
         ...(guarded ? ["Unauthenticated,", "Forbidden,"] : []),
-        ...(readsBody(resource) ? ["Malformed,", "TimedOut,", "TooLarge,"] : []),
+        ...(readsBody(resource)
+          ? [
+              "Malformed,",
+              "TimedOut,",
+              "TooLarge,",
+              // The one refusal of a body that carries a sentence: see
+              // `unsupportedMessage`, in the kit.
+              "UnsupportedMediaType { message: &'static str },",
+            ]
+          : []),
         ...(refusesRequests(resource) ? [`Invalid { issues: Vec<${names.issue}> },`] : []),
         // A file of records: the row it stopped being one on, and its issues,
         // each with its row, the first of them and how many there were. Said
@@ -334,7 +345,10 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
       ? [`${names.answer}::Refused(${names.problem}::Changed) => 412,`]
       : []),
     ...(readsBody(resource)
-      ? [`${names.answer}::Refused(${names.problem}::TooLarge) => 413,`]
+      ? [
+          `${names.answer}::Refused(${names.problem}::TooLarge) => 413,`,
+          `${names.answer}::Refused(${names.problem}::UnsupportedMediaType { .. }) => 415,`,
+        ]
       : []),
     ...(refusesRequests(resource)
       ? [
@@ -350,7 +364,7 @@ const answer = (resource: Resource, names: RustNames, guarded: boolean): readonl
   ];
 };
 
-const body = (names: RustNames): readonly string[] => [
+const body = (names: RustNames, both: boolean): readonly string[] => [
   "/// A request body, as a binding hands it over: the JSON it held, or what was",
   "/// wrong with it. A bad request is an ordinary value, so that it is answered",
   "/// here and in these words, whatever framework read it.",
@@ -362,6 +376,8 @@ const body = (names: RustNames): readonly string[] => [
   "#[derive(Debug, Clone, PartialEq)]",
   `pub enum ${names.body} {`,
   "Json(Value),",
+  "/// The request did not say it was JSON (`sends_json`), and it was not read.",
+  "Unsupported,",
   "/// It was not JSON.",
   "Malformed,",
   "/// It was more than `MAX_BODY_BYTES`.",
@@ -378,6 +394,30 @@ const body = (names: RustNames): readonly string[] => [
   "/// reading there. The number is declared here, beside the answer, so that",
   "/// whatever binds these handlers refuses at the same size.",
   `pub const MAX_BODY_BYTES: usize = ${MAX_BODY_BYTES.toLocaleString("en-US").replace(/,/g, "_")};`,
+  "",
+  "/// Whether a request's `Content-Type` says its body is JSON: whether its type is",
+  `/// \`${JSON_MEDIA_TYPE}\`, in any case and whatever parameters follow it. A body is`,
+  "/// read as JSON under that and under nothing else: not under no type at all, not",
+  "/// under one that ends in `+json`, and not under the three a browser will send",
+  "/// for a page of another site without asking the server first (`text/plain`,",
+  "/// `application/x-www-form-urlencoded`, `multipart/form-data`). That is what",
+  "/// this is for: a page of another site cannot have somebody's browser write",
+  "/// here with what the browser holds for this address. The other thing that",
+  "/// refuses such a write is where a request arrives (`src/cross_site.rs`, in a",
+  "/// project).",
+  "///",
+  "/// A binding asks this before it reads a body, and hands over",
+  `/// \`${names.body}::Unsupported\` in place of one it did not read.`,
+  "pub fn sends_json(content_type: Option<&str>) -> bool {",
+  "content_type.is_some_and(|value| {",
+  "value.split(';').next().unwrap_or_default().trim_matches([' ', '\\t']).eq_ignore_ascii_case(",
+  `${rustString(JSON_MEDIA_TYPE)},`,
+  ")",
+  "})",
+  "}",
+  "",
+  "/// What a body that was not read for what it was called is told (415).",
+  `const NOT_SAID_JSON: &str = ${rustString(unsupportedMessage(both))};`,
   "",
 ];
 
@@ -1947,9 +1987,12 @@ const accepted = (resource: Resource, names: RustNames, plan: ModelPlan): readon
         ]
       : []),
     `fn accepted(body: ${names.body}${keyed ? ", creating: bool" : ""}) -> Result<${names.input}, ${names.problem}> {`,
-    "// The size is asked about first: a binding that stopped reading at the",
-    "// limit has no way to know whether the rest would have been JSON.",
+    "// What the request called its body is asked about first: one that did not",
+    "// say it was JSON was not read at all. Then the time and the size: a binding",
+    "// that stopped reading at the limit has no way to know whether the rest",
+    "// would have been JSON.",
     "let body = match body {",
+    `${names.body}::Unsupported => return Err(${names.problem}::UnsupportedMediaType { message: NOT_SAID_JSON }),`,
     `${names.body}::TimedOut => return Err(${names.problem}::TimedOut),`,
     `${names.body}::TooLarge => return Err(${names.problem}::TooLarge),`,
     `${names.body}::Malformed => return Err(${names.problem}::Malformed),`,
@@ -2350,6 +2393,7 @@ const operations = (
       "// What can be said of the request alone is said before the record is asked",
       "// for, as on a replace.",
       "let body = match body.await {",
+      `${names.body}::Unsupported => return Ok(${names.answer}::Refused(${names.problem}::UnsupportedMediaType { message: NOT_SAID_JSON })),`,
       `${names.body}::TimedOut => return Ok(${names.answer}::Refused(${names.problem}::TimedOut)),`,
       `${names.body}::TooLarge => return Ok(${names.answer}::Refused(${names.problem}::TooLarge)),`,
       `${names.body}::Malformed => return Ok(${names.answer}::Refused(${names.problem}::Malformed)),`,
@@ -2949,7 +2993,7 @@ export const emitHandlers = (
     ...problem(resource, names, guarded),
     ...answer(resource, names, guarded),
     ...(guarded ? guarding(resource, names, access) : []),
-    ...(reads ? body(names) : []),
+    ...(reads ? body(names, supports(resource, "create")) : []),
     ...(supports(resource, "create")
       ? [...fileTypes(names), ...rowIssueStruct(names), ...csvReading(resource, names)]
       : []),

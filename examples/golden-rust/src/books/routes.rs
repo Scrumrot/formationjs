@@ -153,8 +153,14 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
 }
 
 /// A request body as the handlers take one: read up to the limit they declare
-/// and no further, as UTF-8 whatever a header claims, and parsed as JSON.
-/// Whatever is wrong with it is a value, and theirs to answer.
+/// and no further, as UTF-8 whatever a header claims of its letters, and
+/// parsed as JSON. Whatever is wrong with it is a value, and theirs to answer.
+///
+/// Only a body the request says is JSON (`handlers::sends_json`). Any other is
+/// not read at all, and is `Unsupported`: asked first, before a byte of it is
+/// taken, so that a body a page of another site had a browser send, which
+/// cannot be called JSON, is never parsed. axum's own `Json` asks the same of
+/// a request, and answers one it refuses itself, in words of its own.
 ///
 /// Nothing is read until this is awaited, and a route does not await it: it
 /// hands the handlers the future, and they wait for it only after they have
@@ -173,6 +179,15 @@ fn naming(arrived: &Arrived, mut response: Response) -> Response {
 /// in place of any the app has set for every route: this is the one the
 /// handlers declare.
 async fn body_of(mut request: Request) -> BookBody {
+    if !handlers::sends_json(
+        request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+    ) {
+        return BookBody::Unsupported;
+    }
+
     DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);
 
     let bytes = match Bytes::from_request(request, &()).await {

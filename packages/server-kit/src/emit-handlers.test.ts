@@ -12,7 +12,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { Guard, ServerKitOutput } from "./adapters.js";
-import { MAX_BODY_BYTES, WHOLE_PATTERN } from "./emit-handlers.js";
+import { MAX_BODY_BYTES, WHOLE_PATTERN, unsupportedMessage } from "./emit-handlers.js";
 import { emitServerKit } from "./emit-server-kit.js";
 import { serverNames } from "./names.js";
 
@@ -113,7 +113,7 @@ describe("the answer type", () => {
       "| Readonly<{ status: 201; body: Order; location: string; etag: string }>",
     );
     expect(all).toContain(
-      "| Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: OrderProblem }>",
+      "| Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 415 | 422; body: OrderProblem }>",
     );
     expect(all).toContain("| Readonly<{ status: 204 }>");
   });
@@ -137,7 +137,7 @@ describe("the answer type", () => {
     expect(readOnly).not.toContain("status: 204");
     expect(createOnly).not.toContain("status: 200");
     expect(createOnly).toContain(
-      "| Readonly<{ status: 400 | 408 | 409 | 413 | 422; body: OrderProblem }>",
+      "| Readonly<{ status: 400 | 408 | 409 | 413 | 415 | 422; body: OrderProblem }>",
     );
     expect(deleteOnly).not.toContain("status: 200");
     expect(deleteOnly).toContain("| Readonly<{ status: 404 | 409 | 412; body: OrderProblem }>");
@@ -1107,6 +1107,94 @@ describe("a body a binding could not hand over", () => {
     expect(before(source, "body === TIMED_OUT", "body === TOO_LARGE")).toBe(true);
   });
 
+  // A body was read as JSON whatever the request called it. A page of
+  // another site can have a browser send text that reads as JSON, with a
+  // certificate or a cookie beside it, as long as it is called one of three
+  // types that are not JSON. So a body is read only where it is called JSON,
+  // and what one that is not is answered with is decided here, as the rest are.
+  it("is answered from a marker for a body the request did not call JSON, as a 415 with a sentence", () => {
+    const source = handlers([field("total", text)]);
+
+    expect(source).toContain('export const UNSUPPORTED = Symbol("unsupported_media_type");');
+    expect(source).toContain('| Readonly<{ error: "unsupported_media_type"; message: string }>');
+    expect(source).toContain(
+      [
+        "const NOT_SAID_JSON: OrderAnswer = {",
+        "status: 415,",
+        "body: {",
+        'error: "unsupported_media_type",',
+        `message: ${JSON.stringify(unsupportedMessage(true))},`,
+        "},",
+        "};",
+      ].join("\n"),
+    );
+    // Wherever a body is read, and ahead of every other thing said of one:
+    // of such a body nothing was read.
+    expect(source.match(/if \(body === UNSUPPORTED\) return NOT_SAID_JSON;/g)).toHaveLength(3);
+    expect(before(source, "body === UNSUPPORTED", "body === TIMED_OUT")).toBe(true);
+    // And behind who is calling and which record: neither needs the body.
+    expect(before(source, "if (id === undefined) return NOT_FOUND;", "body === UNSUPPORTED")).toBe(
+      true,
+    );
+  });
+
+  it("names a file of records in that sentence only where a create takes one", () => {
+    const replacing = handlers([field("total", text)], { operations: ["update"] });
+
+    expect(unsupportedMessage(true)).toBe(
+      "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json, or a file of records, with Content-Type: text/csv.",
+    );
+    expect(unsupportedMessage(false)).toBe(
+      "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json.",
+    );
+    expect(replacing).toContain(JSON.stringify(unsupportedMessage(false)));
+    expect(replacing).not.toContain("text/csv");
+  });
+
+  it("calls a body JSON under application/json alone, in any case and with any parameters", () => {
+    const source = handlers([field("total", text)]);
+    const starts = source.indexOf("export const sendsJson = ");
+    // To the comment of what is declared next.
+    const declared = starts < 0 ? "" : source.slice(starts, source.indexOf("/**", starts));
+    const sendsJson = new Function(
+      `${
+        ts.transpileModule(declared.replace(/^export /, ""), {
+          compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+        }).outputText
+      }\nreturn sendsJson;`,
+    )() as (contentType: string | undefined) => boolean;
+
+    expect(declared).not.toBe("");
+    [
+      "application/json",
+      "Application/JSON",
+      "application/json; charset=utf-8",
+      "application/json;charset=UTF-8",
+      " \tapplication/json \t; charset=utf-8",
+    ].forEach((type) => expect(sendsJson(type), type).toBe(true));
+    [
+      undefined,
+      "",
+      // What a browser sends for a page of another site without asking first.
+      "text/plain",
+      "text/plain;charset=UTF-8",
+      "application/x-www-form-urlencoded",
+      "multipart/form-data; boundary=x",
+      // Another format's name for itself, and names that only look like it.
+      "application/merge-patch+json",
+      "application/problem+json",
+      "application/jsonx",
+      "application/json5",
+      "text/json",
+      "json",
+      "application/json, text/plain",
+      "text/plain; application/json",
+      "text/csv",
+      // Not ASCII: read as no header at all, as the Rust output reads it.
+      "application/json; charset=\u00fctf-8",
+    ].forEach((type) => expect(sendsJson(type), String(type)).toBe(false));
+  });
+
   it("states the limit once, for every binding to read a body up to", () => {
     const source = handlers([field("total", text)]);
 
@@ -1132,6 +1220,9 @@ describe("a body a binding could not hand over", () => {
     expect(readOnly).not.toContain("MAX_BODY_BYTES");
     expect(readOnly).not.toContain("too_large");
     expect(readOnly).not.toContain("413");
+    expect(readOnly).not.toContain("415");
+    expect(readOnly).not.toContain("UNSUPPORTED");
+    expect(readOnly).not.toContain("sendsJson");
     expect(readOnly).not.toContain("TIMED_OUT");
     expect(readOnly).not.toContain("408");
   });
@@ -1359,7 +1450,7 @@ describe("a revise", () => {
       'const CONTENDED: OrderAnswer = { status: 409, body: { error: "conflict" } };',
     );
     expect(source).toContain(
-      "| Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 422; body: OrderProblem }>",
+      "| Readonly<{ status: 400 | 404 | 408 | 409 | 412 | 413 | 415 | 422; body: OrderProblem }>",
     );
   });
 

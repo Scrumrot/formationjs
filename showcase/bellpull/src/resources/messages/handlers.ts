@@ -34,6 +34,7 @@ export type MessageProblem =
   | Readonly<{ error: "malformed" }>
   | Readonly<{ error: "timed_out" }>
   | Readonly<{ error: "too_large" }>
+  | Readonly<{ error: "unsupported_media_type"; message: string }>
   | Readonly<{ error: "invalid"; issues: readonly MessageIssue[] }>
   | Readonly<{ error: "malformed"; row: number }>
   | Readonly<{ error: "invalid"; issues: readonly MessageRowIssue[]; total: number }>
@@ -76,7 +77,7 @@ export type MessageAnswer =
    * no `location`, which is how a binding tells it from a create's.
    */
   | Readonly<{ status: 201; body: Readonly<{ created: number }> }>
-  | Readonly<{ status: 400 | 403 | 404 | 408 | 409 | 413 | 422; body: MessageProblem }>;
+  | Readonly<{ status: 400 | 403 | 404 | 408 | 409 | 413 | 415 | 422; body: MessageProblem }>;
 
 /**
  * Who is asking: nobody the app could identify, or someone, as the name their
@@ -353,9 +354,10 @@ export type Following = Readonly<{
  * and before the repository is asked anything. Whatever refuses a request
  * without its body does so with the body unread. One that could not be
  * handed over resolves as what was wrong with it, and is answered:
- * `MALFORMED` for one that was not JSON (400), `TOO_LARGE` for one over
- * `MAX_BODY_BYTES` (413), `TIMED_OUT` for one the request ran out of time
- * before reading (408).
+ * `UNSUPPORTED` for one whose `Content-Type` did not say it was JSON, which
+ * was not read (415, see `sendsJson`), `MALFORMED` for one that was not JSON
+ * (400), `TOO_LARGE` for one over `MAX_BODY_BYTES` (413), `TIMED_OUT` for one
+ * the request ran out of time before reading (408).
  *
  * A 422 is for a body the schema rejects, and also for one it accepts that no
  * storage could hold. Both are refused before a repository is asked, so a
@@ -1047,6 +1049,41 @@ export const TOO_LARGE = Symbol("too_large");
  */
 export const TIMED_OUT = Symbol("timed_out");
 
+/**
+ * Whether a request's `Content-Type` says its body is JSON: whether its type is
+ * `application/json`, in any case and whatever parameters follow it. A body is
+ * read as JSON under that and under nothing else: not under no type at all, not
+ * under one that ends in `+json`, and not under the three a browser will send
+ * for a page of another site without asking the server first (`text/plain`,
+ * `application/x-www-form-urlencoded`, `multipart/form-data`). That is what
+ * this is for: a page of another site cannot have somebody's browser write
+ * here with what the browser holds for this address.
+ *
+ * A header that holds anything but printable ASCII, spaces and tabs is read as
+ * none, as an `Accept` is: the Rust output cannot read such a header as text.
+ */
+export const sendsJson = (contentType: string | undefined): boolean =>
+  contentType !== undefined &&
+  /^[\t\x20-\x7e]*$/.test(contentType) &&
+  (contentType.split(";")[0] ?? "").replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase() ===
+    "application/json";
+
+/**
+ * What a binding passes in place of a body it did not read, because the request
+ * did not say it was JSON (`sendsJson`). It asks before it reads, so nothing of
+ * such a body is parsed, counted or held.
+ */
+export const UNSUPPORTED = Symbol("unsupported_media_type");
+
+const NOT_SAID_JSON: MessageAnswer = {
+  status: 415,
+  body: {
+    error: "unsupported_media_type",
+    message:
+      "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json, or a file of records, with Content-Type: text/csv.",
+  },
+};
+
 const NOT_JSON: MessageAnswer = { status: 400, body: { error: "malformed" } };
 const OVER_LIMIT: MessageAnswer = { status: 413, body: { error: "too_large" } };
 const OUT_OF_TIME: MessageAnswer = { status: 408, body: { error: "timed_out" } };
@@ -1143,7 +1180,7 @@ export const MAX_CSV_BYTES = 5242880;
 /**
  * Whether a request's `Content-Type` says its body is a file of records: whether
  * its type is `text/csv`, in any case and whatever parameters follow it. Any
- * other body is a create's, read as JSON as it always was.
+ * other body is a create's, read as JSON where it says it is JSON (`sendsJson`).
  *
  * A header that holds anything but printable ASCII, spaces and tabs is read as
  * none, as an `Accept` is: the Rust output cannot read such a header as text.
@@ -2321,6 +2358,7 @@ const answering = (
 
     const body = await sent();
 
+    if (body === UNSUPPORTED) return NOT_SAID_JSON;
     if (body === TIMED_OUT) return OUT_OF_TIME;
     if (body === TOO_LARGE) return OVER_LIMIT;
     if (body === MALFORMED) return NOT_JSON;

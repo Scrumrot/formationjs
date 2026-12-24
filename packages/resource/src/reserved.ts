@@ -126,6 +126,9 @@ export const RESERVED_NAMES: readonly string[] = [
   // What a list answered as CSV is written with.
   "FORMULA",
   "UNQUOTED",
+  // What a route hands the handlers in place of a body it did not read,
+  // because the request did not call it one this takes.
+  "UNSUPPORTED",
   // What a file of records taken in is read with.
   "CsvCell",
   "CsvReading",

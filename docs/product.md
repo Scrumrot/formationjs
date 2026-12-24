@@ -137,7 +137,10 @@ be decoded all reach a handler as values and are answered in its words, not the 
 What frameworks can still differ in is what each settles before a handler is asked.
 Express inflates a compressed body and decodes by the charset a request declares, refusing
 one it does not know, where Hono and Fastify read the bytes as UTF-8 and look at neither
-header; Express answers `OPTIONS` itself, where the other two have no such route; and
+header; Express answers `OPTIONS` itself, where the other two have no such route;
+Fastify answers a `Content-Type` that is no media type at all itself, a 415 in its own
+words, where the other two hand the handlers a body they did not read, for a 415 in
+theirs; and
 Fastify decodes a path before it looks for a route, so a key that cannot be decoded is
 its own to answer unless the instance was made to rewrite the path first, which the app
 module generated for a project does. The golden project pins those in a spec named for

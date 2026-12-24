@@ -84,7 +84,7 @@ describe("the operations decide what is emitted", () => {
     // `raw` for a file of records, read as bytes to a limit of its own.
     expect(writing).toContain('import { Router, raw, text } from "express";');
     expect(writing).toContain(
-      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, createOrderHandlers, sendsCsv } from "./handlers";',
+      'import { MALFORMED, MAX_BODY_BYTES, MAX_CSV_BYTES, TIMED_OUT, TOO_LARGE, UNSUPPORTED, createOrderHandlers, sendsCsv, sendsJson } from "./handlers";',
     );
     // Handed over as a way of reading it, and not read here: the handlers
     // call it once they know the caller may. Read in the route, a body was
@@ -93,6 +93,27 @@ describe("the operations decide what is emitted", () => {
       "await handlers.create(() => bodyOf(request, response), arrival(request, response))",
     );
     expect(writing).not.toContain("await bodyOf(request, response)");
+  });
+
+  // A body was read as JSON whatever the request called it, and a page of
+  // another site can have a browser send one as text. So the type is asked
+  // first, of every body, and one that is not called JSON is not read.
+  it("asks what a body is called before it reads one, and reads none that is not called JSON", () => {
+    const source = routes([field("total", text)]);
+    const reading = source.slice(source.indexOf("const bodyOf = "));
+
+    expect(reading).toContain(
+      '!sendsJson(request.get("Content-Type"))\n? Promise.resolve(UNSUPPORTED)\n: new Promise((resolve) => {',
+    );
+    // Ahead of the parser, and ahead of what an app-wide parser already read.
+    expect(reading.indexOf("UNSUPPORTED")).toBeGreaterThan(-1);
+    expect(reading.indexOf("UNSUPPORTED")).toBeLessThan(
+      reading.indexOf("asText(request, response"),
+    );
+    // And nothing parses JSON anywhere else in the module.
+    expect(source.slice(0, source.indexOf("const bodyOf = "))).not.toMatch(
+      /JSON\.parse\((?!body\))/,
+    );
   });
 
   it("promises a 409 of a create only where the client mints the key", () => {

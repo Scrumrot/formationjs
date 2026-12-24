@@ -38,12 +38,13 @@ What the routes answer, on either framework:
 | -------------- | -------------------------------------------------------------------------------------------------------- |
 | `GET /`        | 200 with `{ items, total, next? }`; `?limit` (1 to 200, default 50), `?offset` or `?after`, filters; 422 |
 | `GET /:key`    | 200 with the record and its version as `ETag`, or 404                                                    |
-| `POST /`       | 201 with the record and a `Location`, 400, 413, 422, or 409 for a client's key in use                    |
-| `PUT /:key`    | replaces the whole record: 200, 400, 404, 409, 412, 413 or 422                                           |
-| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 412, 413 or 422                                  |
+| `POST /`       | 201 with the record and a `Location`, 400, 413, 415, 422, or 409 for a client's key in use               |
+| `PUT /:key`    | replaces the whole record: 200, 400, 404, 409, 412, 413, 415 or 422                                      |
+| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 412, 413, 415 or 422                             |
 | `DELETE /:key` | 204, 404, 409 or 412                                                                                     |
 
-- 400 `{ "error": "malformed" }`: the body was not JSON.
+- 415 `{ "error": "unsupported_media_type", "message" }`: the request did not say its body is JSON. A body is read only under `Content-Type: application/json` (any case, a `charset` allowed), and a file of records only under `text/csv`. No `Content-Type`, `text/plain`, a form's types and a type ending in `+json` are all 415, and the body is not read. Send `application/json` with every `POST`, `PUT` and `PATCH`, `curl` included (`-H 'content-type: application/json'`); the generated client does. Do not loosen this, and do not add a CORS package that lets every origin in: it is half of what stops a page on another site writing through a signed-in person's browser.
+- 400 `{ "error": "malformed" }`: the body said it was JSON and was not.
 - 413 `{ "error": "too_large" }`: the body was over 100 kB (102400 bytes, `MAX_BODY_BYTES` in `handlers.ts`).
 - 422 `{ "error": "invalid", "issues": [{ "path", "message" }] }`: the schema rejected the body, or accepted one no storage could hold: nested more than 64 levels deep, text holding U+0000 or half a surrogate pair, a date in the year 0000, a date-time that would be stored as the year 10000, or a client-minted key no URL can address. Also where a field that points at another record names none (below). Nothing is stored.
 - 404 `{ "error": "not_found" }`, 409 `{ "error": "conflict" }`, 412 `{ "error": "changed" }`.

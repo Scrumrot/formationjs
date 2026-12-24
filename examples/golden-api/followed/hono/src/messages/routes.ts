@@ -11,10 +11,12 @@ import {
   MAX_CSV_BYTES,
   TIMED_OUT,
   TOO_LARGE,
+  UNSUPPORTED,
   EVENT_HEADERS,
   asksForEvents,
   createMessageHandlers,
   sendsCsv,
+  sendsJson,
   unidentified,
 } from "./handlers";
 import type {
@@ -98,8 +100,15 @@ const outOfTime = (cause: unknown): boolean =>
  *
  * A body some middleware of the app's has already read cannot be read again.
  * Hono kept what was read, so that is used, under whatever limit applied then.
+ *
+ * Only a body the request says is JSON (`sendsJson`). Any other is not read
+ * at all, and `UNSUPPORTED` is passed in its place: asked first, before a
+ * byte of it is taken, so that a body a page of another site had a browser
+ * send, which cannot be called JSON, is never parsed.
  */
 const bodyOf = async (c: Context): Promise<unknown> => {
+  if (!sendsJson(c.req.header("Content-Type"))) return UNSUPPORTED;
+
   try {
     const text = c.req.raw.bodyUsed ? await c.req.text() : await textOf(c.req.raw.body);
 

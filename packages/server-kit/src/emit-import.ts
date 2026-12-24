@@ -147,7 +147,7 @@ export const MAX_CSV_BYTES = ${MAX_CSV_BYTES};
 /**
  * Whether a request's ${TICK}Content-Type${TICK} says its body is a file of records: whether
  * its type is ${TICK}text/csv${TICK}, in any case and whatever parameters follow it. Any
- * other body is a create's, read as JSON as it always was.
+ * other body is a create's, read as JSON where it says it is JSON (${TICK}sendsJson${TICK}).
  *
  * A header that holds anything but printable ASCII, spaces and tabs is read as
  * none, as an ${TICK}Accept${TICK} is: the Rust output cannot read such a header as text.

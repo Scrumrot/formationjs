@@ -1683,8 +1683,146 @@ const checkFault = (directory, fault, position, prepare = () => {}) =>
       );
     }
 
-    console.log(`${directory}, with ${fault.name}: its own tests fail, as they should`);
+    // Where a fault names the tests that are for it, each of them has to be
+    // among the ones that failed. That some test failed is not that: a rule
+    // kept in two places is still half kept when the test of the other
+    // place is the only one to notice.
+    const failed = `${tested.stdout}\n${tested.stderr}`
+      .split(/\r?\n/)
+      .filter((line) => /^\s*(?:FAIL|×)\s/.test(line));
+    const unnoticed = (fault.caught ?? []).filter(
+      (name) => !failed.some((line) => line.includes(name)),
+    );
+
+    if (unnoticed.length > 0) {
+      console.error(tested.stdout);
+      throw new Error(
+        `${directory}, with ${fault.name}: its tests fail, but not the ${unnoticed.length === 1 ? "one" : "ones"} written for it: ${unnoticed.map((name) => JSON.stringify(name)).join(", ")}.`,
+      );
+    }
+
+    console.log(
+      `${directory}, with ${fault.name}: its own tests fail, as they should${
+        fault.caught === undefined ? "" : ` (${fault.caught.length} named)`
+      }`,
+    );
   });
+
+// ---- A write from another site ---------------------------------------------------
+//
+// A page on any site can have a browser send a write to an address it knows,
+// with whatever the browser holds for that address: a certificate first of
+// all. A created project refuses that twice, each by itself: where a
+// browser's request arrives (`src/cross-site.ts`, kept by `src/front.ts` and
+// by `src/listen.ts`), and in the routes, which read a body as JSON only
+// where it says it is JSON. Each fault below takes one of those away, or one
+// part of the first, and each names the tests that are written for it: they
+// have to be among the ones that fail (`caught`, in `checkFault`). With one
+// rule gone the other still refuses the write, so a test that asked only
+// whether a record was made would notice neither.
+//
+// They are made in the whole app that goes by a certificate, which is the
+// project the finding was about and the one with every place the rule is
+// kept. The two that are a web framework's (what it listens with, and how
+// its routes read a body) are made under each framework besides.
+
+const CERTIFIED = "examples/golden-app-fullstack-client-certificate";
+const CROSS_SITE = "src/cross-site.ts";
+
+/** The tests of a created project that are about such a write, by what each is for. */
+const NOTICES = {
+  cases: "is told from every other request by what a browser says of it, case by case",
+  front:
+    "answers a write from another site itself, 403 and a sentence, and the service is never asked",
+  frontSibling:
+    "refuses a sibling of this site, an origin that is not the one asked, and every method that changes something",
+  certified:
+    "is refused by what serves the app, with the certificate's lines on it, and makes no record",
+  certifiedType:
+    "is refused by the routes for what it calls its body, were it to get past what serves the app",
+  listener: "is refused where the browser says it comes from another site, and stores nothing",
+  sibling: "is refused from a sibling of this site too, which is somebody else",
+  origin: "is refused where a browser says only where the page is, and that is not here",
+  type: "is refused by the routes for a body that does not say it is JSON, with nothing read",
+};
+
+/** How each framework's listener is told to keep the rule, and how its routes ask. */
+const ARRIVES = {
+  "examples/golden-app": {
+    kept: "    refusingElsewhere(server);\n",
+    left: "    void refusingElsewhere;\n",
+    asked: 'sendsJson(c.req.header("Content-Type"))',
+  },
+  "examples/golden-app-express": {
+    kept: "    refusingElsewhere(server);\n",
+    left: "    void refusingElsewhere;\n",
+    asked: 'sendsJson(request.get("Content-Type"))',
+  },
+  "examples/golden-app-fastify": {
+    kept: "  refusingElsewhere(app.server);\n",
+    left: "  void refusingElsewhere;\n",
+    asked: 'sendsJson(payload.headers["content-type"])',
+  },
+};
+
+/**
+ * The two that are a framework's: the rule left off what the service listens
+ * with, and a body read as JSON whatever the request calls it. `how` is that
+ * framework's entry in `ARRIVES`.
+ */
+const arrivingFaults = (how) => [
+  {
+    // The name is still read, so that the fault compiles: an import nothing
+    // uses is one the compiler refuses.
+    name: "the rule against a write from another site left off what the service listens with",
+    file: "src/listen.ts",
+    from: how.kept,
+    to: how.left,
+    caught: [NOTICES.listener, NOTICES.sibling, NOTICES.origin],
+  },
+  {
+    // Still asked, so that the fault compiles, and of a type that is always
+    // the right one.
+    name: "a body read as JSON whatever the request calls it",
+    file: ROUTES,
+    from: how.asked,
+    to: 'sendsJson("application/json")',
+    caught: [NOTICES.type],
+  },
+];
+
+const crossSiteFaults = [
+  {
+    // Asked as a request that only reads, which the rule lets through: the
+    // rule is still called, and refuses nothing.
+    name: "a write handed on to the service whatever site a browser says it is from",
+    file: "src/front.ts",
+    from: "    if (fromElsewhere(method, request.rawHeaders)) {\n",
+    to: '    if (fromElsewhere("GET", request.rawHeaders)) {\n',
+    caught: [NOTICES.front, NOTICES.frontSibling, NOTICES.certified],
+  },
+  {
+    name: "a write from a sibling of this site let through",
+    file: CROSS_SITE,
+    from: 'const FROM_HERE: readonly string[] = ["same-origin", "none"];\n',
+    to: 'const FROM_HERE: readonly string[] = ["same-origin", "none", "same-site"];\n',
+    caught: [NOTICES.cases, NOTICES.frontSibling, NOTICES.sibling],
+  },
+  {
+    // `host` is still read, so that the fault compiles.
+    name: "where a page is taken on its word, and not held to where the request is addressed",
+    file: CROSS_SITE,
+    from: "SCHEMES.some((scheme) => lowered(origin) === `${scheme}${lowered(host)}`);\n",
+    to: "SCHEMES.some((scheme) => lowered(origin).startsWith(scheme));\n",
+    caught: [NOTICES.cases, NOTICES.frontSibling, NOTICES.origin],
+  },
+  // And the two of a framework's, in this app: it is the one with something
+  // in front of the routes, so that what its tests send past the front is
+  // refused by the routes alone.
+  ...arrivingFaults(ARRIVES["examples/golden-app"]).map((fault) =>
+    fault.file === ROUTES ? { ...fault, caught: [...fault.caught, NOTICES.certifiedType] } : fault,
+  ),
+];
 
 /** Turns the asking of callers on in a copy of an app created asking nobody. */
 const turnAskingOn = (copy) => {
@@ -2033,6 +2171,18 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       // A fault in what a write does to a wait is in a list that a write wakes.
       if (fault.woken === true) askingForTheWake(copy, formation);
     },
+  ),
+);
+// And in the whole app that goes by a certificate, as it was created: see
+// the note over `crossSiteFaults`. Numbered from a hundred, past every fault
+// above, so that adding one there moves none of these.
+(chosen(CERTIFIED) ? crossSiteFaults : []).forEach((fault, position) =>
+  checkFault(CERTIFIED, fault, 100 + position),
+);
+// And the two of them that are a framework's, under each, as it was created.
+BY_FRAMEWORK.filter(chosen).forEach((directory) =>
+  arrivingFaults(ARRIVES[directory]).forEach((fault, position) =>
+    checkFault(directory, fault, 200 + position),
   ),
 );
 // And in the full-stack app, as it was created: see the note over `pageFaults`.

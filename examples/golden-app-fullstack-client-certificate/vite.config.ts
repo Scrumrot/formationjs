@@ -13,6 +13,15 @@ import { defineConfig } from "vite";
 // `/api` and not the service's own paths, because the app has a page at
 // `/tasks` and the service has a list at `/tasks`, and a browser asking for
 // one must not be answered with the other.
+//
+// A request is passed on as the browser sent it, `Host` included:
+// `changeOrigin` is left unset on purpose. The service takes no write that a
+// browser says comes from another site, and where a browser says only where
+// its page is (`Origin`), the service holds that to the `Host` the request
+// was addressed to. Both are this server's address, as the browser wrote
+// them, so a write from the app passes. With `changeOrigin` set, `Host`
+// would be the service's own, the two would differ, and a write from a
+// browser that sends no `Sec-Fetch-Site` would be refused.
 
 const SERVICE = `http://localhost:${process.env["PORT"] ?? 3000}`;
 
@@ -64,6 +73,11 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    // No leave for a page of another origin. The app asks under its own
+    // (`/api`) and needs none. Left as Vite has it, a page on any other port
+    // of this machine is told it may read what the service answers, as
+    // whoever is developing, and send it any kind of body.
+    cors: false,
     proxy: {
       "/api": {
         target: SERVICE,

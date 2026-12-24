@@ -5449,7 +5449,12 @@ describe("the full-stack template", () => {
     expect(content(created, "deploy/kubernetes/base/web.yaml")).toContain('name: "app-web"');
     expect(content(created, "deploy/kubernetes/base/web.yaml")).toContain('value: "http://app"');
     // What serves the app brings nothing with it: no package is added for it.
-    expect(content(created, "src/front.ts")).not.toMatch(/from "(?!node:)/);
+    // It imports Node's own modules, and one file beside it, the rule that
+    // refuses a write from another site, which imports Node's types alone.
+    expect(content(created, "src/front.ts")).not.toMatch(/from "(?!node:|\.\/cross-site")/);
+    expect(content(created, "src/front.ts")).toContain('from "./cross-site";');
+    expect(content(created, "src/cross-site.ts")).not.toMatch(/from "(?!node:)/);
+    expect(content(created, "src/cross-site.ts")).not.toMatch(/^import (?!type )/m);
     expect(content(created, "src/web-server.ts")).not.toMatch(/from "(?!node:|\.\/)/);
   });
 

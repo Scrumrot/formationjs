@@ -62,6 +62,7 @@ somebody's when it carries what the proxy writes of a certificate.
 | `src/settings.rs`               | where it listens and how long a request is given, from settings            | you                                 |
 | `src/timeout.rs`                | what happens to a request that takes too long                              | you                                 |
 | `src/listen.rs`                 | serving connections: how long one has to ask, and how a stop goes          | you                                 |
+| `src/cross_site.rs`             | the rule that refuses a write a page of another site had sent              | you                                 |
 | `src/logging.rs`                | how what the server says about itself is written                           | you                                 |
 | `src/lib.rs`                    | the crate's modules                                                        | you                                 |
 | `.cargo/config.toml`            | what `cargo run` sets: this machine alone                                  | you                                 |
@@ -248,8 +249,8 @@ every caller for nobody, and the process says so when it starts. That is the saf
 for the two to disagree: a header the service was told of and this was not is a header
 the service is never sent. No `Authorization` is handed on, and no cookie. `SENT_ON` in
 `web/src/front.ts` is the first two, with why each is on the list and what was left
-off (no `Accept`, no `Origin`, no `User-Agent`: nothing the project is created with
-reads one). Where the body ends is not on a list at all. What serves the app says it to
+off (no `Accept`, no `User-Agent`: nothing the project is created with
+reads one). `Origin` and `Sec-Fetch-Site` are left off too: they are read here, to refuse a write from another site, and are nothing the service has to be told. Where the body ends is not on a list at all. What serves the app says it to
 the service itself, for every request, from how the body arrived: in chunks, or by its
 length. Left to what a request says of itself, a body can reach the service as a second
 request that nothing here read, with a certificate's subject written in it by the caller

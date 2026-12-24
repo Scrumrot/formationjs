@@ -28,8 +28,10 @@ import type { Guard, ServerKitInput } from "./adapters.js";
 import {
   CSV_LIMIT,
   CSV_MEDIA_TYPE,
+  JSON_MEDIA_TYPE,
   DEFAULT_LIMIT,
   MAX_BODY_BYTES,
+  UNSUPPORTED_ERROR,
   MAX_LIMIT,
   readsBody,
   refusesRequests,
@@ -151,6 +153,22 @@ const tooLarge = problem(
   `The body was over ${MAX_BODY_BYTES} bytes, and was not read.`,
   "too_large",
 );
+
+/**
+ * A body the request did not say was JSON, which was not read: what every
+ * route that takes a body answers before it parses one. `both` is a create,
+ * which also takes a file of records under its own type. The types are the
+ * ones the handlers module declares, and the sentence in the answer is the
+ * one it says, so the description is of what is enforced.
+ */
+const unsupported = (both: boolean): Json =>
+  problem(
+    both
+      ? `The request's \`Content-Type\` was neither \`${JSON_MEDIA_TYPE}\` nor \`${CSV_MEDIA_TYPE}\`, or there was none, and the body was not read. A type that ends in \`+json\` is not \`${JSON_MEDIA_TYPE}\`.`
+      : `The request's \`Content-Type\` was not \`${JSON_MEDIA_TYPE}\`, or there was none, and the body was not read. A type that ends in \`+json\` is not \`${JSON_MEDIA_TYPE}\`.`,
+    UNSUPPORTED_ERROR,
+    { message: { type: "string" } },
+  );
 
 const invalid = (names: ServerNames): Json =>
   problem(
@@ -733,6 +751,7 @@ const operation = (
           `The body was over ${MAX_BODY_BYTES} bytes, or the file over ${MAX_CSV_BYTES}, and was not read.`,
           "too_large",
         ),
+        "415": unsupported(true),
         "422": body(
           `The body was rejected, and each issue names the value at fault by its dotted path. Or the file was: nothing in it was stored, each issue says the row it is on, and there are at most ${CSV_ISSUES_SHOWN} of them, with how many in all in \`total\`.`,
           {
@@ -775,6 +794,7 @@ const operation = (
         ...contended(resource, described),
         "412": changed(resource),
         "413": tooLarge,
+        "415": unsupported(false),
         "422": invalid(names),
       },
     },
@@ -858,6 +878,7 @@ const revise = (
       ...contended(resource, described),
       "412": changed(resource),
       "413": tooLarge,
+      "415": unsupported(false),
       "422": invalid(names),
     },
   };

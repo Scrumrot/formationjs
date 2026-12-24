@@ -3948,15 +3948,66 @@ describe.each(FRAMEWORKS)("what only the handlers decide, through $name", (frame
     expect(asked).toEqual([]);
   });
 
-  it("answers a body sent with no content type, or none at all, the same way", async () => {
-    const app = await framework.orders(createMemoryOrderRepository());
-    const untyped = await app("/orders", { method: "POST", body: JSON.stringify(validOrder) });
-    const empty = await app("/orders", { method: "POST" });
+  // What a request calls its body decides whether the body is read at all.
+  // It used to be the other way about (a body that was JSON was a record's,
+  // whatever it was called), and a page on another site could then have a
+  // browser send one as text, with whatever the browser held for the address.
+  it("reads no body the request does not call JSON, and says so the same way under each framework", async () => {
+    const asked: string[] = [];
+    const repository = createMemoryOrderRepository();
+    const app = await framework.orders({
+      ...repository,
+      create: async (...handed) => {
+        asked.push("create");
+        return repository.create(...handed);
+      },
+    });
+    const body = JSON.stringify(validOrder);
+    const called = async (type: string | undefined, sent: string | undefined = body) => {
+      const response = await app("/orders", {
+        method: "POST",
+        ...(type === undefined ? {} : { headers: { "content-type": type } }),
+        ...(sent === undefined ? {} : { body: sent }),
+      });
 
-    // What the body is decides the answer, not what the request claims it is.
-    expect(untyped.status).toBe(201);
-    expect(empty.status).toBe(400);
-    expect(await empty.json()).toEqual({ error: "malformed" });
+      return [response.status, await response.json()];
+    };
+    // The one refusal of a body that comes with a sentence: whoever sent it
+    // is most often somebody with `curl`, who left a header out.
+    const unread = [
+      415,
+      {
+        error: "unsupported_media_type",
+        message: expect.stringContaining(
+          "The body was not read: the request's Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json",
+        ),
+      },
+    ];
+
+    // The three types a page of another site can send without asking first.
+    // (`fetch` calls a body of text it is given `text/plain`, so the first
+    // is also what is sent with no type said.)
+    expect(await called(undefined)).toEqual(unread);
+    expect(await called("text/plain;charset=UTF-8")).toEqual(unread);
+    expect(await called("application/x-www-form-urlencoded")).toEqual(unread);
+    expect(await called("multipart/form-data; boundary=x")).toEqual(unread);
+    // JSON under another name, a name JSON's begins, and no name.
+    expect(await called("application/merge-patch+json")).toEqual(unread);
+    expect(await called("application/jsonx")).toEqual(unread);
+    expect(await called("text/json")).toEqual(unread);
+    // (A type that is no media type at all is refused by all three, and by
+    // Fastify in its own words: that is pinned below, with what else a
+    // framework settles before a handler is asked.)
+    // No body and no type: nothing said it was JSON.
+    expect(await called(undefined, undefined)).toEqual(unread);
+    expect(asked).toEqual([]);
+    // Called JSON, in any case of letters and with a parameter, it is read:
+    // and then what it is decides the answer.
+    expect((await called("application/json"))[0]).toBe(201);
+    expect((await called("Application/JSON; charset=utf-8"))[0]).toBe(201);
+    expect((await called("application/json ;charset=utf-8"))[0]).toBe(201);
+    expect(await called("application/json", "")).toEqual([400, { error: "malformed" }]);
+    expect(asked).toEqual(["create", "create", "create"]);
   });
 
   it("refuses what storage cannot hold before any repository is asked to store it", async () => {
@@ -4387,6 +4438,7 @@ describe.each(FRAMEWORKS)("what a binding hands the handlers, through $name", (f
     // only counting them finds out how much there is.
     const streamed = (text: string): RequestInit => ({
       method: "POST",
+      headers: { "content-type": "application/json" },
       body: new Blob([text]).stream(),
       duplex: "half",
     });
@@ -4444,16 +4496,20 @@ describe.each(FRAMEWORKS)("what a binding hands the handlers, through $name", (f
     },
   );
 
-  it("answers in the handlers' own JSON whatever a body claims to be", async () => {
+  it("answers in the handlers' own JSON whatever a body that is called JSON claims besides", async () => {
     const app = await framework.orders(createMemoryOrderRepository());
     const body = JSON.stringify(validOrder);
+    // Each is called JSON, which is what has it read at all: one called
+    // anything else is answered 415 by the handlers, unread, and that has a
+    // test of its own above.
+    const JSON_TYPE = { "content-type": "application/json" };
     const claims: readonly RequestInit[] = [
       { headers: { "content-type": "application/json; charset=bogus" }, body },
       { headers: { "content-type": "application/json; charset=utf-16le" }, body },
-      { headers: { "content-encoding": "bogus" }, body },
+      { headers: { ...JSON_TYPE, "content-encoding": "bogus" }, body },
       // Says it is compressed and is not, and then one that is.
-      { headers: { "content-encoding": "gzip" }, body },
-      { headers: { "content-encoding": "gzip" }, body: gzipped(body) },
+      { headers: { ...JSON_TYPE, "content-encoding": "gzip" }, body },
+      { headers: { ...JSON_TYPE, "content-encoding": "gzip" }, body: gzipped(body) },
     ];
     const answers = await Promise.all(
       claims.map(async (claim) => {
@@ -4491,6 +4547,10 @@ describe.each(FRAMEWORKS)("what a binding hands the handlers, through $name", (f
 // not know. Hono and Fastify read the bytes they were sent as UTF-8, which is
 // what JSON is defined to be, and look at neither header.
 //
+// What a body is called, where it is called nothing a media type can be:
+// Fastify answers that itself, 415 in its own words, where Hono and Express
+// hand the handlers a body they did not read, to be answered 415 in theirs.
+//
 // A method no route was written for: Express answers `OPTIONS` itself for a
 // path it has routes on, where Hono and Fastify have nothing to answer it with.
 //
@@ -4527,19 +4587,53 @@ describe("where the frameworks still differ, before a handler is asked", () => {
       }),
     );
 
+  /** What every body here is called, which is what has it read at all. */
+  const JSON_TYPE = { "content-type": "application/json" };
+
   it("a compressed body: Express inflates it, Hono and Fastify read the compressed bytes as text", async () => {
-    expect(await posted({ headers: { "content-encoding": "gzip" }, body: gzipped(body) })).toEqual([
-      400, 201, 400,
-    ]);
+    expect(
+      await posted({ headers: { ...JSON_TYPE, "content-encoding": "gzip" }, body: gzipped(body) }),
+    ).toEqual([400, 201, 400]);
   });
 
   it("a body that only claims to be compressed: Express tries to inflate it, the others do not look", async () => {
-    expect(await posted({ headers: { "content-encoding": "gzip" }, body })).toEqual([
+    expect(await posted({ headers: { ...JSON_TYPE, "content-encoding": "gzip" }, body })).toEqual([
       201, 400, 201,
     ]);
-    expect(await posted({ headers: { "content-encoding": "bogus" }, body })).toEqual([
+    expect(await posted({ headers: { ...JSON_TYPE, "content-encoding": "bogus" }, body })).toEqual([
       201, 400, 201,
     ]);
+  });
+
+  // Refused by all three, and nothing of the body is read by any. What
+  // differs is who says so. Fastify reads a request's `Content-Type` before
+  // it looks for anything to hand the body to, and answers one that is no
+  // media type itself. A browser never sends such a type for a page: one a
+  // page sets that is not one of the three it may send unasked is asked
+  // about first.
+  it("a Content-Type that is no media type: Fastify refuses it in its own words, the others in the handlers'", async () => {
+    const refusedAs = async (type: string): Promise<readonly unknown[]> =>
+      Promise.all(
+        FRAMEWORKS.map(async (framework) => {
+          const app = await framework.orders(createMemoryOrderRepository());
+          const response = await app("/orders", {
+            method: "POST",
+            headers: { "content-type": type },
+            body,
+          });
+          const said = (await response.json()) as Readonly<{ error?: string; code?: string }>;
+
+          return [response.status, said.code ?? said.error];
+        }),
+      );
+    const each = [
+      [415, "unsupported_media_type"],
+      [415, "unsupported_media_type"],
+      [415, "FST_ERR_CTP_INVALID_MEDIA_TYPE"],
+    ];
+
+    expect(await refusedAs("")).toEqual(each);
+    expect(await refusedAs("json")).toEqual(each);
   });
 
   it("a charset: Express decodes by the one declared and refuses one it does not know", async () => {

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 
+import { refusingElsewhere } from "./cross-site";
 import type { Serving } from "./settings";
 import { answeredWithin, closing, limitsOf, stoppedWithin } from "./timeout";
 
@@ -36,6 +37,12 @@ export const listen = async (app: FastifyInstance, serving: Serving): Promise<Li
   // way, over those, before the server listens, which is when Node reads
   // them.
   Object.assign(app.server, limitsOf(serving.requestTimeout));
+
+  // A write that a browser says a page of another site had it send is
+  // answered here, and the app never hears of it: see `src/cross-site.ts`.
+  // First, while the only thing listening is Fastify: what is listed below
+  // is listed ahead of this, and is asked of every request, refused or not.
+  refusingElsewhere(app.server);
 
   // How it stops, which is not left to Fastify's `close` nor to Node's under
   // it: both wait for ever on a client that has not finished asking. See

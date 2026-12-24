@@ -86,6 +86,19 @@
 //     what is not HTTP, and 431 for a request with more header lines, or
 //     longer ones, than the library takes.
 //
+// And one thing is decided before this file is asked anything. A write that
+// a browser says a page of another site had it send is refused where the
+// program takes its connections (`serve`, in `src/listen.rs`, by the rule in
+// `src/cross_site.rs`): 403, and neither the app nor the API hears of it.
+// That is where it is kept so that nothing put around the site, here or in
+// `src/main.rs`, can be reached by such a request, and so that the program
+// refuses the same with no built app to serve. It has a cost, which is the
+// one above: that answer is made outside this file, so it carries none of
+// `ALWAYS`. It is a sentence as JSON that says it is never to be kept, and
+// it says nothing of what is at the address. The Node program that does this
+// file's work in the other shape answers it with its own fixed headers
+// (`web/src/front.ts`, there).
+//
 // Files are sent compressed where the build left a compressed copy beside
 // one (`web/scripts/zip.mjs` writes `app.js.gz` beside `app.js`) and the
 // request says it reads gzip. Nothing is compressed here: that would be

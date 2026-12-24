@@ -334,6 +334,60 @@ describe("a body that stopped arriving part way", () => {
   });
 });
 
+// A body was read as JSON whatever the request called it: the routes take
+// the bytes and parse them, and axum's own `Json`, which asks, is not what
+// reads them. A page of another site can have a browser send text that reads
+// as JSON, so the routes ask what a body is called themselves, first.
+describe("a body the request did not call JSON", () => {
+  const output = emit([field("total", text)]);
+  const routes = fileOf(output, "routes.rs");
+  const handlers = fileOf(output, "handlers.rs");
+
+  it("is not read: the routes ask what it is called before they take a byte of it", () => {
+    const reading = routes.slice(routes.indexOf("async fn body_of("));
+
+    expect(reading.indexOf("handlers::sends_json(")).toBeGreaterThan(-1);
+    expect(reading.indexOf("handlers::sends_json(")).toBeLessThan(
+      reading.indexOf("Bytes::from_request("),
+    );
+    // And nothing reads JSON out of a request anywhere else in the module.
+    expect(routes.match(/serde_json::from_/g)).toHaveLength(1);
+    expect(routes).not.toMatch(/\bJson\(.*\): Json</);
+  });
+
+  it("is answered 415 with the sentence the TypeScript output says, wherever a body is read", () => {
+    expect(handlers).toContain("Unsupported,");
+    expect(handlers).toContain("UnsupportedMediaType { message: &'static str },");
+    expect(handlers).toContain(
+      "OrderAnswer::Refused(OrderProblem::UnsupportedMediaType { .. }) => 415,",
+    );
+    expect(handlers).toContain(
+      'const NOT_SAID_JSON: &str = "The body was not read: the request\'s Content-Type does not say it is one this takes. Send a record as JSON, with Content-Type: application/json, or a file of records, with Content-Type: text/csv.";',
+    );
+    // A create and a replace through `accepted`, and a revise by itself.
+    expect(handlers.match(/OrderBody::Unsupported => return /g)).toHaveLength(2);
+    expect(handlers).toContain(
+      [
+        "pub fn sends_json(content_type: Option<&str>) -> bool {",
+        "content_type.is_some_and(|value| {",
+        "value.split(';').next().unwrap_or_default().trim_matches([' ', '\\t']).eq_ignore_ascii_case(",
+        '"application/json",',
+        ")",
+        "})",
+        "}",
+      ].join("\n"),
+    );
+  });
+
+  it("is declared nowhere that no operation reads a body", () => {
+    const reading = emit([field("total", text)], { operations: ["list", "read", "delete"] });
+
+    expect(fileOf(reading, "handlers.rs")).not.toContain("sends_json");
+    expect(fileOf(reading, "handlers.rs")).not.toContain("Unsupported");
+    expect(fileOf(reading, "routes.rs")).not.toContain("sends_json");
+  });
+});
+
 // Every failure to read a body was once a body too large, 413. A body whose
 // request ran out of time is not that: whoever sent it was answered 408 by
 // whatever keeps the time, and the record of who changed what has to say the
@@ -349,6 +403,10 @@ describe("a body that was cut off by time", () => {
     expect(routes).toContain(
       [
         "async fn body_of(mut request: Request) -> OrderBody {",
+        "if !handlers::sends_json(request.headers().get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok())) {",
+        "return OrderBody::Unsupported;",
+        "}",
+        "",
         "DefaultBodyLimit::max(MAX_BODY_BYTES).apply(&mut request);",
         "",
         "let bytes = match Bytes::from_request(request, &()).await {",
