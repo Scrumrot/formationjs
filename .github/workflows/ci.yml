@@ -165,9 +165,33 @@ jobs:
   # above for how long that takes and for no other reason. It was thirteen and
   # a half minutes of a job whose other work took eleven, and the fifth
   # project took that job past its limit with nothing wrong.
+  #
+  # One runner for each project, and one for the showcase. On one runner they
+  # took 54m53s of an hour, and the next change, which gave every project
+  # faults of its own to be caught, was stopped at the hour with three
+  # projects' faults still to make. Raising the limit again would have made
+  # the wait for a pull request longer each time a fault is added. Side by
+  # side the wait is the slowest project's, and one that fails does not hide
+  # the others' answers.
   golden-apps:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.jobs), 'golden-apps')
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every project scripts/golden-app.mjs makes, by the name it takes on
+        # the command line: scripts/ci-jobs.test.ts holds this list to that
+        # one, so a new project cannot be left out of CI by being left out
+        # here.
+        app:
+          - golden-app
+          - golden-app-express
+          - golden-app-fastify
+          - golden-app-oidc
+          - golden-app-fullstack
+          - golden-app-fullstack-oidc
+          - golden-app-fullstack-client-certificate
+          - showcase
     runs-on: ubuntu-latest
     # Twenty-seven minutes on one run, against the thirty this limit was:
     # one slow runner away from failing with nothing wrong. Well clear of
@@ -209,7 +233,8 @@ jobs:
         run: pnpm build
 
       - name: Golden apps
-        run: pnpm golden:app
+        if: matrix.app != 'showcase'
+        run: pnpm golden:app ${{ matrix.app }}
         env:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
           # As on the job above: said here and not left to a small machine.
@@ -217,11 +242,13 @@ jobs:
 
       # Committed like the other goldens, and held to the same thing.
       - name: Golden apps are up to date
-        run: git diff --exit-code -- examples/golden-app examples/golden-app-express examples/golden-app-fastify examples/golden-app-oidc examples/golden-app-fullstack examples/golden-app-fullstack-oidc examples/golden-app-fullstack-client-certificate
+        if: matrix.app != 'showcase'
+        run: git diff --exit-code -- examples/${{ matrix.app }}
 
       # The app in showcase/, which is created once and then only synced. It is
       # held to what the generator writes today, its own tests and its build.
       - name: Showcase
+        if: matrix.app == 'showcase'
         run: pnpm showcase:check
 
   # The Rust target, in a job of its own: it needs a toolchain the rest does
