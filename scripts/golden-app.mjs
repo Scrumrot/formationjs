@@ -1416,13 +1416,15 @@ const recordFaults = [
 
 // ---- A list that is followed -----------------------------------------------------
 //
-// And sixteen in following one. A page is asked for once, and who asked, whether
+// And eighteen in following one. A page is asked for once, and who asked, whether
 // they may, and what they are given are each asked once. A stream has to ask
 // them again at every turn, for a quarter of an hour, and a thing kept from the
-// turn before looks right for as long as nothing about its caller changes. The
-// rest are what a stream has that a page has not: how far back it looks for a
-// record that was written late, the place it can be gone on from, an entry that
-// has to be kept before the bytes go, and an end. Four are in what a connection
+// turn before looks right for as long as nothing about its caller changes. Two
+// are in asking once more when a statement's records have come: the statement
+// waits for room for as long as the process is busy, and what was asked before
+// it is old by then. The rest are what a stream has that a page has not: how far
+// back it looks for a record that was written late, the place it can be gone on
+// from, an entry that has to be kept before the bytes go, and an end. Four are in what a connection
 // makes of hearing that something was written: that it hears, how often it looks,
 // that it sends nothing for a look that found nothing, and that its turn stays put. One
 // is in closing it when the process stops, and one is in the client, which has to give
@@ -1449,8 +1451,29 @@ const followFaults = [
   {
     name: "a followed list that does not ask again whether its caller may",
     file: MESSAGES_HANDLERS,
-    from: "        refusal(caller, MAY.list) !== undefined ||\n",
-    to: "",
+    // The one before a turn's statement: `subject` is what that one has.
+    from: "        refusal(caller, MAY.list) !== undefined ||\n        subject === undefined ||\n",
+    to: "        subject === undefined ||\n",
+  },
+  {
+    name: "a followed list that sends what a turn found on the word of who was calling before it",
+    file: MESSAGES_HANDLERS,
+    from: 'const sure = found.text === "" ? caller : await still();',
+    to: "const sure = caller;",
+  },
+  {
+    name: "a followed list whose first messages are sent on the word of who was calling before they were asked for",
+    file: MESSAGES_HANDLERS,
+    from: [
+      "    const sure = await still()",
+      "      .catch(async (failure: unknown) => {",
+      '        await audit?.(unidentified("list", undefined, arrived));',
+      "",
+      "        throw failure;",
+      "      })",
+      "      .catch(letGo);",
+    ].join("\n"),
+    to: "    const sure = await Promise.resolve<Caller | undefined>(caller);",
   },
   {
     name: "a followed list that is everybody's",
@@ -1499,6 +1522,7 @@ const followFaults = [
       "              if (stop.signal.aborted) return;",
       "",
       "              held.state = seen.state;",
+      "              remembers(held.state.sent.size);",
       "",
       "              // Something every turn, so that whatever is between the two can tell a list",
       "              // with nothing new from a connection that is gone.",
@@ -1506,6 +1530,7 @@ const followFaults = [
     ].join("\n"),
     to: [
       "              held.state = seen.state;",
+      "              remembers(held.state.sent.size);",
       '              controller.enqueue(encoder.encode(seen.text === "" ? ":\\n\\n" : seen.text));',
       "              if (seen.fresh > 0) await recorded(seen.caller, 200, seen.fresh);",
     ].join("\n"),

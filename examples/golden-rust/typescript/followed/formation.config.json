@@ -1,0 +1,41 @@
+{
+  "server": {
+    "api": "hono",
+    "db": "postgres",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "openapi": "/openapi.json",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "../../followed/schemas/note.json",
+      "operations": ["list", "create"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "follow": true,
+      "wake": "never"
+    },
+    {
+      "schema": "../../../golden-api/followed/schemas/reading.json",
+      "key": "number",
+      "operations": ["list"],
+      "access": {
+        "read": "anyone"
+      },
+      "follow": true,
+      "wake": "never"
+    },
+    {
+      "schema": "../../followed/schemas/sighting.json",
+      "operations": ["list"],
+      "access": {
+        "read": "anyone"
+      },
+      "follow": true
+    }
+  ]
+}

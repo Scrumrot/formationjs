@@ -21,14 +21,25 @@ publish = false
 #   uuid         a key the server mints, and the id a request is given to
 #                go on record by (`Arrived`, in a resource's handlers)
 #
-# tokio is for `main.rs`, which is not generated.
+#   http-body    a followed list is the body of its answer, polled a turn at a
+#                time (followed/, and `routes.rs` there)
+#   tokio        `main.rs`, which is not generated, and a followed list: `sync`
+#                for its gate and for what says the process is leaving, `time`
+#                for the wait between two turns, `rt` for the task a statement
+#                is, `macros` for the tests
 [dependencies]
 axum = "0.8.9"
+http-body = "1.1.0"
 regress = { version = "0.12.0", features = ["utf16"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["json", "postgres", "runtime-tokio"] }
 time = { version = "0.3.55", features = ["formatting", "parsing", "macros"] }
-tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
+
+# For tests/following.rs alone: a request is put to the app in process, with
+# no port.
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }

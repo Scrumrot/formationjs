@@ -7,7 +7,7 @@ import { arrivedType } from "./emit-arrival.js";
 import { auditEntryType } from "./emit-audit-entry.js";
 import { callerType } from "./emit-handlers.js";
 import { sentOnce } from "./emit-headers.js";
-import { FOLLOW, followingType, gateFunction } from "./emit-follow.js";
+import { FOLLOW, followingType, gateFunction, roomFunction } from "./emit-follow.js";
 import { SECURITY_SCHEME } from "./emit-openapi.js";
 import {
   ARRIVED_TYPE,
@@ -793,8 +793,10 @@ export const composeAppWith =
       ...(followed
         ? [
             "// One gate for every list followed here, so that all of them together have no",
-            "// more than so many statements in flight.",
-            `const attended: ${FOLLOWING_TYPE} = { gate: atMost(${FOLLOW.atOnce}), ...following };`,
+            "// more than so many statements in flight. And one count of the records their",
+            "// connections remember having sent, so that all of them together remember no",
+            "// more than the process has room for.",
+            `const attended: ${FOLLOWING_TYPE} = { gate: atMost(${FOLLOW.atOnce}), room: roomFor(${FOLLOW.remembered.toLocaleString("en-US").replaceAll(",", "_")}), ...following };`,
           ]
         : []),
       ...binding.json(HEALTH_PATH, "{ ok: true }"),
@@ -893,7 +895,7 @@ export const composeAppWith =
       "",
       ...identity(mounted, options.auth?.id),
       ...recording(mounted, options.audited),
-      ...(followed ? [...followingType(woken), ...gateFunction(woken)] : []),
+      ...(followed ? [...followingType(woken), ...gateFunction(woken), ...roomFunction] : []),
       ...(described === undefined ? [] : description(mounted, options.auth?.securityScheme, asks)),
       ...(binding.declarations ?? []),
       // Only where `/whoami` is: it is the one route here that reads a header.

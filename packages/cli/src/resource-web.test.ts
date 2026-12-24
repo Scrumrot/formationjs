@@ -1007,3 +1007,77 @@ describe("the command, drawing a web side with a kit that is copied in", () => {
       expect(kits(await table(cwd, "web/src/resources"))).toEqual(["@root/ui"]);
     }));
 });
+
+// The Rust server has no wake: a list followed there keeps to its turns, and
+// a record is sent at the next one. What calls it must not say sooner. The
+// client beside TypeScript routes that wake does say a tenth of a second, and
+// it was once written beside Rust routes as it stood.
+describe("a followed list beside Rust routes", () => {
+  const reading = (extra: Partial<ResourceRequest>): Promise<Outcome<GeneratedResource>> =>
+    generateResource({
+      schemaPath: fileURLToPath(
+        new URL("../../../examples/golden-api/followed/schemas/reading.json", import.meta.url),
+      ),
+      schemaLibrary: "json-schema",
+      key: "number",
+      outDir,
+      follow: true,
+      server: rust,
+      webOutDir,
+      ...extra,
+    });
+  const clientOf = async (extra: Partial<ResourceRequest>): Promise<string> => {
+    const outcome = await reading(extra);
+
+    return outcome.kind === "failed"
+      ? errors(outcome).join("; ")
+      : inWeb(outcome.value, "client.ts");
+  };
+
+  it.each([{}, { wake: "never" as const }])(
+    "has a client that follows, and promises a record at a turn and no sooner: %o",
+    async (wake) => {
+      const client = await clientOf(wake);
+
+      expect(client).toContain("follow: (");
+      expect(client).toContain("usually within about two seconds of its being stored.");
+      expect(client).not.toContain("tenth");
+      // Beside TypeScript routes, which wake this list, the sentence is there to
+      // be said: so its absence here is the Rust server's and not the schema's.
+      const twin = await reading({ server: typescript, ...wake, webOutDir: outDir });
+
+      expect(
+        twin.kind === "failed"
+          ? errors(twin).join("; ")
+          : beside(twin.value, "client.ts").includes("within about a tenth"),
+      ).toBe(!("wake" in wake));
+      // And the routes it calls are there to be followed.
+      expect(
+        await reading(wake).then((outcome) =>
+          outcome.kind === "failed" ? "" : beside(outcome.value, "routes.rs"),
+        ),
+      ).toContain("handlers::asks_for_events(");
+    },
+  );
+
+  // What a project with no routes of formation's own is told to set names every
+  // API a list is followed over, and Rust is one of them now.
+  it("is named among the APIs a list is followed over, where a project has none", async () => {
+    const outcome = await reading({ server: { client: "fetch" }, webOutDir: undefined as never });
+
+    expect(errors(outcome)).toEqual([
+      '"follow" is set for "Reading", and this project generates no routes to follow it over. Set "api" under "server" to hono, express, fastify or axum, or leave "follow" out.',
+    ]);
+  });
+
+  it("is refused a wake, which the Rust server does not have yet", async () => {
+    const outcome = await reading({ wake: "shows-writes" });
+
+    expect(outcome.kind).toBe("failed");
+    expect(errors(outcome)).toEqual([
+      expect.stringContaining(
+        'The axum target cannot yet wake a followed list: "Reading" states "wake": "shows-writes" in the project\'s config, and the Rust server has no wake yet.',
+      ) as string,
+    ]);
+  });
+});

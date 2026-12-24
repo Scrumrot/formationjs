@@ -52,7 +52,8 @@ import type { Kept } from "./records.js";
  *   second or more, one under way puts off the look for the caller's own record,
  *   and that record comes later. Both together are held to a bound by the law: a
  *   tenth of a second (`wake`) and what two looks take. A look is finding out who
- *   is calling, the wait for one of the four places, and the statement.
+ *   is calling, the wait for one of the four places, the statement, and finding
+ *   out who is calling once more where the statement found something to send.
  * - Where records are also made by another process, or become visible late, a
  *   look can bring one of those to its caller before its turn.
  *
@@ -182,6 +183,17 @@ export const wakeShowsWrites = (resource: Resource, kept: Kept | undefined): boo
  * - `late`: how long a write may take to become visible and still be sent.
  * - `sent`: how many records made in that time a connection remembers having
  *   sent before it stops to let some of them grow old.
+ * - `remembered`: how many of those all the connections of a process remember
+ *   between them, whatever lists they follow. `sent` is a bound on one
+ *   connection, and `open` on one list, so without this the most a process
+ *   could be made to remember is their product for every list it has: two
+ *   million keys a list, by followers who may need no sign-in and one file of
+ *   ten thousand records. Measured, one such list takes a Rust service past the
+ *   memory a created project's container is given and two take a TypeScript one
+ *   past the heap Node has there (`docs/product.md` has the figures). A
+ *   connection that finds no room left rests as one past `sent` does, and has
+ *   never less room than one page, so that each of them still moves on: so up
+ *   to two pages a connection are remembered past this number.
  * - `life`: how long a connection is kept. One that outlived every token and
  *   every deployment would be asked who it is by nothing but itself, and a
  *   caller identified by a certificate has no token to expire.
@@ -207,6 +219,7 @@ export const FOLLOW = {
   wake: 100,
   late: 30_000,
   sent: 10_000,
+  remembered: 200_000,
   life: 900_000,
   silence: 20_000,
   open: 200,
@@ -258,6 +271,14 @@ export const followingType = (woken: boolean): readonly string[] => [
   " * flight at a time in a process, however many are following, so that followers",
   " * cannot take every connection the database has. The app makes one and hands it",
   " * to every resource; a resource handed none makes its own.",
+  " *",
+  " * `room` says how many of the records it sent a connection may remember. It is",
+  " * told how many the connection remembered and how many it does now, and answers",
+  ` * how many it may: what the others leave of the ${FOLLOW.remembered.toLocaleString("en-US")} a process remembers`,
+  " * between all who follow. A connection with no room left rests until what it",
+  " * holds has grown old, so that many followers and one large import cannot take",
+  " * the memory the process has. The app makes one and hands it to every resource;",
+  " * a resource handed none makes its own.",
   ...(woken
     ? [
         " *",
@@ -275,7 +296,37 @@ export const followingType = (woken: boolean): readonly string[] => [
   woken
     ? "gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;"
     : "gate?: <T>(ask: () => Promise<T>) => Promise<T>;",
+  "room?: (was: number, is: number) => number;",
   "}>;",
+  "",
+];
+
+/**
+ * What shares out the records a process remembers having sent: in each
+ * resource's handlers, and in the app, which makes one for all of them.
+ *
+ * One connection remembers up to `FOLLOW.sent` of the records it sent, and
+ * `FOLLOW.open` may follow each list. Without a number for the process the
+ * most it can be made to hold is their product for every followed list, by
+ * followers who may need no sign-in and one file of records. It is a count and
+ * nothing else: which records they are stays with each connection.
+ */
+export const roomFunction: readonly string[] = [
+  "/**",
+  " * Shares out the `most` sent records a process remembers among its connections. A",
+  " * connection says how many it remembered and how many it does now, and is told",
+  " * how many it may: what the others leave. How many are remembered changes as",
+  " * connections come, read and go: the one thing here that does.",
+  " */",
+  `const roomFor = (most: number): NonNullable<${FOLLOWING_TYPE}["room"]> => {`,
+  "const remembered = { count: 0 };",
+  "",
+  "return (was, is) => {",
+  "remembered.count += is - was;",
+  "",
+  "return Math.max(most - (remembered.count - is), 0);",
+  "};",
+  "};",
   "",
 ];
 
@@ -620,6 +671,11 @@ const turning = (
     " * a connection that has sent `FOLLOW_SENT` of those rests until it has. Reading on",
     " * would remember records without end, and closing would begin the same again.",
     " *",
+    " * `room` is how many this connection may remember by what the process has room",
+    " * for, between all who follow. Where that is fewer it rests sooner, in the same",
+    " * way, and misses nothing for it. Never fewer than a page, or a connection with",
+    " * no room would send nothing at all.",
+    " *",
     " * The place sent with a record is one `followedFrom` can go on from: `FOLLOW_LATE`",
     " * after the record's own where that is settled, and after the floor where it is not.",
     " */",
@@ -627,6 +683,7 @@ const turning = (
     "state: Followed,",
     `records: readonly ${names.recordType}[],`,
     "clock: Readonly<{ asked: number; answered: number }>,",
+    "room: number,",
     `): ${FOLLOWED_TURN} => {`,
     "const full = records.length >= FOLLOW_PAGE;",
     "const began = state.began ?? clock.asked;",
@@ -644,7 +701,8 @@ const turning = (
     "...[...state.sent].filter(([key, stamp]) => stamp >= floor || (full && !here.has(key))),",
     "...fresh.filter(({ stamp }) => stamp >= floor).map(({ key, stamp }) => [key, stamp] as const),",
     "]);",
-    "const laden = sent.size > (full ? Math.max(FOLLOW_SENT, state.sent.size) : FOLLOW_SENT);",
+    "const most = Math.min(Math.max(room, FOLLOW_PAGE), FOLLOW_SENT);",
+    "const laden = sent.size > (full ? Math.max(most, state.sent.size) : most);",
     "const last = records[records.length - 1];",
     "const reached = last === undefined ? state.from : placeOf(last);",
     "// Where the next pass starts: just before the floor, or where this one did when the",
@@ -693,6 +751,9 @@ const attending = (names: ServerNames, guarded: boolean, woken: boolean): readon
   `// How many may follow this list in one process${guarded ? ", and how many of those one caller" : ""}.`,
   `const FOLLOW_OPEN = ${FOLLOW.open};`,
   ...(guarded ? [`const FOLLOW_EACH = ${FOLLOW.each};`] : []),
+  "// How many sent records the connections of a process remember between them, where",
+  "// these handlers are handed nothing that shares them out (`roomFor`).",
+  `const FOLLOW_REMEMBERED = ${FOLLOW.remembered.toLocaleString("en-US").replaceAll(",", "_")};`,
   "",
   ...(guarded
     ? [
@@ -718,6 +779,7 @@ const attending = (names: ServerNames, guarded: boolean, woken: boolean): readon
   "const elapsed = (): number => performance.timeOrigin + performance.now();",
   "",
   ...gateFunction(woken),
+  ...roomFunction,
   ...(guarded
     ? [
         "/** Whose a connection is: the name and who vouched for it, or nobody's. */",
@@ -750,7 +812,12 @@ const early = (looked: string, guarded: boolean): readonly string[] => [
   " * record a little sooner, and one that is slow puts off the look for it. The",
   " * moments to look at are counted from the turn and not from the last look, which",
   ` * keeps that to ${FOLLOW.wake} milliseconds and what two looks take: ${guarded ? "finding out who is" : "the wait for a"}`,
-  guarded ? " * calling, the wait for a place, and the statement." : " * place, and the statement.",
+  ...(guarded
+    ? [
+        " * calling, the wait for a place, the statement, and finding out who is calling",
+        " * once more where the statement found something to send.",
+      ]
+    : [" * place, and the statement."]),
   " */",
   `const untilTurn = async (): Promise<${looked.endsWith("undefined") ? looked : `${looked} | undefined`}> => {`,
   "const beat = (held.beat ??= { since: now(), over: wait(FOLLOW_TURN, stop.signal) });",
@@ -822,8 +889,13 @@ const following = (
           " *",
           " * Every turn finds out again who is calling and whether they may, before it asks",
           ` * the repository${asked ? ", as them," : ""} for what is new. Nothing read in one turn is sent in another.`,
-          " * A caller who may no longer is closed on without a word, and told why when they",
-          " * ask again.",
+          " * And it finds out once more when the records have come, before any is put on",
+          " * record or sent (`still`): the statement waits for room for as long as the",
+          " * process is busy, and what was asked before it may be old by then. A caller",
+          " * who may no longer is closed on without a word, and told why when they ask",
+          " * again. That holds for the first statement too: where they may no longer by",
+          " * the time its records have come, the answer says that the list is open and is",
+          " * closed at once.",
         ]
       : []),
     ...(told
@@ -848,6 +920,7 @@ const following = (
     `const followed = (repository: ${names.repositoryType}, ${reads ? `audit: ${AUDIT_TYPE} | undefined, ` : ""}given: ${FOLLOWING_TYPE}${told ? ", hearers: Set<() => void>" : ""}): ${names.handlersType}["follow"] => {`,
     "const { leaving, wait = pause, now = elapsed } = given;",
     `const gate = given.gate ?? atMost(${FOLLOW.atOnce});`,
+    "const room = given.room ?? roomFor(FOLLOW_REMEMBERED);",
     `// The connections open, ${guarded ? "each with whose it is" : "each by what closes it"}. They come and go, so this changes.`,
     guarded
       ? "const open = new Map<AbortController, string | undefined>();"
@@ -932,6 +1005,20 @@ const following = (
     guarded ? "open.set(stop, whose);" : "open.add(stop);",
     `stop.signal.addEventListener("abort", () => open.delete(stop));`,
     "",
+    "// How many of the records it sent this connection remembers, which the process",
+    "// counts between all its connections. Said whenever it changes, and answered with",
+    "// how many it may remember. All of them are given back when the connection ends.",
+    "const mine = { count: 0 };",
+    "const remembers = (count: number): number => {",
+    "const most = room(mine.count, count);",
+    "",
+    "mine.count = count;",
+    "",
+    "return most;",
+    "};",
+    "",
+    `stop.signal.addEventListener("abort", () => void remembers(0));`,
+    "",
     ...(told
       ? [
           "// Where this connection has got to, moved on by what is sent and by nothing else;",
@@ -978,13 +1065,30 @@ const following = (
     ...(told ? ["over && (() => stop.signal.aborted || over()),"] : []),
     ");",
     "",
-    "return turnOf(state, records, { asked, answered: now() });",
+    "return turnOf(state, records, { asked, answered: now() }, remembers(mine.count));",
     "};",
     "const letGo = (failure: unknown): never => {",
     "stop.abort();",
     "",
     "throw failure;",
     "};",
+    ...(guarded
+      ? [
+          "/**",
+          " * Asks again who is calling, once the records a statement found have come and",
+          " * before any of them is put on record or sent. The statement waited for room at",
+          " * the gate for as long as the process was busy, and then for the database, so",
+          " * what was asked before it may be minutes old by then. Answers who is calling by",
+          ` * now, or nothing where they have hung up, may no longer, ${named ? "are nobody, " : ""}or are somebody`,
+          " * else than opened this.",
+          " */",
+          `const still = async (): Promise<${CALLER_TYPE} | undefined> => {`,
+          "const caller = await who();",
+          "",
+          `return stop.signal.aborted || refusal(caller, MAY.list) !== undefined || ${named ? "subjectOf(caller) === undefined || " : ""}whoseIs(caller) !== whose ? undefined : caller;`,
+          "};",
+        ]
+      : []),
     ...(reads
       ? [
           `const first = await turn(${asked ? "subject" : ""})`,
@@ -994,12 +1098,38 @@ const following = (
           "throw failure;",
           "})",
           ".catch(letGo);",
-          "",
-          `await recorded(${caller}200, first.fresh).catch(letGo);`,
         ]
       : [`const first = await turn(${asked ? "subject" : ""}).catch(letGo);`]),
-    "",
-    "held.state = first.state;",
+    ...(guarded
+      ? [
+          "// They may no longer by now, or are somebody else: nothing of the list is sent.",
+          "// It is said to be open and closed at once, as a turn would close it, and they",
+          "// are told why when they ask again.",
+          ...(reads
+            ? [
+                "const sure = await still()",
+                ".catch(async (failure: unknown) => {",
+                `await audit?.(unidentified("list", undefined, arrived));`,
+                "",
+                "throw failure;",
+                "})",
+                ".catch(letGo);",
+                "",
+                "await recorded(sure ?? caller, 200, sure === undefined ? 0 : first.fresh).catch(letGo);",
+              ]
+            : ["const sure = await still().catch(letGo);"]),
+          "",
+          "if (sure !== undefined) {",
+          "held.state = first.state;",
+          "remembers(held.state.sent.size);",
+          "}",
+        ]
+      : [
+          ...(reads ? ["", "await recorded(200, first.fresh).catch(letGo);"] : []),
+          "",
+          "held.state = first.state;",
+          "remembers(held.state.sent.size);",
+        ]),
     "",
     ...(guarded
       ? [
@@ -1034,7 +1164,19 @@ const following = (
     "const { rest } = held.state;",
     `const found = rest !== undefined && now() < rest ? { state: held.state, text: "", fresh: 0 } : await turn(${[...(asked ? ["subject"] : []), ...(told ? ["over"] : [])].join(", ")});`,
     "",
-    guarded && reads ? "return { caller, ...found };" : "return found;",
+    ...(guarded
+      ? [
+          "// Asked again where there is something to send (`still`). Nothing to send asks",
+          "// nobody: a turn with nothing in it says nothing of any record.",
+          ...(reads
+            ? [
+                `const sure = found.text === "" ? caller : await still();`,
+                "",
+                "return sure === undefined ? undefined : { caller: sure, ...found };",
+              ]
+            : [`return found.text !== "" && (await still()) === undefined ? undefined : found;`]),
+        ]
+      : ["return found;"]),
     "};",
     ...(told ? early(looked, guarded) : []),
     "",
@@ -1051,14 +1193,18 @@ const following = (
     "events: new ReadableStream<Uint8Array>(",
     "{",
     "start: (controller) => {",
-    "controller.enqueue(encoder.encode(`: open\\n\\n${first.text}`));",
+    guarded
+      ? 'controller.enqueue(encoder.encode(`: open\\n\\n${sure === undefined ? "" : first.text}`));'
+      : "controller.enqueue(encoder.encode(`: open\\n\\n${first.text}`));",
     "// A time of its own, and not the turns': a reader that has stopped reading",
     "// asks for none. Less up to a minute, so that connections opened together",
     "// do not all come back together.",
     "void wait(FOLLOW_LIFE - Math.floor(Math.random() * 60_000), stop.signal).then(() => close(controller));",
     `leaving?.addEventListener("abort", () => close(controller), { signal: stop.signal });`,
     "",
-    "if (leaving?.aborted === true) close(controller);",
+    guarded
+      ? "if (sure === undefined || leaving?.aborted === true) close(controller);"
+      : "if (leaving?.aborted === true) close(controller);",
     "},",
     "pull: async (controller) => {",
     "try {",
@@ -1081,6 +1227,7 @@ const following = (
       : []),
     "",
     "held.state = seen.state;",
+    "remembers(held.state.sent.size);",
     "",
     "// Something every turn, so that whatever is between the two can tell a list",
     "// with nothing new from a connection that is gone.",

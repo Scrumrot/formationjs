@@ -27,6 +27,24 @@ regress (with `utf16`), time, url and uuid, and with a database sqlx 0.9 (with `
 expression as JavaScript does, because that is the language a schema's pattern was written
 for.
 
+A list that can be followed (`"follow": true`) is the same stream the TypeScript adapters
+write: the same bytes, the same limits, and every turn asked again as the caller, who is
+identified and asked whether they may list each time, and once more when the records have
+come, before any is put on record or sent. A follower is sent what the
+repository's `follow` gives, which is the list's own statement read on from a place, and it
+is asked in one place. The crate then also needs `http-body` 1 and tokio with `rt`,
+`sync` and `time`, and the resource's routes function takes one more argument,
+`following`: `Following::default()`, or one told what says the process is about to stop
+(`until`), how many sent records the process remembers between all its connections
+(`remembering`, 200,000 where nothing is said, and up to 400 more a connection) or handed a
+clock of a test's own (`timed_by`). What a connection holds ends with its life of a quarter
+of an hour, whether or not anybody reads it: a task of its own waits for that, so the crate
+needs tokio's `rt`. A stream cut at a turn is said on the error output, by the id of its
+request where reads are put on record. It keeps to its turns. Nothing
+here wakes a list at a write yet, so `"wake": "shows-writes"` is refused, and so is a
+followed list whose resource has `records`. A resource nobody follows is written as it was,
+to the byte.
+
 A route that answers 500 says why (storage that failed, a caller who could not be
 identified) and not to the caller. How is an option of the emitter, `logs`:
 

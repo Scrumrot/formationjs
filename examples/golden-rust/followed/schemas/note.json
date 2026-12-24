@@ -1,0 +1,21 @@
+{
+  "title": "Note",
+  "description": "A line somebody wrote. Its list can be followed: new ones are sent as they are made.",
+  "type": "object",
+  "required": ["text", "createdAt"],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "room": {
+      "type": "string",
+      "enum": ["hall", "yard"]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

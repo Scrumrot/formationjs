@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { generateResource } from "@formationjs/cli";
+import { generateProject, generateResource } from "@formationjs/cli";
 import { describe, expect, it } from "vitest";
 
 import type { ScratchCrate } from "./crate";
@@ -97,6 +97,8 @@ const written = async (
   crate: ScratchCrate,
   shape: Shape,
   operations: readonly string[],
+  /** Whether its list can be followed, which a subset with a list may be. */
+  follow: boolean = false,
 ): Promise<Written> => {
   const module = `${shape.name}_with_${operations.join("_")}`;
   const outcome = await generateResource({
@@ -112,6 +114,7 @@ const written = async (
     operations: OPERATIONS.filter((operation) => operations.includes(operation)),
     ...(shape.key === undefined ? {} : { key: shape.key }),
     ...(shape.select === undefined ? {} : { select: shape.select }),
+    ...(follow ? { follow: true } : {}),
   });
 
   if (outcome.kind === "failed") {
@@ -155,6 +158,117 @@ describe("every subset of the operations, in Rust", () => {
 
       // A line per complaint, each under the module whose folder names the
       // shape and the subset.
+      const checked = await crate.cargo(CLIPPY);
+
+      expect(complaintsOf(checked.output).slice(0, 40)).toEqual([]);
+      expect(checked.code).toBe(0);
+    },
+    SLOW,
+  );
+});
+
+// ---- A list that can be followed -----------------------------------------------
+//
+// A followed list is written with more: a statement of its own in the
+// repository, a turn in the handlers, a body in the routes. What it uses of the
+// other operations changes with which there are (a list with nothing to create
+// has no input, and one that is only listed imports less), and the golden
+// project in followed/ is three resources of one project. So every subset that
+// has a list is generated followed, for each kind of key a followed list can
+// have, each as a resource on its own: that is also the one place
+// `Following` is declared by a resource's own handlers, as it is where no app
+// stands over them.
+
+/** The schemas of followed/, which are records a list can be followed of: each says when it was made. */
+const FOLLOWED: readonly Shape[] = [
+  { name: "followed_uuid", schema: "../followed/schemas/note.json", library: "json-schema" },
+  {
+    name: "followed_integer",
+    schema: "../../golden-api/followed/schemas/reading.json",
+    library: "json-schema",
+    key: "number",
+  },
+  { name: "followed_bare", schema: "../followed/schemas/sighting.json", library: "json-schema" },
+];
+
+const LISTED = SUBSETS.filter((subset) => subset.includes("list"));
+
+describe("every subset of the operations that has a list, followed, in Rust", () => {
+  it(
+    "compiles with warnings denied, for every kind of key, in the edition before the golden project's",
+    async () => {
+      const crate = await scratchCrate("subsets-followed");
+      const runs = await Promise.all(
+        FOLLOWED.flatMap((shape) => LISTED.map((subset) => written(crate, shape, subset, true))),
+      );
+
+      expect(runs).toHaveLength(FOLLOWED.length * 16);
+      expect(runs.filter((run) => !run.ok).map((run) => [run.module, run.problems])).toEqual([]);
+      expect(runs.filter((run) => run.files < 7).map((run) => run.module)).toEqual([]);
+
+      await crate.write([declaring(runs.map((run) => run.module))]);
+
+      const checked = await crate.cargo(CLIPPY);
+
+      expect(complaintsOf(checked.output).slice(0, 40)).toEqual([]);
+      expect(checked.code).toBe(0);
+    },
+    SLOW,
+  );
+
+  // The golden project puts every list on record, so its followed lists all
+  // hold an audit. One that keeps writes alone is written without, and one of
+  // those that asks who is calling is written in no other place.
+  it(
+    "compiles under an app that puts writes alone on record, where a list asks who is calling",
+    async () => {
+      const crate = await scratchCrate("followed-writes");
+      const outcome = await generateProject(
+        {
+          server: {
+            api: "axum",
+            db: "postgres",
+            auth: "oidc",
+            out: "src/resources",
+            app: "src/app.rs",
+            openapi: "/openapi.json",
+          },
+          resources: [
+            {
+              schema: here("../followed/schemas/note.json"),
+              access: { read: ["reader"], write: "signed-in" },
+              follow: true,
+            },
+            {
+              schema: here("../followed/schemas/sighting.json"),
+              operations: ["list"],
+              access: { read: "signed-in" },
+              follow: true,
+              wake: "never",
+            },
+            {
+              schema: here("../../golden-api/followed/schemas/reading.json"),
+              key: "number",
+              operations: ["list", "read"],
+              access: { read: "anyone" },
+              follow: true,
+            },
+          ],
+        },
+        crate.root,
+      );
+
+      expect(
+        outcome.diagnostics
+          .filter((diagnostic) => diagnostic.severity === "error")
+          .map((diagnostic) => diagnostic.message),
+      ).toEqual([]);
+
+      await crate.write([
+        ...(outcome.kind === "ok" ? outcome.value.files : []),
+        { path: "src/lib.rs", content: "pub mod app;\npub mod resources;\n" },
+      ]);
+
       const checked = await crate.cargo(CLIPPY);
 
       expect(complaintsOf(checked.output).slice(0, 40)).toEqual([]);

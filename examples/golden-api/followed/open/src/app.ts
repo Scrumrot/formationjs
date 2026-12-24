@@ -334,6 +334,14 @@ const toOutput: Audit = (entry) => {
  * cannot take every connection the database has. The app makes one and hands it
  * to every resource; a resource handed none makes its own.
  *
+ * `room` says how many of the records it sent a connection may remember. It is
+ * told how many the connection remembered and how many it does now, and answers
+ * how many it may: what the others leave of the 200,000 a process remembers
+ * between all who follow. A connection with no room left rests until what it
+ * holds has grown old, so that many followers and one large import cannot take
+ * the memory the process has. The app makes one and hands it to every resource;
+ * a resource handed none makes its own.
+ *
  * `over` is given with a look made before a turn, for a write this process
  * answered, and says whether nobody needs the look any more. One that waits goes
  * after every turn that waits, so that what is written to one list does not put
@@ -344,6 +352,7 @@ export type Following = Readonly<{
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;
+  room?: (was: number, is: number) => number;
 }>;
 
 /**
@@ -386,6 +395,22 @@ const atMost = (most: number): NonNullable<Following["gate"]> => {
         next();
       }
     }
+  };
+};
+
+/**
+ * Shares out the `most` sent records a process remembers among its connections. A
+ * connection says how many it remembered and how many it does now, and is told
+ * how many it may: what the others leave. How many are remembered changes as
+ * connections come, read and go: the one thing here that does.
+ */
+const roomFor = (most: number): NonNullable<Following["room"]> => {
+  const remembered = { count: 0 };
+
+  return (was, is) => {
+    remembered.count += is - was;
+
+    return Math.max(most - (remembered.count - is), 0);
   };
 };
 
@@ -456,8 +481,10 @@ export const appRoutes =
   ): FastifyPluginCallback =>
   (app, _options, done) => {
     // One gate for every list followed here, so that all of them together have no
-    // more than so many statements in flight.
-    const attended: Following = { gate: atMost(4), ...following };
+    // more than so many statements in flight. And one count of the records their
+    // connections remember having sent, so that all of them together remember no
+    // more than the process has room for.
+    const attended: Following = { gate: atMost(4), room: roomFor(200_000), ...following };
     app.get("/health", async () => ({ ok: true }));
     app.get("/openapi.json", async () => openApi(info));
     void app.register(createNoticeRoutes(repositories.notices, audit, attended), {

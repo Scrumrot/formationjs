@@ -2027,7 +2027,8 @@ given was written, and about when. Never what it was, by whom or for whom:
 - Their own next record can come sooner, found by a look that was already on its way for the
   other one, or later, where a look takes a tenth of a second or more and is still under way.
   The difference is at most a tenth of a second and what two looks take: finding out who is
-  calling, the wait for a place, and the statement.
+  calling, the wait for a place, the statement, and finding out who is calling once more
+  where the statement found something to send.
 - Where several processes store records, it can bring another process's record to them before
   its turn.
 
@@ -2049,7 +2050,12 @@ them, as said above, whichever followed list they are in.
 
 Every batch is read from the database for the caller as they are at that moment: they are
 identified again, `"access"` is asked again, and the rule under `"records"` is in the
-statement. So a stream gives nobody a record the list would not give them then, and it
+statement. They are identified, and `"access"` is asked, once more when the batch has
+come and before any of it is put on record or sent: the statement waits for one of the four
+places above for as long as the process is busy, and what was asked before it can be old by
+then. A caller who may no longer is closed on with none of the batch sent. Where that is so
+at the first batch, the answer is a 200 that says the list is open, and ends. So a stream
+gives nobody a record the list would not give them then, and it
 closes within a few seconds of a token running out, on a page nobody is touching too. What
 is already written to the connection cannot be taken back. Where reads are put on record
 (`"audit"`), each batch is an entry of its own, a `list` under the one request, and is kept
@@ -2062,20 +2068,52 @@ record whose write took more than 30 seconds to become visible can be missed, an
 one stamped by something other than the database's clock. After a burst of more than 10,000
 new records, the next can be half a minute late.
 
-It needs a TypeScript API (`--api axum` is refused) and a list whose records carry a
-required `createdAt` the server fills, as a date and time. `sync` refuses the rest with
-`resource/follow-unusable`. Each open stream costs one statement every two seconds. Where a
+A connection remembers each record it sent until that record is 30 seconds old, up to 10,000
+of them. A process remembers at most 200,000 between all the connections of all its followed
+lists, and up to 400 more for each connection: one that finds no room left is still sent a
+page or two, and then rests for half a minute as one does at 10,000. So where many follow, the
+next record after a burst of a few hundred can be half a minute late too, and nobody misses
+one for it. The bound is there because followers who need no sign-in and one large import
+could otherwise take a service past the memory its container is given. Measured with 200
+followers of one list and 10,000 records made at once: 241 MiB of a TypeScript service's
+heap without the bound and 45 MiB with it, where Node stops at a heap of 268 MiB in the 512 MiB
+a created project's container has. Each further followed list with 200 followers adds up to
+80,000 records, 24 MiB. `docs/product.md` has the other figures.
+
+It needs a list whose records carry a required `createdAt` the server fills, as a date and
+time. `sync` refuses the rest with `resource/follow-unusable`. Each open stream costs one statement every two seconds. Where a
 write wakes the list, it costs one more for each tenth of a second in which its own process
 stored a record of the resource, whoever that record is for. No index serves the list's order,
 so follow a list narrowed by a field that points at another record. A process
 holds 200 streams of a resource (past that, a 503) and 6 of them for one caller (a 429),
 each with `Retry-After`. Each stream is a connection, and a browser gives a site six where
-nothing in front speaks HTTP/2. `createApp` takes a last argument, `following`, with the
-clock and the pause for tests, and `leaving`, a signal that closes every stream in order when
-the process is about to stop. A project's `src/server.ts` is written once, before anything is
+nothing in front speaks HTTP/2. A stream ends after a quarter of an hour, whether or not
+anybody is reading it, and gives up its place and what it remembers then. `createApp` takes a
+last argument, `following`, with the
+clock and the pause for tests, `room`, which shares out what the connections remember where
+200,000 is not what a deployment has memory for, and `leaving`, a signal that closes every
+stream in order when the process is about to stop. A project's `src/server.ts` is written once, before anything is
 followed, so `sync` gives the three lines that pass it (`project/follow-unclosed`) until they
 are there. Without them a stop waits for the streams and then cuts them, and the client goes
 on from its place.
+
+A Rust API (`"api": "axum"`) follows a list as well: the same bytes, the same limits, and
+the same questions asked again at every turn, as the caller. It keeps to its turns. No
+write wakes a list there yet, so a new record is sent within about two seconds,
+`"wake": "never"` says what is already so, and `"wake": "shows-writes"` is refused. The
+client written beside Rust routes promises the two seconds and nothing sooner. A followed
+resource's routes take one more argument, `following`, and the app has
+`memory_app_following` and `postgres_app_following` beside the functions it had, which go
+on being called as they were and pass `Following::default()`. `Following::default().until(..)`
+takes what says the process is about to stop, and nothing in a Rust project hands it one
+yet: a stop cuts the streams, and the client goes on from its place.
+`Following::default().remembering(..)` sets how many sent records the process remembers
+between all its connections, which is 200,000 where nothing is said. With 200 followers on
+each of two lists and 10,000 records made at once in each, a service in a container given
+256 MiB then peaked at 77 MiB. Without the bound it was killed for its memory within a minute.
+A stream that fails at a turn says so on the process's error output, by the id of the
+request where reads are put on record. The crate needs two
+more lines in its `Cargo.toml` (below), which the Rust templates have.
 
 The service writes something every two seconds, if only a comment, while the process keeps
 up. With many streams and slow statements a turn comes round every streams times statement
@@ -2487,6 +2525,9 @@ sqlx = { version = "0.9", default-features = false, features = ["json", "postgre
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 url = "2"
 uuid = { version = "1", features = ["v4"] }
+# where a list is followed ("follow": true):
+http-body = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 ```
 
 A route that answers 500 says why (storage that failed) in a line on standard error.

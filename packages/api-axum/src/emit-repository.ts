@@ -24,6 +24,7 @@ import {
   supports,
 } from "@formationjs/resource";
 
+import { followMemoryMethod, followQueryType, followTraitMember, followed } from "./emit-follow.js";
 import type { FieldPlan, ModelPlan } from "./emit-model.js";
 import { refusesImport } from "./emit-import.js";
 import { readsBody } from "./emit-model.js";
@@ -1537,6 +1538,7 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
                 "}",
               ]),
           "",
+          ...(followed(resource) ? followQueryType(resource, names) : []),
         ]
       : []),
     ...(supports(resource, "create")
@@ -1684,7 +1686,11 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
         ]
       : []),
     `pub trait ${names.repository}: Send + Sync + 'static {`,
-    ...resource.operations.flatMap((operation) => members[operation]),
+    ...resource.operations.flatMap((operation) =>
+      operation === "list" && followed(resource)
+        ? [...members.list, ...followTraitMember(names)]
+        : members[operation],
+    ),
     "}",
     "",
     ...(stamps(resource) ? clock : []),
@@ -1747,7 +1753,11 @@ export const emitRepository = (resource: Resource, names: RustNames, plan: Model
     "}",
     "",
     `impl ${names.repository} for ${names.memoryRepository} {`,
-    ...resource.operations.flatMap((operation) => implemented[operation]),
+    ...resource.operations.flatMap((operation) =>
+      operation === "list" && followed(resource)
+        ? [...implemented.list, ...followMemoryMethod(resource, names)]
+        : implemented[operation],
+    ),
     "}",
     "",
   ].join("\n");

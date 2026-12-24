@@ -57,6 +57,7 @@ import type { AccessSource } from "./emit-access.js";
 import { ACCESS_NAMES, grantSource, grantsOf, guards, mayName } from "./emit-access.js";
 import type { AuditSource } from "./emit-audit.js";
 import { AUDIT_NAMES, auditDeclarations, keepsReads, putsOnRecord } from "./emit-audit.js";
+import { followHandlerTests, followHandlers, followNames, followed } from "./emit-follow.js";
 import type { ModelPlan } from "./emit-model.js";
 import { readsBody, refusesRequests } from "./emit-model.js";
 import type { RustNames } from "./names.js";
@@ -2939,6 +2940,7 @@ export const emitHandlers = (
     ...(pinned(resource) ? [names.referrer] : []),
     ...(updateDangles(resource) ? [names.updated] : []),
     ...(filterFields(resource).length > 0 ? [names.filter] : []),
+    ...(followed(resource) ? [followNames(names).query] : []),
     ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
     // A place is named only by what reads a cursor into one.
     ...(cursored(resource) ? [names.place] : []),
@@ -3079,10 +3081,22 @@ export const emitHandlers = (
     "",
     ...resource.operations.flatMap((operation) => emitted[operation]),
     ...(records ? recording(resource, names, plan, audit !== undefined, guarded, audited) : []),
+    // After everything a list has, which it is written with: the header is read as
+    // the CSV is asked for, a place is made as a cursor is, and whoever follows is
+    // asked what whoever lists is.
+    ...(followed(resource)
+      ? followHandlers(resource, names, plan, {
+          guarded,
+          reads: records && keepsReads(audited),
+          identified: audit !== undefined,
+          ...(audit === undefined ? {} : { from: audit.from }),
+        })
+      : []),
     ...(supports(resource, "list")
       ? csvSpelled(resource).length === 0
         ? csvTests
         : [...csvTests.slice(0, -1), ...jsonCellTest, "}"]
       : []),
+    ...(followed(resource) ? followHandlerTests : []),
   ].join("\n");
 };

@@ -5,6 +5,7 @@ import { CALLER_DESCRIBED, SECURITY_SCHEME } from "@formationjs/server-kit";
 import { accessDeclarations, grantSource, sentOnce } from "./emit-access.js";
 import { auditDeclarations, keepsReads } from "./emit-audit.js";
 import { jsonConstant, jsonTests, readJson } from "./emit-openapi.js";
+import { followDeclarations } from "./emit-follow.js";
 import type { AxumLogs } from "./logs.js";
 import { DEFAULT_AXUM_LOGS, sayFailed } from "./logs.js";
 import { moduleDeclaration, rustString } from "./rust.js";
@@ -124,6 +125,12 @@ export type AxumMounted = Readonly<{
   }>;
   /** `purchase_order_open_api`, where its routes are described. */
   openapi?: string;
+  /**
+   * Whether its list can be followed. Its routes then take what following is
+   * given by whoever runs the service, after everything else, and the app
+   * declares what that is (`Following`).
+   */
+  followed?: true;
 }>;
 
 export type AxumAppOptions = Readonly<{
@@ -194,6 +201,7 @@ const mounts = (
   // of finding out who is calling, which the app's own route takes first.
   const lastWriter = mounted.findLastIndex((resource) => takesAudit(resource, audited));
   const lastAsker = mounted.findLastIndex(asks);
+  const lastFollowed = mounted.findLastIndex((resource) => resource.followed === true);
 
   return [
     "Router::new()",
@@ -211,6 +219,11 @@ const mounts = (
           ? [index === lastWriter ? "audit" : "audit.clone()"]
           : []),
         ...(asks(resource) ? [index === lastAsker ? "identify" : "identify.clone()"] : []),
+        // A copy is the same gate and the same clock: every followed list of the
+        // app waits for the same places.
+        ...(resource.followed === true
+          ? [index === lastFollowed ? "following" : "following.clone()"]
+          : []),
       ];
 
       return `.nest(${rustString(`/${resource.slug}`)}, ${resource.module}::routes::${resource.routes}(${handed.join(", ")}))`;
@@ -680,6 +693,10 @@ export const composeAxumApp = (
       ? options.openapi
       : undefined;
   const held = described === undefined ? [] : heldBy(mounted, described, callerPath);
+  // Whether any list can be followed. Only then does the app declare what
+  // following is given, and take it: an app that follows nothing is written as
+  // it was, and what calls it does not change.
+  const follows = mounted.some((resource) => resource.followed === true);
 
   return [
     "use std::future::Future;",
@@ -735,6 +752,7 @@ export const composeAxumApp = (
     `pub const OPENAPI_PATH: Option<&str> = ${described === undefined ? "None" : `Some(${rustString(described.path)})`};`,
     "",
     ...auditDeclarations("a record", true, options.audited),
+    ...(follows ? followDeclarations : []),
     "async fn health() -> Json<Value> {",
     'Json(json!({ "ok": true }))',
     "}",
@@ -776,7 +794,18 @@ export const composeAxumApp = (
           "/// it something that collects the first, or `Unrecorded` to keep none, and a",
           "/// caller of its own making for the second.",
         ]),
-    `pub fn memory_app_with<A: Audit, I: Identify>(${audit}: A, ${identify}: I) -> Router {`,
+    ...(follows
+      ? [
+          "pub fn memory_app_with<A: Audit, I: Identify>(audit: A, identify: I) -> Router {",
+          "memory_app_following(audit, identify, Following::default())",
+          "}",
+          "",
+          "/// The same app, handed what following a list is given as well: how the process",
+          "/// says it is about to stop, so that every followed list is closed in order, and",
+          "/// for a test a clock of its own. See `Following`.",
+          `pub fn memory_app_following<A: Audit, I: Identify>(${audit}: A, ${identify}: I, following: Following) -> Router {`,
+        ]
+      : [`pub fn memory_app_with<A: Audit, I: Identify>(${audit}: A, ${identify}: I) -> Router {`]),
     ...(linksMemory(mounted) ? ["let repositories = memory_repositories();", ""] : []),
     ...mounts(
       mounted,
@@ -820,10 +849,21 @@ export const composeAxumApp = (
                 "/// The app over the tables of a Postgres database, handed where every attempt",
                 "/// to change a record is put on record and how to find out who is calling.",
               ]),
-          "pub fn postgres_app_with<A: Audit, I: Identify>(",
+          ...(follows
+            ? [
+                "pub fn postgres_app_with<A: Audit, I: Identify>(pool: PgPool, audit: A, identify: I) -> Router {",
+                "postgres_app_following(pool, audit, identify, Following::default())",
+                "}",
+                "",
+                "/// The same app, handed what following a list is given as well: see",
+                "/// `memory_app_following`.",
+              ]
+            : []),
+          `pub fn postgres_app_${follows ? "following" : "with"}<A: Audit, I: Identify>(`,
           `${mounted.length === 0 ? "_pool" : "pool"}: PgPool,`,
           `${audit}: A,`,
           `${identify}: I,`,
+          ...(follows ? ["following: Following,"] : []),
           ") -> Router {",
           ...mounts(
             mounted,

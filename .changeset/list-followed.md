@@ -25,14 +25,17 @@ seconds. Where the list keeps no record from anybody who may list it, one that t
 process stored is usually sent within about a tenth of a second.
 `client.follow(query, onEvent, signal)` reads it with `fetch`. Every batch is read from the
 repository for the caller as they are at that moment, with `access` and `records` asked
-again, and is put on record first where reads are. The three TypeScript frameworks send the
+again, and is put on record first where reads are. Who is calling and `access` are asked
+once more when the batch has come, before it is put on record or sent: its statement waits
+for as long as the process is busy, and a token can run out in that time. A caller who may
+no longer by then is closed on with none of it sent. The three TypeScript frameworks send the
 same bytes. The OpenAPI document describes it.
 
 It sends new records only. It does not say that a record was changed or deleted, or that one
 stopped being the caller's. A write that takes more than 30 seconds to become visible can be
 missed, and a record can be sent again after a reconnect. It needs a required `createdAt`
-the server fills, as a date and time, and it is refused under `"api": "axum"`. With no
-`follow` a resource is written byte for byte as it was.
+the server fills, as a date and time. A Rust API follows by turns (another note says how).
+With no `follow` a resource is written byte for byte as it was.
 
 Every repository of a followed resource has a new member, `follow`. One written by hand
 does not compile without it.
@@ -64,6 +67,18 @@ is read (`project/config-invalid`). Several processes change none of it: a wake 
 process. All the followed lists of a process share four statements at a time, and a turn that
 waits goes before a look that waits. A turn can still wait for a statement already under way,
 as under any load on the database.
+
+A connection remembers each record it sent until that is 30 seconds old, up to 10,000 of
+them, and a process remembers at most 200,000 between all the connections of all its
+followed lists, and up to 400 more for each connection. One that finds no room left is still
+sent a page or two and then rests for half a minute, as one does at 10,000, and misses
+nothing for it. Without that bound, followers who need no sign-in and one large import took
+a service past its memory: 200 followers of one list and 10,000 records made at once held
+241 MiB of heap, and 482 MiB with two such lists, where Node stops at 268 MiB in the 512 MiB
+a created project's container is given. With it they hold 45 MiB and 70 MiB, and each
+further list with 200 followers up to 24 MiB more. `following.room`, in the last argument
+of `createApp`, shares out another number. A stream ends after a quarter of an hour whether
+or not anybody reads it, and holds nothing after that.
 
 What no list is closed against is load. Where 200 records or more come within about half a
 minute, whoever is given them reads them a page of 200 after another, again each turn, through

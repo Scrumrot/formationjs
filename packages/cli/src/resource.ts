@@ -1948,7 +1948,7 @@ export const generateResource = async (
       {
         severity: "error",
         code: "resource/follow-unusable",
-        message: `"follow" is set for "${legible(ingested.value.form.name)}", and this project generates no routes to follow it over. Set "api" under "server" to hono, express or fastify, or leave "follow" out.`,
+        message: `"follow" is set for "${legible(ingested.value.form.name)}", and this project generates no routes to follow it over. Set "api" under "server" to hono, express, fastify or axum, or leave "follow" out.`,
       },
     ]);
   }
@@ -2092,7 +2092,10 @@ export const generateResource = async (
     // beside guarded Rust routes has the two refusals one beside guarded
     // TypeScript routes has, for the same operations.
     const web = emitBrowsed(
-      resource,
+      // The Rust server has no wake: a list followed there keeps to its turns. So
+      // what calls it is written as for a list that is never woken, and its
+      // comment promises a new record at the next turn and nothing sooner.
+      resource.followed === true ? { ...resource, wake: "never" } : resource,
       ingested.value,
       join(request.webOutDir, webFolder),
       client,
