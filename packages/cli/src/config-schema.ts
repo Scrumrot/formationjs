@@ -25,6 +25,8 @@ import {
   authIds,
   auths,
   databaseIds,
+  dataLibraries,
+  dataLibraryIds,
   databases,
   graphIds,
   graphs,
@@ -125,6 +127,19 @@ const oneOf = (
 });
 
 /**
+ * One of a list of names the registry may list none of today: a choice whose
+ * every library is still planned. No value is then one formation takes, and
+ * the schema says so by taking none. An `enum` of nothing would say the same
+ * and is not a schema a validator compiles, and a list of the planned names
+ * would offer an editor a value the next `formation sync` refuses.
+ *
+ * Worked out from the list and not written for today, so that the day a
+ * library is made available the key offers it with no edit here.
+ */
+const oneOfThoseBuilt = (description: string, choices: readonly string[]): ConfigSchema =>
+  choices.length > 0 ? oneOf(description, choices) : { ...text(description), not: {} };
+
+/**
  * What draws, as it is written: a library alone, or one with the major it is
  * generated for (`mui@7`). Only a library a React app can use, since that is
  * the one framework a project's web side is written for.
@@ -142,6 +157,16 @@ const stateChoices: readonly string[] = available(stateLibraryIds, stateLibrarie
 
 /** What "graphql" says when the routes are the one surface: the same as saying nothing. */
 const NO_GRAPH = "none";
+
+/**
+ * The data libraries the registry names and nothing writes yet. Said where an
+ * editor shows the key, because the key offers none of them: somebody who
+ * has read that a data layer is coming should not have to guess its name to
+ * find out that it has not come.
+ */
+const dataPlanned: readonly string[] = dataLibraryIds.filter(
+  (id) => dataLibraries[id].status === "planned",
+);
 
 // A `default` is stated only where writing it down is the same as leaving the
 // key out, in every project. "logs" and "audit" each mean something when left
@@ -259,6 +284,14 @@ const WEB: Readonly<Record<(typeof WEB_KEYS)[number], ConfigSchema>> = {
     properties: THEME,
     examples: [{ mode: "system", primary: "#0b5fff", radius: 8 }],
   },
+  data: oneOfThoseBuilt(
+    `What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs "list" to be "page", and "app".${
+      dataPlanned.length === 0
+        ? ""
+        : ` On the roadmap and not built yet: ${dataPlanned.join(", ")}.`
+    }`,
+    available(dataLibraryIds, dataLibraries),
+  ),
 };
 
 /**

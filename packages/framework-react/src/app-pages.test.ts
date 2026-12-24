@@ -395,3 +395,72 @@ describe("pages whose records point at another resource's", () => {
     expect(plain).not.toContain("related");
   });
 });
+
+describe("the module of pages, where the app keeps one cache", () => {
+  const data = { from: "./data", provider: "DataProvider" } as const;
+  const bare = page({
+    name: "Supplier",
+    slug: "suppliers",
+    client: { from: "../resources/suppliers/client", factory: "createSupplierClient" },
+    page: {
+      from: "../resources/suppliers/SupplierListPage",
+      component: "SupplierListPage",
+      can: { create: false, edit: false, remove: false },
+    },
+  });
+  const pages = [page({ ...guarded, record }), bare];
+  const source = emitAppPages({ authentication: "oidc", pages, data });
+
+  it("parses", () => {
+    expect(syntaxErrors(source)).toEqual([]);
+  });
+
+  it("imports the provider from the module beside it, once", () => {
+    expect(source.match(/^import \{ DataProvider \} from "\.\/data";$/gm)).toHaveLength(1);
+  });
+
+  it("draws every page under the provider, the page for one record among them", () => {
+    const components = source.match(/^const \w+Page = \(\{[^)]*\)/gm) ?? [];
+
+    expect(components).toHaveLength(3);
+    // As many pairs of the provider's tags as there are pages, and each
+    // page's own element inside one.
+    expect(source.match(/<DataProvider api=\{api\} viewer=\{viewer\}>/g)).toHaveLength(3);
+    expect(source.match(/<\/DataProvider>/g)).toHaveLength(3);
+    ["PurchaseOrderListPage", "PurchaseOrderDetailsPage", "SupplierListPage"].forEach((component) =>
+      expect(flat(source)).toMatch(
+        new RegExp(`<DataProvider api=\\{api\\} viewer=\\{viewer\\}> <${component}\\b`),
+      ),
+    );
+  });
+
+  it("hands every page who is looking, which is whose the cache is, with a button to withhold or without", () => {
+    expect(source).toContain("const PurchaseOrderPage = ({ api, viewer, navigation }: PageProps)");
+    expect(source).toContain(
+      "const PurchaseOrderRecordPage = ({ api, viewer, id, navigation }: RecordPageProps)",
+    );
+    // No button of its own to withhold, and a viewer all the same.
+    expect(source).toContain("const SupplierPage = ({ api, viewer }: PageProps)");
+  });
+
+  // A few of its lines, and not the module to the letter: that is held where
+  // a project is synced and compared with what `examples/golden` has
+  // committed (`project-web.test.ts` in the CLI).
+  it("names no provider, and hands a page the viewer only for its buttons, where there is no cache", () => {
+    const without = emitAppPages({ authentication: "oidc", pages });
+
+    expect(without).not.toMatch(/DataProvider|\.\/data/);
+    expect(without).toContain("const SupplierPage = ({ api }: PageProps)");
+    expect(without).toContain("  return <SupplierListPage client={client} />;");
+    expect(without).toContain(
+      "const PurchaseOrderRecordPage = ({ api, id, navigation }: RecordPageProps)",
+    );
+  });
+
+  it("imports no provider where there is no page to draw under it", () => {
+    const empty = emitAppPages({ authentication: "oidc", pages: [], data });
+
+    expect(empty).not.toContain("DataProvider");
+    expect(syntaxErrors(empty)).toEqual([]);
+  });
+});

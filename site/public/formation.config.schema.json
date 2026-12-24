@@ -213,6 +213,12 @@
               "radius": 8
             }
           ]
+        },
+        "data": {
+          "description": "What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs \"list\" to be \"page\", and \"app\". On the roadmap and not built yet: tanstack-query, redux-toolkit.",
+          "type": "string",
+          "minLength": 1,
+          "not": {}
         }
       },
       "required": [

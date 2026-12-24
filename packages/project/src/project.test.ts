@@ -4834,8 +4834,51 @@ describe("what is written for a browser, in the config", () => {
   it("refuses a section that is not one, a key it does not know and a value that is not text", () => {
     expect(problems({ web: "mui" }).map(([path]) => path)).toEqual(["web"]);
     expect(problems({ web: { ui: "mui", cards: true, list: 3 } })).toEqual([
-      ["web.cards", 'Unknown key "cards". Known here: state, ui, list, out, app, theme.'],
+      ["web.cards", 'Unknown key "cards". Known here: state, ui, list, out, app, theme, data.'],
       ["web.list", '"list" must be a non-empty string.'],
+    ]);
+  });
+
+  it("reads what the pages keep answers in, judges no name, and writes it back last", () => {
+    const original = config({
+      resources: [{ schema: "schemas/task.json" }],
+      web: {
+        data: "tanstack-query",
+        theme: { mode: "dark" },
+        app: "src/web/pages.tsx",
+        list: "page",
+        ui: "mui",
+      },
+    });
+    const written = serializeConfig(original);
+
+    expect(original.web?.data).toBe("tanstack-query");
+    // Not this file's to judge, as with every other name under `web`.
+    expect(config({ web: { ui: "mui", data: "anything-at-all" } }).web?.data).toBe(
+      "anything-at-all",
+    );
+    // After the theme, which was last before it: a key added at the end is
+    // one line added to a config written back.
+    expect(written).toContain(
+      '"theme": {\n      "mode": "dark"\n    },\n    "data": "tanstack-query"\n  }',
+    );
+    expect(config(written)).toEqual(original);
+    expect(serializeConfig(config(written))).toBe(written);
+    // Kept when a resource is added, for the reason `out` is.
+    expect(withResource(original, { schema: "schemas/order.json" }).web).toEqual(original.web);
+    // And left out, nothing stands in for it: there is no word for "none".
+    expect(config({ web: { ui: "mui" } }).web).toEqual({ ui: "mui" });
+  });
+
+  it("refuses a data library that is not text, at its own key", () => {
+    expect(problems({ web: { ui: "mui", data: "" } })).toEqual([
+      ["web.data", '"data" must be a non-empty string.'],
+    ]);
+    expect(problems({ web: { ui: "mui", data: { library: "tanstack-query" } } })).toEqual([
+      ["web.data", '"data" must be a non-empty string.'],
+    ]);
+    expect(problems({ web: { ui: "mui", data: true } })).toEqual([
+      ["web.data", '"data" must be a non-empty string.'],
     ]);
   });
 

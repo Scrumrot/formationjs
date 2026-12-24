@@ -40,6 +40,7 @@ import { emitOutcome } from "@formationjs/framework-react";
 import type {
   ApiClientId,
   ApiFrameworkId,
+  DataLibraryId,
   DatabaseId,
   SchemaLibraryId,
   ServerStack,
@@ -102,6 +103,7 @@ import type {
   ApiAdapterOutput,
   ClientAdapter,
   ClientAdapterOutput,
+  ClientCall,
   DatabaseAdapter,
   DatabaseAdapterOutput,
   Guard,
@@ -300,6 +302,22 @@ export type ResourceRequest = Readonly<{
    * one, and where none was asked for it is a page that lists and removes.
    */
   listPage?: ViewTarget;
+  /**
+   * What its pages keep answers in, where the project keeps them in one
+   * cache for a caller: the library. Given with `listPage`, a module of
+   * hooks is written beside the pages and both read through it. Read only
+   * with `listPage`, since the pages are what reads through it.
+   *
+   * An object, and not the library's name alone, so that what a second
+   * library has to be told (where the project's own store is) is a key
+   * added and not a shape changed.
+   *
+   * It is not judged here. Whether the library is one a project may name
+   * today is the project's to ask of the registry, before any resource is
+   * generated (`dataProblems`): here it is written with, where anything
+   * writes it.
+   */
+  data?: Readonly<{ library: DataLibraryId }>;
   /**
    * Where its fields go in its form, in its table and in one record read on
    * its own, and which of them its form is given, as a project's config says, and where in the config that is said. Held against the resource's
@@ -658,6 +676,40 @@ type Emitted = Readonly<{
   components?: readonly string[];
   table?: unknown;
 }>;
+
+/**
+ * Whether each operation changes what is stored. A record over the
+ * operations, so that one added to them has to say here which it is: left
+ * out of a list of the ones that write, a new one would be a write no cache
+ * is told of.
+ */
+const WRITES: Readonly<Record<Operation, boolean>> = {
+  list: false,
+  read: false,
+  create: true,
+  update: true,
+  delete: true,
+};
+
+/**
+ * Every method of a client that writes, as the client's own adapter names
+ * them, in the order the client has them: the method of each operation that
+ * writes, and after a create and an update the second method each may have
+ * (a file of records, a revision). For a cache, which every one of them has
+ * to tell.
+ */
+const writingCalls = (calls: NonNullable<ClientAdapterOutput["calls"]>): readonly ClientCall[] =>
+  allOperations.flatMap((operation) => {
+    const call = calls.methods[operation];
+
+    return call === undefined || !WRITES[operation]
+      ? []
+      : [
+          call,
+          ...(operation === "create" && calls.imported !== undefined ? [calls.imported] : []),
+          ...(operation === "update" && calls.revised !== undefined ? [calls.revised] : []),
+        ];
+  });
 
 /** A client as the views are told of it: see `Emitted.client`. */
 const clientOf = (client: ClientAdapterOutput | undefined): Pick<Emitted, "client"> =>
@@ -1101,6 +1153,8 @@ const listPageOf = (
   // Whether it leaves out a field that holds nothing.
   hideBlank: boolean,
   byRecord: ByRecord | undefined,
+  // What the pages keep answers in, where the project keeps them in a cache.
+  data: ResourceRequest["data"],
 ): Outcome<GeneratedListPage> => {
   const calls = client?.calls;
   const list = calls?.methods.list;
@@ -1164,6 +1218,10 @@ const listPageOf = (
       },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
       ...(byRecord === undefined ? {} : { byRecord }),
+      // Under its URL segment, which no two resources of a project share.
+      ...(data === undefined
+        ? {}
+        : { data: { library: data.library, slug: resource.slug, writes: writingCalls(calls) } }),
       ...(related.length === 0 ? {} : { related: { fields: related, limit: MAX_LIMIT } }),
       // An Export button, where the client can ask for the list as a file: the
       // file is named as the routes name it, and what is said of one that holds
@@ -1440,7 +1498,7 @@ const theirsOf = (
  * them, and puts these after it whichever way this comes out.
  */
 const viewsOf = (
-  request: Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project" | "layout">,
+  request: Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data" | "project" | "layout">,
   resource: Resource,
   described: FormIR,
   emitted: Emitted,
@@ -1572,6 +1630,7 @@ const viewsOf = (
           details?.value,
           asked?.detailsBlank === "hide",
           byRecord,
+          request.data,
         );
 
   if (paged?.kind === "failed") {
@@ -1786,9 +1845,10 @@ const generateCalled = (
 const usable = (
   request: ResourceRequest,
   resource: Resource,
-): Pick<ResourceRequest, "form" | "listTable" | "listPage" | "project" | "layout"> => ({
+): Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data" | "project" | "layout"> => ({
   project: true,
   ...(request.layout === undefined ? {} : { layout: request.layout }),
+  ...(request.data === undefined ? {} : { data: request.data }),
   ...(request.form === undefined || !(supports(resource, "create") || supports(resource, "update"))
     ? {}
     : { form: request.form }),

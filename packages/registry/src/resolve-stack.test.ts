@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { dataLibraries, dataLibraryIds } from "./catalog.js";
 import type { StackSelection } from "./resolve-stack.js";
 import {
   compatibleStateLibraries,
   compatibleUiLibraries,
+  resolveData,
   resolveStack,
   resolveUi,
   uiSelection,
@@ -179,5 +181,47 @@ describe("resolveUi", () => {
     const resolution = resolveUi("mui", "vue");
 
     expect(resolution.kind).toBe("invalid");
+  });
+});
+
+describe("resolveData", () => {
+  const said = (value: string): readonly string[] => {
+    const resolution = resolveData(value);
+
+    return resolution.kind === "invalid"
+      ? resolution.diagnostics.map((diagnostic) => `${diagnostic.code}: ${diagnostic.message}`)
+      : [];
+  };
+
+  it("takes exactly the libraries the registry lists as available", () => {
+    // Held to the table and not to a list written here, so that the day one
+    // is made available this needs no edit and still says something.
+    expect(dataLibraryIds.filter((id) => resolveData(id).kind === "valid")).toEqual(
+      dataLibraryIds.filter((id) => dataLibraries[id].status === "available"),
+    );
+  });
+
+  it("says a library that is named and not written yet is on the roadmap, in the words every choice is told", () => {
+    const planned = dataLibraryIds.filter((id) => dataLibraries[id].status === "planned");
+
+    expect(planned.map(said)).toEqual(
+      planned.map((id) => [
+        `stack/incompatible: data library "${id}" is on the roadmap but not implemented yet.`,
+      ]),
+    );
+  });
+
+  it("says a name the registry does not have is unknown, and names the ones it has", () => {
+    expect(said("swr")).toEqual([
+      'stack/unknown-option: Unknown data library "swr". Known: tanstack-query, redux-toolkit.',
+    ]);
+  });
+
+  it("names the package each is imported from", () => {
+    // What a generated module imports, and so what a project installs.
+    expect(dataLibraryIds.map((id) => dataLibraries[id].package)).toEqual([
+      "@tanstack/react-query",
+      "@reduxjs/toolkit",
+    ]);
   });
 });

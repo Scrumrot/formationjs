@@ -1623,6 +1623,16 @@ const callsOf = (
           },
         }
       : {}),
+    // An update's second method, refused as an update is.
+    ...(supports(input.resource, "update") && isOurs(input)
+      ? {
+          revised: {
+            name: "revise",
+            done: replies.revise.done.kind,
+            others: [...replies.revise.others.map((reply) => reply.kind), ...FAILURES],
+          },
+        }
+      : {}),
     methods: Object.fromEntries(
       input.resource.operations.map((operation) => [
         operation,

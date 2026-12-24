@@ -1182,6 +1182,10 @@ describe.each([
     "useOrderListPage.ts",
     "OrderDetails.tsx",
     "OrderDetailsPage.tsx",
+    // Not drawn by the kit, and here all the same: what the page asks is
+    // written by an emitter that later gained a second way to ask (`data`),
+    // and a project that names none is promised the file it had.
+    "useOrderDetailsPage.ts",
   ];
 
   it("is byte for byte what examples/golden holds", async () => {

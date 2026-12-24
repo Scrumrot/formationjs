@@ -102,7 +102,20 @@ export type AppPagesInput = Readonly<{
    */
   callerPath?: string;
   pages: readonly AppPageInput[];
+  /**
+   * The provider every page is drawn under, where the project keeps what its
+   * routes answered in one cache: its name, and its module as this file
+   * imports it (`./data`). It is handed how the page reaches the API and who
+   * is looking, which is what says whose the cache is, so every page then
+   * takes `viewer`, with buttons to withhold or without. Absent, each page
+   * keeps what it was answered for itself, and this module is the one
+   * written before there was a choice, to the letter.
+   */
+  data?: AppPagesData;
 }>;
+
+/** The provider of an app's cache, as the module of pages is told of it. */
+export type AppPagesData = Readonly<{ from: string; provider: string }>;
 
 /** A grant as the generated module spells it: one of two words, or the roles. */
 const grantText = (grant: PageGrant): string => {
@@ -232,20 +245,42 @@ const ofRecord = (page: AppPageInput): AppPageInput => {
     : { ...page, related: (page.related ?? []).filter(({ field }) => taken.includes(field)) };
 };
 
+/**
+ * A page's markup as it is returned: under the provider of the app's cache
+ * where there is one, and as it is where there is none. `drawn` is the lines
+ * of the page's own element, as they stand inside `return (`.
+ */
+const provided = (data: AppPagesData | undefined, drawn: readonly string[]): readonly string[] =>
+  data === undefined
+    ? drawn
+    : [
+        "    // Under the app's cache, which is this viewer's: what the page reads is",
+        "    // what every other page of theirs was answered, and what it writes they see.",
+        `    <${data.provider} api={api} viewer={viewer}>`,
+        ...drawn.map((line) => `  ${line}`),
+        `    </${data.provider}>`,
+      ];
+
 /** The component drawn at one record's address: the resource's own page for one, handed the key and the way back. */
-const recordOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] =>
+const recordOf = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[],
+  data: AppPagesData | undefined,
+): readonly string[] =>
   page.record === undefined
     ? []
     : [
-        `const ${recordName(page, pages)} = ({ api, id, navigation }: RecordPageProps): ReactElement => {`,
+        `const ${recordName(page, pages)} = ({ api, ${data === undefined ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
         ...clientOf(ofRecord(page), pages),
         "  return (",
-        `    <${page.record.component}`,
-        "      client={client}",
-        "      id={id}",
-        `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
-        ...relatedProp(ofRecord(page), pages),
-        "    />",
+        ...provided(data, [
+          `    <${page.record.component}`,
+          "      client={client}",
+          "      id={id}",
+          `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
+          ...relatedProp(ofRecord(page), pages),
+          "    />",
+        ]),
         "  );",
         "};",
         "",
@@ -316,64 +351,81 @@ const rulesOf = (page: AppPageInput): readonly string[] => {
   ];
 };
 
-const componentOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] => {
+const componentOf = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[],
+  data: AppPagesData | undefined,
+): readonly string[] => {
   const buttons = buttonsOf(page);
   const rules = rulesName(page.name);
 
   const related = relatedProp(page, pages);
   const taken = [
     "api",
-    ...(buttons.length > 0 ? ["viewer"] : []),
+    // Who is looking is whose the cache is, so a page under one takes the
+    // viewer whether or not it has a button to withhold.
+    ...(buttons.length > 0 || data !== undefined ? ["viewer"] : []),
     ...(page.record === undefined && !linksOut(page, pages) ? [] : ["navigation"]),
   ];
+  // A page that is handed its client and nothing else: one line with no
+  // cache, and an element under the provider with one.
+  const bare = buttons.length === 0 && page.record === undefined && related.length === 0;
 
   return [
     ...rulesOf(page),
     ...theirsOf(page),
     `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
     ...clientOf(page, pages),
-    ...(buttons.length === 0 && page.record === undefined && related.length === 0
+    ...(bare && data === undefined
       ? [`  return <${page.page.component} client={client} />;`]
-      : [
-          "  return (",
-          `    <${page.page.component}`,
-          "      client={client}",
-          ...related,
-          ...(buttons.length === 0
-            ? []
-            : [
-                "      // Which buttons are drawn, and no more than that: the routes hold the",
-                "      // same rules, and are what keeps anyone out.",
-                "      may={{",
-                ...buttons.map((button) => {
-                  const asked = askedOf(page, button);
+      : bare
+        ? [
+            "  return (",
+            ...provided(data, [`    <${page.page.component} client={client} />`]),
+            "  );",
+          ]
+        : [
+            "  return (",
+            ...provided(data, [
+              `    <${page.page.component}`,
+              "      client={client}",
+              ...related,
+              ...(buttons.length === 0
+                ? []
+                : [
+                    "      // Which buttons are drawn, and no more than that: the routes hold the",
+                    "      // same rules, and are what keeps anyone out.",
+                    "      may={{",
+                    ...buttons.map((button) => {
+                      const asked = askedOf(page, button);
 
-                  return `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]})${
-                    asked === undefined
-                      ? ""
-                      : ` && theirs(viewer, ${theirsName(page.name)}.${asked})`
-                  },`;
-                }),
-                "      }}",
-              ]),
-          ...(page.record === undefined
-            ? []
-            : [
-                "      // Given somewhere to go, View goes to the record's own page, which has",
-                "      // an address. Without, the record is opened over the list.",
-                "      onView={",
-                "        navigation === undefined",
-                "          ? undefined",
-                "          : (record) =>",
-                `              navigation.go(\`/${page.slug}/\${encodeURIComponent(String(${at("record", page.record.key)}))}\`)`,
-                "      }",
-              ]),
-          "    />",
-          "  );",
-        ]),
+                      return `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]})${
+                        asked === undefined
+                          ? ""
+                          : ` && theirs(viewer, ${theirsName(page.name)}.${asked})`
+                      },`;
+                    }),
+                    "      }}",
+                  ]),
+              ...(page.record === undefined
+                ? []
+                : [
+                    "      // Given somewhere to go, View goes to the record's own page, which has",
+                    "      // an address. Without, the record is opened over the list.",
+                    "      onView={",
+                    "        navigation === undefined",
+                    "          ? undefined",
+                    "          : (record) =>",
+                    `              navigation.go(\`/${page.slug}/\${encodeURIComponent(String(${at("record", page.record.key)}))}\`)`,
+                    "      }",
+                  ]),
+              "    />",
+            ]),
+            "  );",
+          ]),
     "};",
     "",
-    ...recordOf(page, pages),
+    ...recordOf(page, pages, data),
   ];
 };
 
@@ -414,10 +466,18 @@ export const emitAppPages = (input: AppPagesInput): string => {
     ])
     .sort();
 
+  const { data } = input;
+
   return [
     ...(input.pages.length === 0 ? [] : ['import { useMemo } from "react";']),
     'import type { MouseEvent, ReactElement } from "react";',
     "",
+    // The module beside this one, before the resources': it is the app's.
+    // Only where a page is drawn under it: an import nothing uses does not
+    // compile in a project that is strict about them.
+    ...(data === undefined || input.pages.length === 0
+      ? []
+      : [`import { ${data.provider} } from ${quoted(data.from)};`]),
     ...imports,
     ...(imports.length === 0 ? [] : [""]),
     "// Every page of the app, one for each resource in formation.config.json that",
@@ -546,7 +606,7 @@ export const emitAppPages = (input: AppPagesInput): string => {
           "",
         ]
       : []),
-    ...input.pages.flatMap((page) => componentOf(page, input.pages)),
+    ...input.pages.flatMap((page) => componentOf(page, input.pages, data)),
     "/** In the order formation.config.json lists its resources, which is the navigation's order. */",
     "export const pages: readonly AppPage[] = [",
     ...input.pages.flatMap((page) => entryOf(page, input.pages)),

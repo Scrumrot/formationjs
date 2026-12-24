@@ -1,4 +1,6 @@
 export type {
+  DataLibrary,
+  DataLibraryId,
   Framework,
   FrameworkId,
   SchemaLibrary,
@@ -12,6 +14,8 @@ export type {
   UiLibraryId,
 } from "./catalog.js";
 export {
+  dataLibraries,
+  dataLibraryIds,
   frameworkIds,
   frameworks,
   schemaLibraries,
@@ -25,6 +29,7 @@ export {
 } from "./catalog.js";
 
 export type {
+  DataResolution,
   Stack,
   StackResolution,
   StackSelection,
@@ -35,6 +40,7 @@ export type {
 export {
   compatibleStateLibraries,
   compatibleUiLibraries,
+  resolveData,
   resolveStack,
   resolveUi,
   uiSelection,

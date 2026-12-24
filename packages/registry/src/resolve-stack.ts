@@ -1,6 +1,7 @@
 import type { Diagnostic } from "@formationjs/core";
 
 import type {
+  DataLibraryId,
   FrameworkId,
   SchemaLibraryId,
   StateLibraryId,
@@ -9,6 +10,8 @@ import type {
   UiLibraryId,
 } from "./catalog.js";
 import {
+  dataLibraries,
+  dataLibraryIds,
   frameworkIds,
   frameworks,
   schemaLibraries,
@@ -296,4 +299,26 @@ export const resolveUi = (value: string, framework: FrameworkId): UiResolution =
           ),
         ],
       };
+};
+
+export type DataResolution =
+  | Readonly<{ kind: "valid"; library: DataLibraryId }>
+  | Readonly<{ kind: "invalid"; diagnostics: readonly Diagnostic[] }>;
+
+/**
+ * Whether a name is a data library a project can be generated with today, by
+ * the lookup every other choice goes through and so in its words: one the
+ * registry does not have is unknown, and one it has and nothing writes yet is
+ * on the roadmap.
+ *
+ * Asked by itself and not as part of a stack. A stack is what one form is
+ * made with, and this is the app's: it says nothing about a form, and a
+ * project may leave it out.
+ */
+export const resolveData = (value: string): DataResolution => {
+  const library = pick("data library", value, dataLibraryIds, (id) => dataLibraries[id].status);
+
+  return library.kind === "problem"
+    ? { kind: "invalid", diagnostics: [library.problem] }
+    : { kind: "valid", library: library.id };
 };

@@ -80,6 +80,8 @@ import { CALLER_PATH, HEALTH_PATH, MIGRATION_SNAPSHOT } from "@formationjs/serve
 import { everyEntry } from "./add-all.js";
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
+import type { DataLayer } from "./data.js";
+import { dataLayer, dataProblems } from "./data.js";
 import type { DeliveredFile } from "./deliver.js";
 import { RECORDS, deliver } from "./deliver.js";
 import {
@@ -1195,6 +1197,12 @@ type Web = Readonly<{
   app?: string;
   /** The app's theme, as a module beside `app`, where the project asks for one: not yet formatted. */
   theme?: GeneratedFile;
+  /**
+   * What the pages keep answers in, where the project asks for a cache and
+   * can have one: the library, what the module of pages is told of the
+   * provider, and the provider's module beside `app`, not yet formatted.
+   */
+  data?: DataLayer;
   /** The library that draws, resolved, and where a copy-in kit's components are. */
   view: ViewTarget;
 }>;
@@ -1406,15 +1414,18 @@ const webOf = async (
         ]
       : []),
     ...themeProblems(web, ui.kind === "invalid" ? undefined : ui.ui.uiLibrary),
+    ...dataProblems(web, LIST_PAGE),
   ];
 
   if (problems.length > 0 || ui.kind === "invalid") return failed(problems);
 
   const theme = themeFile(web, ui.ui.uiLibrary);
+  const data = dataLayer(web);
 
   return ok({
     ...(web.app === undefined ? {} : { app: web.app }),
     ...(theme === undefined ? {} : { theme }),
+    ...(data === undefined ? {} : { data }),
     ...(web.out === undefined ? {} : { out: web.out }),
     ...(web.state === undefined ? {} : { state: web.state }),
     ui: web.ui,
@@ -1454,7 +1465,7 @@ const webRequest = (
   operations: readonly Operation[] | undefined,
   schemaLibrary: SchemaLibraryId,
   path: readonly string[],
-): Outcome<Pick<ResourceRequest, "form" | "listTable" | "listPage">> => {
+): Outcome<Pick<ResourceRequest, "form" | "listTable" | "listPage" | "data">> => {
   if (web === undefined) return ok({});
 
   // No list of operations is all of them.
@@ -1494,7 +1505,12 @@ const webRequest = (
     ...(web.list === undefined || !can("list")
       ? {}
       : web.list === LIST_PAGE
-        ? { listPage: web.view }
+        ? {
+            listPage: web.view,
+            // With the page and only with it: the page is what reads
+            // through the cache.
+            ...(web.data === undefined ? {} : { data: { library: web.data.library } }),
+          }
         : { listTable: web.view }),
   });
 };
@@ -2058,6 +2074,7 @@ export const generateProject = async (
               content: emitAppPages({
                 ...(auth === undefined ? {} : { authentication: auth, callerPath: CALLER_PATH }),
                 pages: pagesOf(resources, web.app, out, webOut),
+                ...(web.data === undefined ? {} : { data: web.data.provider }),
               }),
             }),
             what: "the module that lists every resource's page",
@@ -2084,6 +2101,16 @@ export const generateProject = async (
             file: withHeader(web.theme),
             what: "the app's theme",
             key: ["web", "theme"],
+            named: false,
+          },
+        ]),
+    ...(web?.data === undefined
+      ? []
+      : [
+          {
+            file: withHeader(web.data.file),
+            what: "the module that holds the cache the pages read through",
+            key: ["web", "data"],
             named: false,
           },
         ]),
@@ -2249,7 +2276,7 @@ const label = (config: ProjectConfig, count: number): string =>
   `${count} ${count === 1 ? "resource" : "resources"}${config.server.api === undefined ? "" : `, ${config.server.api}`}${config.server.db === undefined ? "" : ` + ${config.server.db}`}${
     config.web === undefined
       ? ""
-      : `, ${[config.web.state, config.web.ui, config.web.list].filter((part) => part !== undefined).join(" + ")}`
+      : `, ${[config.web.state, config.web.ui, config.web.list, config.web.data].filter((part) => part !== undefined).join(" + ")}`
   }`;
 
 /**
