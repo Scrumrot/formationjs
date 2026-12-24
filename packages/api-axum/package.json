@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/api-axum",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "API adapter: a resource as a Rust module for axum, with its model, validation, repository contract, handlers and routes.",
   "keywords": [
     "api",

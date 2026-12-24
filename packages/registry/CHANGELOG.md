@@ -1,5 +1,38 @@
 # @formationjs/registry
 
+## 0.3.0
+
+### Minor Changes
+
+- decbf05: `"data"` under `"web"` in `formation.config.json` is a known key: what the generated pages keep answers in, one cache for a caller. Nothing can be asked for with it yet. The registry names two libraries, `tanstack-query` and `redux-toolkit`, and both are on its roadmap, so a config that names either is refused at `web.data` and nothing is written. A project with no `"data"` is written exactly as it was.
+
+  What is behind the key is built: a module of hooks for each resource (`queries.ts`) that its two pages read and write through, a module beside the pages (`data.tsx`) that holds one cache for whoever is looking, and the pages drawn under it. None of it is reached from a config until a library is let through, and no package is installed.
+
+  A client's adapter can now name the update's second method (`revised`), so that whatever has to know every method that writes can.
+
+- 3d8b4cc: GraphQL, the first step: a project's resources as a GraphQL schema, as text. `graphSchemaOf` and `graphSchemaText` in `@formationjs/server-kit` make the schema document for a project's resources. It reads only: one record, a list with the filters, the sort and the cursor the routes give it, and the record a reference points at. Where a list has a cursor under some sorts and none under others, `next`, `after` and `sort` say which. Nothing serves it yet and nothing is installed for it.
+
+  What GraphQL cannot say is left out and reported as a warning, never approximated: a field whose name is no GraphQL name, a value that may be one of several shapes, a file. A choice is an `enum` only where every option is a GraphQL name, and its plain type otherwise, with the options in its description. A whole number is `Int` only where its stated bounds fit 32 bits. Two resources whose names would meet in the schema are an error (`graphql/name-taken`).
+
+  A list in the FormIR now says where its schema lets an item be null: `nullableItems` on a shape of kind `array`, set by the JSON Schema reader, which a Zod module is read through too (`z.array(z.string().nullable())`). Nothing generated before this changes for it. The GraphQL schema reads it, so that such a list is `[String]` and every other is `[String!]`.
+
+  `formation.config.json` has a new key under `server`: `"graphql"`. It takes `"none"`, which is what leaving it out means, and a project that says it is written exactly the files it was. `"graph"` and `"subgraph"` are named in the registry as planned and are refused until they are built.
+
+### Patch Changes
+
+- Updated dependencies [acff0ec]
+- Updated dependencies [82c2bc5]
+- Updated dependencies [3d8b4cc]
+- Updated dependencies [acff0ec]
+- Updated dependencies [66d3be2]
+- Updated dependencies [1db256a]
+- Updated dependencies [acff0ec]
+- Updated dependencies [cb44b84]
+- Updated dependencies [aa8e72d]
+- Updated dependencies [fc723ef]
+- Updated dependencies [66d3be2]
+  - @formationjs/core@0.6.0
+
 ## 0.2.3
 
 ### Patch Changes

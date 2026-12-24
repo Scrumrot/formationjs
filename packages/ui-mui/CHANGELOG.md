@@ -1,5 +1,237 @@
 # @formationjs/ui-mui
 
+## 0.4.0
+
+### Minor Changes
+
+- acff0ec: What an app wrote by hand to draw a generated form or record on a screen of its own.
+
+  - **The client's answer as the form's outcome.** Every resource of a project with a form
+    and a client that saves it has an `outcome.ts`:
+    `onSubmit={async (data) => answerOutcome(await client.create(data))}`. What the server
+    found wrong goes to its field, and the rest is said under the form in the words the
+    resource's own pages use. A second argument replaces any of those sentences.
+  - **A form that starts again.** What is typed is kept when `given` changes and when the form
+    is drawn again, under every `state`. With the new prop `startsAgain` the form is emptied
+    each time it is drawn and each time `given` holds something else.
+  - **A save that is answered late.** What a submit is answered with after the form was reset is
+    about something the form no longer holds, and is dropped, under every `state`: it was shown
+    on whatever the form was on by then. The form can be sent again as soon as it is reset, and
+    "submitting" is then the new submit's alone. `onSubmit` is handed a second argument, a
+    function that says whether the form still holds what was sent, to ask before emptying it.
+    A number begun since and not finished (`3e`, a lone `-`) counts as typed. On a list
+    page, a save answered after its dialog was cancelled and the form opened on another record
+    no longer shuts that one, and Save pressed on a row that was out of date counts as typing
+    in it does: the form is not put on the newer record under it, so a refusal is said.
+  - **Details that leave out what is blank.** `"detailsBlank": "hide"` under a resource's
+    `layout` leaves out a field that holds nothing, its name with it, on the record's page and
+    in `<Name>Details`. `false` and `0` are values and are shown. `"show"`, the default, is
+    what was written before.
+
+  Every form's state module changes for the late answers, and its `onSubmit` type with it, and
+  so does the hook of every list page with a form (`use<Name>ListPage.ts`). What a state module
+  holds beside its form is named after the form (`profileFormResets`), so that it is not in the
+  way of a schema exported by a short name: one exported as `resolver` did not compile under
+  react-hook-form, and now does. The other files a resource already had are written exactly as
+  they were where none of the rest is used; `outcome.ts` is a new one beside them. For whoever writes a state adapter: the handler
+  given to `handleSubmit` takes the second argument. For whoever writes a UI adapter: `details` is handed one more kind of part (`held`), and may be handed `present` on
+  an entry and on a list's item, `filled` on a list, and `blank` on the record.
+
+- 66d3be2: Where a resource's fields go is data in the config: `layout` on a resource entry.
+
+  A generated form listed a schema's fields in the schema's order, in one column, and the
+  only way to change that was to edit the generated file, which the next `formation sync`
+  then refused to write over. `layout` says it in `formation.config.json` instead:
+
+  ```json
+  {
+    "schema": "schemas/supplier.json",
+    "layout": {
+      "form": [
+        {
+          "title": "Company",
+          "columns": 2,
+          "fields": ["name", "taxId", "notes"],
+          "wide": ["notes"]
+        },
+        { "title": "Contact", "columns": 2, "fields": ["email", "phone"] }
+      ],
+      "list": ["name", "status", "email"]
+    }
+  }
+  ```
+
+  `form` is the form's sections in order, each with its fields, an optional title, one to
+  three columns and the fields that take a whole row. `list` is the table's columns. It is
+  structure and never position, and the same layout is drawn under `mui`, `mui@7`, `mui@9`
+  and `shadcn`. Columns become one on a narrow screen. A record's own page is read in the
+  same sections, and the dialog the form opens in widens with its columns.
+
+  A field the form's layout does not name is never dropped: it is drawn after the sections,
+  and the run says which (`project/layout-unplaced`). A name that is not a field the form
+  or the table can show, a field named twice and an unknown key are each refused with
+  `project/config-invalid` at their place in the config. Only top-level fields are placed.
+  With no `layout` a resource is written byte for byte as it was.
+
+  For an adapter written outside this repository: `UiAdapter` has a new member,
+  `formSection`, which draws one section. An adapter without it no longer compiles.
+
+- acff0ec: The pages of an app go by a resource's `records`. Where a rule says whose a record is to
+  update or to delete, Edit and Remove are left out of the rows that are not the viewer's,
+  and Edit of a record in view that is not. They were offered on every record, and the
+  service answered `403`.
+
+  The service decides, as it did, and nothing generated for it changes. A page goes by
+  the record as it was read: where that has changed since, a button may be missing, or may be
+  there and be refused, until the list is read again. Where the viewer has no subject the
+  button is offered. A resource with no such rule is written exactly as it was.
+
+  For whoever writes a UI adapter: a table's action may carry `offered`, the expression that
+  says whether its button is drawn in that row. In a list page, `may.edit` and `may.remove`
+  take a function of the record as well as a yes or no, for a resource with such a rule.
+
+- 66d3be2: What an app looks like is data in the config: `theme` under `web`.
+
+  Every generated app looked the same, and the only theme was whatever the project wrote
+  by hand. `theme` is a small closed set of tokens, each optional:
+
+  ```json
+  {
+    "web": {
+      "ui": "mui",
+      "list": "page",
+      "app": "src/web/pages.tsx",
+      "theme": {
+        "mode": "system",
+        "primary": "#0b6e4f",
+        "secondary": "#c2410c",
+        "radius": 10,
+        "density": "compact",
+        "font": "Inter, system-ui, sans-serif"
+      }
+    }
+  }
+  ```
+
+  `formation sync` writes a module that makes Material UI's theme from them, `theme.ts`
+  beside the module of pages, and writes it again on every run. Each value is held to its
+  rule when the config is read: a colour is `#rgb` or `#rrggbb`, a corner a whole number of
+  pixels from 0 to 32, and a font a family as CSS writes one. No font is fetched or bundled.
+  An unknown token is refused. The key needs `app`, and is refused for `shadcn`, whose
+  colours are the CSS variables of a stylesheet the app owns.
+
+  A colour is the one given on a light page. On a dark one (`dark`, and the dark half of
+  `system`) a colour too dark for text to be read in is written as the nearest lighter one
+  that reads at 4.5 to 1 on a dialog, and the module says so. The app's page also takes the
+  theme's own background under a dark theme, where it was a light grey whatever the theme.
+
+  A project created from `fullstack`, `rust-fullstack` or `rust-fullstack-single` now has
+  `"theme": { "mode": "light" }` and an entry (`main.tsx`) that hands the theme to MUI's
+  `ThemeProvider`, which draws what it drew before. A project created earlier is unchanged
+  until it adds the key. It then edits its own `main.tsx` once: import `ThemeProvider` from
+  `@mui/material` and `theme` from `./theme`, and wrap `<CssBaseline />` and `<App />`.
+
+  `formation upgrade` carries the template's new `main.tsx` into such a project and does not
+  change its config. Where the entry it wrote imports `./theme` and the config has no
+  `theme`, the run now says so, with the line to add: until it is added the app does not
+  compile.
+
+### Patch Changes
+
+- 37a0844: What formation draws before anybody chose a colour can be read, and a list's heading fits
+  a phone.
+
+  Three faults were seen in a browser, in an app made from the `fullstack` template with no
+  colour of its own. What formation writes by default is now held to WCAG 2, level AA, in
+  light and in dark: 4.5 to 1 for text.
+
+  **A dark page's red for an error.** After the next `formation sync`, the `theme.ts` of a
+  project whose `theme` says `"mode": "dark"` or `"mode": "system"` has a red of its own in
+  its dark palette:
+
+  ```ts
+  error: { main: "#f8857c", dark: "#f44336" }
+  ```
+
+  No token sets it, so it was MUI's own (`#f44336`), and that could not be read in two
+  places. The line under a field that says what is wrong with it, with the field's label,
+  was 3.13 to 1 in a dialog, and is 4.74. The word on "Remove" was white on that red at
+  3.68 to 1, and is black on the lighter one at 7.5, and at 5.18 under a pointer. `main` is
+  MUI's red held to the rule a `primary` of yours is held to on a dark page, so the two
+  cannot come apart. With `"mode": "system"` and no colour the module said
+  `colorSchemes: { light: true, dark: true }`, and now says what its dark scheme is. A
+  project with `"mode": "light"`, or no `mode`, is written as it was: MUI's red there is
+  4.98 to 1. For another red, make a theme of your own over the generated one
+  (`createTheme(theme, { ... })`), as for anything the tokens do not reach.
+
+  **A list page's heading.** After the next sync every `<Entity>ListPage.tsx` is written
+  again. The row that holds a page's heading and its buttons wraps, and so does the group
+  of buttons in it. At 390 pixels wide, a heading with Export, Import and New beside it
+  pushed the last button off the page and the page 43 pixels sideways. The buttons now go
+  under the heading, and under one another where they are wider than the page. Where they
+  fit on one row nothing moves. Under `shadcn` it is the same change, by `flex-wrap`.
+
+  **The page's own background.** A new project's `src/web/App.tsx` draws the page on the
+  theme's `background.default`, in light as it already did in dark. It drew a light page
+  on a grey of its own (`grey.50`), and MUI's blue, which every outlined and text button is
+  written in, was 4.41 to 1 there. On the theme's white it is 4.6. That file is the
+  project's own, written when the project is created and never by a sync, so a project made
+  before this keeps its grey. To have the change, make the frame's `sx` in `App.tsx` this:
+
+  ```tsx
+  <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
+  ```
+
+  A `primary` of your own is still written as you gave it on a light page, and nothing
+  checks it there.
+
+- fc723ef: Small things, each met while an app was being designed on formation.
+
+  - **A page is told who is looking.** The `Viewer` a generated `pages.tsx` hands its pages
+    has a `subject` beside its roles where somebody is signed in: the name the service knows
+    them by, as `/whoami` answers it. An app created before this has to pass it on. Its
+    `src/web/session.ts` stops compiling after the next `sync`, at the one place that makes a
+    viewer: `{ kind: "signed-in", subject: caller.subject, roles: caller.roles }`.
+  - **`npm run dev` outlives a `sync`.** In a new project with a TypeScript API, the
+    development start applies pending migrations to the embedded database, whatever it holds,
+    and starts again when a file arrives in `migrations/`. It names each file before it
+    applies it, since one may delete data, and the watcher no longer clears the terminal
+    when it starts again, so the names stay. It never applies one this way with `DATABASE_URL`
+    set, and `npm start` never does. A project created earlier keeps its own `package.json`
+    and `src/server.ts` until it is upgraded.
+  - **"An InvoiceReading".** Diagnostics and generated comments put "an" before a name that
+    begins with a vowel letter, and "a" before one said as "you" or "won" (User, Unit, URL).
+    `article`, `withArticle` and `startingWithArticle` in
+    `@formationjs/core` are the one place that decides it.
+  - **A created project's README says what `"records"` is**, where it said there were no rules
+    about records. A Rust project's says that it has none.
+  - **The header of a generated file says what is so.** It said "This file is yours: edit it
+    freely" over files that a run writes again and an edit stops. It says that now, and that
+    code of your own goes in a file beside it. A migration, written once, keeps the old words.
+    The next run changes the first lines of every generated file.
+  - **A root `oneOf` or `anyOf` beside `properties` is reported** (`schema/unsupported-node`, a
+    warning). It was left out with nothing said, and still is not generated. So are the
+    `properties` and `required` stated beside a nested choice between objects, and a choice
+    listed inside one of its alternatives.
+  - **Quieter text is quieter under MUI 9.** A form's descriptions, "Not set" on a record and
+    "Finding out who you are..." were drawn as dark as the text beside them: MUI 9 passes over
+    `color="text.secondary"` on a `Typography`. It is written with `sx` now, which MUI 7
+    reads the same.
+
+- Updated dependencies [acff0ec]
+- Updated dependencies [82c2bc5]
+- Updated dependencies [3d8b4cc]
+- Updated dependencies [acff0ec]
+- Updated dependencies [66d3be2]
+- Updated dependencies [1db256a]
+- Updated dependencies [acff0ec]
+- Updated dependencies [cb44b84]
+- Updated dependencies [aa8e72d]
+- Updated dependencies [fc723ef]
+- Updated dependencies [66d3be2]
+  - @formationjs/core@0.6.0
+  - @formationjs/ui-kit@0.3.2
+
 ## 0.3.1
 
 ### Patch Changes

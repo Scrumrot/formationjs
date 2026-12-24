@@ -1,6 +1,6 @@
 {
   "name": "@formationjs/db-postgres",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Database adapter: a Postgres table for a resource, and the repository contract implemented on it.",
   "keywords": [
     "code-generation",

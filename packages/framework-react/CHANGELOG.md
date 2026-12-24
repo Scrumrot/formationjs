@@ -1,5 +1,162 @@
 # @formationjs/framework-react
 
+## 0.5.0
+
+### Minor Changes
+
+- decbf05: `"data"` under `"web"` in `formation.config.json` is a known key: what the generated pages keep answers in, one cache for a caller. Nothing can be asked for with it yet. The registry names two libraries, `tanstack-query` and `redux-toolkit`, and both are on its roadmap, so a config that names either is refused at `web.data` and nothing is written. A project with no `"data"` is written exactly as it was.
+
+  What is behind the key is built: a module of hooks for each resource (`queries.ts`) that its two pages read and write through, a module beside the pages (`data.tsx`) that holds one cache for whoever is looking, and the pages drawn under it. None of it is reached from a config until a library is let through, and no package is installed.
+
+  A client's adapter can now name the update's second method (`revised`), so that whatever has to know every method that writes can.
+
+- 82c2bc5: A form can be given a field it does not ask for, and what a record shows can be chosen:
+  `given` and `details` under a resource's `layout`.
+
+  A message belongs to a thread, and the screen that writes one knows which. The generated
+  form drew a control for the thread's id all the same.
+
+  ```json
+  {
+    "schema": "schemas/message.json",
+    "layout": {
+      "given": ["threadId"],
+      "details": ["body", "author", "sentAt"]
+    }
+  }
+  ```
+
+  - `given` is top-level fields a client writes. The form draws no control for one. It takes
+    their values as a required prop, `<MessageForm given={{ threadId }} onSubmit={save} />`,
+    typed from the schema, and checks and sends them with what is typed. What the schema or
+    the server says of one is the form's own error, under the field's label. It works with
+    every `state` and every `ui`.
+  - The resource's list page has no value to give, so it has no New button and no Import, and
+    the run says so. Edit stays, with the record's own values.
+  - A given value is sent as it was given, a group that holds only `false` too. An edit
+    neither removes a field the schema names from the record nor adds one the record did
+    not have. Two things are the schema's and stay so. A missing field it states a default
+    for is saved with that default, as one left out of any request is. And a group is read
+    by the fields it names: a key beyond them, which only a Zod `looseObject` keeps, is
+    not sent back by an edit, in a given group as in a drawn one.
+  - `details` is what one record read on its own shows, in order. A field not named is not
+    shown. Without it the details are the form's sections, as before.
+  - Refused, each with what to write instead: a name that is no top-level field, a given
+    field the server fills in, a field in both `given` and a section of `form`, a detail
+    with nothing to show as text, and a name twice.
+
+  A resource with neither is written exactly as it was. For whoever writes an adapter:
+  `StateAdapterInput` has an optional `given`, and a state adapter that is handed one answers
+  with `binding.given`. One that does not know of it writes a form that is given nothing.
+
+- acff0ec: What an app wrote by hand to draw a generated form or record on a screen of its own.
+
+  - **The client's answer as the form's outcome.** Every resource of a project with a form
+    and a client that saves it has an `outcome.ts`:
+    `onSubmit={async (data) => answerOutcome(await client.create(data))}`. What the server
+    found wrong goes to its field, and the rest is said under the form in the words the
+    resource's own pages use. A second argument replaces any of those sentences.
+  - **A form that starts again.** What is typed is kept when `given` changes and when the form
+    is drawn again, under every `state`. With the new prop `startsAgain` the form is emptied
+    each time it is drawn and each time `given` holds something else.
+  - **A save that is answered late.** What a submit is answered with after the form was reset is
+    about something the form no longer holds, and is dropped, under every `state`: it was shown
+    on whatever the form was on by then. The form can be sent again as soon as it is reset, and
+    "submitting" is then the new submit's alone. `onSubmit` is handed a second argument, a
+    function that says whether the form still holds what was sent, to ask before emptying it.
+    A number begun since and not finished (`3e`, a lone `-`) counts as typed. On a list
+    page, a save answered after its dialog was cancelled and the form opened on another record
+    no longer shuts that one, and Save pressed on a row that was out of date counts as typing
+    in it does: the form is not put on the newer record under it, so a refusal is said.
+  - **Details that leave out what is blank.** `"detailsBlank": "hide"` under a resource's
+    `layout` leaves out a field that holds nothing, its name with it, on the record's page and
+    in `<Name>Details`. `false` and `0` are values and are shown. `"show"`, the default, is
+    what was written before.
+
+  Every form's state module changes for the late answers, and its `onSubmit` type with it, and
+  so does the hook of every list page with a form (`use<Name>ListPage.ts`). What a state module
+  holds beside its form is named after the form (`profileFormResets`), so that it is not in the
+  way of a schema exported by a short name: one exported as `resolver` did not compile under
+  react-hook-form, and now does. The other files a resource already had are written exactly as
+  they were where none of the rest is used; `outcome.ts` is a new one beside them. For whoever writes a state adapter: the handler
+  given to `handleSubmit` takes the second argument. For whoever writes a UI adapter: `details` is handed one more kind of part (`held`), and may be handed `present` on
+  an entry and on a list's item, `filled` on a list, and `blank` on the record.
+
+- acff0ec: The pages of an app go by a resource's `records`. Where a rule says whose a record is to
+  update or to delete, Edit and Remove are left out of the rows that are not the viewer's,
+  and Edit of a record in view that is not. They were offered on every record, and the
+  service answered `403`.
+
+  The service decides, as it did, and nothing generated for it changes. A page goes by
+  the record as it was read: where that has changed since, a button may be missing, or may be
+  there and be refused, until the list is read again. Where the viewer has no subject the
+  button is offered. A resource with no such rule is written exactly as it was.
+
+  For whoever writes a UI adapter: a table's action may carry `offered`, the expression that
+  says whether its button is drawn in that row. In a list page, `may.edit` and `may.remove`
+  take a function of the record as well as a yes or no, for a resource with such a rule.
+
+- fc723ef: Small things, each met while an app was being designed on formation.
+
+  - **A page is told who is looking.** The `Viewer` a generated `pages.tsx` hands its pages
+    has a `subject` beside its roles where somebody is signed in: the name the service knows
+    them by, as `/whoami` answers it. An app created before this has to pass it on. Its
+    `src/web/session.ts` stops compiling after the next `sync`, at the one place that makes a
+    viewer: `{ kind: "signed-in", subject: caller.subject, roles: caller.roles }`.
+  - **`npm run dev` outlives a `sync`.** In a new project with a TypeScript API, the
+    development start applies pending migrations to the embedded database, whatever it holds,
+    and starts again when a file arrives in `migrations/`. It names each file before it
+    applies it, since one may delete data, and the watcher no longer clears the terminal
+    when it starts again, so the names stay. It never applies one this way with `DATABASE_URL`
+    set, and `npm start` never does. A project created earlier keeps its own `package.json`
+    and `src/server.ts` until it is upgraded.
+  - **"An InvoiceReading".** Diagnostics and generated comments put "an" before a name that
+    begins with a vowel letter, and "a" before one said as "you" or "won" (User, Unit, URL).
+    `article`, `withArticle` and `startingWithArticle` in
+    `@formationjs/core` are the one place that decides it.
+  - **A created project's README says what `"records"` is**, where it said there were no rules
+    about records. A Rust project's says that it has none.
+  - **The header of a generated file says what is so.** It said "This file is yours: edit it
+    freely" over files that a run writes again and an edit stops. It says that now, and that
+    code of your own goes in a file beside it. A migration, written once, keeps the old words.
+    The next run changes the first lines of every generated file.
+  - **A root `oneOf` or `anyOf` beside `properties` is reported** (`schema/unsupported-node`, a
+    warning). It was left out with nothing said, and still is not generated. So are the
+    `properties` and `required` stated beside a nested choice between objects, and a choice
+    listed inside one of its alternatives.
+  - **Quieter text is quieter under MUI 9.** A form's descriptions, "Not set" on a record and
+    "Finding out who you are..." were drawn as dark as the text beside them: MUI 9 passes over
+    `color="text.secondary"` on a `Typography`. It is written with `sx` now, which MUI 7
+    reads the same.
+
+- acff0ec: A project whose `web` section names an `app` gets a second module beside it,
+  `resource-map.tsx`: what the app is made of, for a screen that is no resource's own page.
+
+  `resources[name]` holds each resource's title and path, key, client maker, form, details,
+  pages, the fields its form is `given`, what it points at and whether it can be followed,
+  each typed as the resource's own files type it. `givenExactly(...fields)` names the
+  resources whose form is given those fields and no others. `Create` is a resource's form
+  with the save, the server's errors and the emptying done (not of what somebody typed since), and `DetailsOf` draws a record of
+  any resource from the pair `Create` answers with. A schema added to the config is in the
+  map after the next sync, with nothing written by hand.
+
+  It is a new file. `pages.tsx` does not import it and is written as it was.
+
+### Patch Changes
+
+- Updated dependencies [acff0ec]
+- Updated dependencies [82c2bc5]
+- Updated dependencies [3d8b4cc]
+- Updated dependencies [acff0ec]
+- Updated dependencies [66d3be2]
+- Updated dependencies [1db256a]
+- Updated dependencies [acff0ec]
+- Updated dependencies [cb44b84]
+- Updated dependencies [aa8e72d]
+- Updated dependencies [fc723ef]
+- Updated dependencies [66d3be2]
+  - @formationjs/core@0.6.0
+
 ## 0.4.1
 
 ### Patch Changes
