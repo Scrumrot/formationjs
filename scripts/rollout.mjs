@@ -813,15 +813,18 @@ const sentOnce = (port, method, path, headers, body) =>
  * answer in the 200s; `stdout`, what was answered; `said`, for a failure
  * to quote), whichever way it was asked.
  *
- * There are two ways, and which is used is decided by `headers`:
+ * There are two ways:
  *
- * - With none, the cluster's own proxy to the Service (`kubectl --raw`), as
- *   this was always done. It needs nothing let in, and nothing opened.
- * - With some, that proxy is no use: `kubectl` has no way to be given a
- *   header to send, and a project that asks who is calling answers 401 to a
- *   request with none. So the request is made from this machine, through
- *   the door `askedThroughout` asks through, with the policy that lets it
- *   in. Both are made again for every request, since a check in between may
+ * - The cluster's own proxy to the Service (`kubectl --raw`), for a read
+ *   where there are no `headers`. It needs nothing let in, and nothing opened.
+ * - Every write, and with `headers` every read too. That proxy is no use for
+ *   them: `kubectl` has no way to be given a header to send. A project that
+ *   asks who is calling answers 401 to a request with none, and every
+ *   project's routes read a body only where its `Content-Type` says what it
+ *   is (415 otherwise), which `kubectl create --raw` does not say. Writes
+ *   went by the proxy until the routes began to ask. So the request is made
+ *   from this machine, through the door `askedThroughout` asks through, with
+ *   the policy that lets it in. Both are made again for every request, since a check in between may
  *   have taken them away, and `close` takes them away for good: the
  *   project's servers are let in to from outside only while one of these is
  *   being asked. A cluster takes a moment to hear of a door and a policy,
@@ -833,17 +836,6 @@ const sentOnce = (port, method, path, headers, body) =>
 export const serviceAsked = ({ cluster, slug, headers = {} }) => {
   const kubectl = oursIn(cluster, slug);
   const proxy = serviceOf(slug);
-
-  if (Object.keys(headers).length === 0) {
-    return {
-      read: (path) => kubectl(["get", "--raw", `${proxy}${path}`]),
-      sent: (verb, path, body) =>
-        kubectl([verb, "--raw", `${proxy}${path}`, "--filename", "-"], {
-          input: JSON.stringify(body),
-        }),
-      close: async () => undefined,
-    };
-  }
 
   const unsent = (said) => ({ status: 1, stdout: "", said });
   const asked = async (verb, path, body) => {
@@ -878,7 +870,10 @@ export const serviceAsked = ({ cluster, slug, headers = {} }) => {
   };
 
   return {
-    read: (path) => asked("get", path),
+    read:
+      Object.keys(headers).length === 0
+        ? (path) => kubectl(["get", "--raw", `${proxy}${path}`])
+        : (path) => asked("get", path),
     sent: asked,
     close: () => kubectl(["delete", "service,networkpolicy", OUTSIDE, "--ignore-not-found"]),
   };

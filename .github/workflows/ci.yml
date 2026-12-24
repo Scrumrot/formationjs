@@ -85,8 +85,11 @@ jobs:
     # one speed. The limit is for a job that hangs, not for a slow machine.
     # It was 25, and a run that passed took 24m10s of it: the work has grown
     # since those two, and ten seconds slower would have been a failure that
-    # says nothing about the code.
-    timeout-minutes: 40
+    # says nothing about the code. Then 40, and it happened again: 25m30s on
+    # one pull request, and on the next the same suites took 1.7 times as
+    # long each (the root tests 1200s for 677s, the forms 606s for 367s) and
+    # the job was stopped with its last suite four minutes in.
+    timeout-minutes: 60
     # A Postgres server, for the one thing the embedded one cannot stand in
     # for: generated SQL going through a driver to a server, which is what a
     # created project does in production. The golden API's examples spec runs

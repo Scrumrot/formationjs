@@ -1687,7 +1687,11 @@ const checkFault = (directory, fault, position, prepare = () => {}) =>
     // among the ones that failed. That some test failed is not that: a rule
     // kept in two places is still half kept when the test of the other
     // place is the only one to notice.
+    // With the colours taken off first. Where a run is told it is CI's, what
+    // runs the tests colours its lines though nothing reads them as a
+    // terminal, and a line that begins with a colour begins with neither word.
     const failed = `${tested.stdout}\n${tested.stderr}`
+      .replace(/\u001b\[[0-9;]*m/g, "")
       .split(/\r?\n/)
       .filter((line) => /^\s*(?:FAIL|×)\s/.test(line));
     const unnoticed = (fault.caught ?? []).filter(
