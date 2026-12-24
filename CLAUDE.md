@@ -83,7 +83,7 @@ in every brief.
   After changing such a section, read the page against it and `--accept "<page>"`, or
   the Site workflow goes red
 - Everything CI runs, and whether the base images are current: `pnpm verify`
-  (eleven steps, about an hour; one run at a time on a machine). Before a
+  (twelve steps, about an hour; one run at a time on a machine). Before a
   push, run the fast ones, recreate the examples a template change touches
   (and typecheck the TypeScript ones: a full-stack example is also checked
   against the browser's types), run `pnpm golden:server` and
@@ -123,6 +123,10 @@ in every brief.
   hand, and edited directly: the tests in `examples/golden-api/src` and
   `examples/golden-rust/spec`, and the `package.json` of `golden`, `golden-api` and
   `golden-rust`
+- `showcase/` holds apps created once and then only synced: generated files beside
+  hand-written ones. After a change to an emitter, in `showcase/bellpull` run
+  `npm run sync` and commit what it writes; never create one again and never sync with
+  `--force`. `pnpm showcase:check` holds it, in CI too
 - Do not search the whole tree recursively (`node_modules` is huge): search
   named folders
 - A change to what a UI emitter or an app template draws is looked at in a browser

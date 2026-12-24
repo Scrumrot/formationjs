@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import type {
+  ByRecord,
   DetailsInput,
   Diagnostic,
   FieldNode,
@@ -315,10 +316,15 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      */
     related?: NonNullable<ListPageStateInput["related"]>;
     /**
+     * Which of Edit and Remove turn on whose a record is. The table was
+     * written with the same (`ListTableInput.byRecord`).
+     */
+    byRecord?: ByRecord;
+    /**
      * What one record is drawn from. Given, a component that draws one is
      * written beside the page, and the page opens a row in it.
      */
-    details?: Pick<DetailsInput, "fields" | "record" | "sections" | "shown">;
+    details?: Pick<DetailsInput, "fields" | "record" | "sections" | "shown" | "hideBlank">;
     /**
      * What a page for one record asks with: how the record's key is typed,
      * and what the client's `read` can answer. Given, and with `details` to
@@ -598,6 +604,7 @@ export const listPageFrom = (
     ...(source.uncounted === undefined ? {} : { uncounted: source.uncounted }),
     ...(source.exported === undefined ? {} : { exported: source.exported }),
     ...(source.imported === undefined ? {} : { imported: source.imported }),
+    ...(source.byRecord === undefined ? {} : { byRecord: source.byRecord }),
     details: detailed !== undefined,
     ...(source.related === undefined ? {} : { related: source.related }),
   });

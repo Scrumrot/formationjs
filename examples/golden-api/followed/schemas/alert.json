@@ -1,0 +1,27 @@
+{
+  "title": "Alert",
+  "description": "A call for the people of a thread to look now. Its list is followed, and a new one is sent at once though not every alert is every caller's: that somebody was alerted can then show in the time of a caller's own, which this list's owner chose over a wait of two seconds.",
+  "type": "object",
+  "required": ["threadId", "body", "author", "createdAt"],
+  "properties": {
+    "threadId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1
+    },
+    "author": {
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

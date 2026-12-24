@@ -12,7 +12,13 @@ export { jsonText } from "@formationjs/core";
 export type { Manifest, PendingFile, PruneScope, WritePlan } from "./write.js";
 export { emptyManifest, hashOf, parseManifest, planWrites } from "./write.js";
 export type { Disk } from "./commit.js";
-export type { DeliverRequest, DeliveredFile, Delivery, FileStatus } from "./deliver.js";
+export type {
+  DeliverRequest,
+  DeliveredFile,
+  Delivery,
+  FileStatus,
+  TemplateOutcome,
+} from "./deliver.js";
 export { deliver } from "./deliver.js";
 export { headerFor, withHeader } from "./header.js";
 export type { IngestRequest, IngestedSchema } from "./ingest.js";

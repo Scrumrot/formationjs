@@ -154,6 +154,7 @@ skipped.
 | `dev.env`                   | what `npm run dev` sets for the API: this machine alone           | you                                 |
 | `test/app.test.ts`          | the app as a whole, over HTTP, in memory and on Postgres          | you                                 |
 | `src/web/pages.tsx`         | every resource's page, and who each is shown to                   | generated                           |
+| `src/web/resource-map.tsx`  | each resource's form, details and client, for a screen of yours   | generated                           |
 | `src/web/theme.ts`          | what the app looks like, from `theme` in the config               | generated                           |
 | `src/web/App.tsx`           | the frame around a page: the bar, the navigation, what went wrong | you                                 |
 | `src/web/session.ts`        | who is looking, and what requests are sent with                   | you                                 |
@@ -165,6 +166,7 @@ skipped.
 | `scripts/dev.mjs`           | `npm run dev`: the API and the app, started and stopped together  | you                                 |
 | `test/web.test.tsx`         | the app in a browser's document, against the real API in memory   | you                                 |
 | `dev/identity.ts`           | with `--auth oidc`: a sign-in provider to develop against, only   | you                                 |
+| `dev/clients.ts`            | with `--auth oidc`: the scripts that may sign in to it, if any    | you                                 |
 | `test/sign-in.test.tsx`     | with `--auth oidc`: from the Sign in button to a page             | you                                 |
 | `test/certificate.test.tsx` | with `--auth client-certificate`: who the app takes somebody for  | you                                 |
 | `src/web-server.ts`         | the deployed app's entry point: serve it, and hand `/api` on      | you                                 |
@@ -194,6 +196,12 @@ produces (a resource you took out, an option you dropped) when you have not edit
 and leaves an edited one where it is, with a warning. Commit the manifest, and
 `migrations/snapshot.json` with it.
 
+`formation upgrade` brings these files up to a newer formation and keeps your changes: it
+says of each file what it did, and leaves for you what it could not put together. What it
+merges against next time is in `.formation/merged-from.json` once a file has been merged.
+Commit that too: without it the next upgrade merges against an older version, and asks
+again about what you have settled.
+
 ## The web app
 
 What is drawn for a resource is in its folder, beside its routes: `<Name>ListPage.tsx`
@@ -216,7 +224,9 @@ What is drawn for a resource is in its folder, beside its routes: `<Name>ListPag
 `src/web/pages.tsx` is regenerated on every `npm run sync` and lists a page for each
 resource that can be listed, in the config's order. `src/web/App.tsx` is yours: it draws
 the bar and a navigation tab for each page, and shows the page the address names. A page
-you write yourself goes in `App.tsx`, beside the generated ones, not in `pages.tsx`.
+you write yourself goes in `App.tsx`, beside the generated ones, not in `pages.tsx`. For such a
+page `src/web/resource-map.tsx`, generated with it, holds each resource's form, details and
+client by name.
 
 **What it looks like is in the config as well.** `"theme"` under `"web"` is a few
 tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and
@@ -324,6 +334,29 @@ this machine, and forgets every token it signed when it stops. The roles its pag
 are the ones the rules in `formation.config.json` name. Start it with
 `IDENTITY_LIFETIME=30` to see what the app does when a sign-in runs out after half a
 minute.
+
+**A script signs in as itself**, with nobody at a browser. Name it in `dev.env`, on
+one line, with the roles it gets:
+
+```bash
+DEV_CLIENTS='[{"id":"nightly","secret":"development-only-nightly","roles":["maintainer"]}]'
+```
+
+Start `npm run dev` again, ask the provider for a token, and send it as a person's is sent:
+
+```bash
+curl http://localhost:9090/token -d grant_type=client_credentials \
+  -d client_id=nightly -d client_secret=development-only-nightly
+```
+
+The answer's `access_token` goes in an `Authorization: Bearer` header. The service checks
+it exactly as it checks a person's and takes the script to be `client:nightly`, a name
+nobody can sign in at the page under; the token also says `"gty": "client-credentials"`. No
+script can sign in until `dev.env` names one, and a request from a page in a browser is
+refused. This is the development provider's (`dev/clients.ts`) and is not deployed. The
+secret is in the repository and is worth nothing anywhere else, which is why it has to
+begin with `development-only-`. A real client, with a secret that is one, is made at the
+provider you deploy with, and is never named here.
 
 **With a real provider**, set these and `npm run dev` starts no provider of its own:
 
@@ -581,8 +614,8 @@ record. Which of a resource's records a caller is given is said beside it, under
 each `"all"` or the name of the field that says whose a record is. A record that is not a
 caller's to read is answered as one that is not there. Which fields can be named is in
 [formation's README](https://github.com/Scrumrot/formationjs#who-may-call-it). The pages
-of the app do not go by it yet: Edit may be offered on a record the service then refuses
-to change.
+of the app go by the same rule: Edit and Remove are not offered on a record the service
+would refuse to change for whoever is signed in. The service decides either way.
 
 The rules are enforced in the generated handlers (`src/resources/<name>/handlers.ts`), the
 first thing each one does, and so they hold whichever web framework is in front. A request

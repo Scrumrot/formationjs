@@ -1,4 +1,5 @@
 import type {
+  ByRecord,
   GeneratedFile,
   ListPageBinding,
   ListPageRangeBinding,
@@ -275,6 +276,12 @@ export type ListPageStateInput = Readonly<{
    * of a file, which one that is larger is refused by before it is sent.
    */
   imported?: Readonly<{ call: ListPageCall; plural: string; limit: number }>;
+  /**
+   * Set where who may edit or remove a record is said by the record itself.
+   * What the page is told someone may do is then an answer for every record
+   * or a question to ask of each, and the hook hands the table the question.
+   */
+  byRecord?: ByRecord;
 }>;
 
 export type ListPageState = Readonly<{
@@ -285,8 +292,14 @@ export type ListPageState = Readonly<{
 
 const INVALID = "invalid";
 
-/** What an edit knows of its record's own answer as the form opens: nothing yet. */
-const AFRESH = ", version: undefined, behind: false, answered: undefined";
+/**
+ * What an edit knows as the form opens: nothing yet of its record's own
+ * answer, and that no save has been made from it.
+ */
+const AFRESH = ", version: undefined, behind: false, answered: undefined, sent: false";
+
+/** One more opening of the form's dialog than the last, as each way of opening it says. */
+const OPENED_AGAIN = ", opening: held.editing.opening + 1";
 
 /** What a write is told when the record is not the version it named. */
 const CHANGED = "changed";
@@ -638,6 +651,10 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     imported?.call.others.includes(kind) === true && OF_A_FILE.includes(kind);
   const edits = can.create || can.edit;
   const guarded = edits || can.remove;
+  const asksEdit = can.edit && input.byRecord?.edit === true;
+  const asksRemove = can.remove && input.byRecord?.remove === true;
+  const mayOf = (asks: boolean): string =>
+    asks ? `boolean | ((record: ${input.client.record}) => boolean)` : "boolean";
   const saves = [create, update].flatMap((call) => (call === undefined ? [] : [call]));
   // A save that was not valid is the form's to show, field by field, so it is
   // not among what this page has a sentence for.
@@ -741,26 +758,37 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
 
     `;
   const sent = (call: string): string => `client.${call}(${id}, data${when(kept, ", version")})`;
+  // A save is noted before its answer, in the page's own state and not read
+  // off the form's "submitting": it is beside the record's own answer there,
+  // so the two are read together, it is one thing under every state library,
+  // and it outlasts the save's answer, so that the two answers come to the
+  // same in either order.
+  const noted = `// Noted for the record's own answer, where that is still to come: what
+    // the form holds has been sent, and is not to be replaced under it.
+    setView((held) => ({ ...held, editing: { ...held.editing, sent: true } }));
+
+    `;
   const save =
     create !== undefined && update !== undefined
-      ? `const { record${version} } = view.editing;
+      ? `const { record, opening${version} } = view.editing;
 ${when(
   kept,
   `
-    ${unsent}`,
+    ${unsent}${noted}`,
 )}${when(!kept, "    ")}const reply =
       record === undefined
         ? await client.${create.name}(data)
         : await ${sent(update.name)};`
       : create !== undefined
-        ? `const reply = await client.${create.name}(data);`
-        : `const { record${version} } = view.editing;
+        ? `const { opening } = view.editing;
+    const reply = await client.${create.name}(data);`
+        : `const { record, opening${version} } = view.editing;
 
     // Opened by \`edit\` and by nothing else, so there is one. Said for the
     // compiler, which sees a dialog that starts shut.
     if (record === undefined) return undefined;
 
-    ${when(kept, unsent)}const reply = await ${sent(update?.name ?? "update")};`;
+    ${when(kept, `${unsent}${noted}`)}const reply = await ${sent(update?.name ?? "update")};`;
   // What a save that did not go through says. Only an edit can be told the
   // second kind of conflict, and with a create beside it \`record\` is what
   // says which of the two this save was.
@@ -1181,7 +1209,10 @@ ${when(
  * so on this page whatever this says.
  */
 export type ${mayType} = Readonly<{
-${when(can.create, "  create?: boolean;\n")}${when(can.edit, "  edit?: boolean;\n")}${when(can.remove, "  remove?: boolean;\n")}}>;
+${when(can.create, "  create?: boolean;\n")}${when(
+    asksEdit || asksRemove,
+    "  // A function where it turns on whose the record is: asked of each one.\n",
+  )}${when(can.edit, `  edit?: ${mayOf(asksEdit)};\n`)}${when(can.remove, `  remove?: ${mayOf(asksRemove)};\n`)}}>;
 `,
 )}
 export type ${optionsType} = Readonly<{
@@ -1342,12 +1373,14 @@ ${when(
     edits,
     `  /**
    * The form's dialog. \`record\` outlives \`open\`, so that a dialog on its way
-   * shut still says what it was opened on.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `behind` holds where it said the row was out of date and somebody had\n   * already started typing over it: what they typed is kept, and a save is\n   * not sent.")}${when(
+   * shut still says what it was opened on. \`opening\` counts the times it has
+   * been opened: a save notes which it was made in, and one answered after
+   * the dialog was opened again shuts nothing.${when(kept, "\n   *\n   * `version` is which version of the record the form was filled from, once\n   * the record's own answer has said: a save names it, and is refused where\n   * the record is no longer that one. Until then, and where the answer never\n   * comes, a save names none and writes over whatever is there.\n   *\n   * `answered` is that answer, from when it arrives until it has been acted\n   * on. `sent` is whether a save has been made from this opening. `behind`\n   * holds where the answer said the row was out of date and the form was\n   * somebody's by then: they had typed in it, or pressed Save on it. What it\n   * holds is kept, and nothing more is sent from it.")}${when(
      given !== undefined,
      "\n   *\n   * `given` is the values of the fields the form has no control for, read off\n   * the same record the form was filled from.",
    )}
    */
-  editing: Readonly<{ open: boolean; record: ${record} | undefined${given === undefined ? "" : `; given: ${given.type}`}${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined`)} }>;
+  editing: Readonly<{ open: boolean; record: ${record} | undefined; opening: number${given === undefined ? "" : `; given: ${given.type}`}${when(kept, `; version: string | undefined; behind: boolean; answered: Readonly<{ record: ${record}; version: string | undefined }> | undefined; sent: boolean`)} }>;
 `,
   )}${when(
     can.remove,
@@ -1393,7 +1426,7 @@ const saveFile = (text: string, name: string): void => {
   total: 0,
 ${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined${given === undefined ? "" : `, given: ${given.from}({})`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
+${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${given.from}({})`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -1419,6 +1452,14 @@ ${when(edits, `  const form = ${form?.hook ?? ""}();\n`)}  const [view, setView]
   const pointed = {
 ${asking}
   };`,
+  )}${when(
+    asksEdit || asksRemove,
+    `
+  // Whose a record is, asked of each: \`undefined\` where every one is answered alike.
+`,
+  )}${when(asksEdit, '  const mayEdit = typeof may.edit === "function" ? may.edit : undefined;\n')}${when(
+    asksRemove,
+    '  const mayRemove = typeof may.remove === "function" ? may.remove : undefined;\n',
   )}
   const change = (changes: Partial<View>): void => setView((held) => ({ ...held, ...changes }));
   /** Asks for another page of the list the page is showing (\`shown\`). */
@@ -1501,7 +1542,7 @@ ${when(
   // What the record's own answer comes to, once it is here. Decided here and
   // not where it arrives, because whether somebody has started typing is the
   // form's to say as it is now, and not as it was when the question was asked.
-  const { answered } = view.editing;
+  const { answered, sent } = view.editing;
 
   useEffect(() => {
     if (answered === undefined || opened === undefined) return;
@@ -1510,27 +1551,33 @@ ${when(
     // fetched. Compared as text: both are what one server wrote, a moment
     // apart.
     const behind = JSON.stringify(answered.record) !== JSON.stringify(opened);
+    // Whether what the form holds is somebody's by now: they have typed in
+    // it, or pressed Save on it as it was. A save counts as typing does. Put
+    // on the newer record while one is out, the form would have left what was
+    // sent, and a refusal of it would be dropped as late and never said. Put
+    // there after one was refused, it would lose what it had just been told.
+    const theirs = form.edited || sent;
 
-    // Nobody has typed yet, so the form is put on what is there now: a
-    // version beside values somebody has since replaced would let the save
-    // undo their work, which is the thing a version is there to stop. Where
-    // somebody has typed, what they typed is not taken from under them, and
-    // the save is refused instead (\`behind\`).
-    if (behind && !form.edited) form.reset(${form?.valuesFrom ?? ""}(answered.record));
+    // Nobody's yet, so the form is put on what is there now: a version
+    // beside values somebody has since replaced would let the save undo
+    // their work, which is the thing a version is there to stop. Where it is
+    // somebody's, what it holds is not taken from under them, and the next
+    // save is refused instead (\`behind\`).
+    if (behind && !theirs) form.reset(${form?.valuesFrom ?? ""}(answered.record));
 
     setView((held) => ({
       ...held,
       editing: {
         ...held.editing,
         version: answered.version,
-        behind: behind && form.edited,
+        behind: behind && theirs,
         answered: undefined,${
           given === undefined
             ? ""
             : `
         // With the form's own values, and never without them: what the row
         // held may be what somebody has since replaced.
-        ...(behind && !form.edited ? { given: ${given.from}(answered.record) } : {}),`
+        ...(behind && !theirs ? { given: ${given.from}(answered.record) } : {}),`
         }
       },
     }));
@@ -1622,7 +1669,10 @@ ${
   const create = (): void => {
     // Blank, whatever the form was last open on.
     form.reset();
-    change({ editing: { open: true, record: undefined${when(kept, AFRESH)} } });
+    setView((held) => ({
+      ...held,
+      editing: { open: true, record: undefined${OPENED_AGAIN}${when(kept, AFRESH)} },
+    }));
   };
 `,
   )}${when(
@@ -1635,10 +1685,13 @@ ${
     ? `    // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record${givenOfRecord}${when(kept, AFRESH)} },
+      editing: { open: true, record${OPENED_AGAIN}${givenOfRecord}${when(kept, AFRESH)} },
       viewing: { ...held.viewing, open: false },
     }));`
-    : `    change({ editing: { open: true, record${givenOfRecord}${when(kept, AFRESH)} } });`
+    : `    setView((held) => ({
+      ...held,
+      editing: { open: true, record${OPENED_AGAIN}${givenOfRecord}${when(kept, AFRESH)} },
+    }));`
 }
   };
 `,
@@ -1658,10 +1711,14 @@ ${
     ${save}
 
     if (${saved}) {
-      // Shut, and the page in view fetched again: the record may be on it.
+      // The page in view is fetched again: the record may be on it. And the
+      // dialog is shut, where it is still the opening this save was made in.
+      // One answered late, after that was cancelled and the form opened on
+      // another record, would shut it over whatever had been typed there.
       setView((held) => ({
         ...held,
-        editing: { ...held.editing, open: false },
+        editing:
+          held.editing.opening === opening ? { ...held.editing, open: false } : held.editing,
         asked: { ...held.asked },
         loading: true,
         problem: undefined,${when(counts, "\n        written: held.written + 1,")}
@@ -1866,7 +1923,7 @@ ${when(
   can.edit,
   `    /** Opens the form on the record in view. \`undefined\` for someone who may not edit, and while no record is in view. */
     editViewed:
-      may.edit === false || viewed === undefined ? undefined : (): void => edit(viewed),
+      may.edit === false || viewed === undefined${when(asksEdit, " || mayEdit?.(viewed) === false")} ? undefined : (): void => edit(viewed),
 `,
 )}`,
   )}    /** Where the rows in view are in the whole list: "26 to 50 of 312". Empty while there are none. */
@@ -1926,7 +1983,7 @@ ${when(
     guarded,
     `    // \`undefined\` for someone who may not, which is how a button is left out.
 `,
-  )}${when(can.create, "    create: may.create === false ? undefined : create,\n")}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}  };
+  )}${when(can.create, "    create: may.create === false ? undefined : create,\n")}${when(can.edit, "    edit: may.edit === false ? undefined : edit,\n")}${when(asksEdit, "    mayEdit,\n")}${when(can.remove, "    remove: may.remove === false ? undefined : remove,\n")}${when(asksRemove, "    mayRemove,\n")}${when(edits, "    editing: view.editing,\n    close,\n    save,\n")}${when(can.remove, "    removing: view.removing,\n    keep,\n    confirmRemove,\n")}  };
 };
 `;
 
@@ -1935,6 +1992,14 @@ ${when(
       module: hook,
       hook,
       ...(guarded ? { mayType } : {}),
+      ...(asksEdit || asksRemove
+        ? {
+            byRecord: {
+              ...(asksEdit ? { edit: true as const } : {}),
+              ...(asksRemove ? { remove: true as const } : {}),
+            },
+          }
+        : {}),
       can,
       filters: narrowedBy.map((field) => field.name),
       ranges: filter === undefined ? [] : rangedBy,

@@ -1,4 +1,4 @@
-import type { TableColumn, TableColumnSort, UiAdapter } from "./adapters.js";
+import type { ByRecord, TableColumn, TableColumnSort, UiAdapter } from "./adapters.js";
 import type { Cell } from "./cell.js";
 import { cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
 import type {
@@ -88,6 +88,12 @@ export type ListTableInput = Readonly<{
    * schema's order.
    */
   columns?: readonly string[];
+  /**
+   * Set where who may edit or remove a record is said by the record: the
+   * table then takes `mayEdit`, `mayRemove` or both, and asks it of each row
+   * before it draws the button. Absent, it takes neither.
+   */
+  byRecord?: ByRecord;
 }>;
 
 export type AssembledListTable = Readonly<{
@@ -315,6 +321,19 @@ const docOf = (
         ]),
   ].join(" ");
 
+/** The prop that says whether one row has a button, where rows differ in it. */
+const mayProp = (name: string, button: string, record: string): PropDecl => ({
+  name,
+  type: `((record: ${record}) => boolean) | undefined`,
+  uses: [record],
+  optional: true,
+  doc: `Asked of each row's record where given: a row it answers false for has no ${button} button. Left out, every row has one.`,
+});
+
+/** Nobody asked, or the record is one it answers yes for. */
+const offeredBy = (name: string, row: Expr): Expr =>
+  binary("||", binary("===", ref(name), undefinedExpr), call(ref(name), [row]));
+
 export const assembleListTable = (input: ListTableInput, ui: UiAdapter): AssembledListTable => {
   const componentName = `${input.name}ListTable`;
   // The one component beside the table, for a cell that shows a record
@@ -386,6 +405,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
         optional: true,
         doc: "Given, each row has an Edit button that calls this with the row's record. Leave it out for someone who may not edit: the button is then not drawn at all.",
       },
+      ...(input.byRecord?.edit === true ? [mayProp("mayEdit", "Edit", record)] : []),
       {
         name: "onRemove",
         type: `((record: ${record}) => void) | undefined`,
@@ -393,6 +413,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
         optional: true,
         doc: "Given, each row has a Remove button that calls this with the row's record. Leave it out for someone who may not remove.",
       },
+      ...(input.byRecord?.remove === true ? [mayProp("mayRemove", "Remove", record)] : []),
     ],
     setup: [
       ...dateFormatSetup(columns.map((column) => column.cell.format)),
@@ -407,8 +428,16 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
       actions: [
         // First: looking is what most rows are opened for, and it changes nothing.
         { label: "View", handler: ref("onView") },
-        { label: "Edit", handler: ref("onEdit") },
-        { label: "Remove", handler: ref("onRemove") },
+        {
+          label: "Edit",
+          handler: ref("onEdit"),
+          ...(input.byRecord?.edit === true ? { offered: offeredBy("mayEdit", row) } : {}),
+        },
+        {
+          label: "Remove",
+          handler: ref("onRemove"),
+          ...(input.byRecord?.remove === true ? { offered: offeredBy("mayRemove", row) } : {}),
+        },
       ],
       empty: ref("emptyLabel"),
     }),

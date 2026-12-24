@@ -158,7 +158,14 @@ Code of your own goes in a file beside a generated one, and not in it. formation
 what it wrote in `.formation/manifest.json`: syncing again regenerates the files you have
 not touched and refuses, writing nothing, if you have edited one it would change
 (`--force` overwrites). Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays
-it out, so formatting the project does not count as editing it.
+it out, so formatting the project does not count as editing it. Commit the
+manifest.
+
+`formation upgrade` brings these files up to a newer formation and keeps your changes: it
+says of each file what it did, and leaves for you what it could not put together. What it
+merges against next time is in `.formation/merged-from.json` once a file has been merged.
+Commit that too: without it the next upgrade merges against an older version, and asks
+again about what you have settled.
 
 ## Changing it
 

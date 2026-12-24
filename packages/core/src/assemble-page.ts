@@ -321,7 +321,9 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
     // Handed on as they are: each is `undefined` for someone who may not, and
     // a table draws no button for a callback it was not given.
     ...(can.edit ? [exprProp("onEdit", handle("edit"))] : []),
+    ...(input.state.byRecord?.edit === true ? [exprProp("mayEdit", handle("mayEdit"))] : []),
     ...(can.remove ? [exprProp("onRemove", handle("remove"))] : []),
+    ...(input.state.byRecord?.remove === true ? [exprProp("mayRemove", handle("mayRemove"))] : []),
     ...(input.table.related === false ? [] : relatedTo),
   ]);
 

@@ -8,6 +8,7 @@ import { fastifyAdapter } from "@formationjs/api-fastify";
 import { honoAdapter } from "@formationjs/api-hono";
 import { fetchAdapter } from "@formationjs/client-fetch";
 import type {
+  ByRecord,
   Diagnostic,
   FieldNode,
   FormIR,
@@ -23,6 +24,7 @@ import {
   legible,
   listFilterControl,
   ok,
+  tsString,
   widestOf,
 } from "@formationjs/core";
 import { postgresAdapter, tableDefinition } from "@formationjs/db-postgres";
@@ -30,7 +32,11 @@ import type {
   ListPageFilterKind,
   ListPageFilterRules,
   ListPageRelated,
+  AppPageInput,
+  EmittedOutcome,
+  ResourceMapEntry,
 } from "@formationjs/framework-react";
+import { emitOutcome } from "@formationjs/framework-react";
 import type {
   ApiClientId,
   ApiFrameworkId,
@@ -69,6 +75,7 @@ import type {
   ReferenceTarget,
   Referrer,
   Resource,
+  Wake,
 } from "@formationjs/resource";
 import {
   AUDITED,
@@ -110,9 +117,12 @@ import {
   csvFilename,
   emitServerKit,
   emitWebKit,
+  keptOf,
   mountedAsks,
   needsManaged,
+  ownHolds,
   follows,
+  tells,
   writes,
 } from "@formationjs/server-kit";
 
@@ -254,6 +264,12 @@ export type ResourceRequest = Readonly<{
   label?: string;
   /** Whether the list can be followed (`Resource.followed`). Needs an API of formation's own. */
   follow?: boolean;
+  /**
+   * Whether a write wakes a followed list (`Resource.wake`), where the config says.
+   * The config's own words, handed on: this does not compile if the config has a
+   * word that a resource lacks.
+   */
+  wake?: Wake;
   operations?: readonly Operation[];
   /** Also describe the routes, as part of an OpenAPI document. Needs an API. */
   openapi?: boolean;
@@ -342,6 +358,13 @@ export type ResourceRequest = Readonly<{
   audited?: Audited;
 }>;
 
+/** `ResourceMapEntry` as the resource itself knows it: without where it is, or what is in the project. */
+export type MappedResource = Omit<ResourceMapEntry, "slug" | "path" | "pointsAt"> &
+  Readonly<{
+    /** Every field that points at another resource, with that one's name. */
+    references: readonly Readonly<{ field: string; to: string }>[];
+  }>;
+
 export type GeneratedResource = Readonly<{
   /** The resource's name: `Order`. */
   name: string;
@@ -396,6 +419,12 @@ export type GeneratedResource = Readonly<{
    */
   form?: Pick<GeneratedForm, "componentName" | "folder" | "copyIn">;
   /**
+   * What was written for it that a browser can use, for the module that maps
+   * an app's resources to theirs. Modules are relative to the resource's
+   * folder. Present where there is a client: everything else here calls one.
+   */
+  mapped?: MappedResource;
+  /**
    * The table that was written for it, when one was asked for: its component,
    * the one file among `files` that holds it, and what a copy-in UI kit still
    * has to add.
@@ -416,7 +445,13 @@ export type GeneratedResource = Readonly<{
        * and the function that makes one. For whatever mounts the page, which
        * has to hand it a client.
        */
-      client: Readonly<{ module: string; factory: string }>;
+      client: Readonly<{ module: string; factory: string; record: string }>;
+      /**
+       * Whether a record is somebody's to change and to delete, where its
+       * rules say that turns on the record: an expression over `record` and
+       * `subject`. For whatever mounts the page, which knows who is looking.
+       */
+      theirs?: NonNullable<AppPageInput["theirs"]>;
       /**
        * The page for one record, where one was written: its component, which
        * is among `files`, and the property of a record that is its key. For
@@ -698,6 +733,7 @@ const emitServed = (
       writes: writes(resource),
       reads: readsRecords(resource),
       ...(follows(resource) ? { followed: true as const } : {}),
+      ...(tells(resource, kit.binding.kept) ? { woken: true as const } : {}),
       routes: api.routes,
       // The rules as resolved, whether or not any of them asks who is calling:
       // the app publishes every resource's, the open ones included.
@@ -883,6 +919,7 @@ const listTableOf = (
   related: readonly ListPageRelated[],
   // The columns a layout chose, already held to being ones the table can have.
   columns: readonly string[] | undefined,
+  byRecord: ByRecord | undefined,
 ): Outcome<GeneratedListTable> =>
   !resource.operations.includes("list")
     ? unlisted(
@@ -901,6 +938,7 @@ const listTableOf = (
             record: { type: client.recordType, from: `./${client.module}`, wire: true },
             ...(related.length === 0 ? {} : { related: related.map(({ field }) => field) }),
             ...(columns === undefined ? {} : { columns }),
+            ...(byRecord === undefined ? {} : { byRecord }),
             ...(client.calls?.sort === undefined
               ? {}
               : {
@@ -1060,6 +1098,9 @@ const listPageOf = (
   given: readonly string[],
   // The fields a record read on its own shows, where a layout chose them.
   shown: readonly string[] | undefined,
+  // Whether it leaves out a field that holds nothing.
+  hideBlank: boolean,
+  byRecord: ByRecord | undefined,
 ): Outcome<GeneratedListPage> => {
   const calls = client?.calls;
   const list = calls?.methods.list;
@@ -1122,6 +1163,7 @@ const listPageOf = (
         ...(related.length === 0 || listTable.related ? {} : { related: false as const }),
       },
       ...(calls.uncounted === true ? { uncounted: true } : {}),
+      ...(byRecord === undefined ? {} : { byRecord }),
       ...(related.length === 0 ? {} : { related: { fields: related, limit: MAX_LIMIT } }),
       // An Export button, where the client can ask for the list as a file: the
       // file is named as the routes name it, and what is said of one that holds
@@ -1206,6 +1248,7 @@ const listPageOf = (
               })),
             }),
         ...(shown === undefined ? {} : { shown }),
+        ...(hideBlank ? { hideBlank } : {}),
       },
       // A page for one record, where the client can ask for one.
       ...(calls.methods.read === undefined
@@ -1263,14 +1306,126 @@ const listPageOf = (
 };
 
 /**
+ * What turns the client's answer into the form's outcome, for a screen of the
+ * app's own that draws the form.
+ *
+ * In a project only, and in every one with a form and something to save it
+ * by. A resource written on its own is a page or a form to start from, and
+ * the files of one are as they were.
+ */
+const outcomeFor = (
+  resource: Resource,
+  client: Emitted["client"],
+  form: GeneratedForm | undefined,
+  inProject: boolean,
+): EmittedOutcome | undefined => {
+  const calls = client?.calls;
+  const { create, update } = calls?.methods ?? {};
+
+  return form === undefined ||
+    client === undefined ||
+    calls === undefined ||
+    (create === undefined && update === undefined) ||
+    !inProject
+    ? undefined
+    : emitOutcome({
+        name: resource.name,
+        noun: spoken(resource.name).toLowerCase(),
+        client: {
+          from: `./${client.module}`,
+          type: calls.clientType,
+          ...(create === undefined ? {} : { create }),
+          ...(update === undefined ? {} : { update }),
+        },
+      });
+};
+
+/**
  * What is drawn with a client, of what a request asks for: the form, the
  * table and the page, and what a result says of each.
  */
 type Views = Readonly<{
   /** Paths relative to the folder the client is in. No header yet. */
   files: readonly GeneratedFile[];
-  described: Pick<GeneratedResource, "form" | "listTable" | "listPage">;
+  described: Pick<GeneratedResource, "form" | "listTable" | "listPage" | "mapped">;
 }>;
+
+/** What the map of an app's resources says of one, as far as the resource knows. */
+const mappedOf = (
+  resource: Resource,
+  client: Emitted["client"],
+  form: GeneratedForm | undefined,
+  given: readonly string[],
+  outcome: EmittedOutcome | undefined,
+  listPage: GeneratedListPage | undefined,
+): MappedResource | undefined => {
+  const calls = client?.calls;
+  const create = calls?.methods.create;
+  const component = (name: string) => ({ from: name, name });
+
+  return client === undefined || calls === undefined
+    ? undefined
+    : {
+        name: resource.name,
+        title: spoken(resource.plural),
+        key: resource.key.name,
+        followed: resource.followed === true,
+        given,
+        references: resource.references.map(({ field, to }) => ({ field, to: to.name })),
+        client: {
+          from: client.module,
+          factory: calls.factory,
+          ...(client.recordType === undefined ? {} : { record: client.recordType }),
+          ...(create === undefined ? {} : { create: { name: create.name, done: create.done } }),
+        },
+        ...(form === undefined
+          ? {}
+          : {
+              form: { from: form.folder, component: form.componentName, hook: form.names.hook },
+            }),
+        ...(outcome === undefined ? {} : { outcome: { from: outcome.module, name: outcome.name } }),
+        ...(listPage === undefined ? {} : { listPage: component(listPage.componentName) }),
+        ...(listPage?.details === undefined
+          ? {}
+          : { details: component(listPage.details.componentName) }),
+        ...(listPage?.record === undefined
+          ? {}
+          : { recordPage: component(listPage.record.componentName) }),
+      };
+};
+
+/** `record.author`, or `record["made-by"]` where the name is not one a dot can be put before. */
+const onRecord = (field: string): string =>
+  /^[A-Za-z_$][\w$]*$/.test(field) ? `record.${field}` : `record[${tsString(field)}]`;
+
+/**
+ * Whether a record is the viewer's to change and to delete, for the pages, or
+ * nothing where no rule of the resource's says that turns on the record.
+ *
+ * Read off what the handlers are written from (`keptOf`) and spelled by what
+ * spells it there (`ownHolds`), so that a page and the service cannot come to
+ * two answers about one record. The page's is only ever a button left out.
+ *
+ * Every rule a write can have is a field of the record's own: one that goes
+ * through another record is refused for a write (`write-through`). So there
+ * is no write rule a page cannot answer, and it answers for the record as it
+ * was read. Where that has changed since, a button may be missing, or may be
+ * there and be refused, until the list is read again. Whether what an edit
+ * points at is the viewer's to see it cannot know at all: there it offers the
+ * button, and the service answers.
+ */
+const theirsOf = (
+  resource: Resource,
+  records: RecordScopes | undefined,
+): NonNullable<AppPageInput["theirs"]> | undefined => {
+  const kept = keptOf(resource, records);
+  const asked = {
+    ...(kept?.update === undefined ? {} : { update: ownHolds(kept.update, onRecord, "subject") }),
+    ...(kept?.delete === undefined ? {} : { delete: ownHolds(kept.delete, onRecord, "subject") }),
+  };
+
+  return asked.update === undefined && asked.delete === undefined ? undefined : asked;
+};
 
 /**
  * The views of a resource, written beside what was emitted for them.
@@ -1289,7 +1444,17 @@ const viewsOf = (
   resource: Resource,
   described: FormIR,
   emitted: Emitted,
+  // The record rules its routes were written with, where the project has any.
+  records?: RecordScopes,
 ): Outcome<Views> => {
+  const theirs = theirsOf(resource, records);
+  const byRecord: ByRecord | undefined =
+    theirs === undefined
+      ? undefined
+      : {
+          ...(theirs.update === undefined ? {} : { edit: true }),
+          ...(theirs.delete === undefined ? {} : { remove: true }),
+        };
   // A page draws the table, so asking for the page is asking for both.
   const tableTarget = request.listTable ?? request.listPage;
   // The layout, held against the resource before anything is drawn by it:
@@ -1320,7 +1485,13 @@ const viewsOf = (
   const details =
     asked?.details === undefined || request.listPage === undefined
       ? undefined
-      : detailsShownOf(asked.details, resource.fields, resource.name, asked.at);
+      : detailsShownOf(
+          asked.details,
+          resource.fields,
+          resource.name,
+          asked.at,
+          asked.detailsBlank === "hide",
+        );
   const laid: readonly Diagnostic[] = [
     ...(sections?.diagnostics ?? []),
     ...(gives?.diagnostics ?? []),
@@ -1337,6 +1508,9 @@ const viewsOf = (
       : []),
     ...(asked?.details !== undefined && request.listPage === undefined
       ? [layoutUnused("details", resource.name, asked.at)]
+      : []),
+    ...(asked?.detailsBlank !== undefined && request.listPage === undefined
+      ? [layoutUnused("detailsBlank", resource.name, asked.at)]
       : []),
   ];
 
@@ -1375,7 +1549,7 @@ const viewsOf = (
   const tabled =
     tableTarget === undefined
       ? undefined
-      : listTableOf(resource, emitted.client, tableTarget, related, chosen?.value);
+      : listTableOf(resource, emitted.client, tableTarget, related, chosen?.value, byRecord);
 
   if (tabled?.kind === "failed") {
     return failed([...laid, ...(formed?.diagnostics ?? []), ...tabled.diagnostics]);
@@ -1396,6 +1570,8 @@ const viewsOf = (
           layout,
           given,
           details?.value,
+          asked?.detailsBlank === "hide",
+          byRecord,
         );
 
   if (paged?.kind === "failed") {
@@ -1408,10 +1584,13 @@ const viewsOf = (
   }
 
   const listPage = paged?.value;
+  const outcome = outcomeFor(resource, emitted.client, form, request.project === true);
+  const mapped = mappedOf(resource, emitted.client, form, given, outcome, listPage);
 
   return ok(
     {
       files: [
+        ...(outcome === undefined ? [] : [outcome.file]),
         // Beside the client it imports its row type from. One file, so no folder.
         ...(listTable === undefined ? [] : [listTable.file]),
         // Beside the table it draws, and for the same reason beside the client.
@@ -1422,6 +1601,7 @@ const viewsOf = (
           : form.files.map((file) => ({ ...file, path: `${form.folder}/${file.path}` }))),
       ],
       described: {
+        ...(mapped === undefined ? {} : { mapped }),
         ...(form === undefined
           ? {}
           : {
@@ -1453,7 +1633,9 @@ const viewsOf = (
                 client: {
                   module: emitted.client?.module ?? "",
                   factory: emitted.client?.calls?.factory ?? "",
+                  record: emitted.client?.recordType ?? "",
                 },
+                ...(theirs === undefined ? {} : { theirs }),
                 ...(listPage.record === undefined
                   ? {}
                   : {
@@ -1726,6 +1908,7 @@ export const generateResource = async (
     ...(request.others === undefined ? {} : { others: request.others }),
     ...(request.referrers === undefined ? {} : { referrers: request.referrers }),
     ...(request.follow === undefined ? {} : { follow: request.follow }),
+    ...(request.wake === undefined ? {} : { wake: request.wake }),
   });
 
   if (derived.kind === "failed") {
@@ -1859,7 +2042,7 @@ export const generateResource = async (
 
     if (hasErrors(said)) return failed(said);
 
-    const views = viewsOf(request, resource, ingested.value.form, web);
+    const views = viewsOf(request, resource, ingested.value.form, web, guarded.guard?.records);
 
     if (views.kind === "failed") return failed([...said, ...views.diagnostics]);
 
@@ -1921,7 +2104,7 @@ export const generateResource = async (
 
   if (hasErrors(diagnostics)) return failed(diagnostics);
 
-  const views = viewsOf(request, resource, ingested.value.form, emitted);
+  const views = viewsOf(request, resource, ingested.value.form, emitted, guarded.guard?.records);
 
   if (views.kind === "failed") return failed([...diagnostics, ...views.diagnostics]);
 

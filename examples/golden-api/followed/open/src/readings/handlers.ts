@@ -785,6 +785,9 @@ type Followed = Readonly<{
   current: boolean;
 }>;
 
+/** What one statement came to: the text to send, how many records are in it, and where the connection is then. */
+type FollowedTurn = Readonly<{ state: Followed; text: string; fresh: number }>;
+
 const stampOf = (record: Pick<Reading, "createdAt">): number =>
   new Date(record.createdAt).getTime();
 
@@ -867,7 +870,7 @@ const turnOf = (
   state: Followed,
   records: readonly Reading[],
   clock: Readonly<{ asked: number; answered: number }>,
-): Readonly<{ state: Followed; text: string; fresh: number }> => {
+): FollowedTurn => {
   const full = records.length >= FOLLOW_PAGE;
   const began = state.began ?? clock.asked;
   const read = records.map((record) => ({
@@ -1027,25 +1030,28 @@ const followed = (repository: ReadingRepository, given: Following): ReadingHandl
     open.add(stop);
     stop.signal.addEventListener("abort", () => open.delete(stop));
 
-    // Where this connection has got to. Moved on by each turn, and by nothing else.
+    // Where this connection has got to. Moved on by what is sent, and by nothing else.
     const held = { state: followedFrom(after) };
-    const turn = async (): Promise<Readonly<{ text: string; fresh: number }>> => {
-      const { from } = held.state;
+
+    const turn = async (): Promise<FollowedTurn> => {
+      const { state } = held;
+      const { from } = state;
       // Read before the gate and not after it: whatever is there by now, a statement
       // that has yet to be sent will find.
       const asked = now();
-      const records = await gate(() =>
-        repository.follow({
-          limit: FOLLOW_PAGE,
-          ...(from === undefined ? {} : { after: from }),
-          filter,
-        }),
+
+      // Not asked where whoever it was for has hung up by the time there is room.
+      const records = await gate(async () =>
+        stop.signal.aborted
+          ? []
+          : repository.follow({
+              limit: FOLLOW_PAGE,
+              ...(from === undefined ? {} : { after: from }),
+              filter,
+            }),
       );
-      const { state, text, fresh } = turnOf(held.state, records, { asked, answered: now() });
 
-      held.state = state;
-
-      return { text, fresh };
+      return turnOf(state, records, { asked, answered: now() });
     };
     const letGo = (failure: unknown): never => {
       stop.abort();
@@ -1053,6 +1059,21 @@ const followed = (repository: ReadingRepository, given: Following): ReadingHandl
       throw failure;
     };
     const first = await turn().catch(letGo);
+
+    held.state = first.state;
+
+    /**
+     * Looks once for what is new. It changes nothing: what it found is yet to be sent.
+     */
+    const look = async (): Promise<FollowedTurn> => {
+      const { rest } = held.state;
+      const found =
+        rest !== undefined && now() < rest
+          ? { state: held.state, text: "", fresh: 0 }
+          : await turn();
+
+      return found;
+    };
 
     const encoder = new TextEncoder();
     const close = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
@@ -1082,16 +1103,18 @@ const followed = (repository: ReadingRepository, given: Following): ReadingHandl
             try {
               // Not in the middle of a pass: there is more to read already.
               if (held.state.began === undefined) await wait(FOLLOW_TURN, stop.signal);
-              if (stop.signal.aborted) return;
-
-              const { rest } = held.state;
-              const { text } = rest !== undefined && now() < rest ? { text: "" } : await turn();
 
               if (stop.signal.aborted) return;
+
+              const seen = await look();
+
+              if (stop.signal.aborted) return;
+
+              held.state = seen.state;
 
               // Something every turn, so that whatever is between the two can tell a list
               // with nothing new from a connection that is gone.
-              controller.enqueue(encoder.encode(text === "" ? ":\n\n" : text));
+              controller.enqueue(encoder.encode(seen.text === "" ? ":\n\n" : seen.text));
             } catch (failure) {
               if (stop.signal.aborted) return;
 

@@ -87,7 +87,8 @@ describe("the form", () => {
   });
 
   it("files what a submit was answered with under the library's cause for a server", () => {
-    expect(source).toContain("const placed = placedIssues(await onValid(data));");
+    expect(source).toContain("const outcome = await unlessReset(begun, () =>");
+    expect(source).toContain("const placed = placedIssues(outcome);");
     // By the library's own name for the path, a row's index in brackets.
     expect(source).toContain("untyped.setFieldMeta(nameOf(path), (meta) => ({");
     expect(source).toContain("errorMap: { ...meta?.errorMap, onServer: message },");
@@ -97,6 +98,11 @@ describe("the form", () => {
     expect(source).toContain(
       'if (placed[""] !== undefined) untyped.setErrorMap({ onServer: placed[""] });',
     );
+  });
+
+  it("counts every reset, one the devtools ask the form for too", () => {
+    expect(source).toContain("const blankOut = sampleForm.reset;");
+    expect(source).toContain("sampleForm.reset = (...to) => {");
   });
 
   it("releases what the server said before it submits again", () => {
@@ -343,9 +349,19 @@ describe("a form that is given some of its fields", () => {
   });
 
   it("takes them where it is drawn and again where it is submitted", () => {
-    expect(source).toContain("export const useSampleForm = (given?: SampleGiven): FormHandle =>");
-    expect(source.split("if (given !== undefined) holdGiven(given);")).toHaveLength(3);
+    expect(source).toContain(
+      "export const useSampleForm = (given?: SampleGiven, startsAgain = false): FormHandle =>",
+    );
+    expect(source.split("holdGiven(given);")).toHaveLength(3);
     expect(source).toContain("[given?.threadId, given?.source, given?.internal, given?.tags]");
+  });
+
+  // What it does is run in `examples/golden` (`given-form.test.tsx`), under
+  // every state library. Here: that nothing is emptied that nobody asked for.
+  it("empties itself for something new only where whoever draws it asked", () => {
+    expect(source).toMatch(/const now = JSON\.stringify\(given\);/);
+    expect(source).toMatch(/if \(startsAgain && other\) \S+\.reset\(/);
+    expect(source.split("startsAgain")).toHaveLength(3);
   });
 
   it("asks the schema again when what it is given changes, or a form it counts invalid stays so", () => {
@@ -356,5 +372,65 @@ describe("a form that is given some of its fields", () => {
     expect(written({ given: [] })).toEqual(written({}));
     expect(written({}).binding).not.toHaveProperty("given");
     expect(written({}).files[0]?.content).not.toMatch(/given\b.*=>|holdGiven|withGiven/i);
+  });
+});
+
+// The module imports the schema under the name its author exported it by, and
+// one that also declares that name does not compile. `resets` was a constant
+// here.
+describe("a schema exported under a name the module might have used", () => {
+  /** What the module declares at its top level, which is what an import can be in the way of. */
+  const declaredIn = (source: string): readonly string[] =>
+    [...source.matchAll(/^(?:export )?(?:const|function|type) (\w+)/gm)].map(
+      (match) => match[1] ?? "",
+    );
+  const moduleOf = (schemaExport: string): string => {
+    const form: FormIR = { name: "Sample", fields: kitchenSink, diagnostics: [] };
+
+    return (
+      tanstackFormAdapter({ form, schemaModule: "schema", schemaExport }).files[0]?.content ?? ""
+    );
+  };
+
+  it.each(["reset", "made", "resets", "resolver"])(
+    "declares nothing called %s beside it",
+    (name) => {
+      const source = moduleOf(name);
+
+      expect(source).toContain(`import { ${name} } from "./schema";`);
+      expect(declaredIn(source)).not.toContain(name);
+    },
+  );
+
+  it("names what it holds beside the form after the form, as the form is named", () => {
+    expect(declaredIn(moduleOf("sampleSchema"))).toEqual(
+      expect.arrayContaining(["sampleForm", "sampleFormResets", "sampleFormUnfinished"]),
+    );
+  });
+});
+
+// Half a number ("3e", a lone "-") is text of its control's own, and the form's
+// values are what they were. What it does is run in `examples/golden`
+// (`given-form.test.tsx` and `resource-map.test.tsx`), under every state
+// library. Here: that it is counted, and only by a form that has a number.
+describe("a number that is begun and not finished", () => {
+  it("is counted, so that a save still out is told somebody has typed on", () => {
+    const source = moduleFor(kitchenSink).replace(/\s+/g, " ");
+
+    expect(source).toContain(
+      'if (parsed === "unfinished") sampleFormUnfinished.count += 1; else change(stored);',
+    );
+    expect(source).toContain(
+      "begun === sampleFormResets.count && halfTyped === sampleFormUnfinished.count && sameValues(sent, sampleForm.state.values),",
+    );
+  });
+
+  it("is not looked for in a form with no number to type", () => {
+    const source = moduleFor([field(["title"], { kind: "string" })]);
+
+    expect(source).toContain(
+      "begun === sampleFormResets.count && sameValues(sent, sampleForm.state.values),",
+    );
+    expect(source).not.toMatch(/unfinished|halfTyped/i);
   });
 });

@@ -100,6 +100,9 @@ export {
   followArgument,
   followNote,
   follows,
+  hides,
+  tells,
+  wakeShowsWrites,
 } from "./emit-follow.js";
 export type { Described, DescribedPart } from "./emit-openapi.js";
 export {

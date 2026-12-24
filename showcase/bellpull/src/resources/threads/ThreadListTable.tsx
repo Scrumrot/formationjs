@@ -26,6 +26,8 @@ export type ThreadListTableProps = Readonly<{
   onView?: ((record: ThreadWire) => void) | undefined;
   /** Given, each row has an Edit button that calls this with the row's record. Leave it out for someone who may not edit: the button is then not drawn at all. */
   onEdit?: ((record: ThreadWire) => void) | undefined;
+  /** Asked of each row's record where given: a row it answers false for has no Edit button. Left out, every row has one. */
+  mayEdit?: ((record: ThreadWire) => boolean) | undefined;
   /** Given, each row has a Remove button that calls this with the row's record. Leave it out for someone who may not remove. */
   onRemove?: ((record: ThreadWire) => void) | undefined;
 }>;
@@ -38,6 +40,7 @@ export const ThreadListTable = ({
   onSort,
   onView,
   onEdit,
+  mayEdit,
   onRemove,
 }: ThreadListTableProps) => {
   const momentFormat = Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -130,7 +133,7 @@ export const ThreadListTable = ({
                       View
                     </Button>
                   ) : null}
-                  {onEdit !== undefined ? (
+                  {onEdit !== undefined && (mayEdit === undefined || mayEdit(row)) ? (
                     <Button size="small" aria-label={`Edit ${row.id}`} onClick={() => onEdit(row)}>
                       Edit
                     </Button>

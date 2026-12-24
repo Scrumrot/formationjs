@@ -1,3 +1,4 @@
+import type { Diagnostic } from "@formationjs/core";
 import type { Audited, Resource } from "@formationjs/resource";
 import {
   closedWhereUnstated,
@@ -10,6 +11,7 @@ import {
 
 import type { Guard, ServerBinding, ServerKitInput, ServerKitOutput } from "./adapters.js";
 import { emitExample } from "./emit-example.js";
+import { wakeShowsWrites } from "./emit-follow.js";
 import { emitHandlers, handlersExports } from "./emit-handlers.js";
 import { emitModel, modelDiagnostics } from "./emit-model.js";
 import { emitOpenApi } from "./emit-openapi.js";
@@ -180,9 +182,28 @@ export const emitServerKit = (input: ServerKitInput): ServerKitOutput => {
           ]
         : []),
     ],
-    diagnostics: [...modelDiagnostics(input, names), ...exampled.diagnostics],
+    diagnostics: [
+      ...modelDiagnostics(input, names),
+      ...exampled.diagnostics,
+      ...(wakeShowsWrites(input.resource, kept) ? [showsWrites(input.resource)] : []),
+    ],
   };
 };
+
+/**
+ * What is said of a list that hides records and was given a wake because its
+ * config asked (`"wake": "shows-writes"`), on every run that writes it.
+ *
+ * Each run and not once, because the words in the config are read by whoever
+ * wrote them and the notice by whoever runs the project next year. It is not
+ * an error: this is what was asked for. It names what the choice gives away
+ * and what it does not, so that nobody has to find the README to know.
+ */
+const showsWrites = (resource: Resource): Diagnostic => ({
+  severity: "warning",
+  code: "resource/follow-shows-writes",
+  message: `"wake" is "shows-writes" for ${resource.name}, and its "records" keep some of them from callers who may list it. A record these routes store ends the wait of everybody who follows the list in that process, also of a caller who is not given the record. That caller is sent nothing for it. When their own next record or comment comes can still differ, so somebody who measures it can tell that something was written, and about when. Never what it was, by whom or for whom. With "wake" left out the list keeps to its turn every two seconds and a write makes nobody look.`,
+});
 
 /**
  * The half of the kit a browser is sent, for a resource whose routes the kit

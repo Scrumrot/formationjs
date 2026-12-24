@@ -6,10 +6,13 @@ import {
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
+  HALF_TYPED,
   HOLD_GIVEN,
   NUMBER_HELPERS,
   OF_GIVEN,
   PATTERN_OF,
+  SAME_VALUES,
+  UNLESS_RESET,
   blankRowsTable,
   dateEncodingsTable,
   emptyValuesTable,
@@ -20,6 +23,7 @@ import {
   handlesSection,
   pathsSection,
   section,
+  submitsSection,
   unionsTable,
   usageOf,
   valuesSection,
@@ -97,7 +101,7 @@ ${section("Form")}
 // typed by the schema's input, and the form's working values are looser than
 // that (a blank required number is \`undefined\`) so that validation has a gap
 // to report.
-const resolver = zodResolver(${checked.schema}) as unknown as Resolver<
+const ${names.resolver} = zodResolver(${checked.schema}) as unknown as Resolver<
   ${names.valuesType},
   unknown,
   ${names.dataType}
@@ -106,6 +110,17 @@ const resolver = zodResolver(${checked.schema}) as unknown as Resolver<
 // A field is judged when it is left and on every change after that, so a blank
 // form is not a wall of red and a fixed mistake clears as it is typed.
 const MODE = "onTouched";
+
+const ${names.made} = createFormControl<${names.valuesType}, unknown, ${names.dataType}>({
+  defaultValues: ${names.initialValues},
+  resolver: ${names.resolver},
+  mode: MODE,
+});
+
+const ${names.reset}: typeof ${names.made}.reset = (...to) => {
+  ${names.resets}.count += 1;
+  ${names.made}.reset(...to);
+};
 
 /**
  * The react-hook-form form. One per module, created at load rather than by
@@ -116,13 +131,15 @@ const MODE = "onTouched";
  * \`setValue\`, \`reset\`, \`watch\`, \`trigger\`. For a verdict only the server
  * knows, \`${names.instance}.setError("email", { type: "server", message })\`: an
  * error of type "server" is released when that field is next edited. For one
- * that belongs to the whole form, \`setError("root", { message })\`.
+ * that belongs to the whole form, \`setError("root", { message })\`. Its
+ * \`reset\` is react-hook-form's, counted.
  */
-export const ${names.instance} = createFormControl<${names.valuesType}, unknown, ${names.dataType}>({
-  defaultValues: ${names.initialValues},
-  resolver,
-  mode: MODE,
-});
+export const ${names.instance}: typeof ${names.made} = {
+  ...${names.made},
+  reset: ${names.reset},
+  // What \`useForm({ formControl })\` hands back the methods of.
+  formControl: { ...${names.made}.formControl, reset: ${names.reset} },
+};
 
 // react-hook-form types a path against the form's values, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
@@ -142,6 +159,16 @@ const messageOf = (entry: unknown): string | undefined => {
 
   return typeof message === "string" ? message : undefined;
 };
+
+// react-hook-form writes into the values it holds, so what was sent is only
+// known later from a copy. Its sections and rows are copied, and what they hold
+// is not: a file has to stay that very file to be told from another.
+const copied = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(copied)
+    : isGroup(value)
+      ? Object.fromEntries(Object.entries(value).map(([key, held]) => [key, copied(held)]))
+      : value;
 ${when(
   usage.list || usage.variant,
   `
@@ -151,7 +178,7 @@ const messageAt = (errors: unknown, path: string): string | undefined =>
 )}`;
 
 const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => {
-  const given = givenHook(input, names);
+  const given = givenHook(input, names, `${names.instance}.reset(${names.initialValues})`);
   const gives = givenOf(input).length > 0;
 
   return `
@@ -230,7 +257,10 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") change(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed === "unfinished") ${names.unfinished}.count += 1;
+      else change(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -437,7 +467,7 @@ export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect
   // option it is not handed, and that would drop the resolver.
   const { formState } = useForm<${names.valuesType}, unknown, ${names.dataType}>({
     formControl: ${names.instance}.formControl,
-    resolver,
+    resolver: ${names.resolver},
     mode: MODE,
   });
   // Named, so this component re-renders for a form-level error and not for
@@ -460,8 +490,27 @@ export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect
     )},
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();${given.submit}
+      const begun = ${names.resets}.count;${when(
+        usage.number,
+        `
+      const ${HALF_TYPED} = ${names.unfinished}.count;`,
+      )}
+      const sent = copied(${names.instance}.getValues());
+
       void ${names.instance}.handleSubmit(async (data) => {
-        const placed = Object.entries(placedIssues(await onValid(data)));
+        const outcome = await ${UNLESS_RESET}(begun, () =>
+          onValid(
+            data,
+            () =>
+              begun === ${names.resets}.count &&${when(
+                usage.number,
+                `
+              ${HALF_TYPED} === ${names.unfinished}.count &&`,
+              )}
+              ${SAME_VALUES}(sent, ${names.instance}.getValues()),
+          ),
+        );
+        const placed = Object.entries(placedIssues(outcome));
 
         // What the server found wrong, where it answered with anything, goes
         // in as errors of type "server": the type the hooks release when the
@@ -492,7 +541,7 @@ export const emitForm = (input: StateAdapterInput, names: FormNames): string => 
   const checked = checkedSchema(input, BLANKS);
   const given = givenOf(input).length > 0;
   const fromReact = [
-    ...(given ? ["useEffect"] : []),
+    ...(given ? ["useEffect", "useRef"] : []),
     ...(usage.number || usage.list ? ["useState"] : []),
   ];
 
@@ -508,5 +557,9 @@ ${valuesSection(input, names, BLANKS)}${givenSection(input, names)}${pathsSectio
     names,
     usage,
     `They are in the form; reach them with \`${names.instance}.getValues\` and \`${names.instance}.setValue\`.`,
-  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${submitsSection({
+    resets: names.resets,
+    ...(usage.number ? { unfinished: names.unfinished } : {}),
+    holdsBack: "react-hook-form does not say what it makes of a submit that ends after a reset.",
+  })}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

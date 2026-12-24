@@ -35,16 +35,24 @@ import type { LayoutColumns } from "./layout.js";
  *       `value` is the active branch's tag as text ("" when none is chosen),
  *       and `setValue` replaces the whole union with that branch's blank value.
  *   list hook                     (path) → { ids, error, append, remove }
- *   form hook                     (given?) → { submitting, error, handleSubmit, reset }
+ *   form hook                     (given?, startsAgain?) → { submitting, error, handleSubmit, reset }
  *       `given` only where the form was generated with fields it draws no
  *       control for (`StateAdapterInput.given`): their values, which the
- *       adapter checks and hands over with the form's own.
+ *       adapter checks and hands over with the form's own. With `startsAgain`
+ *       the form is blank as it is drawn and each time `given` comes to hold
+ *       something else; without, nothing typed is taken away by either.
  *       The handler given to `handleSubmit` may answer with what a server found
  *       wrong, as `{ path, message }` issues. The state adapter shows each
  *       through the handle of the field at that path, and through the form's
  *       own `error` where it draws nothing at the path. Storing them is its
  *       job for the same reason converting values is: only it knows where its
  *       library keeps an error that validation did not raise.
+ *       It is handed a second argument, `() => boolean`: whether the form still
+ *       holds what was sent, which is to say it has not been reset since and
+ *       its values are the same. An answer that arrives after a reset is about
+ *       something the form no longer holds: the adapter shows none of it, and
+ *       leaves `submitting` as it is. After a reset `submitting` is false, and
+ *       the form can be submitted though the submit before is still out.
  */
 
 export type HookRef = Readonly<{
@@ -242,6 +250,9 @@ export type TableColumn = Readonly<{
   content?: ElementNode;
 }>;
 
+/** Which of a row's buttons are offered by what its record says, and not to everyone alike. */
+export type ByRecord = Readonly<{ edit?: true; remove?: true }>;
+
 /**
  * A table of records, as a UI adapter is asked to draw it. Which fields are
  * columns and how a value becomes text is decided before this (see
@@ -260,9 +271,11 @@ export type TableSite = Readonly<{
   /**
    * A button for each row, per action. `handler` is an optional callback: the
    * button is drawn only where it is defined and calls it with the row's
-   * record, and the column of buttons is drawn only where any is.
+   * record, and the column of buttons is drawn only where any is. `offered`,
+   * where given, is asked of the row's own record as well: a row it does not
+   * hold for has no such button, and the column stays.
    */
-  actions: readonly Readonly<{ label: string; handler: Expr }>[];
+  actions: readonly Readonly<{ label: string; handler: Expr; offered?: Expr }>[];
   /** Text shown in place of the rows when there are none. */
   empty: Expr;
 }>;
@@ -270,13 +283,24 @@ export type TableSite = Readonly<{
 /**
  * One part of a record read on its own. Three, because a record is made of
  * three things: values that each have a line, groups of those, and lists.
+ * And one that is any of the three drawn on a condition, for a record that
+ * leaves out what is blank.
  */
 export type DetailsPart =
   /** Fields one under another, each a name and the one line of text it holds. */
   | Readonly<{
       kind: "entries";
-      /** `content`, where given, is drawn in place of `value`, as a table's column's is. */
-      entries: readonly Readonly<{ term: string; value: Expr; content?: ElementNode }>[];
+      /**
+       * `content`, where given, is drawn in place of `value`, as a table's
+       * column's is. `present`, where given, is when the entry is drawn at
+       * all, its term with its value: both read a value that is there.
+       */
+      entries: readonly Readonly<{
+        term: string;
+        value: Expr;
+        content?: ElementNode;
+        present?: Expr;
+      }>[];
     }>
   /**
    * A group of the record's: its name over what is in it. `present` is given
@@ -295,19 +319,28 @@ export type DetailsPart =
    * been read as an empty one), and where it is empty the site's `none`
    * stands under the name. An item is a line of text or is parts of its own,
    * which refer to it by `item`.
+   *
+   * `filled` is `true` for one that is only drawn where it holds something,
+   * so that nothing has to stand for its being empty. `present`, on an item's
+   * parts, is given where every one of them may be left out: where it does
+   * not hold, the site's `absent` stands for the item, which is then still
+   * one of them and still has its number.
    */
   | Readonly<{
       kind: "list";
       heading: string;
       items: Expr;
+      filled?: true;
       /** Name each item is bound to while it is drawn. */
       item: string;
       /** Name its position is bound to: the only thing that tells two items apart. */
       index: string;
       each:
         | Readonly<{ kind: "value"; value: Expr }>
-        | Readonly<{ kind: "parts"; parts: readonly DetailsPart[] }>;
-    }>;
+        | Readonly<{ kind: "parts"; parts: readonly DetailsPart[]; present?: Expr }>;
+    }>
+  /** A part that is drawn only where `present` holds, and nothing in its place where it does not. */
+  | Readonly<{ kind: "held"; present: Expr; part: DetailsPart }>;
 
 /**
  * One record read on its own, as a UI adapter is asked to draw it. Which
@@ -321,6 +354,13 @@ export type DetailsSite = Readonly<{
   absent: string;
   /** What stands where a list has nothing in it. */
   none: string;
+  /**
+   * Given for a record every part of which may be left out: whether all of
+   * them are, and what is said where so. A record with nothing in
+   * it would otherwise be a heading over nothing, which reads as a page that
+   * did not load.
+   */
+  blank?: Readonly<{ when: Expr; words: string }>;
 }>;
 
 /**
@@ -420,6 +460,11 @@ export type ListPageBinding = Readonly<{
     export: boolean;
     import: boolean;
   }>;
+  /**
+   * Set where what may be edited or removed is asked of each record: the
+   * page's handle then has `mayEdit`, `mayRemove` or both, for the table.
+   */
+  byRecord?: ByRecord;
   /**
    * The fields the state holds a control's text for, in the order it was
    * given them: the page's handle has one under `narrowing` for each, and

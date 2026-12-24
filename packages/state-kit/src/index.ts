@@ -10,12 +10,13 @@ export {
   givenOf,
   givenSection,
 } from "./given.js";
-export type { StateNames } from "./names.js";
+export type { InstanceNames, StateNames } from "./names.js";
 export {
   SUBMIT_ISSUE_TYPE,
   SUBMIT_OUTCOME_TYPE,
   bindingOf,
   instanceName,
+  instanceNames,
   stateNames,
 } from "./names.js";
 export {
@@ -34,6 +35,14 @@ export {
 } from "./sections.js";
 export type { Checked, LeftOut } from "./sent.js";
 export { checkedSchema, leftOutOf } from "./sent.js";
+export {
+  HALF_TYPED,
+  SAME_VALUES,
+  STILL,
+  STILL_TYPE,
+  UNLESS_RESET,
+  submitsSection,
+} from "./submits.js";
 export type { Usage } from "./usage.js";
 export { CONTROL_KINDS, usageOf } from "./usage.js";
 export type { BlankPolicy } from "./values.js";

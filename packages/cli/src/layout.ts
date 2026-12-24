@@ -197,9 +197,11 @@ export const detailsShownOf = (
   all: readonly FieldNode[],
   resource: string,
   at: readonly string[],
+  /** Whether the record leaves out what is blank, and with it a group that has nothing to show. */
+  hideBlank = false,
 ): Outcome<readonly string[]> => {
   // On the wire, as the table's rows are: it is handed one of them.
-  const shown = detailFields(all, true);
+  const shown = detailFields(all, true, hideBlank);
   const problems = details.flatMap((name, place) =>
     shown.includes(name)
       ? []
@@ -230,6 +232,8 @@ const UNUSED: Readonly<Record<keyof ResourceLayout, (resource: string) => string
     `"layout" names the columns of ${resource}'s table, and no table was written for it: that takes "list" under "web", and a resource that can be listed. The layout does nothing.`,
   details: (resource) =>
     `"layout" names what a record of ${resource} shows, and nothing that shows one was written for it: that takes "list" as "page" under "web", and a resource that can be listed. The layout does nothing.`,
+  detailsBlank: (resource) =>
+    `"layout" says what a record of ${resource} shows of a blank field, and nothing that shows one was written for it: that takes "list" as "page" under "web", and a resource that can be listed. The layout does nothing.`,
 };
 
 /**

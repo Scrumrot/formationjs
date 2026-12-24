@@ -185,6 +185,9 @@ export const printNode = (node: ElementNode): string => {
         ? `${open} />`
         : `${open}>${node.children.map(printNode).join("\n")}</${node.tag}>`;
     }
+    // Where one element is wanted, `printElement` puts the `<>` round it.
+    case "fragment":
+      return node.children.map(printNode).join("\n");
     case "text":
       return isPlainText(node.value) ? node.value : `{${tsString(node.value)}}`;
     case "expr":
@@ -306,6 +309,8 @@ const nodeRefs = (node: ElementNode): readonly string[] => {
         ...nodeRefs(node.then),
         ...(node.otherwise === undefined ? [] : nodeRefs(node.otherwise)),
       ];
+    case "fragment":
+      return node.children.flatMap(nodeRefs);
     case "text":
     case "comment":
       return [];

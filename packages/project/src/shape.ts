@@ -175,9 +175,23 @@ export type ResourceLayout = Readonly<{
   list?: readonly string[];
   /** The top-level fields one record read on its own shows, in order. One not named is not shown. */
   details?: readonly string[];
+  /**
+   * What becomes of a field that holds nothing, in one record read on its
+   * own: shown as not set, which is what it is left out, or not shown.
+   *
+   * One answer for the record and not one for each field. Somebody reading a
+   * record cannot see which rule a field was given: with some left out where
+   * they are blank and others said to be, a name that is missing means
+   * "blank" beside one that says so in words, or that nobody chose to show it.
+   */
+  detailsBlank?: DetailsBlank;
 }>;
 
-export const LAYOUT_KEYS = ["form", "given", "list", "details"] as const;
+export type DetailsBlank = "show" | "hide";
+
+export const DETAILS_BLANK: readonly DetailsBlank[] = ["show", "hide"];
+
+export const LAYOUT_KEYS = ["form", "given", "list", "details", "detailsBlank"] as const;
 export const FORM_SECTION_KEYS = ["title", "columns", "fields", "wide"] as const;
 
 /**
@@ -359,7 +373,7 @@ export const parseLayout = (
       value: undefined,
       problems: [
         invalid(
-          '"layout" must be an object: "form" for the sections of the resource\'s form, "given" for the fields its form is given and does not ask for, "list" for the columns of its table, "details" for what a record read on its own shows. Each may be left out.',
+          '"layout" must be an object: "form" for the sections of the resource\'s form, "given" for the fields its form is given and does not ask for, "list" for the columns of its table, "details" for what a record read on its own shows, "detailsBlank" for whether it shows a field that holds nothing. Each may be left out.',
           path,
           source,
         ),
@@ -374,6 +388,8 @@ export const parseLayout = (
   const given = named("given");
   const list = named("list");
   const details = named("details");
+  const blank = value["detailsBlank"];
+  const blankWrong = blank === undefined ? undefined : oneOf(DETAILS_BLANK)(blank);
   const problems = [
     ...unknownKeys(value, LAYOUT_KEYS, path, source),
     ...(form?.problems ?? []),
@@ -397,6 +413,9 @@ export const parseLayout = (
     ...(given?.problems ?? []),
     ...(list?.problems ?? []),
     ...(details?.problems ?? []),
+    ...(blankWrong === undefined
+      ? []
+      : [invalid(`"detailsBlank" ${blankWrong}`, [...path, "detailsBlank"], source)]),
   ];
 
   return {
@@ -408,6 +427,7 @@ export const parseLayout = (
             given: given?.value,
             list: list?.value,
             details: details?.value,
+            detailsBlank: blank as DetailsBlank | undefined,
           }) as ResourceLayout),
     problems,
   };

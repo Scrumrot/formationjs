@@ -64,6 +64,14 @@ export type TemplateRecord = Readonly<{
    * It is what makes them again, for an upgrade that has to merge (`--from`).
    */
   version?: string;
+  /**
+   * The range of `@formationjs/cli` the template's `package.json` was written
+   * with. What the project names now is the project's; this is what makes the
+   * template's text again, and what an upgrade writes it with unless it is
+   * told another. Absent where the template has no such line (a project in
+   * Rust), and in a record made before this was kept.
+   */
+  cli?: string;
   /** The name the template's files were written with, which the project's package may have changed since. */
   name: string;
   /**
@@ -96,14 +104,15 @@ const paths = (value: unknown): Readonly<Record<string, string>> | undefined =>
 const templateIn = (value: unknown): TemplateRecord | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
 
-  const { id, version, name, files } = value as Readonly<
-    Partial<Record<"id" | "version" | "name" | "files", unknown>>
+  const { id, version, cli, name, files } = value as Readonly<
+    Partial<Record<"id" | "version" | "cli" | "name" | "files", unknown>>
   >;
 
   return typeof name === "string"
     ? {
         ...(typeof id === "string" ? { id } : {}),
         ...(typeof version === "string" ? { version } : {}),
+        ...(typeof cli === "string" ? { cli } : {}),
         name,
         files: strings(files) ?? [],
       }

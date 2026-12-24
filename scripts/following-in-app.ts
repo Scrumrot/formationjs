@@ -4,6 +4,9 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { Audit, Caller, Following, Identify, Repositories } from "../src/app";
 import { createApp, memoryRepositories } from "../src/app";
+import { listen } from "../src/listen";
+import { createMessageClient } from "../src/resources/messages/client";
+import { LOCAL } from "../src/settings";
 
 // Whether a list that is followed is kept to its rules, asked of an app as it
 // was created and then given messages in threads. `scripts/golden-app.mjs` puts
@@ -21,11 +24,17 @@ const THREAD = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
 const NOTHING = ":\n\n";
 
 // Whether reads are put on record is the config's to say, and the examples do not all
-// say the same.
-const { server } = JSON.parse(
+// say the same. So is whether a write ends the wait of whoever follows the messages: a
+// message is not every caller's, so the list keeps to its turn unless it asks by name.
+const { server, resources } = JSON.parse(
   readFileSync(new URL("../formation.config.json", import.meta.url), "utf8"),
-) as Readonly<{ server: Readonly<{ audit?: string }> }>;
+) as Readonly<{
+  server: Readonly<{ audit?: string }>;
+  resources: readonly Readonly<{ schema: string; wake?: unknown }>[];
+}>;
 const READS_KEPT = server.audit === "reads-and-writes";
+const WOKEN =
+  resources.find(({ schema }) => schema === "schemas/message.json")?.wake === "shows-writes";
 
 /** A message made some seconds from a moment, under a key that sorts as it is numbered. */
 const message = (id: number, stamp: number): Message => ({
@@ -47,6 +56,9 @@ const following = (
     .sort((left, right) => (left.place < right.place ? -1 : 1))
     .map(({ one }) => one);
 
+/** When everything that needs no waiting has happened. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
 const started = (
   given: Readonly<{ audit?: Audit; messages?: () => readonly Message[]; now?: () => number }> = {},
 ) => {
@@ -62,11 +74,15 @@ const started = (
   );
   const waits = new Set<Readonly<{ milliseconds: number; go: () => void }>>();
   const allowed = { turns: 0 };
-  const isTurn = (milliseconds: number): boolean => milliseconds < 60_000;
+  const begun = { turns: 0 };
+  const isTurn = (milliseconds: number): boolean => milliseconds >= 1_000 && milliseconds < 60_000;
+  // What is waited before a look of its own, by a connection that heard of a write.
+  const isLook = (milliseconds: number): boolean => milliseconds < 1_000;
   const given_: Following = {
     ...(given.now === undefined ? {} : { now: given.now }),
     wait: (milliseconds, signal) =>
       new Promise((resolve) => {
+        if (isTurn(milliseconds)) begun.turns += 1;
         if (isTurn(milliseconds) && allowed.turns > 0) {
           allowed.turns -= 1;
 
@@ -131,9 +147,27 @@ const started = (
       if (next === undefined) allowed.turns += 1;
       else next.go();
     },
+    /** How many turns have been waited for. */
+    begun: () => begun.turns,
+    /**
+     * Lets every connection that heard of a write look for what is new, once each has
+     * come to wait for it, and says how many there were.
+     */
+    wake: async (): Promise<number> => {
+      await settled();
+
+      const looks = [...waits].filter(({ milliseconds }) => isLook(milliseconds));
+
+      looks.forEach(({ go }) => go());
+      await settled();
+
+      return looks.length;
+    },
     /** Ends the life of every connection. */
     end: () =>
-      [...waits].filter(({ milliseconds }) => !isTurn(milliseconds)).forEach(({ go }) => go()),
+      [...waits]
+        .filter(({ milliseconds }) => !isTurn(milliseconds) && !isLook(milliseconds))
+        .forEach(({ go }) => go()),
   };
 };
 
@@ -170,6 +204,117 @@ describe("a list that is followed", () => {
     turn();
     expect(await stream.next()).toContain('"body":"Shown"');
   });
+
+  /** Two people with a thread each, and what one of them says in theirs, over the routes. */
+  const conversing = async () => {
+    const app = started();
+    const { memory, caller } = app;
+    const saying = async (subject: string) => {
+      const created = await memory.threads.create(subject, {
+        subject: "A thread",
+        members: [subject],
+      });
+
+      if (created.kind !== "created") throw new Error(created.kind);
+
+      return async (body: string): Promise<void> => {
+        const before = caller.now;
+
+        caller.now = { ...READER, subject };
+
+        const answer = await app.app.request("/messages", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ threadId: created.record.id, body }),
+        });
+
+        caller.now = before;
+        expect(answer.status).toBe(201);
+      };
+    };
+
+    return { ...app, mine: await saying("a reader"), theirs: await saying("a stranger") };
+  };
+
+  // As the project is: `"follow": true` on a list whose records are not every caller's.
+  it.skipIf(WOKEN)(
+    "is asked for at its turn and at no other time, whatever this process stores",
+    async () => {
+      const { open, turn, wake, begun, asked, mine, theirs } = await conversing();
+      const stream = await open();
+      const heard: (string | undefined)[] = [];
+
+      await stream.next();
+
+      const next = stream.next().then((text) => heard.push(text));
+
+      await mine("One");
+      await theirs("Hidden");
+      // Nobody was told, so nobody waits to look.
+      expect(await wake()).toBe(0);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(heard).toEqual([]);
+      expect(begun()).toBe(1);
+      turn();
+      await next;
+      expect(heard).toHaveLength(1);
+      expect(heard[0]).toContain('"body":"One"');
+      expect(heard[0]).not.toContain("Hidden");
+      expect(asked).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  // The two after this are of the same list having asked: `"wake": "shows-writes"`.
+  it.runIf(WOKEN)(
+    "sends a message this process stored before the next turn, and leaves the turn as it was",
+    async () => {
+      const { open, turn, wake, begun, asked, mine } = await conversing();
+      const stream = await open();
+
+      await stream.next();
+
+      const next = stream.next();
+
+      await mine("One");
+      await settled();
+      // Not yet: a burst would have the database asked once for each.
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(await wake()).toBe(1);
+      expect(await next).toContain('"body":"One"');
+      expect(asked).toHaveBeenCalledTimes(2);
+
+      const rest = stream.next();
+
+      await settled();
+      // The wait that was begun before it, and no other.
+      expect(begun()).toBe(1);
+      turn();
+      expect(await rest).toBe(NOTHING);
+    },
+  );
+
+  it.runIf(WOKEN)(
+    "gives no sign of a message that is not the caller's, before the turn or in it",
+    async () => {
+      const { open, turn, wake, begun, asked, theirs } = await conversing();
+      const stream = await open();
+      const heard: (string | undefined)[] = [];
+
+      await stream.next();
+
+      const next = stream.next().then((text) => heard.push(text));
+
+      await theirs("Hidden");
+      expect(await wake()).toBe(1);
+      // It was looked for, and nothing was said.
+      expect(asked).toHaveBeenCalledTimes(2);
+      expect(heard).toEqual([]);
+      expect(begun()).toBe(1);
+      turn();
+      await next;
+      expect(heard).toEqual([NOTHING]);
+    },
+  );
 
   it.each([
     { who: "a caller whose token has expired", then: { kind: "anonymous" } },
@@ -265,6 +410,73 @@ describe("a list that is followed", () => {
     await stream.next();
     end();
     expect(await stream.next()).toBeUndefined();
+  });
+
+  // What `src/server.ts` does when it is told to stop, over connections: the lines
+  // `sync` gives for it, and then the server's own close, which waits for whatever is
+  // being answered for as long as a request is given.
+  it("is closed in order and at once by a process that is stopping", async () => {
+    const leaving = new AbortController();
+    const listening = await listen(
+      createApp(
+        memoryRepositories(),
+        undefined,
+        async () => READER,
+        () => undefined,
+        {
+          leaving: leaving.signal,
+        },
+      ),
+      LOCAL,
+    );
+    const readers = await Promise.all(
+      [1, 2, 3].map(async () => {
+        const answer = await fetch(`http://127.0.0.1:${listening.port}/messages`, {
+          headers: { accept: "text/event-stream" },
+        });
+
+        return answer.body?.getReader();
+      }),
+    );
+
+    await Promise.all(readers.map((reader) => reader?.read()));
+
+    const began = performance.now();
+
+    leaving.abort();
+
+    const closing = listening.close();
+    // To the end, which is an end and not a connection that broke: that would reject.
+    const toTheEnd = async (reader: (typeof readers)[number]): Promise<boolean> =>
+      (await reader?.read())?.done === true || toTheEnd(reader);
+
+    expect(await Promise.all(readers.map(toTheEnd))).toEqual([true, true, true]);
+    await closing;
+    // Left open they are waited for, for `requestTimeout`, which is half a minute.
+    expect(performance.now() - began).toBeLessThan(LOCAL.requestTimeout / 3);
+  });
+
+  it("is given up by the client when it has gone silent", async () => {
+    const silences: number[] = [];
+    const cancelled = vi.fn();
+    // Open, and nothing more ever comes: a proxy that lost the service, and did not say.
+    const client = createMessageClient({
+      url: "/messages",
+      fetch: async () =>
+        new Response(new ReadableStream({ cancel: cancelled }), {
+          headers: { "content-type": "text/event-stream" },
+        }),
+      wait: async (milliseconds) => {
+        silences.push(milliseconds);
+      },
+    });
+
+    expect(await client.follow({ after: "a place" }, () => undefined)).toEqual({
+      kind: "cut",
+      after: "a place",
+    });
+    expect(silences).toEqual([20_000]);
+    expect(cancelled).toHaveBeenCalledOnce();
   });
 
   it("is not opened by a HEAD", async () => {

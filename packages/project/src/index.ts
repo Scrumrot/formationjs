@@ -1,4 +1,4 @@
-export type { ProjectConfig, ResourceEntry, ServerConfig, WebConfig } from "./config.js";
+export type { ProjectConfig, ResourceEntry, ServerConfig, Wake, WebConfig } from "./config.js";
 export {
   CONFIG_FILE,
   DEFAULT_OUT,
@@ -7,6 +7,7 @@ export {
   ROOT_KEYS,
   SERVER_KEYS,
   STARTER_ACCESS,
+  WAKES,
   WEB_KEYS,
   identifiesCallers,
   parseConfig,
@@ -17,7 +18,7 @@ export {
 } from "./config.js";
 
 export type { FormSectionConfig, ResourceLayout, ThemeConfig } from "./shape.js";
-export { FORM_SECTION_KEYS, LAYOUT_KEYS } from "./shape.js";
+export { DETAILS_BLANK, FORM_SECTION_KEYS, LAYOUT_KEYS } from "./shape.js";
 
 export { packageNameProblem } from "./package-name.js";
 

@@ -147,11 +147,39 @@ describe("a list page's state", () => {
     const source = flat(written());
 
     expect(source).toContain(
-      "form.reset(); change({ editing: { open: true, record: undefined } });",
+      "form.reset(); setView((held) => ({ ...held, editing: { open: true, record: undefined, opening: held.editing.opening + 1 }, }));",
     );
     expect(source).toContain(
-      "form.reset(visitValuesFrom(record)); change({ editing: { open: true, record } });",
+      "form.reset(visitValuesFrom(record)); setView((held) => ({ ...held, editing: { open: true, record, opening: held.editing.opening + 1 }, }));",
     );
+  });
+
+  // A save answered after its dialog was cancelled and the form opened on
+  // another record shut that one, over whatever had been typed in it.
+  it("shuts the dialog a save was made in, and not one opened since", () => {
+    const source = flat(written());
+
+    expect(source).toContain(
+      "editing: Readonly<{ open: boolean; record: VisitWire | undefined; opening: number }>;",
+    );
+    expect(source).toContain("editing: { open: false, record: undefined, opening: 0 },");
+    expect(source).toContain("const { record, opening } = view.editing;");
+    expect(source).toContain(
+      "editing: held.editing.opening === opening ? { ...held.editing, open: false } : held.editing, asked: { ...held.asked }, loading: true,",
+    );
+    // Noted before the request is made, and not as its answer arrives.
+    expect(source.indexOf("opening } = view.editing;")).toBeLessThan(
+      source.indexOf("await client.create(data)"),
+    );
+    // Whichever of the two a page can do.
+    expect(flat(written({ list: everything.list, create: everything.create }))).toContain(
+      "const { opening } = view.editing; const reply = await client.create(data);",
+    );
+    expect(flat(written({ list: everything.list, update: everything.update }))).toContain(
+      "const { record, opening } = view.editing;",
+    );
+    // No version to learn, so no save to count as typing.
+    expect(source).not.toMatch(/\bsent\b/);
   });
 
   it("creates where the form was opened on nothing, and replaces where it was opened on a record", () => {
@@ -201,7 +229,7 @@ describe("a list page whose form is given some of its fields", () => {
 
   it("reads them off the record the form is opened on", () => {
     expect(source).toContain(
-      "change({ editing: { open: true, record, given: visitGivenFrom(record) } });",
+      "editing: { open: true, record, opening: held.editing.opening + 1, given: visitGivenFrom(record) },",
     );
     expect(source).toContain("type VisitGiven, visitGivenFrom");
   });
@@ -226,7 +254,7 @@ describe("a list page whose form is given some of its fields", () => {
 
     // Else a save would put back what somebody had moved.
     expect(answering).toContain(
-      "...(behind && !form.edited ? { given: visitGivenFrom(answered.record) } : {}),",
+      "...(behind && !theirs ? { given: visitGivenFrom(answered.record) } : {}),",
     );
   });
 });
@@ -1239,7 +1267,7 @@ describe("a list page that holds one record up to be read", () => {
 
   it("puts the record away when the form is opened from it", () => {
     expect(viewing).toContain(
-      "editing: { open: true, record }, viewing: { ...held.viewing, open: false }, }));",
+      "editing: { open: true, record, opening: held.editing.opening + 1 }, viewing: { ...held.viewing, open: false }, }));",
     );
   });
 
@@ -1262,7 +1290,9 @@ describe("a list page that holds one record up to be read", () => {
 
   it("has nothing about it where no component for one record was written", () => {
     expect(written()).not.toContain("viewing");
-    expect(written()).toContain("change({ editing: { open: true, record } });");
+    expect(written()).toContain(
+      "editing: { open: true, record, opening: held.editing.opening + 1 },\n    }));",
+    );
   });
 });
 
@@ -1459,7 +1489,7 @@ describe("a save that would undo somebody else's", () => {
     expect(source).toContain("version: answered.version,");
     // Once for each record the dialog opens on.
     expect(source).toContain("}, [client, opened]);");
-    expect(source).toContain("const { record, version, behind } = view.editing;");
+    expect(source).toContain("const { record, opening, version, behind } = view.editing;");
     expect(source).toContain(": await client.update(record.id, data, version);");
     // A create writes over nothing.
     expect(source).toContain("? await client.create(data)");
@@ -1468,14 +1498,15 @@ describe("a save that would undo somebody else's", () => {
   it("starts each edit with no version, so that one record's is never sent for another", () => {
     const source = written(kept);
 
-    const afresh = "version: undefined, behind: false, answered: undefined";
+    const afresh = "version: undefined, behind: false, answered: undefined, sent: false";
+    const again = "opening: held.editing.opening + 1";
 
     expect(source).toContain(
-      "editing: Readonly<{ open: boolean; record: VisitWire | undefined; version: string | undefined; behind: boolean; answered: Readonly<{ record: VisitWire; version: string | undefined }> | undefined }>;",
+      "editing: Readonly<{ open: boolean; record: VisitWire | undefined; opening: number; version: string | undefined; behind: boolean; answered: Readonly<{ record: VisitWire; version: string | undefined }> | undefined; sent: boolean }>;",
     );
-    expect(source).toContain(`editing: { open: false, record: undefined, ${afresh} },`);
-    expect(source).toContain(`change({ editing: { open: true, record: undefined, ${afresh} } });`);
-    expect(source).toContain(`change({ editing: { open: true, record, ${afresh} } });`);
+    expect(source).toContain(`editing: { open: false, record: undefined, opening: 0, ${afresh} },`);
+    expect(source).toContain(`editing: { open: true, record: undefined, ${again}, ${afresh} },`);
+    expect(source).toContain(`editing: { open: true, record, ${again}, ${afresh} },`);
   });
 
   it("puts the form on what is there now, where the row it opened on was behind and nothing was typed", () => {
@@ -1484,8 +1515,9 @@ describe("a save that would undo somebody else's", () => {
     expect(source).toContain(
       "const behind = JSON.stringify(answered.record) !== JSON.stringify(opened);",
     );
+    expect(source).toContain("const theirs = form.edited || sent;");
     expect(source).toContain(
-      "if (behind && !form.edited) form.reset(visitValuesFrom(answered.record));",
+      "if (behind && !theirs) form.reset(visitValuesFrom(answered.record));",
     );
     // Acted on once, with the form as it is when the answer comes.
     expect(source).toContain("}, [answered]);");
@@ -1494,7 +1526,7 @@ describe("a save that would undo somebody else's", () => {
   it("keeps what was typed over a row that was behind, and does not send it", () => {
     const source = written(kept);
 
-    expect(source).toContain("behind: behind && form.edited,");
+    expect(source).toContain("behind: behind && theirs,");
     expect(source).toContain(
       [
         "    if (record !== undefined && behind) {",
@@ -1504,6 +1536,26 @@ describe("a save that would undo somebody else's", () => {
     );
     // Before anything is sent.
     expect(source.indexOf("SAID.changed")).toBeLessThan(source.indexOf("await client.update("));
+  });
+
+  // Save pressed on a row that was behind, with nothing typed. Put on the
+  // newer record then, the form had left what was sent: a refusal was dropped
+  // as late, or wiped where it had come first, and the dialog said nothing.
+  it("counts a save made from the form as typing in it, whichever answer comes first", () => {
+    const source = written(kept);
+    const noted = "setView((held) => ({ ...held, editing: { ...held.editing, sent: true } }));";
+
+    expect(source).toContain("const { answered, sent } = view.editing;");
+    expect(source).toContain("const theirs = form.edited || sent;");
+    expect(source).toContain(noted);
+    // After the save that is not sent at all, and before the one that is. It
+    // is never taken back: the two answers come to the same in either order.
+    expect(source.indexOf("SAID.changed")).toBeLessThan(source.indexOf(noted));
+    expect(source.indexOf(noted)).toBeLessThan(source.indexOf("await client.update("));
+    // Only where the dialog starts and where each of the two ways opens it.
+    expect(source.split("sent: false")).toHaveLength(4);
+    // And with no create beside the update.
+    expect(written({ ...kept, create: undefined })).toContain(noted);
   });
 
   it("says so in the form where the record is no longer the one that was opened", () => {

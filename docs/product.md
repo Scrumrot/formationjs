@@ -1165,7 +1165,12 @@ then leaves alone for good):
   free placing. Layout is also built for shadcn/ui. A form can be given a field by the
   screen that draws it (`given`, 2026-12-23), for a record that belongs to another: it is
   a prop, sent and never asked for, and the list page then has no New. What one record
-  shows can be chosen (`details`). Not built: a theme for shadcn/ui,
+  shows can be chosen (`details`), and whether it shows what is blank (`detailsBlank`).
+  A form drawn on a screen of the app's own starts again for something new where it is
+  asked to (`startsAgain`), and its resource turns the client's answer into what the form
+  takes (`outcome.ts`). A module beside the app's pages maps each resource to what is
+  generated for it, typed exactly, for a screen that is no resource's own page
+  (`resource-map.tsx`). Not built: a theme for shadcn/ui,
   whose colours are the app's own stylesheet; a colour for a dark page given outright (it
   is worked out from the one colour, lightened until text in it reads); a layout for a
   nested value's own fields; sections in `details`, which is one list; the order of a page's filters.
@@ -1312,6 +1317,37 @@ question the registry already asks, and is listed there as `planned` before it i
   store are common where the contracts are. Each is a dependency named to the owner
   before it is added. Until then a project can run RTK Query's own generator over the
   `/openapi.json` every service publishes, and the README should say so. Not begun.
+- **A followed list that keeps to its turn** (from a review of 2026-12-23). Built. A
+  create ends the wait of every stream in its process, and each looks for what is new.
+  Where the resource has a record rule, the look is also made for whoever is not given the
+  record, and the time of their own next record can then show that one was written, though
+  never what or whose (§10). Any look made for a hidden write can find the follower's own
+  record, or be in the way of the look that would have, so no choice of when to look, or of
+  which looks to drop, takes the difference away. So a followed list whose `"records"` keep
+  a record from somebody who may list it (a `"read"` that is anything but `"all"`) is
+  generated with no wake: nothing is told, nothing looks early, and the text for it is not
+  written. A new record takes up to two seconds. A write makes nobody look, so one or a few
+  move nothing: the law holds bytes and moments alike for such a list at any speed of
+  statement, with a time for finding out who is calling, and with many followers at the
+  gate. A list that hides nothing is woken as before. One that hides records can ask for
+  the wake by a word that says what is traded (`"wake": "shows-writes"` beside
+  `"follow": true`), and every `sync` then says what can show
+  (`resource/follow-shows-writes`). `"wake": "never"` is the other way about. A key of its
+  own, and not more values of `follow`: a key that is yes or no beside some words is one
+  formation's own reader of schemas has no field for, and the config's schema is read by
+  it whole. At the gate a turn that waits goes before a look that waits, so writes to a
+  list that is woken do not put the turns of another list behind their looks, and a look
+  nobody needs any more is let go first, so that none piles up in a process that cannot
+  keep up. What is left is load, and it is not closed. A turn can wait for a statement
+  already under way, and what a write costs the database is everybody's to measure. And
+  where 200 records or more come within about half a minute, whoever is given them reads
+  a page after another, again each turn, through the same four places, so other
+  followers' turns come later by the time that takes: 40 milliseconds with 12 followers and
+  seconds with 198, for a file of 1,000. So a large import can show to somebody who is not
+  given it, as any heavy load on a shared service does. The law holds that limit too.
+  Putting later pages behind the turns removes nearly all of it and was not taken as it
+  stands: a later page is then never let in while turns wait. It would need a bound on
+  how long one waits. Not begun.
 
 MongoDB and DynamoDB were raised and set aside for now. What would decide them is the
 list: narrowing by a value or a range and ordering by a column are one `WHERE` and one
@@ -1341,7 +1377,7 @@ decision that has not been made.
   through, a body judged before whose the record is was asked, a write asked by the
   other write's rule, a list stored one longer than it may be, a row of a file not made
   for its sender) to see each caught. The messages there are also a list that is
-  followed, with ten faults of its own, so that a stream that kept its first caller, or
+  followed, with sixteen faults of its own, so that a stream that kept its first caller, or
   forgot the rule, or looked back too little, is caught as well.
   `laws/keeping.test.ts` holds every statement of projects made at random to having the
   clause, and the rule inside every question a write asks of what it names. `sync`
@@ -1351,9 +1387,7 @@ decision that has not been made.
   given. In a repository of a project's own the compiler holds one thing of a delete
   under a rule: a remove cannot say `removed` without the leave only `parting` gives.
   Asking first, of the record held, and deleting only that version stay the author's. What is not there: the same in Rust (`"api": "axum"`
-  refuses a project that states a rule or marks a field for the caller); pages that go
-  by a rule (buttons are drawn by `"access"` alone, and a write a rule refuses is the
-  `403` the page reports); a rule that goes
+  refuses a project that states a rule or marks a field for the caller); a rule that goes
   by anything but the caller's subject (a role, a unit, a group the provider vouches
   for), or by more than one step through another record; two issuers that vouch for one
   subject told apart (to a rule they are one caller); an answer that tells a shared
@@ -1479,10 +1513,25 @@ decision that has not been made.
 - **A list that is followed sends new records and nothing else, and only from
   TypeScript.** `"follow": true` on a resource whose records are stamped with the moment
   they were made offers its list as server-sent events: what it has, then each new record.
-  There is no bus and no notification behind it. The service asks the repository again every
+  No record is ever handed to a stream. The service asks the repository again every
   two seconds, as the caller, who is identified and asked for `"access"` afresh each time,
   so a stream keeps `"records"` by the clause every list has, and works over any repository
-  and any number of processes. Every pass begins again thirty seconds before what the last
+  and any number of processes. Where the list keeps no record from anybody, or asks by name
+  (`"wake": "shows-writes"`), a create in the same process ends that wait early, at
+  most ten times a second for a stream. What it says is that something was written and
+  nothing else, and a stream that then finds nothing for its caller sends nothing and
+  changes nothing, so the records a caller is sent are the same ones whatever was written
+  that is kept from them. When they come can differ, by a tenth of a second and what two
+  looks take: finding out who is calling, the wait for a place, and the statement. The law
+  runs each story twice, with the hidden writes and without, and holds the two to the byte
+  and the moment where statements are quick and to that bound where they are not. A list
+  that keeps records from some and does not ask has no wake, so none of that is about it:
+  the law holds it to the byte and the moment at every speed, for writes that nobody
+  following is given and for fewer than 200 records that others are. Past that it is
+  load: a file of 1,000 records moves the turns of a follower who is given none of them,
+  which the law holds as the limit it is (§9). Between processes nothing is
+  told, so there a record waits out the turn, and several processes change nothing about
+  what shows. Every pass begins again thirty seconds before what the last
   one had certainly seen, worked out from the stamps it read since the two clocks need not
   agree, and what was sent already is dropped. `laws/following.test.ts` holds that to its
   promise: every record seen within thirty seconds of its stamp is sent, once a connection.
@@ -1491,8 +1540,13 @@ decision that has not been made.
   arrival above; and promptness after a burst of more than 10,000 records, when a connection
   rests for about half a minute and does not remember them without end. Limits are per
   process and not per service: 200 streams of a resource, 6 of a caller, four statements in
-  flight. The service a project is created with does not yet close its streams in order when
-  it stops. Under Rust, `sync` refuses the key. No page formation writes uses it.
+  flight. `createApp` takes the signal that closes streams in order only where a list is
+  followed, and `src/server.ts` is written before one is, so `sync` gives the lines to add
+  (`project/follow-unclosed`). The client takes 20 seconds without a byte for a cut
+  connection, since a proxy may never say that the service is gone. Something is written
+  every two seconds while the process keeps up: with many streams and slow statements a turn
+  comes round every streams times statement time over four, which has to stay well under
+  those 20 seconds. Under Rust, `sync` refuses the key. No page formation writes uses it.
 - **Rust takes less than TypeScript does.** `--api axum` takes a schema document and not
   an authored Zod schema, writes a client, a form, a table or a page only where it is told
   to put them (`--web-out`: they are TypeScript, and have no place in a Rust module's

@@ -48,56 +48,58 @@ sent it with a token, in `Authorization: Bearer …`.
 
 <!-- formation:block what-is-here -->
 
-| Path                         | What it is                                                                 | Who owns it                         |
-| ---------------------------- | -------------------------------------------------------------------------- | ----------------------------------- |
-| `schemas/`                   | one schema per entity: the description everything follows from             | you                                 |
-| `formation.config.json`      | which schemas are resources, and what each is generated for                | you                                 |
-| `src/resources/<name>/`      | a resource in the service: types, validation, repository, routes, table    | generated, then you                 |
-| `src/resources/mod.rs`       | the resources' modules, declared                                           | generated                           |
-| `src/app.rs`                 | every resource mounted on one app, in memory or on Postgres                | generated                           |
-| `migrations/*.sql`           | how the database gets from one version of the schemas to next              | written once, yours                 |
-| `migrations/snapshot.json`   | the tables the last migration left behind                                  | formation: commit it, never edit it |
-| `src/main.rs`                | the entry point: database, migrations, listen                              | you                                 |
-| `src/database.rs`            | connecting to Postgres, and applying migrations                            | you                                 |
-| `src/auth.rs`                | how the server finds out who is calling: by a token, which it checks       | you                                 |
-| `src/settings.rs`            | where it listens and how long a request is given, from settings            | you                                 |
-| `src/timeout.rs`             | what happens to a request that takes too long                              | you                                 |
-| `src/listen.rs`              | serving connections: how long one has to ask, and how a stop goes          | you                                 |
-| `src/logging.rs`             | how what the server says about itself is written                           | you                                 |
-| `src/lib.rs`                 | the crate's modules                                                        | you                                 |
-| `.cargo/config.toml`         | what `cargo run` sets: this machine alone                                  | you                                 |
-| `tests/app.rs`               | the service as a whole, in memory and on Postgres                          | you                                 |
-| `Cargo.toml`                 | the crates the generated code uses, and why each feature is on             | you                                 |
-| `web/src/resources/<name>/`  | a resource in the app: client, form, table, pages                          | generated, then you                 |
-| `web/src/web/pages.tsx`      | every resource's page, and who each is shown to                            | generated                           |
-| `web/src/web/theme.ts`       | what the app looks like, from `theme` in the config                        | generated                           |
-| `web/src/web/App.tsx`        | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
-| `web/src/web/session.ts`     | who is looking, and what requests are sent with                            | you                                 |
-| `web/src/web/router.ts`      | which page an address is: the browser's own history, no library            | you                                 |
-| `web/src/web/main.tsx`       | the entry point: the theme, and the app put on the page                    | you                                 |
-| `web/src/web/mount.tsx`      | putting the app on the page, and the screen shown if it stops              | you                                 |
-| `web/index.html`             | the one page the browser is sent                                           | you                                 |
-| `web/vite.config.ts`         | the development server, the build, and where `/api` goes                   | you                                 |
-| `web/scripts/dev.mjs`        | `npm run dev`: the API, the app and somewhere to sign in, started together | you                                 |
-| `web/dev/identity.ts`        | a sign-in provider to develop against, and for nothing else                | you                                 |
-| `web/dev/serve-identity.ts`  | `npm run dev:identity`: that provider, started by itself                   | you                                 |
-| `web/src/web-server.ts`      | the deployed app's entry point: serve it, and hand `/api` on               | you                                 |
-| `web/src/front.ts`           | how: what each request is answered with, and under which policy            | you                                 |
-| `web/src/front-settings.ts`  | what the deployed app is told, and which headers are handed on             | you                                 |
-| `web/test/service.ts`        | the service as cargo built it, started for a test of the app               | you                                 |
-| `web/test/caller.ts`         | who a test of the app calls the service as, and what it is started knowing | you                                 |
-| `web/test/service.test.ts`   | that starting it says what to do, and does not wait, where it is not built | you                                 |
-| `web/test/web.test.tsx`      | the app in a browser's document, against the real service                  | you                                 |
-| `web/test/front.test.ts`     | what serves the app, asked over HTTP as a browser asks                     | you                                 |
-| `web/test/in-front.test.tsx` | the two joined: what serves the app, in front of the real service          | you                                 |
-| `web/test/sign-in.test.tsx`  | from the Sign in button to a page, and which token the service takes       | you                                 |
-| `web/package.json`           | the app's packages, and its scripts                                        | you                                 |
-| `Dockerfile`                 | the service as an image: the program and its migrations                    | you                                 |
-| `web/Dockerfile`             | what serves the app as an image: the built app and one program             | you                                 |
-| `compose.yaml`               | both images beside a real Postgres, migrations as their own step           | you                                 |
-| `.github/workflows/ci.yml`   | each half checked, known vulnerabilities in each, both images              | you                                 |
-| `deploy/kubernetes/`         | the project on a cluster: a base, and an overlay per place                 | you                                 |
-| `deploy/terraform/aws/`      | a cluster, a Postgres and a registry on AWS, for that base                 | you                                 |
+| Path                           | What it is                                                                 | Who owns it                         |
+| ------------------------------ | -------------------------------------------------------------------------- | ----------------------------------- |
+| `schemas/`                     | one schema per entity: the description everything follows from             | you                                 |
+| `formation.config.json`        | which schemas are resources, and what each is generated for                | you                                 |
+| `src/resources/<name>/`        | a resource in the service: types, validation, repository, routes, table    | generated, then you                 |
+| `src/resources/mod.rs`         | the resources' modules, declared                                           | generated                           |
+| `src/app.rs`                   | every resource mounted on one app, in memory or on Postgres                | generated                           |
+| `migrations/*.sql`             | how the database gets from one version of the schemas to next              | written once, yours                 |
+| `migrations/snapshot.json`     | the tables the last migration left behind                                  | formation: commit it, never edit it |
+| `src/main.rs`                  | the entry point: database, migrations, listen                              | you                                 |
+| `src/database.rs`              | connecting to Postgres, and applying migrations                            | you                                 |
+| `src/auth.rs`                  | how the server finds out who is calling: by a token, which it checks       | you                                 |
+| `src/settings.rs`              | where it listens and how long a request is given, from settings            | you                                 |
+| `src/timeout.rs`               | what happens to a request that takes too long                              | you                                 |
+| `src/listen.rs`                | serving connections: how long one has to ask, and how a stop goes          | you                                 |
+| `src/logging.rs`               | how what the server says about itself is written                           | you                                 |
+| `src/lib.rs`                   | the crate's modules                                                        | you                                 |
+| `.cargo/config.toml`           | what `cargo run` sets: this machine alone                                  | you                                 |
+| `tests/app.rs`                 | the service as a whole, in memory and on Postgres                          | you                                 |
+| `Cargo.toml`                   | the crates the generated code uses, and why each feature is on             | you                                 |
+| `web/src/resources/<name>/`    | a resource in the app: client, form, table, pages                          | generated, then you                 |
+| `web/src/web/pages.tsx`        | every resource's page, and who each is shown to                            | generated                           |
+| `web/src/web/resource-map.tsx` | each resource's form, details and client, for a screen of yours            | generated                           |
+| `web/src/web/theme.ts`         | what the app looks like, from `theme` in the config                        | generated                           |
+| `web/src/web/App.tsx`          | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
+| `web/src/web/session.ts`       | who is looking, and what requests are sent with                            | you                                 |
+| `web/src/web/router.ts`        | which page an address is: the browser's own history, no library            | you                                 |
+| `web/src/web/main.tsx`         | the entry point: the theme, and the app put on the page                    | you                                 |
+| `web/src/web/mount.tsx`        | putting the app on the page, and the screen shown if it stops              | you                                 |
+| `web/index.html`               | the one page the browser is sent                                           | you                                 |
+| `web/vite.config.ts`           | the development server, the build, and where `/api` goes                   | you                                 |
+| `web/scripts/dev.mjs`          | `npm run dev`: the API, the app and somewhere to sign in, started together | you                                 |
+| `web/dev/identity.ts`          | a sign-in provider to develop against, and for nothing else                | you                                 |
+| `web/dev/clients.ts`           | the scripts that may sign in to it by themselves, if any                   | you                                 |
+| `web/dev/serve-identity.ts`    | `npm run dev:identity`: that provider, started by itself                   | you                                 |
+| `web/src/web-server.ts`        | the deployed app's entry point: serve it, and hand `/api` on               | you                                 |
+| `web/src/front.ts`             | how: what each request is answered with, and under which policy            | you                                 |
+| `web/src/front-settings.ts`    | what the deployed app is told, and which headers are handed on             | you                                 |
+| `web/test/service.ts`          | the service as cargo built it, started for a test of the app               | you                                 |
+| `web/test/caller.ts`           | who a test of the app calls the service as, and what it is started knowing | you                                 |
+| `web/test/service.test.ts`     | that starting it says what to do, and does not wait, where it is not built | you                                 |
+| `web/test/web.test.tsx`        | the app in a browser's document, against the real service                  | you                                 |
+| `web/test/front.test.ts`       | what serves the app, asked over HTTP as a browser asks                     | you                                 |
+| `web/test/in-front.test.tsx`   | the two joined: what serves the app, in front of the real service          | you                                 |
+| `web/test/sign-in.test.tsx`    | from the Sign in button to a page, and which token the service takes       | you                                 |
+| `web/package.json`             | the app's packages, and its scripts                                        | you                                 |
+| `Dockerfile`                   | the service as an image: the program and its migrations                    | you                                 |
+| `web/Dockerfile`               | what serves the app as an image: the built app and one program             | you                                 |
+| `compose.yaml`                 | both images beside a real Postgres, migrations as their own step           | you                                 |
+| `.github/workflows/ci.yml`     | each half checked, known vulnerabilities in each, both images              | you                                 |
+| `deploy/kubernetes/`           | the project on a cluster: a base, and an overlay per place                 | you                                 |
+| `deploy/terraform/aws/`        | a cluster, a Postgres and a registry on AWS, for that base                 | you                                 |
 
 <!-- formation:end -->
 
@@ -198,6 +200,30 @@ provider on the machine it runs on and for no other
 ([Who is calling](#who-is-calling)), and is told nothing more than a deployed one is:
 which provider, what it is called there (`api`, unless `OIDC_AUDIENCE` says otherwise),
 and where the keys are.
+
+**A script signs in as itself**, with nobody at a browser. Name it in `dev.env` beside
+`formation.config.json` (make the file: only the provider reads it), on
+one line, with the roles it gets:
+
+```bash
+DEV_CLIENTS='[{"id":"nightly","secret":"development-only-nightly","roles":["maintainer"]}]'
+```
+
+Start `npm run dev` again, ask the provider for a token, and send it as a person's is sent:
+
+```bash
+curl http://localhost:9090/token -d grant_type=client_credentials \
+  -d client_id=nightly -d client_secret=development-only-nightly
+```
+
+The answer's `access_token` goes in an `Authorization: Bearer` header. The service checks
+it exactly as it checks a person's and takes the script to be `client:nightly`, a name
+nobody can sign in at the page under; the token also says `"gty": "client-credentials"`. No
+script can sign in until `dev.env` names one, and a request from a page in a browser is
+refused. This is the development provider's (`web/dev/clients.ts`) and is not deployed. The
+secret is in the repository and is worth nothing anywhere else, which is why it has to
+begin with `development-only-`. A real client, with a secret that is one, is made at the
+provider you deploy with, and is never named here.
 
 **With a real provider**, set these and `npm run dev` starts no provider of its own:
 

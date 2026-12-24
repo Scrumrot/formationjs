@@ -62,7 +62,7 @@ describe("the form", () => {
 
   it("is created outside React, so the hooks need no provider", () => {
     expect(source).toContain(
-      "export const sampleForm = createFormControl<SampleValues, unknown, SampleData>({",
+      "const sampleFormMade = createFormControl<SampleValues, unknown, SampleData>({",
     );
     expect(source).toContain("defaultValues: sampleInitialValues,");
     expect(source).not.toContain("FormProvider");
@@ -74,7 +74,7 @@ describe("the form", () => {
     // Working values are looser than the schema's input; this cast is the one
     // place the two are reconciled.
     expect(source).toContain(
-      "const resolver = zodResolver(sampleSchema) as unknown as Resolver< SampleValues, unknown, SampleData >;",
+      "const sampleFormResolver = zodResolver(sampleSchema) as unknown as Resolver< SampleValues, unknown, SampleData >;",
     );
   });
 
@@ -86,7 +86,7 @@ describe("the form", () => {
     // `useForm` resets any option it is not given; without these the module's
     // form would lose its resolver the first time the component rendered.
     expect(source).toContain(
-      "useForm<SampleValues, unknown, SampleData>({ formControl: sampleForm.formControl, resolver, mode: MODE, });",
+      "useForm<SampleValues, unknown, SampleData>({ formControl: sampleForm.formControl, resolver: sampleFormResolver, mode: MODE, });",
     );
   });
 
@@ -218,7 +218,7 @@ describe("a form with no controls at all", () => {
   const source = moduleFor([field(["meta"], { kind: "unsupported", reason: "no shape" })]);
 
   it("still exports a form and its handle", () => {
-    expect(source).toContain("export const sampleForm = createFormControl<");
+    expect(source).toContain("export const sampleForm: typeof sampleFormMade = {");
     expect(source).toContain("export const useSampleForm = (): FormHandle =>");
     expect(source).not.toContain("useController");
   });
@@ -237,6 +237,14 @@ describe("what a submit was answered with", () => {
     );
     // The same type the field hook looks for.
     expect(source).toContain('if (fieldState.error?.type === "server") untyped.clearErrors(path);');
+  });
+
+  it("is dropped where the form was reset since, by its own reset or by a component's", () => {
+    expect(source).toContain("const outcome = await unlessReset(begun, () =>");
+    expect(source).toContain("sampleFormResets.count += 1; sampleFormMade.reset(...to);");
+    expect(source).toContain(
+      "formControl: { ...sampleFormMade.formControl, reset: sampleFormReset },",
+    );
   });
 
   it("files a list before a row of it, so the row's is not overwritten", () => {
@@ -328,9 +336,19 @@ describe("a form that is given some of its fields", () => {
   });
 
   it("takes them where it is drawn and again where it is submitted", () => {
-    expect(source).toContain("export const useSampleForm = (given?: SampleGiven): FormHandle =>");
-    expect(source.split("if (given !== undefined) holdGiven(given);")).toHaveLength(3);
+    expect(source).toContain(
+      "export const useSampleForm = (given?: SampleGiven, startsAgain = false): FormHandle =>",
+    );
+    expect(source.split("holdGiven(given);")).toHaveLength(3);
     expect(source).toContain("[given?.threadId, given?.source, given?.internal, given?.tags]");
+  });
+
+  // What it does is run in `examples/golden` (`given-form.test.tsx`), under
+  // every state library. Here: that nothing is emptied that nobody asked for.
+  it("empties itself for something new only where whoever draws it asked", () => {
+    expect(source).toMatch(/const now = JSON\.stringify\(given\);/);
+    expect(source).toMatch(/if \(startsAgain && other\) \S+\.reset\(/);
+    expect(source.split("startsAgain")).toHaveLength(3);
   });
 
   it("looks for an error under every name in a given group, one called ref too", () => {
@@ -349,5 +367,72 @@ describe("a form that is given some of its fields", () => {
     expect(written({ given: [] })).toEqual(written({}));
     expect(written({}).binding).not.toHaveProperty("given");
     expect(written({}).files[0]?.content).not.toMatch(/given\b.*=>|holdGiven|withGiven/i);
+  });
+});
+
+// The module imports the schema under the name its author exported it by, and
+// one that also declares that name does not compile. All four of these
+// were constants here, and a password reset's schema is called the first.
+describe("a schema exported under a name the module might have used", () => {
+  /** What the module declares at its top level, which is what an import can be in the way of. */
+  const declaredIn = (source: string): readonly string[] =>
+    [...source.matchAll(/^(?:export )?(?:const|function|type) (\w+)/gm)].map(
+      (match) => match[1] ?? "",
+    );
+  const moduleOf = (schemaExport: string): string => {
+    const form: FormIR = { name: "Sample", fields: kitchenSink, diagnostics: [] };
+
+    return (
+      reactHookFormAdapter({ form, schemaModule: "schema", schemaExport }).files[0]?.content ?? ""
+    );
+  };
+
+  it.each(["reset", "made", "resets", "resolver"])(
+    "declares nothing called %s beside it",
+    (name) => {
+      const source = moduleOf(name);
+
+      expect(source).toContain(`import { ${name} } from "./schema";`);
+      expect(declaredIn(source)).not.toContain(name);
+    },
+  );
+
+  it("names what it holds beside the form after the form, as the form is named", () => {
+    expect(declaredIn(moduleOf("sampleSchema"))).toEqual(
+      expect.arrayContaining([
+        "sampleForm",
+        "sampleFormMade",
+        "sampleFormReset",
+        "sampleFormResets",
+        "sampleFormResolver",
+        "sampleFormUnfinished",
+      ]),
+    );
+  });
+});
+
+// Half a number ("3e", a lone "-") is text of its control's own, and the form's
+// values are what they were. What it does is run in `examples/golden`
+// (`given-form.test.tsx` and `resource-map.test.tsx`), under every state
+// library. Here: that it is counted, and only by a form that has a number.
+describe("a number that is begun and not finished", () => {
+  it("is counted, so that a save still out is told somebody has typed on", () => {
+    const source = moduleFor(kitchenSink).replace(/\s+/g, " ");
+
+    expect(source).toContain(
+      'if (parsed === "unfinished") sampleFormUnfinished.count += 1; else change(stored);',
+    );
+    expect(source).toContain(
+      "begun === sampleFormResets.count && halfTyped === sampleFormUnfinished.count && sameValues(sent, sampleForm.getValues()),",
+    );
+  });
+
+  it("is not looked for in a form with no number to type", () => {
+    const source = moduleFor([field(["title"], { kind: "string" })]);
+
+    expect(source).toContain(
+      "begun === sampleFormResets.count && sameValues(sent, sampleForm.getValues()),",
+    );
+    expect(source).not.toMatch(/unfinished|halfTyped/i);
   });
 });

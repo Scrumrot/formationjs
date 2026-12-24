@@ -40,6 +40,12 @@ export const FIRST_OF_GIVEN = "firstOfGiven";
 /** The function that takes the values as they are now. Each adapter writes its own (see `givenHook`). */
 export const HOLD_GIVEN = "holdGiven";
 
+/**
+ * The form hook's second parameter, and the form's prop of the same name:
+ * whether the form is blank each time it is drawn or given something else.
+ */
+export const STARTS_AGAIN = "startsAgain";
+
 /** The given fields' names, as the source of a list. */
 export const givenNames = (input: StateAdapterInput): string =>
   `[${givenOf(input)
@@ -141,9 +147,10 @@ const ${FIRST_OF_GIVEN} = (
 };
 
 /**
- * The form hook's part in it: its parameter, the lines that take the values
+ * The form hook's part in it: its parameters, the lines that take the values
  * while the form is on screen, and the line that takes them again as it is
- * submitted. All three are empty for a form that is given none.
+ * submitted. All three are empty for a form that is given none. `blank` is
+ * how each adapter's hook empties the form, which is the `reset` it returns.
  *
  * Taken in an effect so that a rule between a given field and a typed one
  * is asked with the right value while somebody types. Taken again at the
@@ -153,10 +160,27 @@ const ${FIRST_OF_GIVEN} = (
  *
  * The effect asks each value and not the object, which most callers write
  * where they draw the form and is a new one on every render.
+ *
+ * What was typed is kept when the values change, whatever holds the state,
+ * and is kept past the form itself, since the module outlives it. That is the
+ * rule for a caller who says nothing, because the other way round loses what
+ * somebody typed with nobody having asked for it. A caller who draws one form
+ * for one thread after another asks (`STARTS_AGAIN`), and the form is then
+ * blank as it is drawn and each time it is given something else.
+ *
+ * "Something else" is asked of the values as text, and not of the objects: a
+ * group written where the form is drawn is a new object on every render, and
+ * asked by identity it emptied the form at each keystroke. What two values
+ * that read the same differ in (one file and another) empties nothing, which
+ * is the side to be wrong on. What the form was last given is held by the
+ * component that draws it and not by the module, so that being drawn anew is
+ * being given something else, and being hidden and shown again is not.
  */
 export const givenHook = (
   input: StateAdapterInput,
   names: StateNames,
+  /** The statement that makes the form blank, in the adapter's own words. */
+  blank: string,
 ): Readonly<{ parameter: string; effect: string; submit: string }> => {
   const given = givenOf(input);
   const reads = given
@@ -167,12 +191,25 @@ export const givenHook = (
   return given.length === 0
     ? { parameter: "", effect: "", submit: "" }
     : {
-        parameter: `given?: ${names.givenType}`,
+        parameter: `given?: ${names.givenType}, ${STARTS_AGAIN} = false`,
         effect: `
+  // What this form was last given, as text: a group written where the form is
+  // drawn is a new object on every render, and says the same.
+  const last = useRef<string | undefined>(undefined);
+
   // The form hands its own; anyone else who takes this handle (a page, to
   // reset it) hands none, and changes nothing.
   useEffect(() => {
-    if (given !== undefined) ${HOLD_GIVEN}(given);
+    if (given === undefined) return;
+
+    const now = JSON.stringify(given);
+    const other = last.current !== now;
+
+    last.current = now;
+    ${HOLD_GIVEN}(given);
+    // Only where whoever draws the form asked for it. Otherwise what was
+    // typed stays, and is sent with what the form is given now.
+    if (${STARTS_AGAIN} && other) ${blank};
   }, [${reads}]);
 `,
         submit: `

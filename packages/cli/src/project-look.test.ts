@@ -471,7 +471,8 @@ describe("a form that is given fields, and a record whose details are chosen", (
       expect(form).not.toContain('path="taxId"');
       expect(form).not.toContain('path="address');
       expect(form).toContain("  given: SupplierGiven;");
-      expect(form).toContain("useSupplierForm(given)");
+      expect(form).toContain("useSupplierForm(given, startsAgain)");
+      expect(form).toContain("  startsAgain?: boolean;");
       // It has a place, and is not one that no section named.
       expect(said(result, "info").filter(([code]) => code === "project/layout-unplaced")).toEqual([
         [
@@ -526,6 +527,61 @@ describe("a form that is given fields, and a record whose details are chosen", (
       ["record.id", "record.taxId", "record.status", "record.email", "Company"].forEach((other) =>
         expect(details).not.toContain(other),
       );
+    }));
+
+  it("leaves out of a record what is blank where the layout says so, a section's title with it", () =>
+    inProject(async ({ synced }) => {
+      const plain = written(sound(await synced(laidOut(TWO_SECTIONS))), DETAILS);
+      const shown = sound(await synced(laidOut({ ...TWO_SECTIONS, detailsBlank: "show" })));
+      const hidden = sound(await synced(laidOut({ ...TWO_SECTIONS, detailsBlank: "hide" })));
+      const details = written(hidden, DETAILS);
+
+      // "show" is what nothing said means, to the byte.
+      expect(written(shown, DETAILS)).toBe(plain);
+      expect(plain).toContain("Not set");
+      expect(details).not.toContain("Not set");
+      expect(details).toContain("record.rating !== undefined");
+
+      // A section whose every field may be blank goes whole.
+      const extra = written(
+        sound(
+          await synced(
+            laidOut({
+              form: [{ title: "Extra", fields: ["taxId", "rating"] }],
+              detailsBlank: "hide",
+            }),
+          ),
+        ),
+        DETAILS,
+      );
+
+      expect(extra.slice(0, extra.indexOf("Extra")).replace(/\s+/g, " ")).toMatch(
+        /\(record\.taxId !== undefined && record\.taxId !== ""\) \|\| record\.rating !== undefined \? \( <Stack[^:?]*$/,
+      );
+      // What its schema says is always there is not asked about.
+      expect(details).not.toContain("record.name !== undefined");
+      // The table has a cell for every column whatever the details do.
+      expect(written(hidden, TABLE)).toBe(written(shown, TABLE));
+    }));
+
+  // For a screen of the app's own, whatever its form is given.
+  it("writes what turns the client's answer into the form's, where there are both", () =>
+    inProject(async ({ synced }) => {
+      const OUTCOME = FORM.replace(/[^/]+\/[^/]+$/, "outcome.ts");
+      const outcome = written(sound(await synced(laidOut(undefined))), OUTCOME);
+
+      expect(outcome).toContain("export const supplierOutcome = (");
+      expect(outcome).toContain('from "./client"');
+      expect(written(sound(await synced(laidOut({ given: ["taxId"] }))), OUTCOME)).toBe(outcome);
+
+      const formless = sound(
+        await synced((config) => ({
+          ...laidOut(undefined)(config),
+          web: { ui: "mui", list: "page" },
+        })),
+      );
+
+      expect(formless.files.find(({ path }) => path === OUTCOME)?.status).toBe("removed");
     }));
 });
 
@@ -756,7 +812,7 @@ describe("a layout for something that is not written", () => {
   it("is said and not refused: what a form is given and what a record shows, with neither written", async () => {
     expect(
       await unused((config) => {
-        const base = laidOut({ given: ["taxId"], details: ["name"] })(config);
+        const base = laidOut({ given: ["taxId"], details: ["name"], detailsBlank: "hide" })(config);
 
         return { ...base, web: { ui: "mui", list: "table" } };
       }),
@@ -770,6 +826,11 @@ describe("a layout for something that is not written", () => {
         "project/config-invalid",
         "resources.1.layout.details",
         '"layout" names what a record of Supplier shows, and nothing that shows one was written for it: that takes "list" as "page" under "web", and a resource that can be listed. The layout does nothing.',
+      ],
+      [
+        "project/config-invalid",
+        "resources.1.layout.detailsBlank",
+        '"layout" says what a record of Supplier shows of a blank field, and nothing that shows one was written for it: that takes "list" as "page" under "web", and a resource that can be listed. The layout does nothing.',
       ],
     ]);
   });

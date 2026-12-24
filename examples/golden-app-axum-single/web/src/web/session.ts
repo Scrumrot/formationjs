@@ -18,7 +18,11 @@ import type { Viewer } from "./pages";
 
 export type Session =
   /** Finding out who is looking. Nothing else is drawn until it is known. */
-  | Readonly<{ kind: "starting" }>
+  | Readonly<{
+      kind: "starting";
+      /** What is being waited for, where that is more than an answer on its way. */
+      said?: string;
+    }>
   /** Nobody is signed in, and the app is of no use until somebody is. */
   | Readonly<{
       kind: "signed-out";

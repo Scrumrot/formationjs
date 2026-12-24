@@ -273,18 +273,46 @@ const checked = z.preprocess(
   newPetSchema,
 ) as unknown as typeof newPetSchema;
 
-// ---- Form --------------------------------------------------------------------
+// ---- Submits -----------------------------------------------------------------
 
 /**
- * The formstand form. One per module, created at load: it outlives the
- * component, so a form that should start fresh each time it mounts calls
- * `newPetForm.reset()` on mount.
- *
- * Everything formstand offers hangs off this object — `setError` for a
- * verdict only the server knows, `useIsDirty(newPetForm)`, `diff()`,
- * the devtools panel.
+ * How many times the form has been reset. A submit notes it, and an answer
+ * that arrives under a later count is about what the form held before: it is
+ * dropped, and nothing of it is shown on what the form holds now.
  */
-export const newPetForm = createForm(checked, {
+const newPetFormResets = { count: 0 };
+
+/**
+ * How many times a number field has been left holding text that is not yet a
+ * number ("3e", a lone "-"). That text is the control's own, and the form's
+ * values do not have it: so this is what tells a save that is still out that
+ * somebody has typed on.
+ */
+const newPetFormUnfinished = { count: 0 };
+
+/** A section or a row, as opposed to a date or a file, which are objects too and are values. */
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether two of the form's values hold the same: a section or a row by what
+ * is in it, a date by its time, and a file by being that very file. What is
+ * missing and what is `undefined` are one blank.
+ */
+const sameValues = (one: unknown, other: unknown): boolean =>
+  Object.is(one, other) ||
+  (one instanceof Date && other instanceof Date
+    ? one.getTime() === other.getTime()
+    : Array.isArray(one) && Array.isArray(other)
+      ? one.length === other.length &&
+        one.every((row: unknown, index) => sameValues(row, other[index]))
+      : isGroup(one) &&
+        isGroup(other) &&
+        Object.keys({ ...one, ...other }).every((key) => sameValues(one[key], other[key])));
+
+// ---- Form --------------------------------------------------------------------
+
+const newPetFormMade = createForm(checked, {
   // The cast is deliberate. A form starts blank, and "blank" has no spelling in
   // the schema's input type for a required number or a required choice; the
   // working values admit `undefined` there and validation reports the gap.
@@ -293,6 +321,26 @@ export const newPetForm = createForm(checked, {
   // blank form is not a wall of red and a fixed mistake clears as it is typed.
   mode: "onTouched",
 });
+
+/**
+ * The formstand form. One per module, created at load: it outlives the
+ * component, so a form that should start fresh each time it mounts calls
+ * `newPetForm.reset()` on mount.
+ *
+ * Everything formstand offers hangs off this object — `setError` for a
+ * verdict only the server knows, `useIsDirty(newPetForm)`, `diff()`,
+ * the devtools panel. Its `reset` is formstand's, counted.
+ */
+export const newPetForm: typeof newPetFormMade = {
+  ...newPetFormMade,
+  reset: (...to) => {
+    newPetFormResets.count += 1;
+    newPetFormMade.reset(...to);
+    // formstand goes on saying "submitting" over a reset, for as long as
+    // anything is out. What is out is no longer this form's.
+    newPetFormMade.setSubmitting(false);
+  },
+};
 
 // formstand types a path against the schema's input, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
@@ -353,8 +401,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * `still` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: NewPetData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: NewPetData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: `reset(newPetValuesFrom(record))`
@@ -451,7 +508,10 @@ export const useNewPetNumber = (path: NewPetNumberPath): FieldHandle<string> => 
             : field.emptyValue;
 
       setTyped({ text, stored });
-      if (parsed.kind !== "invalid") field.setValue(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed.kind === "invalid") newPetFormUnfinished.count += 1;
+      else field.setValue(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -565,27 +625,55 @@ export const useNewPetForm = (): FormHandle => {
     edited,
     error,
     handleSubmit: (onValid) => (event) => {
+      const begun = newPetFormResets.count;
+      const halfTyped = newPetFormUnfinished.count;
+      const sent = newPetForm.getState().values;
+
       // formstand resolves rather than rejects when `onValid` throws, so that
       // its handler is safe to hand to a form. Rejecting here keeps a failed
       // save from passing in silence: it reaches the console and any error
       // reporting. To show it in the form, catch it in `onSubmit` and call
       // `newPetForm.setError("", message)`.
       void newPetForm
-        .handleSubmit(async (data) => {
-          // What a server said about the values before is not known of these:
-          // it is about to judge the whole of what it is sent, so an issue it
-          // does not name again is one it no longer has. Nothing of
-          // validation's is lost with it. This runs only for values the schema
-          // accepts, so the server's are the only errors there are.
-          untyped.clearErrors();
+        .handleSubmit(
+          async (data) => {
+            // What a server said about the values before is not known of these:
+            // it is about to judge the whole of what it is sent, so an issue it
+            // does not name again is one it no longer has. Nothing of
+            // validation's is lost with it. This runs only for values the schema
+            // accepts, so the server's are the only errors there are.
+            untyped.clearErrors();
 
-          // What the server found wrong, where it answered with anything,
-          // goes into formstand's own channel for it.
-          Object.entries(placedIssues(await onValid(data))).forEach(([path, message]) =>
-            untyped.setError(path, message),
-          );
-        })(event)
-        .then((result) => (result.kind === "error" ? Promise.reject(result.error) : undefined));
+            const outcome = await onValid(
+              data,
+              () =>
+                begun === newPetFormResets.count &&
+                halfTyped === newPetFormUnfinished.count &&
+                sameValues(sent, newPetForm.getState().values),
+            );
+
+            if (begun !== newPetFormResets.count) return;
+
+            // What the server found wrong, where it answered with anything,
+            // goes into formstand's own channel for it.
+            Object.entries(placedIssues(outcome)).forEach(([path, message]) =>
+              untyped.setError(path, message),
+            );
+          },
+          // formstand skips a submit while another is out, one the form was
+          // since reset from too. Where the form is not submitting, only such a
+          // one can be, and this one is sent.
+          { force: !newPetForm.getState().isSubmitting },
+        )(event)
+        .then((result) => {
+          // Said here and not left to formstand, which says it once nothing is
+          // out at all: one the form was reset from may still be.
+          if (result.kind !== "skipped" && begun === newPetFormResets.count) {
+            newPetForm.setSubmitting(false);
+          }
+
+          return result.kind === "error" ? Promise.reject(result.error) : undefined;
+        });
     },
     // Always told what to go back to. Handed values, formstand keeps them as
     // its new starting point, so a bare reset() after an edit would reopen the

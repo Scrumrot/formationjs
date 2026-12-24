@@ -57,11 +57,16 @@ appendFileSync(process.env.STARTED, \`\${process.argv[2] ?? "program"} \${proces
 setInterval(() => undefined, 1000);
 `;
 
-/** Stands in for a script that ends by itself: with 3, once the program under the builder is up. */
+/**
+ * Stands in for a script that ends by itself: with 3, once the program under
+ * the builder is up, and the provider too where a test waits for that one.
+ */
 const ENDS = `import { existsSync, readFileSync } from "node:fs";
 
 setInterval(() => {
-  if (existsSync(process.env.STARTED) && /^program /m.test(readFileSync(process.env.STARTED, "utf8"))) {
+  const up = existsSync(process.env.STARTED) ? readFileSync(process.env.STARTED, "utf8") : "";
+
+  if (["program", ...(process.env.ALSO ? [process.env.ALSO] : [])].every((name) => up.includes(name + " "))) {
     process.exit(3);
   }
 }, 100);
@@ -183,6 +188,29 @@ describe("npm run dev, as the web app's part writes it", () => {
     },
     90_000,
   );
+
+  it("starts the provider that believes everybody where no other is named, and only there", async () => {
+    const { OIDC_ISSUER: _named, ...shell } = process.env;
+    const run = async (told: Readonly<Record<string, string>>): Promise<readonly string[]> => {
+      const { folder, file } = await project("oidc");
+      const script = spawn(process.execPath, [join("scripts", "dev.mjs")], {
+        cwd: folder,
+        env: { ...shell, ...told, STARTED: file },
+        stdio: "ignore",
+      });
+
+      expect(
+        await new Promise<number | null>((ended) => {
+          script.once("exit", ended);
+        }),
+      ).toBe(3);
+
+      return started(file).map(({ what }) => what);
+    };
+
+    expect(await run({ ALSO: "provider" })).toContain("provider");
+    expect(await run({ OIDC_ISSUER: "https://login.example.com" })).not.toContain("provider");
+  }, 120_000);
 
   it("stops a script the same way in every layer", async () => {
     // From the comment that says what stopping is to the line that does it:

@@ -1,0 +1,52 @@
+{
+  "server": {
+    "api": "hono",
+    "client": "fetch",
+    "auth": "oidc",
+    "out": "resources",
+    "app": "app.ts"
+  },
+  "web": {
+    "state": "react-hook-form",
+    "ui": "mui@9",
+    "list": "page",
+    "app": "web/pages.tsx"
+  },
+  "resources": [
+    {
+      "schema": "../../../../schemas/topic.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in",
+        "delete": ["moderator", "member"]
+      },
+      "records": {
+        "read": "all",
+        "update": "members",
+        "delete": "owner"
+      }
+    },
+    {
+      "schema": "../../../../schemas/decision.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "layout": {
+        "given": ["topicId"],
+        "detailsBlank": "hide"
+      }
+    },
+    {
+      "schema": "../../../../schemas/estimate.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "layout": {
+        "given": ["topicId"],
+        "detailsBlank": "hide"
+      }
+    }
+  ]
+}

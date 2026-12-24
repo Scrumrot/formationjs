@@ -207,6 +207,28 @@ const checked = z.preprocess(
   deliverySchema,
 ) as unknown as typeof deliverySchema;
 
+// ---- Submits -----------------------------------------------------------------
+
+/** A section or a row, as opposed to a date or a file, which are objects too and are values. */
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether two of the form's values hold the same: a section or a row by what
+ * is in it, a date by its time, and a file by being that very file. What is
+ * missing and what is `undefined` are one blank.
+ */
+const sameValues = (one: unknown, other: unknown): boolean =>
+  Object.is(one, other) ||
+  (one instanceof Date && other instanceof Date
+    ? one.getTime() === other.getTime()
+    : Array.isArray(one) && Array.isArray(other)
+      ? one.length === other.length &&
+        one.every((row: unknown, index) => sameValues(row, other[index]))
+      : isGroup(one) &&
+        isGroup(other) &&
+        Object.keys({ ...one, ...other }).every((key) => sameValues(one[key], other[key])));
+
 // ---- Validation --------------------------------------------------------------
 
 // The whole schema is parsed on every change. That keeps cross-field rules
@@ -244,6 +266,12 @@ type DeliveryState = Readonly<{
   touched: Dict<true>;
   submitCount: number;
   submitting: boolean;
+  /**
+   * How many times the form has been reset. A submit notes it, and an answer
+   * that arrives under a later count is about what the form held before: it is
+   * dropped, and nothing of it is shown on what the form holds now.
+   */
+  resets: number;
   /** Stable React keys per list, so removing a row does not remount the ones after it. */
   rowIds: Dict<readonly string[]>;
   nextRowId: number;
@@ -255,7 +283,7 @@ type DeliveryState = Readonly<{
   removeRow: (path: DeliveryListPath, index: number) => void;
   reset: (values?: DeliveryValues) => void;
   submit: (
-    onValid: (data: DeliveryData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: DeliveryData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => Promise<void>;
 }>;
 
@@ -290,6 +318,7 @@ const idsFor = (ids: readonly string[] | undefined, length: number): readonly st
  */
 export const useDeliveryStore = create<DeliveryState>()((set, get) => ({
   ...idle(deliveryInitialValues),
+  resets: 0,
 
   setValue: (path, value) =>
     set((state) => {
@@ -351,10 +380,13 @@ export const useDeliveryStore = create<DeliveryState>()((set, get) => ({
       };
     }),
 
-  reset: (values = deliveryInitialValues) => set(idle(values)),
+  reset: (values = deliveryInitialValues) =>
+    set((state) => ({ ...idle(values), resets: state.resets + 1 })),
 
   submit: async (onValid) => {
-    const result = checked.safeParse(get().values);
+    const { values: sent, resets: begun } = get();
+    const result = checked.safeParse(sent);
+    const here = (): boolean => get().resets === begun;
 
     // Counting the attempt is what reveals errors on fields never visited.
     set((state) => ({ submitCount: state.submitCount + 1 }));
@@ -366,13 +398,16 @@ export const useDeliveryStore = create<DeliveryState>()((set, get) => ({
     // name again is one it no longer has.
     set({ submitting: true, serverErrors: {} });
     try {
-      const outcome = await onValid(result.data);
+      const outcome = await onValid(result.data, () => here() && sameValues(sent, get().values));
+
+      if (!here()) return;
 
       // What the server found wrong, where it answered with anything, beside
       // whatever `onValid` filed itself with `setFieldError`.
       set((state) => ({ serverErrors: { ...state.serverErrors, ...placedIssues(outcome) } }));
     } finally {
-      set({ submitting: false });
+      // Under a later count it is another submit's to say, or nobody's.
+      if (here()) set({ submitting: false });
     }
   },
 }));
@@ -426,8 +461,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * `still` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: DeliveryData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: DeliveryData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: `reset(deliveryValuesFrom(record))`

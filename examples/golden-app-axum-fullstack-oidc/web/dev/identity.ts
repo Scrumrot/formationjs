@@ -1,8 +1,17 @@
-import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  timingSafeEqual,
+  verify,
+} from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { text as wholeOf } from "node:stream/consumers";
+
+import type { DevClient } from "./clients";
 
 // An identity provider to develop against: enough of OpenID Connect for this
 // project's two halves to sign somebody in on one machine, with nothing
@@ -26,6 +35,10 @@ import { text as wholeOf } from "node:stream/consumers";
 //   /jwks                               the keys its tokens are signed with
 //   /logout                             forgets who you said you were
 //
+// A program with nobody at a browser signs in at `/token` alone, with a name and
+// a secret, if the project's `dev.env` names it (`./clients.ts`). As created it
+// names none, and `/token` then takes a code and nothing else.
+//
 // It keeps nothing. A code, and the cookie that remembers who signed in, are
 // each a signed statement it can check when it is handed back, so there is no
 // table of sessions to hold. Its keys are made when it starts: every token it
@@ -40,6 +53,8 @@ export type IdentitySettings = Readonly<{
   roles: readonly string[];
   /** How long a token is good for, in seconds. Short, to see what the app does when one runs out. */
   lifetime: number;
+  /** The programs that may sign in as themselves (`./clients.ts`). None, unless they are named. */
+  clients?: readonly DevClient[];
 }>;
 
 export type IdentityProvider = Readonly<{
@@ -60,6 +75,13 @@ type Answer = Readonly<{
 
 /** How long a code is good for, in seconds: the time it takes a browser to come back with it. */
 const CODE_LIFETIME = 60;
+
+/**
+ * What the `sub` of a program's token begins with. Nobody can sign in at the
+ * page under a name that does, so whoever reads one in a record of what was
+ * changed knows it was a program and which.
+ */
+export const CLIENT = "client:";
 
 /** The cookie that remembers who signed in, so that coming back does not ask again. */
 const REMEMBERED = "dev_identity";
@@ -318,8 +340,12 @@ const signedIn = (provider: Provider, form: URLSearchParams, now: number): Answe
 
   return problem !== undefined
     ? refusedPage(problem)
-    : sub === ""
-      ? refusedPage("A name is needed: it is who the service will take you to be.")
+    : sub === "" || sub.toLowerCase().startsWith(CLIENT)
+      ? refusedPage(
+          sub === ""
+            ? "A name is needed: it is who the service will take you to be."
+            : `A name that begins with "${CLIENT}" is a program's, and a program does not sign in here.`,
+        )
       : granted(
           provider,
           form,
@@ -337,9 +363,122 @@ const signedIn = (provider: Provider, form: URLSearchParams, now: number): Answe
 const refusedGrant = (error: string, description: string): Answer =>
   json(400, { error, error_description: description });
 
-const token = (provider: Provider, form: URLSearchParams, now: number): Answer => {
-  if (form.get("grant_type") !== "authorization_code") {
-    return refusedGrant("unsupported_grant_type", "Only authorization_code is given here.");
+/**
+ * An access token, for calling the service with. One shape, whoever it is for,
+ * so that the service checks a program's exactly as it checks a person's.
+ */
+const accessToken = (
+  provider: Provider,
+  who: Readonly<{ sub: unknown; roles: unknown; client: unknown }>,
+  now: number,
+  others: Claims = {},
+): string => {
+  const { lifetime, audience } = provider.settings;
+
+  return stated(
+    {
+      iss: provider.issuer,
+      sub: who.sub,
+      iat: now,
+      exp: now + lifetime,
+      aud: audience,
+      name: who.sub,
+      // What Keycloak says of a token for calling a service with, and
+      // which client it was issued to: the service reads both.
+      typ: "Bearer",
+      azp: who.client,
+      // Where Keycloak puts the roles somebody holds at one client, under
+      // that client's name, which is where the service looks unless it is
+      // told otherwise: the roles held at the service itself, and not the
+      // realm's, which are every service's at once.
+      resource_access: { [audience]: { roles: who.roles } },
+      ...others,
+    },
+    provider.key,
+    provider.kid,
+  );
+};
+
+/** Whether two texts are one, in a time that does not say how much of them is. */
+const same = (one: string, other: string): boolean => {
+  const digest = (value: string): Buffer => createHash("sha256").update(value).digest();
+
+  return timingSafeEqual(digest(one), digest(other));
+};
+
+/**
+ * A token for a program, which signs in as itself: the client-credentials
+ * grant. What it is given is what `dev.env` says it holds, and nothing in the
+ * request adds to that.
+ *
+ * Never to a page in a browser. A browser says which page a request comes from
+ * (`Origin`), and this provider is where any page the developer has open could
+ * reach it, with a secret that is written in a repository. So a request that
+ * says so is refused, and no answer here is one another origin may read.
+ */
+const clientToken = (
+  provider: Provider,
+  request: IncomingMessage,
+  form: URLSearchParams,
+  now: number,
+): Answer => {
+  const unread = (answered: Answer): Answer => ({
+    ...answered,
+    headers: { "content-type": "application/json", "cache-control": "no-store" },
+  });
+
+  if (request.headers.origin !== undefined) {
+    return unread(
+      refusedGrant("unauthorized_client", "A program signs in like this, and not a page."),
+    );
+  }
+
+  const named = (provider.settings.clients ?? []).find(({ id }) => id === form.get("client_id"));
+
+  // One answer for a name that is not there and for a secret that is wrong.
+  if (named === undefined || !same(form.get("client_secret") ?? "", named.secret)) {
+    return unread(
+      json(401, {
+        error: "invalid_client",
+        error_description: "dev.env names no client with this client_id and client_secret.",
+      }),
+    );
+  }
+
+  return unread(
+    json(200, {
+      token_type: "Bearer",
+      expires_in: provider.settings.lifetime,
+      access_token: accessToken(
+        provider,
+        { sub: `${CLIENT}${named.id}`, roles: named.roles, client: named.id },
+        now,
+        // Auth0's word for a token nobody is behind. The service does not
+        // read it: it is there for whoever does.
+        { gty: "client-credentials" },
+      ),
+    }),
+  );
+};
+
+const token = (
+  provider: Provider,
+  request: IncomingMessage,
+  form: URLSearchParams,
+  now: number,
+): Answer => {
+  const grant = form.get("grant_type");
+
+  if (grant === "client_credentials" && (provider.settings.clients ?? []).length > 0) {
+    return clientToken(provider, request, form, now);
+  }
+  if (grant !== "authorization_code") {
+    return refusedGrant(
+      "unsupported_grant_type",
+      grant === "client_credentials"
+        ? "Only authorization_code is given here: dev.env names no client."
+        : "Only authorization_code is given here.",
+    );
   }
 
   const code = believed(form.get("code") ?? "", provider.published, now);
@@ -362,7 +501,7 @@ const token = (provider: Provider, form: URLSearchParams, now: number): Answer =
     return refusedGrant("invalid_grant", "The code_verifier does not match the challenge.");
   }
 
-  const { lifetime, audience } = provider.settings;
+  const { lifetime } = provider.settings;
   const who = { iss: provider.issuer, sub: code["sub"], iat: now, exp: now + lifetime };
   const scope = text(code["scope"]);
 
@@ -370,23 +509,10 @@ const token = (provider: Provider, form: URLSearchParams, now: number): Answer =
     token_type: "Bearer",
     expires_in: lifetime,
     scope,
-    access_token: stated(
-      {
-        ...who,
-        aud: audience,
-        name: code["sub"],
-        // What Keycloak says of a token for calling a service with, and
-        // which client it was issued to: the service reads both.
-        typ: "Bearer",
-        azp: code["client_id"],
-        // Where Keycloak puts the roles somebody holds at one client, under
-        // that client's name, which is where the service looks unless it is
-        // told otherwise: the roles held at the service itself, and not the
-        // realm's, which are every service's at once.
-        resource_access: { [audience]: { roles: code["roles"] } },
-      },
-      provider.key,
-      provider.kid,
+    access_token: accessToken(
+      provider,
+      { sub: code["sub"], roles: code["roles"], client: code["client_id"] },
+      now,
     ),
     ...(scope.split(" ").includes("openid")
       ? {
@@ -410,22 +536,26 @@ const token = (provider: Provider, form: URLSearchParams, now: number): Answer =
   });
 };
 
-const discovery = (provider: Provider): Answer =>
-  json(200, {
+const discovery = (provider: Provider): Answer => {
+  // Said where it is so, and only there.
+  const programs = (provider.settings.clients ?? []).length > 0;
+
+  return json(200, {
     issuer: provider.issuer,
     authorization_endpoint: `${provider.issuer}/authorize`,
     token_endpoint: `${provider.issuer}/token`,
     jwks_uri: `${provider.issuer}/jwks`,
     end_session_endpoint: `${provider.issuer}/logout`,
     response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code"],
+    grant_types_supported: ["authorization_code", ...(programs ? ["client_credentials"] : [])],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"],
+    token_endpoint_auth_methods_supported: ["none", ...(programs ? ["client_secret_post"] : [])],
     subject_types_supported: ["public"],
     id_token_signing_alg_values_supported: ["RS256"],
     scopes_supported: ["openid"],
     authorization_response_iss_parameter_supported: true,
   });
+};
 
 const logout = (url: URL): Answer => {
   const back = url.searchParams.get("post_logout_redirect_uri") ?? "";
@@ -472,7 +602,7 @@ const answer = async (provider: Provider, request: IncomingMessage): Promise<Ans
     case "POST /authorize":
       return signedIn(provider, await formOf(request), now);
     case "POST /token":
-      return token(provider, await formOf(request), now);
+      return token(provider, request, await formOf(request), now);
     case "OPTIONS /token":
       return {
         status: 204,

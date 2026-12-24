@@ -39,6 +39,11 @@ export type SpendDecisionClientOptions = Readonly<{
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   /** Sent with every request, an `Authorization` header for one. A function is called per request. */
   headers?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);
+  /**
+   * How `follow` measures how long it has read nothing: a pause that ends early when
+   * its signal is aborted. Default: a timer. A test passes its own, and does not sleep.
+   */
+  wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
 }>;
 
 /**
@@ -75,10 +80,10 @@ export type SpendDecisionFollowEvent =
 /**
  * How following the list ended. `ended` is the service closing the connection in
  * order, as it does every quarter of an hour: call again at once. `cut` is the
- * connection failing, and `busy` the service having no room for another: call
- * again after a pause, of `retryAfter` seconds where there is one. `stopped` is
- * the signal that was passed in. `after` is the place to go on from, and is left
- * out where nothing was told and none was given.
+ * connection failing, or saying nothing for 20 seconds, and `busy` the service
+ * having no room for another: call again after a pause, of `retryAfter` seconds
+ * where there is one. `stopped` is the signal that was passed in. `after` is the
+ * place to go on from, and is left out where nothing was told and none was given.
  */
 export type SpendDecisionFollowReply =
   | Readonly<{ kind: "ended"; after?: string }>
@@ -171,9 +176,9 @@ export type SpendDecisionClient = Readonly<{
   /**
    * Follows the list: `onEvent` is called with each record it has, oldest first,
    * once with `current` when there are no more, and then with each new one,
-   * usually within about two seconds of its being stored. One call is one
-   * connection, and this resolves when it is over. Passed to `follow` again, the
-   * `after` it ended with goes on from there.
+   * usually within about two seconds of its being stored.
+   * One call is one connection, and this resolves when it is over. Passed to
+   * `follow` again, the `after` it ended with goes on from there.
    *
    * New records only. A record that was changed or deleted, or is no longer the
    * caller's, is not told: read the list again for those. On one connection a
@@ -487,6 +492,31 @@ const eventsIn = (
 // routes is that long, so what is sending it is something else.
 const MOST_HELD = 16_777_216;
 
+/** A pause that ends when its time is up or its signal is aborted, and leaves nothing behind. */
+const pause = (milliseconds: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, milliseconds);
+
+    signal.addEventListener("abort", done);
+  });
+
+// How long nothing is read, in milliseconds, before the connection is taken for
+// dead. The service writes something every 2 seconds, if only a comment, while
+// its process keeps up. Behind a proxy that lost the service and says nothing of
+// it, no more ever comes, and that is all there is to tell it from a list with
+// nothing new.
+//
+// A process asks 4 statements at a time for all its streams. With many streams and
+// slow statements a turn comes round every streams times statement time over
+// 4, which has to stay well under this: 200 streams at 40 milliseconds are 2 seconds,
+// and at 400 milliseconds are all 20.
+const FOLLOW_SILENCE = 20_000;
+
 /**
  * Reads a followed list to its end, telling each event as it comes.
  *
@@ -494,6 +524,10 @@ const MOST_HELD = 16_777_216;
  * would hold every one of them until the connection was over. Nothing more is read
  * until what was told has been dealt with, so whoever is slow is sent no more than
  * they can take.
+ *
+ * A read that brings nothing for `FOLLOW_SILENCE` ends it as a cut connection does.
+ * Only reading is timed, and not what `onEvent` takes over an event: that is the
+ * caller's own, and the service is not asked for more meanwhile.
  */
 const followedIn = (
   response: Response,
@@ -501,17 +535,24 @@ const followedIn = (
   begun: string | undefined,
   onEvent: (event: SpendDecisionFollowEvent) => void | Promise<void>,
   stopped: () => boolean,
+  wait: NonNullable<SpendDecisionClientOptions["wait"]>,
 ): Promise<SpendDecisionFollowReply> =>
   new Promise((resolve, reject) => {
     const decoder = new TextDecoder();
     const turn = async (held: string, after: string | undefined): Promise<void> => {
-      const chunk = await reader.read().then(
-        ({ done, value }) =>
-          done
-            ? ({ kind: "ended" } as const)
-            : ({ kind: "text", text: decoder.decode(value, { stream: true }) } as const),
-        () => ({ kind: "cut" }) as const,
-      );
+      const heard = new AbortController();
+      const chunk = await Promise.race([
+        reader.read().then(
+          ({ done, value }) =>
+            done
+              ? ({ kind: "ended" } as const)
+              : ({ kind: "text", text: decoder.decode(value, { stream: true }) } as const),
+          () => ({ kind: "cut" }) as const,
+        ),
+        wait(FOLLOW_SILENCE, heard.signal).then(() => ({ kind: "cut" }) as const),
+      ]);
+
+      heard.abort();
 
       if (stopped() || chunk.kind !== "text") {
         const kind = stopped() || chunk.kind === "text" ? "stopped" : chunk.kind;
@@ -757,7 +798,14 @@ export const createSpendDecisionClient = (
       try {
         return reader === undefined || !isEvents(reply.response)
           ? unexpected(reply.response)
-          : await followedIn(reply.response, reader, query.after, onEvent, stopped);
+          : await followedIn(
+              reply.response,
+              reader,
+              query.after,
+              onEvent,
+              stopped,
+              options.wait ?? pause,
+            );
       } finally {
         signal?.removeEventListener("abort", letGo);
         letGo();

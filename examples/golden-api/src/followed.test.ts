@@ -10,6 +10,7 @@ import {
   memoryRepositories as memoryForExpress,
 } from "../followed/express/src/app";
 import { appRoutes, memoryRepositories as memoryForFastify } from "../followed/fastify/src/app";
+import { createAlertHandlers } from "../followed/hono/src/alerts";
 import {
   createApp,
   memoryRepositories,
@@ -24,7 +25,7 @@ import type {
   Identify,
   Repositories,
 } from "../followed/hono/src/app";
-import { createMessageClient } from "../followed/hono/src/messages";
+import { createMessageClient, createMessageHandlers } from "../followed/hono/src/messages";
 import type { Message, MessageFollowEvent, SqlClient } from "../followed/hono/src/messages";
 import {
   createMemoryNoticeRepository,
@@ -50,13 +51,23 @@ import { listening, registered } from "./serving";
 // Which records are found by which turn is held for any order of writes in
 // `laws/following.test.ts`, and here only over a database.
 //
-// Nothing sleeps. A turn begins when a case lets it (`time`).
+// Nothing sleeps. A turn begins when a case lets it (`time`), and so does a look
+// before one, by a connection that heard of a new record. Where the times
+// themselves are what is asked about, the clock is the test's (`transcripts`).
+//
+// Three lists, for the three things a followed list can be. A message is not every
+// caller's, and its list says `"follow": true`: it is asked for at its turn and at no
+// other time, so that a write makes nobody look. An alert is not every caller's
+// either, and its list says `"wake": "shows-writes"` beside it: a write ends the wait
+// of whoever follows. A notice (`open`) is everybody's, and is woken without asking.
 
 const EVENTS = { accept: "text/event-stream" } as const;
 
 type Time = Readonly<{
   /** Lets the wait before the next turn end, now or as soon as it is begun. */
   turn: () => void;
+  /** Lets every connection that heard of a new record look for it, before its turn. */
+  wake: () => void;
   /** Ends the life of every connection that is open. */
   end: () => void;
   /** Settles when a wait is given up, which is how a connection ends. */
@@ -70,7 +81,10 @@ const time = (now?: () => number): Time => {
   const ended = new Set<() => void>();
   const over = new Promise<void>((resolve) => ended.add(resolve));
   const isTurn = ({ milliseconds }: Readonly<{ milliseconds: number }>): boolean =>
-    milliseconds < 60_000;
+    milliseconds >= 1_000 && milliseconds < 60_000;
+  const looks = { allowed: 0 };
+  const isLook = ({ milliseconds }: Readonly<{ milliseconds: number }>): boolean =>
+    milliseconds < 1_000;
 
   return {
     turn: () => {
@@ -79,7 +93,13 @@ const time = (now?: () => number): Time => {
       if (next === undefined) turns.allowed += 1;
       else next.go();
     },
-    end: () => [...waiting].filter((one) => !isTurn(one)).forEach(({ go }) => go()),
+    wake: () => {
+      const waits = [...waiting].filter(isLook);
+
+      if (waits.length === 0) looks.allowed += 1;
+      else waits.forEach(({ go }) => go());
+    },
+    end: () => [...waiting].filter((one) => !isTurn(one) && !isLook(one)).forEach(({ go }) => go()),
     over,
     following: {
       ...(now === undefined ? {} : { now }),
@@ -87,6 +107,11 @@ const time = (now?: () => number): Time => {
         new Promise((resolve) => {
           if (isTurn({ milliseconds }) && turns.allowed > 0) {
             turns.allowed -= 1;
+
+            return resolve();
+          }
+          if (isLook({ milliseconds }) && looks.allowed > 0) {
+            looks.allowed -= 1;
 
             return resolve();
           }
@@ -220,9 +245,16 @@ const streamed = (answer: Response): Stream => {
 
 const as = (caller: string): Readonly<{ authorization: string }> => ({ authorization: caller });
 
-/** Opens a stream of the messages, as somebody. */
-const followed = async (ask: Ask, caller: string, query = ""): Promise<Stream> =>
-  streamed(await ask(`/messages${query}`, { headers: { ...EVENTS, ...as(caller) } }));
+type Listed = "/messages" | "/alerts";
+
+/** Opens a stream of the messages, or of the alerts, as somebody. */
+const followed = async (
+  ask: Ask,
+  caller: string,
+  query = "",
+  list: Listed = "/messages",
+): Promise<Stream> =>
+  streamed(await ask(`${list}${query}`, { headers: { ...EVENTS, ...as(caller) } }));
 
 const post = async (ask: Ask, caller: string, path: string, body: unknown): Promise<string> => {
   const answer = await ask(path, {
@@ -250,22 +282,27 @@ const NOTHING = ":\n\n";
 describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, serve }) => {
   /** An app with a thread of Ada's and one of Eve's, and a way to ask it things. */
   const started = async (given: Partial<Given & { repositories: Repositories }> = {}) => {
-    const { turn, end, over, following } = time();
+    const { turn, wake, end, over, following } = time();
     const { known, identify } = people();
     const repositories = given.repositories ?? memory();
     const asked = vi.fn(repositories.messages.follow);
+    const sought = vi.fn(repositories.alerts.follow);
     const ask = await serve(
-      { ...repositories, messages: { ...repositories.messages, follow: asked } },
+      {
+        ...repositories,
+        messages: { ...repositories.messages, follow: asked },
+        alerts: { ...repositories.alerts, follow: sought },
+      },
       { ...given, following: { ...following, ...given.following } },
       identify,
     );
     const threadOf = (caller: string) =>
       post(ask, caller, "/threads", { subject: "Night shift", members: [caller] });
     const [hers, eves] = [await threadOf("ada"), await threadOf("eve")];
-    const say = (caller: string, body: string) =>
-      post(ask, caller, "/messages", { threadId: caller === "ada" ? hers : eves, body });
+    const say = (caller: string, body: string, list: Listed = "/messages") =>
+      post(ask, caller, list, { threadId: caller === "ada" ? hers : eves, body });
 
-    return { ask, known, asked, repositories, turn, end, over, say };
+    return { ask, known, asked, sought, repositories, turn, wake, end, over, say, hers };
   };
 
   it("is sent as the same bytes: what there is, that it is current, and what is new", async () => {
@@ -349,6 +386,72 @@ describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, ser
     await stream.hangUp();
   });
 
+  // A message is not every caller's, and its list says no more than that it is
+  // followed. So nothing a write does reaches a stream: there is no look to let go.
+  it("is asked for at its turn and at no other time, where records are kept from some", async () => {
+    const { ask, say, turn, wake, asked, hers } = await started();
+    const stream = await followed(ask, "ada");
+
+    await stream.next();
+
+    const state = { over: false };
+    const next = stream.next().then((text) => {
+      state.over = true;
+
+      return text;
+    });
+
+    await say("ada", "Now");
+    await say("eve", "Hidden");
+
+    const taken = await ask("/messages", {
+      method: "POST",
+      headers: { "content-type": "text/csv", ...as("ada") },
+      body: `threadId,body\r\n${hers},Two\r\n`,
+    });
+
+    expect(taken.status).toBe(201);
+    // Whatever is let go: nothing was waiting to look.
+    wake();
+    await ask("/health");
+    await ask("/health");
+    expect(state.over).toBe(false);
+    expect(asked).toHaveBeenCalledTimes(1);
+    turn();
+    expect([...bodiesIn(await next)].sort()).toEqual(["Now", "Two"]);
+    expect(asked).toHaveBeenCalledTimes(2);
+    await stream.hangUp();
+  });
+
+  it("sends a record this process stored before the next turn, where its list asked for that", async () => {
+    const { ask, say, turn, wake, hers } = await started();
+    const stream = await followed(ask, "ada", "", "/alerts");
+
+    await stream.next();
+
+    const next = stream.next();
+
+    await say("ada", "Now", "/alerts");
+    wake();
+    expect(bodiesIn(await next)).toEqual(["Now"]);
+
+    // A file of them is stored as one, and told of as one.
+    const both = stream.next();
+    const taken = await ask("/alerts", {
+      method: "POST",
+      headers: { "content-type": "text/csv", ...as("ada") },
+      body: `threadId,body\r\n${hers},Two\r\n${hers},Three\r\n`,
+    });
+
+    expect(taken.status).toBe(201);
+    wake();
+    expect([...bodiesIn(await both)].sort()).toEqual(["Three", "Two"]);
+    // And the turn it was waiting for is still to come, with nothing left for it.
+    turn();
+    expect(await stream.next()).toBe(NOTHING);
+    await stream.hangUp();
+  });
+
   it("stops telling a caller who has left the thread", async () => {
     const { ask, turn } = await started();
     const thread = await post(ask, "ada", "/threads", {
@@ -396,6 +499,31 @@ describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, ser
       expect(asked.mock.calls.length).toBe(before);
     },
   );
+
+  it("says nothing to a caller who may no longer until their turn, however much is written", async () => {
+    const { ask, say, known, sought: asked, turn, wake } = await started();
+    const stream = await followed(ask, "ada", "", "/alerts");
+
+    await stream.next();
+
+    const state = { over: false };
+    const next = stream.next().then((text) => {
+      state.over = true;
+
+      return text;
+    });
+
+    known.set("ada", { ...ADA, roles: [] });
+    await say("eve", "Not for you", "/alerts");
+    wake();
+    await ask("/health");
+    await ask("/health");
+    // Closed now, it would say that somebody had just written something.
+    expect(state.over).toBe(false);
+    turn();
+    expect(await next).toBeUndefined();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
 
   it("asks as the caller, and never for more than a page", async () => {
     const { ask, asked, turn } = await started();
@@ -702,6 +830,283 @@ describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, ser
 
 const THREAD = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
 
+/** Something that happens at a moment, in milliseconds after the lists were opened. */
+type Happens = Readonly<{
+  at: number;
+  /** Stores a message somebody is given, or does something else. */
+  what: Readonly<{ body: string; for: string }> | (() => void);
+}>;
+
+type Said = Readonly<{ at: number; text: string }>;
+
+/**
+ * What two followers of one list are sent and when, to the millisecond, while
+ * things happen to it. The clock is the test's, so the pause the handlers make for
+ * themselves runs on it, and two runs differ in nothing but what happened.
+ *
+ * The repository is this file's own: a record is somebody's by name, a statement
+ * takes seven milliseconds where nothing else is said, and what is stored is stamped
+ * by the same clock. The handlers are the messages' or the alerts', which are one
+ * shape and differ in whether a write ends a wait.
+ */
+const transcripts = async (
+  happenings: readonly Happens[],
+  until: number,
+  create: typeof createMessageHandlers = createMessageHandlers,
+  back = 7,
+): Promise<
+  Readonly<{
+    ada: readonly Said[];
+    eve: readonly Said[];
+    /** When each statement was asked, and for whom. */
+    asked: readonly Readonly<{ at: number; subject: string }>[];
+  }>
+> => {
+  const START = Date.UTC(2026, 4, 1, 12);
+
+  vi.useFakeTimers({ now: START, toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+  try {
+    const kept: Readonly<{ whose: string; message: Message }>[] = [];
+    const asked: Readonly<{ at: number; subject: string }>[] = [];
+    const memory = memoryRepositories().messages;
+    const whose = { next: "" };
+    const { known } = people();
+    const handlers = create(
+      {
+        ...memory,
+        create: async (_subject, input) => {
+          const id = `00000000-0000-4000-8000-${String(Date.now()).padStart(12, "0").slice(-12)}`;
+          const record: Message = {
+            ...input,
+            id,
+            author: "somebody",
+            createdAt: new Date(Date.now()).toISOString(),
+          };
+
+          kept.push({ whose: whose.next, message: record });
+
+          return { kind: "created", record };
+        },
+        follow: async (subject, { limit, after }) => {
+          asked.push({ at: Date.now() - START, subject });
+
+          const found = kept
+            .filter((one) => one.whose === subject)
+            .map(({ message }) => message)
+            .filter(
+              ({ id, createdAt }) =>
+                after === undefined ||
+                `${createdAt} ${id}` > `${String(after.createdAt)} ${after.id}`,
+            )
+            .slice(0, limit);
+
+          await new Promise((resolve) => setTimeout(resolve, back));
+
+          return found;
+        },
+      },
+      undefined,
+      { now: Date.now },
+    );
+    const heard = async (subject: string): Promise<Said[]> => {
+      const said: Said[] = [];
+      const answer = handlers.follow(
+        async () => known.get(subject) ?? { kind: "anonymous" },
+        "/messages",
+        { request: subject },
+      );
+
+      await vi.advanceTimersByTimeAsync(back);
+
+      const opened = await answer;
+
+      if (!("events" in opened)) throw new Error(`Not followed: ${opened.status}`);
+
+      const reader = opened.events.getReader();
+      const decoder = new TextDecoder();
+      const read = async (): Promise<void> => {
+        const { done, value } = await reader.read();
+
+        said.push({ at: Date.now() - START, text: done ? "closed" : decoder.decode(value) });
+
+        return done ? undefined : read();
+      };
+
+      void read();
+      onTestFinished(async () => {
+        await reader.cancel();
+      });
+
+      return said;
+    };
+    const ada = await heard("ada");
+    const eve = await heard("eve");
+    const change = (subject: string): void => {
+      whose.next = subject;
+    };
+
+    await happenings.reduce(
+      (before, { at, what }) =>
+        before.then(async () => {
+          // At once where its moment went by while the two lists were opened.
+          await vi.advanceTimersByTimeAsync(Math.max(0, START + at - Date.now()));
+          if (typeof what === "function") return what();
+
+          change(what.for);
+
+          const { status } = await handlers.create(
+            known.get("eve") ?? { kind: "anonymous" },
+            async () => ({ threadId: THREAD, body: what.body }),
+            { request: "x" },
+          );
+
+          expect(status).toBe(201);
+        }),
+      Promise.resolve(),
+    );
+    await vi.advanceTimersByTimeAsync(START + until - Date.now());
+
+    return { ada: [...ada], eve: [...eve], asked };
+  } finally {
+    vi.useRealTimers();
+  }
+};
+
+describe("a list that is followed, by when its records come", () => {
+  const forAda = (at: number, body: string): Happens => ({ at, what: { body, for: "ada" } });
+  const forEve = (at: number, body: string): Happens => ({ at, what: { body, for: "eve" } });
+  const hers = [forAda(730, "One"), forAda(4_444, "Two"), forAda(4_446, "Three")];
+  // In a moment with nothing else in it, in the same tenth of a second as one of
+  // Ada's and before it and after it, just before a turn, while a turn's statement
+  // is under way, and many at once.
+  const hidden = [300, 701, 760, 1_950, 2_016, 4_401, 4_445, 4_460, 5_000, 5_001, 5_020, 6_300].map(
+    (at) => forEve(at, `Hidden at ${at}`),
+  );
+  const inOrder = (all: readonly Happens[]): readonly Happens[] =>
+    [...all].sort((left, right) => left.at - right.at);
+  // The two are one shape: what an alert holds is what a message holds.
+  const alerts = createAlertHandlers as unknown as typeof createMessageHandlers;
+  const asksFor = (asked: readonly Readonly<{ at: number; subject: string }>[], subject: string) =>
+    asked.filter((one) => one.subject === subject).map(({ at }) => at);
+
+  // The default, where records are kept from some: `"follow": true`. No statement time
+  // is left out, since nothing is asked for a write whatever a statement takes.
+  it.each([7, 150, 400])(
+    "says nothing of a record that is kept from its caller, in what comes or in when: statements of %i ms",
+    async (back) => {
+      const without = await transcripts(hers, 9_000, createMessageHandlers, back);
+      const withThem = await transcripts(
+        inOrder([...hers, ...hidden]),
+        9_000,
+        createMessageHandlers,
+        back,
+      );
+
+      // The same bytes at the same moments, and the same statements asked at the same
+      // moments: nothing was done for a write.
+      expect(withThem.ada).toEqual(without.ada);
+      expect(asksFor(withThem.asked, "ada")).toEqual(asksFor(without.asked, "ada"));
+      // And there was something to hide: the one they were for was sent them, at a turn.
+      expect(withThem.eve.flatMap(({ text }) => bodiesIn(text))).toHaveLength(hidden.length);
+      // What Ada has: a turn every two seconds and a statement, from the one before it,
+      // and each of her own records with the first turn asked after it was stored.
+      const turns = Array.from({ length: 5 }, (_, turn) => turn * (2_000 + back));
+      const stored = [
+        { body: "One", at: 730 },
+        { body: "Two", at: 4_444 },
+        { body: "Three", at: 4_446 },
+      ];
+
+      expect(without.ada.map(({ at, text }) => [at, bodiesIn(text).join(" and ")])).toEqual(
+        turns
+          .map((asked, turn) => [
+            asked + back,
+            stored
+              .filter(({ at }) => at <= asked && at > (turns[turn - 1] ?? -1))
+              .map(({ body }) => body)
+              .join(" and "),
+          ])
+          .filter(([sent = 0]) => Number(sent) <= 9_000),
+      );
+    },
+  );
+
+  // One other follower, who is given all 900, and quick statements: her pages find
+  // room among the four places and move nothing of Ada's. With many who are given
+  // them they do, which `laws/following.test.ts` holds as the limit it is.
+  it("is asked for every two seconds and at no other time, though 900 are written for one other", async () => {
+    const burst = Array.from({ length: 900 }, (_, at) => forEve(100 + at, `${at}`));
+    const { asked, eve } = await transcripts(burst, 9_000);
+
+    // Ada's first, and her turns. Eve's are more than a statement asks for, so her
+    // turn reads on until there are no more, and each record is sent her once.
+    expect(asksFor(asked, "ada")).toEqual([0, 2_007, 4_014, 6_021, 8_028]);
+    expect(new Set(eve.flatMap(({ text }) => bodiesIn(text))).size).toBe(900);
+    expect(eve.flatMap(({ text }) => bodiesIn(text))).toHaveLength(900);
+  });
+
+  // The list that asked for it: `"wake": "shows-writes"`.
+  it("says nothing by what it sends of a record that is kept from its caller, where a write ends the wait, nor by when while statements are quick", async () => {
+    const without = await transcripts(hers, 9_000, alerts);
+    const withThem = await transcripts(inOrder([...hers, ...hidden]), 9_000, alerts);
+
+    // The same bytes at the same moments, whether or not the others were written. The
+    // moments are the same because a statement here sees what is there when it is asked
+    // and is over in seven milliseconds. How far they part where it takes longer is held
+    // in `laws/following.test.ts`, and is what the name of the choice says.
+    expect(withThem.ada).toEqual(without.ada);
+    // And there was something to hide: the one they were for was sent them, early.
+    expect(withThem.eve.flatMap(({ text }) => bodiesIn(text))).toHaveLength(hidden.length);
+    expect(asksFor(withThem.asked, "ada").length).toBeGreaterThan(
+      asksFor(without.asked, "ada").length,
+    );
+    // What Ada has: the comment every two seconds and a statement, from the one
+    // before it, and her own records within a tenth of a second and a statement.
+    expect(without.ada.map(({ at, text }) => [at, bodiesIn(text).join(" and ")])).toEqual([
+      [7, ""],
+      [807 + 7, "One"],
+      [2_014, ""],
+      [4_021, ""],
+      [4_521 + 7, "Two and Three"],
+      [6_028, ""],
+      [8_035, ""],
+    ]);
+  });
+
+  // What the same list gives away where a statement is slow: the bytes are the same
+  // and the moments are not. Both lists are open by 300 and Ada's moments to look are
+  // at 250, 350 and so on. The look for Eve's leaves at 450 and is back at 600, so the
+  // look for Ada's own, which would have left at 550, leaves at 650.
+  it("shows that something was written in when a record comes, where a write ends the wait and statements are slow", async () => {
+    const own = [forAda(460, "Mine")];
+    const without = await transcripts(own, 3_000, alerts, 150);
+    const withIt = await transcripts(inOrder([...own, forEve(400, "Hidden")]), 3_000, alerts, 150);
+    const cameAt = (said: readonly Said[]): readonly number[] =>
+      said.filter(({ text }) => bodiesIn(text).length > 0).map(({ at }) => at);
+
+    expect(withIt.ada.flatMap(({ text }) => bodiesIn(text))).toEqual(["Mine"]);
+    expect(without.ada.flatMap(({ text }) => bodiesIn(text))).toEqual(["Mine"]);
+    expect(cameAt(without.ada)).toEqual([700]);
+    expect(cameAt(withIt.ada)).toEqual([800]);
+  });
+
+  it("asks for a burst of writes ten times a second and no more, where a write ends the wait", async () => {
+    const burst = Array.from({ length: 900 }, (_, at) => forEve(100 + at, `${at}`));
+    const { asked, eve } = await transcripts(burst, 9_000, alerts);
+    const hersAsked = asksFor(asked, "ada").filter((at) => at < 1_900);
+    const apart = hersAsked.slice(1).map((at, before) => at - (hersAsked[before] ?? 0));
+
+    // Its first, and one for each tenth of a second that had a write in it.
+    expect(hersAsked).toHaveLength(1 + 10);
+    expect(Math.min(...apart.slice(1))).toBeGreaterThanOrEqual(100);
+    // Each of them once, for all the looking. They are more than a statement asks for,
+    // so the last of them come with the turn, which reads on until there are no more.
+    expect(new Set(eve.flatMap(({ text }) => bodiesIn(text))).size).toBe(900);
+    expect(eve.flatMap(({ text }) => bodiesIn(text))).toHaveLength(900);
+  });
+});
+
 /** An app over a database, with one thread of Ada's, and a way to let it take a turn. */
 const overDatabase = (client: SqlClient) => {
   const { turn, following } = time();
@@ -895,26 +1300,28 @@ describe("a process that holds followed lists", () => {
     expect(warned).not.toHaveBeenCalled();
   });
 
-  it("lets four statements through at a time, whichever list they are for", async () => {
+  /** An app whose statements for either list go on until they are let end, in the order they were asked. */
+  const gated = () => {
     const { identify } = people();
-    const { following } = time();
+    const { following, wake, turn } = time();
     const repositories = memoryRepositories();
     const counted = { now: 0, most: 0 };
+    const order: Listed[] = [];
     const waiting = new Set<() => void>();
+    const slow = (list: Listed) => async () => {
+      order.push(list);
+      counted.now += 1;
+      counted.most = Math.max(counted.most, counted.now);
+      await new Promise<void>((resolve) => waiting.add(resolve));
+      counted.now -= 1;
+
+      return [];
+    };
     const app = createApp(
       {
         ...repositories,
-        messages: {
-          ...repositories.messages,
-          follow: async () => {
-            counted.now += 1;
-            counted.most = Math.max(counted.most, counted.now);
-            await new Promise<void>((resolve) => waiting.add(resolve));
-            counted.now -= 1;
-
-            return [];
-          },
-        },
+        messages: { ...repositories.messages, follow: slow("/messages") },
+        alerts: { ...repositories.alerts, follow: slow("/alerts") },
       },
       INFO,
       identify,
@@ -922,22 +1329,110 @@ describe("a process that holds followed lists", () => {
       following,
     );
     const ask: Ask = async (path, init) => app.request(path, init);
-    const all = Promise.all(
-      ["ada", "ada", "ada", "ada", "eve", "eve", "eve"].map((caller) => followed(ask, caller)),
-    );
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
+    /** Lets the statements under way end, one round after another. */
     const letAll = async (rounds: number): Promise<void> => {
       if (rounds === 0) return;
 
-      await new Promise((resolve) => setImmediate(resolve));
+      await settled();
       [...waiting].forEach((go) => go());
       waiting.clear();
 
       return letAll(rounds - 1);
     };
+    /** Lets one of them end. */
+    const letOne = async (): Promise<void> => {
+      const [go] = waiting;
+
+      if (go === undefined) throw new Error("No statement is under way");
+
+      waiting.delete(go);
+      go();
+      await settled();
+      await settled();
+    };
+    /** A thread of both, and an alert in it: every follower of the alerts hears. */
+    const alert = async (): Promise<void> => {
+      const thread = await post(ask, "ada", "/threads", { subject: "x", members: ["ada", "eve"] });
+
+      await post(ask, "ada", "/alerts", { threadId: thread, body: "To all" });
+      await settled();
+    };
+
+    return { ask, counted, order, letAll, letOne, settled, alert, wake, turn };
+  };
+
+  it("lets four statements through at a time, whichever list they are for", async () => {
+    const { ask, counted, letAll, alert, wake } = gated();
+    const all = Promise.all([
+      ...["ada", "ada", "eve", "eve"].map((caller) => followed(ask, caller)),
+      ...["ada", "ada", "ada", "eve", "eve"].map((caller) => followed(ask, caller, "", "/alerts")),
+    ]);
 
     await letAll(20);
-    expect((await all).map(({ status }) => status)).toEqual(Array.from({ length: 7 }, () => 200));
+    const streams = await all;
+
+    expect(streams.map(({ status }) => status)).toEqual(Array.from({ length: 9 }, () => 200));
     expect(counted.most).toBe(4);
+    counted.most = 0;
+
+    // And no more where all who follow the alerts look at once, on hearing of a new one.
+    await Promise.all(streams.map(({ next }) => next()));
+    streams.forEach(({ next }) => void next().catch(() => undefined));
+    await alert();
+    wake();
+    await letAll(20);
+    expect(counted.most).toBe(4);
+  });
+
+  // All the lists of an app wait for the same four places. In the order they came, a
+  // look for an alert stood ahead of the turn of somebody following the messages, and
+  // what was written to the one list moved the turns of the other.
+  it("lets a turn that waits through before a look that waits, though the look came first", async () => {
+    const { ask, order, letAll, letOne, settled, alert, wake, turn } = gated();
+    // The messages first, so that the first turn let go below is one of theirs.
+    const messages = Promise.all(["ada", "eve"].map((caller) => followed(ask, caller)));
+
+    await letAll(20);
+
+    const first = await messages;
+
+    await Promise.all(first.map(({ next }) => next()));
+    first.forEach(({ next }) => void next().catch(() => undefined));
+    await settled();
+
+    const alerts = Promise.all(
+      ["ada", "ada", "ada", "eve", "eve", "eve"].map((caller) =>
+        followed(ask, caller, "", "/alerts"),
+      ),
+    );
+
+    await letAll(20);
+
+    const second = await alerts;
+
+    await Promise.all(second.map(({ next }) => next()));
+    second.forEach(({ next }) => void next().catch(() => undefined));
+
+    const before = order.length;
+
+    // Six look. Four are let through, and two wait.
+    await alert();
+    wake();
+    await settled();
+    await settled();
+    expect(order.slice(before)).toEqual(["/alerts", "/alerts", "/alerts", "/alerts"]);
+    // Then a turn of the messages comes, and waits behind them.
+    turn();
+    await settled();
+    await settled();
+    expect(order.slice(before)).toHaveLength(4);
+    // The first place that is free is the turn's.
+    await letOne();
+    expect(order.slice(before + 4)).toEqual(["/messages"]);
+    await letOne();
+    expect(order.slice(before + 4)).toEqual(["/messages", "/alerts"]);
+    await letAll(20);
   });
 
   it("is described by a valid document, with the events and the two refusals in it", async () => {
@@ -954,6 +1449,57 @@ describe("a process that holds followed lists", () => {
       },
     });
     expect(JSON.stringify(document.paths["/threads"])).not.toContain("event-stream");
+  });
+
+  // What is generated for each, and not what a setting makes of it: a list that keeps
+  // records from some and did not ask has none of what a write ends a wait by.
+  it("has what ends a wait where its list hides nothing or asked for it, and none of it otherwise", async () => {
+    const WAKE = /\b(hearers|heard|hear|hint|tell|FOLLOW_WAKE|untilTurn|looking|beat|early)\b/g;
+    const wordsOf = async (path: string): Promise<readonly string[]> => {
+      const text = await readFile(
+        new URL(`../followed/${path}/handlers.ts`, import.meta.url),
+        "utf8",
+      );
+      // The code and not its comments, which say "tell" and "early" of other things.
+      const code = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+      return [...new Set(code.match(WAKE) ?? [])].sort();
+    };
+    const all = [
+      "FOLLOW_WAKE",
+      "beat",
+      "early",
+      "hear",
+      "heard",
+      "hearers",
+      "hint",
+      "looking",
+      "tell",
+      "untilTurn",
+    ];
+
+    // A record rule, and `"follow": true`.
+    expect(await wordsOf("hono/src/messages")).toEqual([]);
+    expect(await wordsOf("express/src/messages")).toEqual([]);
+    expect(await wordsOf("fastify/src/messages")).toEqual([]);
+    // A record rule, and `"wake": "shows-writes"` beside `"follow": true`.
+    expect(await wordsOf("hono/src/alerts")).toEqual(all);
+    // No rule, and `"follow": true`.
+    expect(await wordsOf("open/src/notices")).toEqual(all);
+    // Nothing these routes write.
+    expect(await wordsOf("open/src/readings")).toEqual([]);
+
+    // And the client of each says that a record can come sooner than its turn exactly
+    // where the list is woken. It said "at once" of all four.
+    const saysSooner = async (path: string): Promise<boolean> =>
+      (await readFile(new URL(`../followed/${path}/client.ts`, import.meta.url), "utf8"))
+        .replace(/\n\s*\*\s*/g, " ")
+        .includes("within about a tenth of a second where the process that answers");
+
+    expect(await saysSooner("hono/src/messages")).toBe(false);
+    expect(await saysSooner("hono/src/alerts")).toBe(true);
+    expect(await saysSooner("open/src/notices")).toBe(true);
+    expect(await saysSooner("open/src/readings")).toBe(false);
   });
 });
 
@@ -984,6 +1530,7 @@ describe("the client of a list that is followed", () => {
     pieces: readonly Uint8Array[],
     then: "ends" | "fails" | "waits" = "ends",
     init: ResponseInit = { headers: { "content-type": "text/event-stream; charset=utf-8" } },
+    wait?: Following["wait"],
   ) => {
     const left = pieces[Symbol.iterator]();
     const cancelled = vi.fn();
@@ -1004,7 +1551,15 @@ describe("the client of a list that is followed", () => {
     );
     const asked = vi.fn(async (_url: string, _init?: RequestInit) => new Response(events, init));
 
-    return { client: createMessageClient({ url: "/messages", fetch: asked }), asked, cancelled };
+    return {
+      client: createMessageClient({
+        url: "/messages",
+        fetch: asked,
+        ...(wait === undefined ? {} : { wait }),
+      }),
+      asked,
+      cancelled,
+    };
   };
   const heard = () => {
     const events: MessageFollowEvent[] = [];
@@ -1049,6 +1604,64 @@ describe("the client of a list that is followed", () => {
       kind: "cut",
       after: "a0",
     });
+  });
+
+  // What a proxy that lost the service leaves of a connection: open, with nothing
+  // more to come, and no word of it. The page looks as it does when nothing is new.
+  it("gives up on a connection that has gone silent, and says where to go on from", async () => {
+    const waits: Readonly<{ milliseconds: number; signal: AbortSignal; end: () => void }>[] = [];
+    const { client, cancelled } = answering(
+      [bytes(TEXT), bytes(NOTHING)],
+      "waits",
+      undefined,
+      (milliseconds, signal) =>
+        new Promise((resolve) => void waits.push({ milliseconds, signal, end: resolve })),
+    );
+    const { events, onEvent } = heard();
+    const reply = client.follow({}, onEvent);
+
+    // One for each read, given up when it brought something: two did, if only a
+    // comment, and the third is still to.
+    await vi.waitFor(() => expect(waits).toHaveLength(3));
+    expect(waits.map(({ milliseconds }) => milliseconds)).toEqual([20_000, 20_000, 20_000]);
+    expect(waits.map(({ signal }) => signal.aborted)).toEqual([true, true, false]);
+    expect(cancelled).not.toHaveBeenCalled();
+    waits[2]?.end();
+    expect(await reply).toEqual({ kind: "cut", after: "a2" });
+    expect(events).toEqual(TOLD);
+    expect(cancelled).toHaveBeenCalledOnce();
+  });
+
+  it("does not count what its caller takes over an event as silence", async () => {
+    const waiting = new Set<AbortSignal>();
+    const { client } = answering([bytes(TEXT)], "ends", undefined, (_milliseconds, signal) => {
+      waiting.add(signal);
+
+      return new Promise(() => undefined);
+    });
+    const running: number[] = [];
+
+    await client.follow({}, () => {
+      running.push([...waiting].filter(({ aborted }) => !aborted).length);
+    });
+    expect(running).toEqual([0, 0, 0]);
+  });
+
+  it("keeps time by itself where it is given nothing to, and leaves no timer behind", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    try {
+      const { client } = answering([bytes(TEXT)], "waits");
+      const reply = client.follow({}, () => undefined);
+
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await reply).toEqual({ kind: "cut", after: "a2" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("waits for each event to be dealt with, and moves on only then", async () => {

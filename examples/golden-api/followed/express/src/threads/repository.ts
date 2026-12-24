@@ -93,7 +93,9 @@ export type ThreadUpdateResult =
  * What can point at a thread: a resource, and its field that holds the key. While
  * one does, the record is not removed, and the remove ends `referenced`.
  */
-export type ThreadReferrer = Readonly<{ resource: "Message"; field: "threadId" }>;
+export type ThreadReferrer =
+  | Readonly<{ resource: "Message"; field: "threadId" }>
+  | Readonly<{ resource: "Alert"; field: "threadId" }>;
 
 /**
  * What a revise is handed to decide with: a function from the record as it is

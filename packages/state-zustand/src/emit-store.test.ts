@@ -290,7 +290,7 @@ describe("what a submit was answered with", () => {
 
   it("lets the caller's handler answer with a server's issues", () => {
     expect(store).toContain(
-      "submit: ( onValid: (data: SampleData) => SubmitOutcome | Promise<SubmitOutcome>, ) => Promise<void>;",
+      "submit: ( onValid: (data: SampleData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>, ) => Promise<void>;",
     );
   });
 
@@ -304,7 +304,9 @@ describe("what a submit was answered with", () => {
   });
 
   it("files the answer in the channel that is not validation's", () => {
-    expect(store).toContain("const outcome = await onValid(result.data);");
+    expect(store).toContain("const outcome = await onValid( result.data, () =>");
+    // And nowhere at all where the form was reset since.
+    expect(store).toContain("if (!here()) return;");
     expect(store).toContain(
       "set((state) => ({ serverErrors: { ...state.serverErrors, ...placedIssues(outcome) } }));",
     );
@@ -316,7 +318,9 @@ describe("opening the form on a record", () => {
 
   it("hands the values it is given to the store, which falls back to blank on its own", () => {
     expect(store).toContain("reset: (values) => reset(values),");
-    expect(store).toContain("reset: (values = sampleInitialValues) => set(idle(values)),");
+    expect(store).toContain(
+      "reset: (values = sampleInitialValues) => set((state) => ({ ...idle(values), resets: state.resets + 1 })),",
+    );
   });
 
   it("exports the reading of a stored record beside the blank it replaces", () => {
@@ -396,9 +400,19 @@ describe("a form that is given some of its fields", () => {
   });
 
   it("takes them where it is drawn and again where it is submitted", () => {
-    expect(source).toContain("export const useSampleForm = (given?: SampleGiven): FormHandle =>");
-    expect(source.split("if (given !== undefined) holdGiven(given);")).toHaveLength(3);
+    expect(source).toContain(
+      "export const useSampleForm = (given?: SampleGiven, startsAgain = false): FormHandle =>",
+    );
+    expect(source.split("holdGiven(given);")).toHaveLength(3);
     expect(source).toContain("[given?.threadId, given?.source, given?.internal, given?.tags]");
+  });
+
+  // What it does is run in `examples/golden` (`given-form.test.tsx`), under
+  // every state library. Here: that nothing is emptied that nobody asked for.
+  it("empties itself for something new only where whoever draws it asked", () => {
+    expect(source).toMatch(/const now = JSON\.stringify\(given\);/);
+    expect(source).toMatch(/if \(startsAgain && other\) \S+\.reset\(/);
+    expect(source.split("startsAgain")).toHaveLength(3);
   });
 
   it("asks the schema again when what it is given changes, and keys what it says as the form's", () => {
@@ -412,5 +426,65 @@ describe("a form that is given some of its fields", () => {
     expect(written({ given: [] })).toEqual(written({}));
     expect(written({}).binding).not.toHaveProperty("given");
     expect(written({}).files[0]?.content).not.toMatch(/given\b.*=>|holdGiven|withGiven/i);
+  });
+});
+
+// The module imports the schema under the name its author exported it by, and
+// one that also declares that name does not compile. The other state
+// adapters had constants called these. This one never did, and this keeps it
+// so.
+describe("a schema exported under a name the module might have used", () => {
+  /** What the module declares at its top level, which is what an import can be in the way of. */
+  const declaredIn = (source: string): readonly string[] =>
+    [...source.matchAll(/^(?:export )?(?:const|function|type) (\w+)/gm)].map(
+      (match) => match[1] ?? "",
+    );
+  const moduleOf = (schemaExport: string): string => {
+    const form: FormIR = { name: "Sample", fields: kitchenSink, diagnostics: [] };
+
+    return zustandAdapter({ form, schemaModule: "schema", schemaExport }).files[0]?.content ?? "";
+  };
+
+  it.each(["reset", "made", "resets", "resolver"])(
+    "declares nothing called %s beside it",
+    (name) => {
+      const source = moduleOf(name);
+
+      expect(source).toContain(`import { ${name} } from "./schema";`);
+      expect(declaredIn(source)).not.toContain(name);
+    },
+  );
+
+  // The store has both counts in its state, where an import is in nobody's way.
+  it("holds its counts in the store, and not beside it", () => {
+    const source = moduleOf("resets");
+
+    expect(source).toContain("  resets: number;");
+    expect(source).toContain("  unfinished: number;");
+    expect(source).toContain("  resets: 0,\n  unfinished: 0,");
+  });
+});
+
+// Half a number ("3e", a lone "-") is text of its control's own, and the form's
+// values are what they were. What it does is run in `examples/golden`
+// (`given-form.test.tsx` and `resource-map.test.tsx`), under every state
+// library. Here: that it is counted, and only by a form that has a number.
+describe("a number that is begun and not finished", () => {
+  it("is counted, so that a save still out is told somebody has typed on", () => {
+    const source = storeFor(kitchenSink).replace(/\s+/g, " ");
+
+    expect(source).toContain(
+      'if (parsed === "unfinished") { useSampleStore.setState((state) => ({ unfinished: state.unfinished + 1 })); } else setValue(path, stored);',
+    );
+    expect(source).toContain(
+      "const { values: sent, resets: begun, unfinished: halfTyped } = get();",
+    );
+  });
+
+  it("is not looked for in a form with no number to type", () => {
+    const source = storeFor([field(["title"], { kind: "string" })]);
+
+    expect(source).toContain("const { values: sent, resets: begun } = get();");
+    expect(source).not.toMatch(/unfinished|halfTyped/i);
   });
 });

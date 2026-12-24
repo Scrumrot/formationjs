@@ -399,7 +399,10 @@ export const buildProgram = (): Command => {
       "--from <directory>",
       "a fresh project made with the version that created this one, to merge from where an edited file's first text is not in the project's git history",
     )
-    .option("--cli <range>", "the version range of @formationjs/cli the project is to depend on")
+    .option(
+      "--cli <range>",
+      "the version range of @formationjs/cli the project is to depend on; default the one it has",
+    )
     .option(
       "--force",
       "overwrite generated files that were edited, as sync does. Never a file of the template's",
@@ -411,6 +414,7 @@ export const buildProgram = (): Command => {
     .action(async (options: Record<string, unknown>) => {
       const template = optionalString(options["template"]);
       const from = optionalString(options["from"]);
+      const cli = optionalString(options["cli"]);
       const version = program.version();
 
       process.exitCode = await render(
@@ -418,7 +422,9 @@ export const buildProgram = (): Command => {
           ...(template === undefined ? {} : { template }),
           ...(from === undefined ? {} : { from }),
           ...(version === undefined ? {} : { version }),
-          cli: optionalString(options["cli"]) ?? `^${program.version() ?? "0.0.0"}`,
+          // Not this version's range where none was given: what the project
+          // depends on is the project's to say.
+          ...(cli === undefined ? {} : { cli }),
           force: options["force"] === true,
           dryRun: dry(options),
         }),
@@ -455,6 +461,16 @@ export const buildProgram = (): Command => {
       list,
       [],
     )
+    .option(
+      "--like <resource>",
+      "copy from a resource already in the config, by its name, what a schema does not say: its label, operations, access, records, follow and layout. Never its schema, name, plural or key, and never a wake it asked for. A flag given here wins over what is copied, and a copied part that names a field this schema does not have is refused, not dropped",
+    )
+    .option(
+      "--without <list>",
+      "with --like: comma-separated parts not to copy (label, operations, access, records, follow, layout, or one part of it: layout.form, layout.given, layout.list, layout.details)",
+      list,
+      [],
+    )
     .option("--force", "overwrite files that were edited after formation wrote them", false)
     .option("--dry-run", "run the whole pipeline and report, but write nothing", false)
     .option("--diff", DIFF_HELP, false)
@@ -468,6 +484,7 @@ export const buildProgram = (): Command => {
           ["name", "name"],
           ["key", "key"],
           ["plural", "plural"],
+          ["like", "like"],
         ] as const
       ).flatMap(([flag, key]) => {
         const value = optionalString(options[flag]);
@@ -479,6 +496,7 @@ export const buildProgram = (): Command => {
         await executeAdd(schema, {
           ...Object.fromEntries(pairs),
           all: options["all"] === true,
+          without: options["without"] as readonly string[],
           except: options["except"] as readonly string[],
           operations: options["operations"] as readonly string[],
           force: options["force"] === true,

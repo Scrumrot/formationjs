@@ -62,11 +62,24 @@ type Project = Readonly<{
   write: (files: Readonly<Record<string, string>>) => Promise<void>;
   read: (path: string) => Promise<string | undefined>;
   commit: () => void;
-  upgrade: (options?: Readonly<{ dryRun?: boolean; from?: string }>) => Promise<RunResult>;
+  upgrade: (
+    options?: Readonly<{ dryRun?: boolean; from?: string; cli?: string; version?: string }>,
+  ) => Promise<RunResult>;
   root: string;
 }>;
 
-const inProject = async (body: (project: Project) => Promise<void>): Promise<void> => {
+const inProject = async (
+  body: (project: Project) => Promise<void>,
+  {
+    first = FIRST,
+    cli = "^0.0.0",
+    version,
+  }: Readonly<{
+    first?: Readonly<Record<string, string>>;
+    cli?: string;
+    version?: string;
+  }> = {},
+): Promise<void> => {
   const folder = await mkdtemp(join(tmpdir(), "formation-upgrade-spec-"));
   const root = join(folder, "app");
   const { $schema: _, ...config } = templates.service.config;
@@ -99,11 +112,17 @@ const inProject = async (body: (project: Project) => Promise<void>): Promise<voi
   };
 
   try {
-    await template(FIRST);
+    await template(first);
 
     const created = await executeCreate(
       "app",
-      { template: "./mine", cli: "^0.0.0", force: false, dryRun: false },
+      {
+        template: "./mine",
+        cli,
+        force: false,
+        dryRun: false,
+        ...(version === undefined ? {} : { version }),
+      },
       folder,
     );
 
@@ -121,10 +140,7 @@ const inProject = async (body: (project: Project) => Promise<void>): Promise<voi
         git("commit", "-qm", "work");
       },
       upgrade: ({ dryRun = false, ...options } = {}) =>
-        executeUpgrade(
-          { template: "../mine", cli: "^0.0.0", force: false, dryRun, ...options },
-          root,
-        ),
+        executeUpgrade({ template: "../mine", force: false, dryRun, ...options }, root),
     });
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -340,6 +356,407 @@ describe("carrying a template's changes into a project", () => {
       expect(run).toMatchObject({ ok: false, problem: "blocked", blocked: ["src/app.ts"] });
       expect(await project.read("src/auth.ts")).toBe(lines("tolerance = 60"));
     }));
+});
+
+/** A template whose `package.json` names the CLI, as formation's own do. */
+const withCli = (hono: string, dev = "run"): string =>
+  JSON.stringify({
+    name: "{{name}}",
+    scripts: { dev, test: "try" },
+    dependencies: { hono, pg: "^8.0.0", zod: "^4.0.0" },
+    devDependencies: { "@formationjs/cli": "{{cli}}" },
+  });
+const packageOf = async (
+  project: Project,
+): Promise<Readonly<Record<string, Readonly<Record<string, string>>>>> =>
+  JSON.parse((await project.read("package.json")) ?? "") as Readonly<
+    Record<string, Readonly<Record<string, string>>>
+  >;
+const outcomes = (run: RunResult): Readonly<Record<string, readonly [string, string]>> =>
+  Object.fromEntries(
+    run.files.flatMap(({ path, status, upgraded }) =>
+      upgraded === undefined ? [] : [[path, [status, upgraded] as const] as const],
+    ),
+  );
+
+describe("the range a project names formation's own command by", () => {
+  const first = { ...FIRST, "base/package.json": withCli("^4.1.0") };
+  const second = { ...SECOND, "base/package.json": withCli("^4.9.0") };
+
+  // Found on the first real project: `workspace:*` became `^0.6.2`, and the
+  // run said nothing of it.
+  it.each(["workspace:*", "file:../formation", "~0.6.2", "latest"])(
+    "is kept where no other is asked for, whatever kind it is: %s",
+    (cli) =>
+      inProject(
+        async (project) => {
+          await project.template(second);
+
+          const run = await project.upgrade({ version: "0.6.2" });
+          const held = await packageOf(project);
+
+          expect(run.ok, said(run)).toBe(true);
+          expect(held["devDependencies"]).toEqual({ "@formationjs/cli": cli });
+          expect(held["dependencies"]).toMatchObject({ hono: "^4.9.0" });
+          expect(said(run)).toContain(
+            'What changes in package.json:\n  dependencies.hono: "^4.1.0" is now "^4.9.0"',
+          );
+          expect(said(run)).not.toContain("@formationjs/cli");
+        },
+        { first, cli },
+      ),
+  );
+
+  it("is kept where the project moved it by hand, with nothing to merge from", () =>
+    inProject(
+      async (project) => {
+        const held = await packageOf(project);
+
+        await project.write({
+          "package.json": JSON.stringify({
+            ...held,
+            devDependencies: { "@formationjs/cli": "workspace:*" },
+          }),
+        });
+        await rm(join(project.root, ".git"), { recursive: true, force: true });
+        await project.template({ ...SECOND, "base/package.json": withCli("^4.1.0") });
+
+        const run = await project.upgrade();
+
+        // The template's own text did not change, so there is no merge to want.
+        expect(outcomes(run)["package.json"]).toEqual(["unchanged", "kept"]);
+        expect((await packageOf(project))["devDependencies"]).toEqual({
+          "@formationjs/cli": "workspace:*",
+        });
+      },
+      { first, cli: "^0.6.2" },
+    ));
+
+  it("is changed where one is asked for, and the run says from what and to what", () =>
+    inProject(
+      async (project) => {
+        await project.template(first);
+
+        const run = await project.upgrade({ cli: "^0.7.0" });
+
+        expect((await packageOf(project))["devDependencies"]).toEqual({
+          "@formationjs/cli": "^0.7.0",
+        });
+        expect(said(run)).toContain(
+          'What changes in package.json:\n  devDependencies.@formationjs/cli: "workspace:*" is now "^0.7.0"',
+        );
+        // And the next one, told nothing, keeps that.
+        expect(outcomes(await project.upgrade())["package.json"]).toEqual(["unchanged", "same"]);
+      },
+      { first, cli: "workspace:*" },
+    ));
+
+  /** The range moved by hand, as an `npm install` moves it, and committed. */
+  const movedByHand = async (project: Project, range: string): Promise<void> => {
+    await project.write({
+      "package.json": JSON.stringify({
+        ...(await packageOf(project)),
+        devDependencies: { "@formationjs/cli": range },
+      }),
+    });
+    project.commit();
+  };
+
+  it("is the one asked for, also where the project moved it by hand", () =>
+    inProject(
+      async (project) => {
+        await movedByHand(project, "~0.6.0");
+        await project.template(second);
+
+        const run = await project.upgrade({ cli: "^0.7.0" });
+
+        expect(run.ok, said(run)).toBe(true);
+        expect(await packageOf(project)).toMatchObject({
+          dependencies: { hono: "^4.9.0" },
+          devDependencies: { "@formationjs/cli": "^0.7.0" },
+        });
+        expect(said(run)).toContain('devDependencies.@formationjs/cli: "~0.6.0" is now "^0.7.0"');
+        expect(said(run)).not.toContain("changed both here and in the template");
+        expect(outcomes(run)["package.json"]).toEqual(["written", "merged"]);
+      },
+      { first, cli: "^0.6.2" },
+    ));
+
+  // What a run that dropped the flag left behind: the range on record, and
+  // not in the file. The template then has nothing new, and the step is "keep".
+  it("is the one asked for where the record says it already and the file does not", () =>
+    inProject(
+      async (project) => {
+        await movedByHand(project, "~0.6.0");
+
+        const run = await project.upgrade({ cli: "^0.7.0" });
+
+        expect(run.ok, said(run)).toBe(true);
+        expect((await packageOf(project))["devDependencies"]).toEqual({
+          "@formationjs/cli": "^0.7.0",
+        });
+        expect(said(run)).toContain(
+          'What changes in package.json:\n  devDependencies.@formationjs/cli: "~0.6.0" is now "^0.7.0"',
+        );
+        project.commit();
+        // And it is settled: the same again has nothing left to change.
+        expect(said(await project.upgrade({ cli: "^0.7.0" }))).not.toContain(
+          "What changes in package.json",
+        );
+      },
+      { first, cli: "^0.7.0" },
+    ));
+
+  it("is said to leave this version out where it was asked for, with no line that undoes it", () =>
+    inProject(
+      async (project) => {
+        const run = await project.upgrade({ cli: "^0.7.0", version: "0.6.2" });
+
+        expect((await packageOf(project))["devDependencies"]).toEqual({
+          "@formationjs/cli": "^0.7.0",
+        });
+        expect(said(run)).toContain("leaves out 0.6.2");
+        expect(said(run)).not.toContain("as it was");
+        expect(said(run)).not.toContain("npm install --save-dev");
+      },
+      { first, cli: "^0.6.2" },
+    ));
+
+  it("is said to leave this version out where it does, with the line that moves it", () =>
+    inProject(
+      async (project) => {
+        await project.template(second);
+
+        const run = await project.upgrade({ version: "0.7.0" });
+
+        expect((await packageOf(project))["devDependencies"]).toEqual({
+          "@formationjs/cli": "^0.6.2",
+        });
+        expect(said(run)).toContain('npm install --save-dev "@formationjs/cli@^0.7.0"');
+      },
+      { first, cli: "^0.6.2" },
+    ));
+
+  it("is refused where it is not plain text, as create refuses it", () =>
+    inProject(async (project) => {
+      const run = await project.upgrade({ cli: "^0.6.2\u200b" });
+
+      expect(run).toMatchObject({ ok: false, problem: "usage" });
+      expect(run.diagnostics[0]?.code).toBe("project/cli-range-invalid");
+    }));
+});
+
+describe("the command that makes the first texts again", () => {
+  const first = { ...FIRST, "base/package.json": withCli("^4.1.0") };
+  const second = { ...SECOND, "base/package.json": withCli("^4.9.0") };
+  /** Edited, and with a history that never held what formation wrote. */
+  const squashed = async (project: Project): Promise<void> => {
+    await edited(project);
+    await rm(join(project.root, ".git"), { recursive: true, force: true });
+    execFileSync("git", ["init", "-q"], { cwd: project.root });
+    project.commit();
+  };
+
+  it("names every flag on record, --cli too, and what it makes does match", () =>
+    inProject(
+      async (project) => {
+        await squashed(project);
+        await project.template(second);
+
+        const lost = await project.upgrade({ dryRun: true, version: "0.7.0" });
+
+        expect(said(lost)).toContain(
+          'npx @formationjs/cli@0.6.2 create ../as-created --template ../mine --name app --cli "^0.6.2", then formation upgrade --from ../as-created',
+        );
+        expect(said(lost)).not.toContain("The range after --cli is");
+
+        await project.template(first);
+        await executeCreate(
+          "as-created",
+          { template: "./mine", cli: "^0.6.2", name: "app", force: false, dryRun: false },
+          dirname(project.root),
+        );
+        await project.template(second);
+
+        const run = await project.upgrade({ from: "../as-created" });
+
+        expect(run.ok, said(run)).toBe(true);
+        expect(outcomes(run)["package.json"]).toEqual(["written", "merged"]);
+        expect(await packageOf(project)).toMatchObject({
+          dependencies: { hono: "^4.9.0", ky: "^1.0.0" },
+          devDependencies: { "@formationjs/cli": "^0.6.2" },
+        });
+      },
+      { first, cli: "^0.6.2", version: "0.6.2" },
+    ));
+
+  it("sends a project no release made to the checkout that did, and not to a release", () =>
+    inProject(
+      async (project) => {
+        // As a project created before the range was kept on record has it.
+        const path = ".formation/manifest.json";
+        const { template: record, ...held } = JSON.parse(
+          (await project.read(path)) ?? "",
+        ) as Readonly<{ template: Readonly<Record<string, unknown>> }>;
+        const { cli: _, ...before } = record;
+
+        await project.write({ [path]: JSON.stringify({ ...held, template: before }) });
+        await squashed(project);
+        await project.template(second);
+
+        const run = await project.upgrade();
+
+        expect(said(run)).toContain(
+          'packages/cli/dist/bin.js create ../as-created --template ../mine --name app --cli "workspace:*", then',
+        );
+        expect(said(run)).not.toContain("npx @formationjs/cli@0.6.2");
+        expect(said(run)).toContain("The range after --cli is the one package.json has now");
+      },
+      { first, cli: "workspace:*", version: "0.6.2" },
+    ));
+
+  it("goes on naming the version that wrote them, after an upgrade that left a file behind", () =>
+    inProject(
+      async (project) => {
+        await squashed(project);
+        await project.template(second);
+        await project.upgrade({ version: "0.7.0" });
+        project.commit();
+
+        expect(said(await project.upgrade({ version: "0.8.0" }))).toContain(
+          "npx @formationjs/cli@0.6.2 create",
+        );
+      },
+      { first, cli: "^0.6.2", version: "0.6.2" },
+    ));
+});
+
+describe("what a run says of each file", () => {
+  it("tells one taken from one merged, one left, and one that had the change already", () =>
+    inProject(async (project) => {
+      await edited(project);
+      // What the template is about to change, changed here first, and more.
+      await project.write({
+        "src/server.ts": lines("port = 2", "a = 1", "b = 1", "c = 1", "host = 9"),
+      });
+      project.commit();
+      await project.template(SECOND);
+
+      const run = await project.upgrade();
+
+      expect(run.ok, said(run)).toBe(true);
+      expect(outcomes(run)).toEqual({
+        "schemas/task.json": ["unchanged", "same"],
+        "package.json": ["written", "merged"],
+        "src/auth.ts": ["written", "taken"],
+        "src/arrived.ts": ["written", "new"],
+        "src/server.ts": ["unchanged", "holds-it"],
+        "src/clash.ts": ["unchanged", "beside"],
+      });
+      // "Merged" is said of the one that changed, and of no other.
+      expect(said(run)).toContain("before it is committed:\n  package.json");
+      expect(said(run)).toContain("so it is as it was:\n  src/server.ts");
+    }));
+
+  it("tells one edited here that the template left alone, and one with a value both changed", () =>
+    inProject(async (project) => {
+      const held = await packageOf(project);
+
+      await project.write({
+        "package.json": JSON.stringify({ ...held, scripts: { ...held["scripts"], dev: "mine" } }),
+        "src/auth.ts": lines("tolerance = 60", "mine = 1"),
+      });
+      project.commit();
+      await project.template({
+        ...FIRST,
+        "base/package.json": packaged("^4.1.0", { dev: "theirs", test: "try" }),
+      });
+
+      const run = await project.upgrade();
+
+      expect(outcomes(run)).toMatchObject({
+        "package.json": ["unchanged", "conflict"],
+        "src/auth.ts": ["unchanged", "kept"],
+      });
+      expect(said(run)).toContain("package.json: scripts.dev changed both here");
+      expect(said(run)).not.toContain("and merged.");
+    }));
+
+  it("names what was deleted here one path a line", () =>
+    inProject(async (project) => {
+      await rm(join(project.root, "src/unwanted.ts"));
+      await rm(join(project.root, "src/clash.ts"));
+      project.commit();
+      await project.template(SECOND);
+
+      expect(said(await project.upgrade())).toContain(
+        "Deleted here, and not brought back:\n  src/clash.ts\n  src/unwanted.ts",
+      );
+    }));
+});
+
+describe("the texts the next upgrade starts from", () => {
+  it("are said to be committed when they are written, and not again while they stand", () =>
+    inProject(async (project) => {
+      await edited(project);
+      await project.template(SECOND);
+
+      const dry = await project.upgrade({ dryRun: true });
+      const run = await project.upgrade();
+
+      expect(said(run)).toContain(".formation/merged-from.json holds");
+      expect(said(run)).toContain("Commit it with the rest.");
+      expect(said(dry)).toBe(said(run));
+      project.commit();
+      expect(said(await project.upgrade())).not.toContain("merged-from.json");
+    }));
+
+  it("are warned of for as long as the project's git ignores them", () =>
+    inProject(async (project) => {
+      await edited(project);
+      await project.write({ ".gitignore": ".formation/\n" });
+      project.commit();
+      await project.template(SECOND);
+
+      const run = await project.upgrade();
+      const left = (one: RunResult): readonly string[] =>
+        one.diagnostics.flatMap(({ severity, message }) =>
+          severity === "warning" && message.includes("merged-from.json") ? [message] : [],
+        );
+
+      expect(left(run)).toEqual([expect.stringContaining("this project's git ignores it")]);
+      project.commit();
+      expect(left(await project.upgrade())).toHaveLength(1);
+    }));
+
+  // Every template of formation's own that has a .gitignore.
+  it.each(["service", "rust-service", "fullstack", "rust-fullstack"])(
+    "are not ignored in a project created from %s",
+    async (template) => {
+      const folder = await mkdtemp(join(tmpdir(), "formation-upgrade-spec-"));
+
+      try {
+        await executeCreate(
+          "app",
+          { template, cli: "^0.0.0", force: false, dryRun: false },
+          folder,
+        );
+
+        const root = join(folder, "app");
+
+        execFileSync("git", ["init", "-q"], { cwd: root });
+        await writeFile(join(root, ".formation/merged-from.json"), "{}\n");
+        expect(
+          execFileSync("git", ["status", "--porcelain", "-uall", "--", ".formation"], {
+            cwd: root,
+            encoding: "utf8",
+          }),
+        ).toContain(".formation/merged-from.json");
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("a template's entry that needs a key the project's config does not have", () => {

@@ -24,6 +24,13 @@
         "given": ["threadId", "questionId", "source", "settings", "internal", "tags"],
         "details": ["body", "confidence", "source"]
       }
+    },
+    {
+      "schema": "../../../../schemas/visit-note.json",
+      "layout": {
+        "details": ["summary", "count", "paid", "seenAt", "tags", "place", "steps"],
+        "detailsBlank": "hide"
+      }
     }
   ]
 }

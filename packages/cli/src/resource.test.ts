@@ -1375,7 +1375,7 @@ describe("a resource's page", () => {
       // buttons it can draw, and how to make the client it takes.
       title: "Products",
       can: { create: true, edit: true, remove: true, export: true, import: true },
-      client: { module: "client", factory: "createProductClient" },
+      client: { module: "client", factory: "createProductClient", record: "ProductWire" },
       // And, for whatever routes an app, the page for one record and the
       // property an address for one is made from.
       record: { componentName: "ProductDetailsPage", key: "sku", related: [] },

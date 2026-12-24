@@ -309,7 +309,11 @@ describe("the same emitters, the same text", () => {
     expect(web.form).toEqual(twin.form);
     expect(web.listTable).toEqual(twin.listTable);
     expect(web.listPage).toEqual(twin.listPage);
-    expect(web.listPage?.client).toEqual({ module: "client", factory: "createProductClient" });
+    expect(web.listPage?.client).toEqual({
+      module: "client",
+      factory: "createProductClient",
+      record: "ProductWire",
+    });
   });
 
   it("is the folder the description says it is", async () => {

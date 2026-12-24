@@ -446,6 +446,66 @@ const textToDate = (text: string, encoding: DateEncoding): unknown => {
       : date;
 };
 
+// ---- Submits -----------------------------------------------------------------
+
+/**
+ * How many times the form has been reset. A submit notes it, and an answer
+ * that arrives under a later count is about what the form held before: it is
+ * dropped, and nothing of it is shown on what the form holds now.
+ */
+const profileFormResets = { count: 0 };
+
+/**
+ * How many times a number field has been left holding text that is not yet a
+ * number ("3e", a lone "-"). That text is the control's own, and the form's
+ * values do not have it: so this is what tells a save that is still out that
+ * somebody has typed on.
+ */
+const profileFormUnfinished = { count: 0 };
+
+/** A section or a row, as opposed to a date or a file, which are objects too and are values. */
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether two of the form's values hold the same: a section or a row by what
+ * is in it, a date by its time, and a file by being that very file. What is
+ * missing and what is `undefined` are one blank.
+ */
+const sameValues = (one: unknown, other: unknown): boolean =>
+  Object.is(one, other) ||
+  (one instanceof Date && other instanceof Date
+    ? one.getTime() === other.getTime()
+    : Array.isArray(one) && Array.isArray(other)
+      ? one.length === other.length &&
+        one.every((row: unknown, index) => sameValues(row, other[index]))
+      : isGroup(one) &&
+        isGroup(other) &&
+        Object.keys({ ...one, ...other }).every((key) => sameValues(one[key], other[key])));
+
+/**
+ * What a submit is answered with, handed on only while the form has not been
+ * reset since.
+ *
+ * TanStack Form ends its submitting with whichever submit ends first.
+ * Taken for the one on screen, it would offer the button again with another
+ * still out. So one the form has left behind does not end, as far as the
+ * library is told. One that fails is still a rejection nobody handles, which
+ * reaches the console and any error reporting.
+ */
+const unlessReset = <Answer>(begun: number, ask: () => Answer | Promise<Answer>): Promise<Answer> =>
+  new Promise<Answer>((resolve, reject) => {
+    void (async () => ask())().then(
+      (answer) => {
+        if (begun === profileFormResets.count) resolve(answer);
+      },
+      (error: unknown) => {
+        if (begun !== profileFormResets.count) throw error;
+        reject(error);
+      },
+    );
+  });
+
 // ---- Form --------------------------------------------------------------------
 
 // What a submit carries from the form hook to `onSubmit` below: the caller's
@@ -487,6 +547,16 @@ export const profileForm = new FormApi({
   // defaults filled in — and it cannot fail: this runs only after validation.
   onSubmit: async ({ value, meta }) => meta.onValid(profileSchema.parse(value)),
 });
+
+// Every reset is counted, whoever asks for it: this module, the app, or the
+// devtools, which call the form's own. Put in the form and not in a copy of it,
+// since a `FormApi` reads its state off itself.
+const blankOut = profileForm.reset;
+
+profileForm.reset = (...to) => {
+  profileFormResets.count += 1;
+  blankOut(...to);
+};
 
 // TanStack Form types a path against the form's values, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
@@ -593,8 +663,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * `still` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: ProfileData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: ProfileData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: `reset(profileValuesFrom(record))`
@@ -730,7 +809,10 @@ export const useProfileNumber = (path: ProfileNumberPath): FieldHandle<string> =
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") change(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed === "unfinished") profileFormUnfinished.count += 1;
+      else change(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -911,9 +993,23 @@ export const useProfileForm = (): FormHandle => {
       // edited, though the server may no longer say what it said.
       release(() => true);
       untyped.setErrorMap({ onServer: undefined });
+
+      const begun = profileFormResets.count;
+      const halfTyped = profileFormUnfinished.count;
+      const sent = profileForm.state.values;
+
       void profileForm.handleSubmit({
         onValid: async (data) => {
-          const placed = placedIssues(await onValid(data));
+          const outcome = await unlessReset(begun, () =>
+            onValid(
+              data,
+              () =>
+                begun === profileFormResets.count &&
+                halfTyped === profileFormUnfinished.count &&
+                sameValues(sent, profileForm.state.values),
+            ),
+          );
+          const placed = placedIssues(outcome);
 
           // What the server found wrong, where it answered with anything,
           // goes under TanStack Form's "server" cause. Written to each path's

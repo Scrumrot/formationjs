@@ -28,6 +28,7 @@ import {
   eventProp,
   exprNode,
   exprProp,
+  fragment,
   isDefined,
   lit,
   member,
@@ -846,7 +847,9 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, em
                           [staticProp("align", "right"), ON_ONE_LINE],
                           actions.map((action) =>
                             when(
-                              isDefined(action.handler),
+                              action.offered === undefined
+                                ? isDefined(action.handler)
+                                : binary("&&", isDefined(action.handler), action.offered),
                               element(
                                 "Button",
                                 [
@@ -931,6 +934,25 @@ const NAMES_AND_VALUES = exprProp(
 
 const INSIDE_A_LIST = object({ m: lit(0), pl: lit(3) });
 
+/** A term and its value as they are, or the two chosen together where they may be left out. */
+const whereHeld = (
+  present: Expr | undefined,
+  nodes: readonly ElementNode[],
+): readonly ElementNode[] => (present === undefined ? nodes : [when(present, fragment(nodes))]);
+
+/** What an item of a list is made of, with what stands for one that holds nothing where it may. */
+const itemParts = (
+  site: DetailsSite,
+  each: Readonly<{ parts: readonly DetailsPart[]; present?: Expr }>,
+  depth: number,
+): readonly ElementNode[] => {
+  const parts = each.parts.map((inner) => drawPart(site, inner, depth));
+
+  return each.present === undefined
+    ? parts
+    : [when(each.present, under(parts), quiet(site.absent))];
+};
+
 const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementNode => {
   // No `default`: a new kind of part has to be given a look here.
   switch (part.kind) {
@@ -938,10 +960,12 @@ const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementN
       return element(
         "Box",
         [staticProp("component", "dl"), NAMES_AND_VALUES],
-        part.entries.flatMap((entry) => [
-          element("dt", [], [text(entry.term)]),
-          element("dd", [], [entry.content ?? exprNode(entry.value)]),
-        ]),
+        part.entries.flatMap((entry) =>
+          whereHeld(entry.present, [
+            element("dt", [], [text(entry.term)]),
+            element("dd", [], [entry.content ?? exprNode(entry.value)]),
+          ]),
+        ),
       );
     case "group": {
       const parts = part.parts.map((inner) => drawPart(site, inner, depth + 1));
@@ -955,58 +979,68 @@ const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementN
           : [when(part.present, under(parts), quiet(site.absent))]),
       ]);
     }
-    case "list":
+    case "list": {
+      const items =
+        part.each.kind === "value"
+          ? element(
+              "Box",
+              [staticProp("component", "ul"), exprProp("sx", INSIDE_A_LIST)],
+              [
+                {
+                  kind: "each",
+                  items: part.items,
+                  item: part.item,
+                  index: part.index,
+                  key: ref(part.index),
+                  body: element(
+                    "Typography",
+                    [staticProp("component", "li"), staticProp("variant", "body2")],
+                    [exprNode(part.each.value)],
+                  ),
+                },
+              ],
+            )
+          : element(
+              "Box",
+              // Numbered: an item has no name of its own, and "the third
+              // line" is how one is pointed at.
+              [staticProp("component", "ol"), exprProp("sx", INSIDE_A_LIST)],
+              [
+                {
+                  kind: "each",
+                  items: part.items,
+                  item: part.item,
+                  index: part.index,
+                  key: ref(part.index),
+                  body: element(
+                    "Box",
+                    [staticProp("component", "li"), exprProp("sx", object({ mb: lit(1) }))],
+                    itemParts(site, part.each, depth + 1),
+                  ),
+                },
+              ],
+            );
+
       return under([
         partHeading(part.heading, depth),
-        when(
-          binary("===", member(part.items, "length"), lit(0)),
-          quiet(site.none),
-          part.each.kind === "value"
-            ? element(
-                "Box",
-                [staticProp("component", "ul"), exprProp("sx", INSIDE_A_LIST)],
-                [
-                  {
-                    kind: "each",
-                    items: part.items,
-                    item: part.item,
-                    index: part.index,
-                    key: ref(part.index),
-                    body: element(
-                      "Typography",
-                      [staticProp("component", "li"), staticProp("variant", "body2")],
-                      [exprNode(part.each.value)],
-                    ),
-                  },
-                ],
-              )
-            : element(
-                "Box",
-                // Numbered: an item has no name of its own, and "the third
-                // line" is how one is pointed at.
-                [staticProp("component", "ol"), exprProp("sx", INSIDE_A_LIST)],
-                [
-                  {
-                    kind: "each",
-                    items: part.items,
-                    item: part.item,
-                    index: part.index,
-                    key: ref(part.index),
-                    body: element(
-                      "Box",
-                      [staticProp("component", "li"), exprProp("sx", object({ mb: lit(1) }))],
-                      part.each.parts.map((inner) => drawPart(site, inner, depth + 1)),
-                    ),
-                  },
-                ],
-              ),
-        ),
+        part.filled === true
+          ? items
+          : when(binary("===", member(part.items, "length"), lit(0)), quiet(site.none), items),
       ]);
+    }
+    case "held":
+      return when(part.present, drawPart(site, part.part, depth));
   }
 };
 
-const details: UiAdapter["details"] = (site) =>
-  stack(site.parts.map((part) => drawPart(site, part, 0)));
+const details: UiAdapter["details"] = (site) => {
+  const parts = site.parts.map((part) => drawPart(site, part, 0));
+
+  return stack([
+    ...parts,
+    ...(site.blank === undefined ? [] : [when(site.blank.when, quiet(site.blank.words))]),
+  ]);
+};
 
 // ---- A page of records ----------------------------------------------------------
 

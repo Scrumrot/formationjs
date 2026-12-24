@@ -91,11 +91,19 @@ against the schema the document gives for that path, method and status. Every re
 in it has to lead somewhere, and not to the document itself.
 
 **A list that is followed sends each new record once, and only to who may have it**
-(`src/followed.test.ts`). `followed/` is four small projects over one pair of schemas: one
+(`src/followed.test.ts`). `followed/` is four small projects over one set of schemas: one
 for each TypeScript framework, with record rules and reads put on record, and `open`, which
 asks nobody who is calling. `pnpm generate` syncs them. The three are served over real
-connections and have to send the same bytes. The clock and the pause are passed in, so
-nothing sleeps. Two writes that overlap need two connections, so that case runs only with
+connections and have to send the same bytes. Between them they hold the three things a
+followed list can be. A message is not every caller's and its list says `"follow": true`, so
+it keeps to its turn and has no wake. An alert is not every caller's either and its list says
+`"wake": "shows-writes"` beside it, so a write ends the wait. A notice (`open`) is everybody's,
+and is woken without asking. The clock and the pause are passed in, so nothing sleeps, and
+two followers of one list are held to the moment as well as the byte. One who is not given a
+message is sent what they would have been without it, and when, with statements of 7, 150
+and 400 milliseconds. One who is not given an alert is too with statements of 7, and at 150
+the moment differs, which is what the word says and
+`laws/following.test.ts`'s to bound. Two writes that overlap need two connections, so that case runs only with
 `GOLDEN_DATABASE_URL` set; it works in a schema of its own, `golden_followed`, and drops it.
 
 **The client keeps its word** (`src/client.test.ts`). No method rejects, whatever throws

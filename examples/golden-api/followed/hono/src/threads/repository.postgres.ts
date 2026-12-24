@@ -120,6 +120,8 @@ const refusedBy = (thrown: unknown): string | undefined => {
 const HELD_BY: readonly (readonly [string, ThreadReferrer])[] = [
   ["messages_thread_id_fkey", { resource: "Message", field: "threadId" }],
   ["messages_thread_id_d822d5a4_fkey", { resource: "Message", field: "threadId" }],
+  ["alerts_thread_id_fkey", { resource: "Alert", field: "threadId" }],
+  ["alerts_thread_id_d822d5a4_fkey", { resource: "Alert", field: "threadId" }],
 ];
 
 /**

@@ -373,6 +373,7 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
           given: ["projectId"],
           list: ["title", "done"],
           details: ["title", "notes"],
+          detailsBlank: "hide",
         },
       },
     ],
@@ -381,6 +382,11 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
   /** The whole config with its theme, or its one resource's layout, changed. */
   const themed = (theme: unknown) => ({ ...whole, web: { ...whole.web, theme } });
   const laidOut = (layout: unknown) => ({ ...whole, resources: [{ ...resource, layout }] });
+  /** The whole config with its one resource's list followed, or not, and what is said of a wake. */
+  const woken = (more: unknown) => ({
+    ...whole,
+    resources: [{ ...resource, ...(more as object) }],
+  });
 
   it("takes a config with every key", () => {
     expect(takenByFormation(whole)).toBe(true);
@@ -444,6 +450,11 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["records as a list", { ...whole, resources: [{ ...resource, records: ["members"] }] }],
     ["records as text", { ...whole, resources: [{ ...resource, records: "all" }] }],
     ["a list in place of the file", []],
+    // Whether a write wakes a followed list: two words, and nothing near them.
+    ["a wake that is neither word", woken({ follow: true, wake: "always" })],
+    ["a wake as a yes", woken({ follow: true, wake: true })],
+    ["a wake in the wrong case", woken({ follow: true, wake: "Never" })],
+    ["a follow that is a word", woken({ follow: "shows-writes" })],
     // What an app looks like: two closed sets, each value held to its rule
     // by the reader, and so by the schema.
     ["a theme as a list", themed([])],
@@ -481,6 +492,7 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["a given field that is not a name", laidOut({ given: [{ field: "projectId" }] })],
     ["given as text", laidOut({ given: "projectId" })],
     ["details of nothing", laidOut({ details: [] })],
+    ["a third thing to do with a blank", laidOut({ detailsBlank: "dash" })],
     ["a detail named twice", laidOut({ details: ["title", "title"] })],
     ["details as text", laidOut({ details: "title" })],
   ])("%s", (_name, config) => {
@@ -500,24 +512,31 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["a form of no sections", laidOut({ form: [] })],
     ["what a form is given, and no form", laidOut({ given: ["projectId"] })],
     ["what a record shows, and nothing else", laidOut({ details: ["title"] })],
+    ["what becomes of a blank, and nothing else", laidOut({ detailsBlank: "hide" })],
     [
       "a section with none of its fields wide",
       laidOut({ form: [{ fields: ["title"], wide: [] }] }),
     ],
     ["three columns", laidOut({ form: [{ columns: 3, fields: ["title"] }] })],
+    ["a followed list that is never woken", woken({ follow: true, wake: "never" })],
+    ["a followed list woken at a price", woken({ follow: true, wake: "shows-writes" })],
   ])("and takes %s", (_name, config) => {
     expect(takenByFormation(config)).toBe(true);
     expect(faults(schema, config)).toEqual([]);
   });
 
   // What a schema of this kind cannot say, and the reader does: a rule
-  // between two lists. An editor passes these and `formation sync` does not.
+  // between two lists, or between two keys. An editor passes these and
+  // `formation sync` does not.
   it.each([
     ["a field in two sections", laidOut({ form: [{ fields: ["title"] }, { fields: ["title"] }] })],
     [
       "a wide field its section does not hold",
       laidOut({ form: [{ fields: ["title"], wide: ["notes"] }] }),
     ],
+    // A wake is said of a list that is followed.
+    ["a wake where nothing is said of following", woken({ wake: "never" })],
+    ["a wake of a list that is not followed", woken({ follow: false, wake: "shows-writes" })],
   ])("leaves %s to the reader", (_name, config) => {
     expect(takenByFormation(config)).toBe(false);
     expect(takenBySchema(config)).toBe(true);

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VisitNote",
+  "type": "object",
+  "required": ["id"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "summary": { "type": "string", "maxLength": 200 },
+    "count": { "type": ["integer", "null"], "minimum": 0 },
+    "paid": { "type": "boolean" },
+    "seenAt": { "type": "string", "format": "date-time" },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "place": {
+      "type": "object",
+      "properties": {
+        "room": { "type": "string" },
+        "site": {
+          "type": "object",
+          "properties": { "town": { "type": "string" }, "floor": { "type": "integer" } }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": { "label": { "type": "string" }, "note": { "type": "string" } }
+      }
+    }
+  }
+}

@@ -19,5 +19,9 @@ export type {
 export { emitListPageState } from "./list-page.js";
 export type { DetailsPageKey, DetailsPageState, DetailsPageStateInput } from "./details-page.js";
 export { emitDetailsPageState } from "./details-page.js";
+export type { EmittedOutcome, OutcomeInput } from "./outcome.js";
+export { emitOutcome } from "./outcome.js";
+export type { ResourceMapEntry, ResourceMapInput } from "./resource-map.js";
+export { emitResourceMap } from "./resource-map.js";
 export type { AppPageInput, AppPagesInput, PageGrant, PageOperation } from "./app-pages.js";
 export { emitAppPages } from "./app-pages.js";

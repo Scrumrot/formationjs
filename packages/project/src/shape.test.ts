@@ -236,10 +236,13 @@ describe("a resource's layout, in the config", () => {
     ]);
     expect(refusedAt(laidOut({ form: ["title"] }))).toEqual(["resources.0.layout.form.0"]);
     expect(problems(laidOut({ form: [], table: ["title"], filters: [] }))).toEqual([
-      ["resources.0.layout.table", 'Unknown key "table". Known here: form, given, list, details.'],
+      [
+        "resources.0.layout.table",
+        'Unknown key "table". Known here: form, given, list, details, detailsBlank.',
+      ],
       [
         "resources.0.layout.filters",
-        'Unknown key "filters". Known here: form, given, list, details.',
+        'Unknown key "filters". Known here: form, given, list, details, detailsBlank.',
       ],
     ]);
     expect(problems(laidOut({ form: [{ fields: ["title"], span: 2, x: 0 }] }))).toEqual([
@@ -248,6 +251,21 @@ describe("a resource's layout, in the config", () => {
         'Unknown key "span". Known here: title, columns, fields, wide.',
       ],
       ["resources.0.layout.form.0.x", 'Unknown key "x". Known here: title, columns, fields, wide.'],
+    ]);
+  });
+
+  it("takes one of two words for what a blank field is shown as, and nothing else", () => {
+    ["show", "hide"].forEach((detailsBlank) =>
+      expect(problems(laidOut({ detailsBlank }))).toEqual([]),
+    );
+    [true, "Hide", ["notes"], null, ""].forEach((detailsBlank) =>
+      expect(refusedAt(laidOut({ detailsBlank }))).toEqual(["resources.0.layout.detailsBlank"]),
+    );
+    expect(problems(laidOut({ detailsBlank: "leave out" }))).toEqual([
+      [
+        "resources.0.layout.detailsBlank",
+        '"detailsBlank" must be one of "show", "hide". "leave out" is not.',
+      ],
     ]);
   });
 
@@ -322,6 +340,7 @@ describe("a resource's layout, in the config", () => {
   it("reads what a form is given and what a record shows, and writes them back in one order", () => {
     const layout = {
       details: ["notes", "title"],
+      detailsBlank: "hide",
       list: ["title"],
       given: ["threadId", "questionId"],
       form: [{ fields: ["title", "notes"] }],
@@ -334,7 +353,7 @@ describe("a resource's layout, in the config", () => {
         (JSON.parse(serializeConfig(read)) as { resources: readonly { layout: object }[] })
           .resources[0]?.layout ?? {},
       ),
-    ).toEqual(["form", "given", "list", "details"]);
+    ).toEqual(["form", "given", "list", "details", "detailsBlank"]);
   });
 
   it("holds both to a list of names, each once, and at least one", () => {

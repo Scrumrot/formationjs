@@ -23,12 +23,23 @@ import {
   messageRefused,
   messageInputSchema,
 } from "./messages";
+import type { AlertRepository } from "./alerts";
+import {
+  createMemoryAlertRepository,
+  createPostgresAlertRepository,
+  createAlertRoutes,
+  alertOpenApi,
+  alertExample,
+  alertRefused,
+  alertInputSchema,
+} from "./alerts";
 import type { SqlClient } from "./threads";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
   threads: ThreadRepository;
   messages: MessageRepository;
+  alerts: AlertRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -40,14 +51,22 @@ export const memoryRepositories = (): Repositories => {
   const held: Readonly<{
     threads: ReturnType<typeof createMemoryThreadRepository>;
     messages: ReturnType<typeof createMemoryMessageRepository>;
+    alerts: ReturnType<typeof createMemoryAlertRepository>;
   }> = {
     threads: createMemoryThreadRepository({
       pointedAt: (key) =>
         held.messages.pointing("threadId", key)
           ? { resource: "Message", field: "threadId" }
-          : undefined,
+          : held.alerts.pointing("threadId", key)
+            ? { resource: "Alert", field: "threadId" }
+            : undefined,
     }),
     messages: createMemoryMessageRepository({
+      seen: {
+        threadId: (subject, key) => held.threads.seenBy(subject, key),
+      },
+    }),
+    alerts: createMemoryAlertRepository({
       seen: {
         threadId: (subject, key) => held.threads.seenBy(subject, key),
       },
@@ -61,12 +80,13 @@ export const memoryRepositories = (): Repositories => {
 export const postgresRepositories = (client: SqlClient): Repositories => ({
   threads: createPostgresThreadRepository(client),
   messages: createPostgresMessageRepository(client),
+  alerts: createPostgresAlertRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["threads", "messages"] as const;
+export const resources = ["threads", "messages", "alerts"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -74,7 +94,7 @@ export const resources = ["threads", "messages"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["threads", "messages"];
+export const listable: readonly (typeof resources)[number][] = ["threads", "messages", "alerts"];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -142,6 +162,15 @@ export const linked: readonly (ResourceExample &
     bodies: messageExample,
     refused: messageRefused,
     accepted: (body) => messageInputSchema.parseAsync(body),
+    needs: [{ field: "threadId", of: "threads" }],
+  },
+  {
+    resource: "alerts",
+    key: "id",
+    operations: ["list", "create"],
+    bodies: alertExample,
+    refused: alertRefused,
+    accepted: (body) => alertInputSchema.parseAsync(body),
     needs: [{ field: "threadId", of: "threads" }],
   },
 ];
@@ -221,6 +250,10 @@ export const grants: Readonly<
     list: ["reader"],
     create: "signed-in",
   },
+  alerts: {
+    list: ["reader"],
+    create: "signed-in",
+  },
 };
 
 /**
@@ -251,6 +284,9 @@ export const records: Readonly<
     write: "members",
   },
   messages: {
+    read: "threadId",
+  },
+  alerts: {
     read: "threadId",
   },
 };
@@ -400,37 +436,56 @@ const toOutput: Audit = (entry) => {
  * flight at a time in a process, however many are following, so that followers
  * cannot take every connection the database has. The app makes one and hands it
  * to every resource; a resource handed none makes its own.
+ *
+ * `over` is given with a look made before a turn, for a write this process
+ * answered, and says whether nobody needs the look any more. One that waits goes
+ * after every turn that waits, so that what is written to one list does not put
+ * off the turn of another. One that is over is let go without being asked.
  */
 export type Following = Readonly<{
   leaving?: AbortSignal;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
-  gate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;
 }>;
 
 /**
- * Lets `most` through at a time, and the rest in the order they came. Who is
- * waiting, and how many are through, change as they come and go: the two things
- * here that do.
+ * Lets `most` through at a time. Of the rest, a turn goes before a look made
+ * before one, which is what is given with an `over`, and each of the two in the
+ * order they came. A look that is over goes before both: it asks nothing, and
+ * left to wait it would stay for as long as turns keep coming. Who is waiting,
+ * and how many are through, change as they come and go: the things here that do.
  */
 const atMost = (most: number): NonNullable<Following["gate"]> => {
-  const waiting = new Set<() => void>();
+  const turns = new Set<() => void>();
+  // Each look that waits, with what says whether anybody still needs it.
+  const looks = new Map<() => void, () => boolean>();
   const through = { count: 0 };
 
-  return async (ask) => {
-    if (through.count >= most) await new Promise<void>((go) => waiting.add(go));
+  return async (ask, over) => {
+    if (through.count >= most)
+      await new Promise<void>(
+        (go) => void (over === undefined ? turns.add(go) : looks.set(go, over)),
+      );
     else through.count += 1;
 
     try {
       return await ask();
     } finally {
-      const [next] = waiting;
+      // A look nobody needs first, so that none is left behind. Then a look only where
+      // no turn waits: what is written to one list must not put off the turn of
+      // another.
+      const gone = [...looks].find(([, past]) => past())?.[0];
+      const [turn] = turns;
+      const [look] = looks.keys();
+      const next = gone ?? turn ?? look;
 
       // The place is handed on to whoever is next, and only given up where nobody
       // is: given up first, somebody who has just come would take it before them.
       if (next === undefined) through.count -= 1;
       else {
-        waiting.delete(next);
+        turns.delete(next);
+        looks.delete(next);
         next();
       }
     }
@@ -450,7 +505,11 @@ type Described = Readonly<{
  * they are, not as they were when something was last generated.
  */
 export const openApi = (info: ApiInfo) => {
-  const parts: readonly Described[] = [threadOpenApi("/threads"), messageOpenApi("/messages")];
+  const parts: readonly Described[] = [
+    threadOpenApi("/threads"),
+    messageOpenApi("/messages"),
+    alertOpenApi("/alerts"),
+  ];
 
   return {
     openapi: "3.1.0",
@@ -644,6 +703,7 @@ export const createApp = (
   app.get("/openapi.json", (c) => c.json(openApi(info)));
   app.route("/threads", createThreadRoutes(repositories.threads, identify, audit));
   app.route("/messages", createMessageRoutes(repositories.messages, identify, audit, attended));
+  app.route("/alerts", createAlertRoutes(repositories.alerts, identify, audit, attended));
 
   return app;
 };

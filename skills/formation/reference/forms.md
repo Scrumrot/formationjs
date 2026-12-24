@@ -29,3 +29,5 @@ import { ProfileForm } from "./components/forms/ProfileForm";
   }}
 />
 ```
+
+To empty the form after a save, use `onSubmit`'s second argument: `onSubmit={async (data, still) => { …; if (still()) reset(); }}`. It answers whether the form still holds what was sent, and is false once the form was reset or edited since. A number begun and not finished (`3e`, a lone `-`) counts as an edit, and goes on counting where it is then taken back or the field is left. A bare `reset()` there wipes what somebody typed while the save was out. What `onSubmit` returns after a reset is not shown.

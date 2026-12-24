@@ -109,10 +109,15 @@ const config = (value: unknown): ProjectConfig => {
 
 /**
  * The files of an app that its README names and no template holds, because
- * a sync writes them: the module of pages, and the theme beside it.
+ * a sync writes them: the module of pages, and beside it the theme and the
+ * module that says what the app is made of.
  */
 const generatedForApp = (app: string | undefined): readonly string[] =>
-  app === undefined ? [] : [app, app.replace(/[^/]+$/, "theme.ts")];
+  app === undefined
+    ? []
+    : ["", "theme.ts", "resource-map.tsx"].map((name) =>
+        name === "" ? app : app.replace(/[^/]+$/, name),
+      );
 
 const problems = (value: unknown): readonly (readonly [string, string])[] =>
   parse(value).diagnostics.map((diagnostic) => [
@@ -436,6 +441,110 @@ describe("adding a resource", () => {
       ...withSchema,
       resources: [{ schema: "schemas/task.json" }],
     });
+  });
+});
+
+describe("whether a list is followed, and whether a write wakes it, in the config", () => {
+  const FOLLOW =
+    '"follow" must be true or false: whether a caller may be sent each new record of the list as it is made.';
+  const neither = (value: string): string =>
+    `"wake" must be "never" or "shows-writes": whether a record this process stored ends the wait of whoever follows the list. ${value} is neither.`;
+  const unfollowed = (follow: string): string =>
+    `"wake" is said of a list that is followed, and this one is not: "follow" is ${follow}. Set "follow" to true beside it, or leave "wake" out.`;
+  const entry = (more: object) => ({ resources: [{ schema: "a.json", ...more }] });
+
+  it("reads both and writes them back, the wake after what it is said of", () => {
+    const parsed = parse(
+      entry({ layout: { list: ["title"] }, wake: "shows-writes", follow: true, key: "id" }),
+    );
+
+    expect(parsed.kind === "ok" ? parsed.value.resources[0] : undefined).toMatchObject({
+      follow: true,
+      wake: "shows-writes",
+    });
+    expect(
+      parsed.kind === "ok"
+        ? Object.keys(
+            (
+              JSON.parse(serializeConfig(parsed.value)) as Readonly<{
+                resources: readonly object[];
+              }>
+            ).resources[0] ?? {},
+          )
+        : [],
+    ).toEqual(["schema", "key", "follow", "wake", "layout"]);
+    expect(
+      parsed.kind === "ok" ? parseConfig(serializeConfig(parsed.value), "x") : undefined,
+    ).toEqual(parsed);
+  });
+
+  it.each(["never", "shows-writes"])("takes %s beside a follow that is true", (wake) => {
+    expect(problems(entry({ follow: true, wake }))).toEqual([]);
+  });
+
+  // Yes or no and nothing else. The words are a wake's: a key that is yes or no
+  // beside some words is one formation's own reader of schemas has no field for.
+  it.each(["yes", "shows-writes", "never", 1, null, []])(
+    "refuses a follow that is neither yes nor no: %j",
+    (follow) => {
+      expect(problems(entry({ follow }))).toEqual([["resources.0.follow", FOLLOW]]);
+    },
+  );
+
+  it.each([
+    ["always", '"always"'],
+    ["Never", '"Never"'],
+    ["shows-writes ", '"shows-writes "'],
+    ["", '""'],
+    [true, "true"],
+    [false, "false"],
+    [null, "null"],
+    [["never"], '["never"]'],
+    [{ shows: "writes" }, '{"shows":"writes"}'],
+  ])("refuses a wake that is neither of its two words, and names both: %j", (wake, said) => {
+    expect(problems(entry({ follow: true, wake }))).toEqual([["resources.0.wake", neither(said)]]);
+    // Whatever stands beside it: what is wrong is the word.
+    expect(problems(entry({ wake }))).toEqual([["resources.0.wake", neither(said)]]);
+  });
+
+  it("refuses a wake of a list that is not followed, and says which of the two it is", () => {
+    expect(problems(entry({ wake: "never" }))).toEqual([
+      ["resources.0.wake", unfollowed("left out")],
+    ]);
+    expect(problems(entry({ follow: false, wake: "shows-writes" }))).toEqual([
+      ["resources.0.wake", unfollowed("false")],
+    ]);
+    // Of the resource it is on, by its place in the list.
+    expect(
+      problems({
+        resources: [
+          { schema: "a.json", follow: true, wake: "never" },
+          { schema: "b.json", wake: "never" },
+        ],
+      }),
+    ).toEqual([["resources.1.wake", unfollowed("left out")]]);
+    // Beside a follow that is itself refused, one thing is said, of the follow.
+    expect(problems(entry({ follow: "yes", wake: "never" }))).toEqual([
+      ["resources.0.follow", FOLLOW],
+    ]);
+  });
+
+  it("keeps both when the resource is added again without them, and neither without the other", () => {
+    const base = config(entry({ follow: true, wake: "shows-writes" }));
+
+    // Lost to changing a key, a list that asked for the wake would keep to its turn,
+    // or one held to its turn would be woken, and nothing in the run would say so.
+    expect(withResource(base, { schema: "a.json", key: "slug" }).resources).toEqual([
+      { schema: "a.json", key: "slug", follow: true, wake: "shows-writes" },
+    ]);
+    // An entry that says its own follow says all of it: a wake is not put beside a no.
+    expect(withResource(base, { schema: "a.json", follow: false }).resources).toEqual([
+      { schema: "a.json", follow: false },
+    ]);
+    expect(
+      parse(JSON.parse(serializeConfig(withResource(base, { schema: "a.json", follow: false }))))
+        .kind,
+    ).toBe("ok");
   });
 });
 
@@ -1376,7 +1485,14 @@ describe("what this package's templates are put together from", () => {
     // have a test for each way of asking who is calling, since which headers
     // the service is sent is each way's own to say: none that says who is
     // calling, a token's, or the ones a proxy writes.
+    //
+    // And the app's: how it waits for a service that is away, with the
+    // service's answers written in the test, and the provider a project
+    // develops against, asked by itself.
     expect(tests.map(({ id, file }) => `${id}: ${file.layer}/${file.path}`)).toEqual([
+      "web-app: auth/client-certificate/test/waited.test.tsx",
+      "web-app: auth/oidc/test/identity.test.ts",
+      "web-app: auth/oidc/test/waited.test.tsx",
       "web-front: auth/client-certificate/test/front-settings.test.ts",
       "web-front: auth/oidc/test/front-settings.test.ts",
       "web-front: base/test/front-settings.test.ts",
@@ -1386,12 +1502,20 @@ describe("what this package's templates are put together from", () => {
     // project: under another template there would be no such file, and the
     // project would be created with a test that cannot run. So every file a
     // part's test imports by path is a file of the same part, in some layer
-    // of it.
+    // of it. Or it is the list of pages, which no layer holds and no project
+    // with the part is without: `sync` writes it, and the app itself does not
+    // start without it.
+    const WRITTEN = "src/web/pages";
+
+    expect(
+      (await everyFile("web-app")).find(({ path }) => path === "src/web/App.tsx")?.content,
+    ).toContain('from "./pages";');
     const outside = tests.flatMap(({ id, files, file }) =>
       [...file.content.matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']*)["']/g)]
         .map((match) => join(file.path, "..", match[1] ?? "").replaceAll("\\", "/"))
         .filter(
           (target) =>
+            !(id === "web-app" && target === WRITTEN) &&
             !files.some((other) =>
               [target, `${target}.ts`, `${target}.tsx`, `${target}/index.ts`].includes(other.path),
             ),
@@ -1399,7 +1523,7 @@ describe("what this package's templates are put together from", () => {
         .map((target) => `${id}: ${file.path} imports ${target}, which the part does not hold`),
     );
 
-    expect(tests.every(({ file }) => /from\s+"\.\.\/src\//.test(file.content))).toBe(true);
+    expect(tests.every(({ file }) => /from\s+"\.\.\/(src|dev)\//.test(file.content))).toBe(true);
     expect(outside).toEqual([]);
   });
 
@@ -1437,6 +1561,7 @@ describe("what this package's templates are put together from", () => {
       "test/front.test.ts",
     ]);
     expect(await pathsOf("web-app")).toEqual([
+      "dev/clients.ts",
       "dev/identity.ts",
       "dev/serve-identity.ts",
       "index.html",
@@ -1449,6 +1574,9 @@ describe("what this package's templates are put together from", () => {
       "src/web/router.ts",
       "src/web/served.ts",
       "src/web/session.ts",
+      "src/web/waited.ts",
+      "test/identity.test.ts",
+      "test/waited.test.tsx",
       "tsconfig.json",
       "vite.config.ts",
       "vitest.config.ts",
@@ -1463,6 +1591,45 @@ describe("what this package's templates are put together from", () => {
     ).toEqual([]);
   });
 
+  it("waits for a service that is away in one way, whichever way it asks who somebody is", async () => {
+    // A layer's file replaces the base's whole, and a project with open
+    // routes asks nobody, so the two that ask each carry the file.
+    const [open, tokens, certificate] = await Promise.all(
+      (["none", "oidc", "client-certificate"] as const).map(
+        async (auth) =>
+          (await readTemplate("fullstack", variables, { auth })).find(
+            (file) => file.path === "src/web/waited.ts",
+          )?.content,
+      ),
+    );
+
+    expect(open).toBeUndefined();
+    expect(tokens).toContain("export const PATIENCE = 20_000;");
+    expect(certificate).toBe(tokens);
+  });
+
+  it("names no program that may sign in, in any project as it is created", async () => {
+    const files = (
+      await Promise.all(
+        (["fullstack", "rust-fullstack", "rust-fullstack-single"] as const).map((id) =>
+          readTemplate(id, variables, { auth: "oidc" }),
+        ),
+      )
+    ).flat();
+
+    // Said in the README, read by the provider, and set nowhere.
+    expect(
+      files.filter(({ path, content }) => path.endsWith(".env") && content.includes("DEV_CLIENTS")),
+    ).toEqual([]);
+    expect(
+      files
+        .filter(
+          ({ path, content }) => path.startsWith("deploy/") && content.includes("DEV_CLIENTS"),
+        )
+        .map(({ path }) => path),
+    ).toEqual([]);
+  });
+
   it("holds the app in the parts and not in the template's own directory", async () => {
     // The template's own directory, every layer of it, is what is about
     // this one project: its manifest, how it is described and deployed, and
@@ -1470,6 +1637,7 @@ describe("what this package's templates are put together from", () => {
     expect(await filesIn(builtIn("fullstack").root)).toEqual([
       "auth/client-certificate/test/certificate.test.tsx",
       "auth/oidc/package.json",
+      "auth/oidc/test/client.test.ts",
       "auth/oidc/test/sign-in.test.tsx",
       "base/README.md",
       "base/compose.yaml",
@@ -1522,6 +1690,7 @@ describe("what this package's templates are put together from", () => {
       "auth/oidc/README.md",
       "auth/oidc/web/package.json",
       "auth/oidc/web/test/caller.ts",
+      "auth/oidc/web/test/client.test.ts",
       "auth/oidc/web/test/sign-in.test.tsx",
       "base/README.md",
       "base/_dockerignore",
@@ -3206,11 +3375,18 @@ describe("the whole-app template over the Rust service", () => {
     // service is sent is each way's to say.
     expect(open).toContain("web/test/front-settings.test.ts");
     expect(await added("oidc")).toEqual([
+      "web/dev/clients.ts",
       "web/dev/identity.ts",
       "web/dev/serve-identity.ts",
+      "web/test/client.test.ts",
+      "web/test/identity.test.ts",
       "web/test/sign-in.test.tsx",
+      "web/test/waited.test.tsx",
     ]);
-    expect(await added("client-certificate")).toEqual(["web/test/certificate.test.tsx"]);
+    expect(await added("client-certificate")).toEqual([
+      "web/test/certificate.test.tsx",
+      "web/test/waited.test.tsx",
+    ]);
 
     const tokens = await reading("rust-fullstack", "oidc");
     const certificate = await reading("rust-fullstack", "client-certificate");
@@ -3336,7 +3512,7 @@ describe("the whole-app template over the Rust service", () => {
       "```bash\ncargo run         # the API alone: http:",
       "`npm run dev` starts both and stops both: the AP",
       "`cargo run` needs no database. With `DATABASE_UR",
-      "| Path                         | What it is     ",
+      "| Path                           | What it is   ",
       "When something goes wrong it is said where it ha",
       "**Who is looking.** `web/src/web/session.ts` is ",
       "- `test/web.test.tsx` draws the app in a browser",
@@ -3873,6 +4049,7 @@ describe("the whole-app template over the Rust service, as one container", () =>
       "auth/oidc/tests/told.rs",
       "auth/oidc/web/package.json",
       "auth/oidc/web/test/caller.ts",
+      "auth/oidc/web/test/client.test.ts",
       "auth/oidc/web/test/sign-in.test.tsx",
       "base/Dockerfile",
       "base/README.md",
@@ -4644,9 +4821,14 @@ describe("the whole-app template of one container, checking tokens", () => {
       "tests/auth.rs",
       "tests/told.rs",
       "tests/warnings.rs",
+      "web/dev/clients.ts",
       "web/dev/identity.ts",
       "web/dev/serve-identity.ts",
+      "web/src/web/waited.ts",
+      "web/test/client.test.ts",
+      "web/test/identity.test.ts",
       "web/test/sign-in.test.tsx",
+      "web/test/waited.test.tsx",
     ]);
     // Every file that differs, by name. Not `src/web.rs`, `src/main.rs` or
     // `compose.yaml`: what serves the app is the same program whoever is
@@ -5019,7 +5201,13 @@ describe("the whole-app template of one container, going by a certificate", () =
       Object.keys(one)
         .filter((path) => !(path in open))
         .sort(),
-    ).toEqual(["tests/auth.rs", "tests/warnings.rs", "web/test/certificate.test.tsx"]);
+    ).toEqual([
+      "tests/auth.rs",
+      "tests/warnings.rs",
+      "web/src/web/waited.ts",
+      "web/test/certificate.test.tsx",
+      "web/test/waited.test.tsx",
+    ]);
     // Not `src/told.rs`, nor anything else about serving the app.
     expect(
       Object.keys(open)

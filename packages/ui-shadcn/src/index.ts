@@ -29,6 +29,7 @@ import {
   eventProp,
   exprNode,
   exprProp,
+  fragment,
   isDefined,
   lit,
   member,
@@ -1087,7 +1088,9 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, em
                           [staticProp("className", "flex justify-end gap-2")],
                           actions.map((action) =>
                             when(
-                              isDefined(action.handler),
+                              action.offered === undefined
+                                ? isDefined(action.handler)
+                                : binary("&&", isDefined(action.handler), action.offered),
                               element(
                                 "Button",
                                 [
@@ -1141,6 +1144,25 @@ const partHeading = (words: string, depth: number): ElementNode =>
 const under = (children: readonly ElementNode[]): ElementNode =>
   element("div", [staticProp("className", "flex flex-col gap-2")], children);
 
+/** A term and its value as they are, or the two chosen together where they may be left out. */
+const whereHeld = (
+  present: Expr | undefined,
+  nodes: readonly ElementNode[],
+): readonly ElementNode[] => (present === undefined ? nodes : [when(present, fragment(nodes))]);
+
+/** What an item of a list is made of, with what stands for one that holds nothing where it may. */
+const itemParts = (
+  site: DetailsSite,
+  each: Readonly<{ parts: readonly DetailsPart[]; present?: Expr }>,
+  depth: number,
+): readonly ElementNode[] => {
+  const parts = each.parts.map((inner) => drawPart(site, inner, depth));
+
+  return each.present === undefined
+    ? parts
+    : [when(each.present, under(parts), quiet(site.absent))];
+};
+
 const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementNode => {
   // No `default`: a new kind of part has to be given a look here.
   switch (part.kind) {
@@ -1156,17 +1178,19 @@ const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementN
             "grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm",
           ),
         ],
-        part.entries.flatMap((entry) => [
-          element("dt", [staticProp("className", "text-muted-foreground")], [text(entry.term)]),
-          element(
-            "dd",
-            // A value keeps the line breaks it was written with, and breaks
-            // inside a word where it must: one long address with no space in
-            // it would otherwise push the dialog wider than the window.
-            [staticProp("className", "whitespace-pre-wrap break-words")],
-            [entry.content ?? exprNode(entry.value)],
-          ),
-        ]),
+        part.entries.flatMap((entry) =>
+          whereHeld(entry.present, [
+            element("dt", [staticProp("className", "text-muted-foreground")], [text(entry.term)]),
+            element(
+              "dd",
+              // A value keeps the line breaks it was written with, and breaks
+              // inside a word where it must: one long address with no space in
+              // it would otherwise push the dialog wider than the window.
+              [staticProp("className", "whitespace-pre-wrap break-words")],
+              [entry.content ?? exprNode(entry.value)],
+            ),
+          ]),
+        ),
       );
     case "group": {
       const parts = part.parts.map((inner) => drawPart(site, inner, depth + 1));
@@ -1180,49 +1204,49 @@ const drawPart = (site: DetailsSite, part: DetailsPart, depth: number): ElementN
           : [when(part.present, under(parts), quiet(site.absent))]),
       ]);
     }
-    case "list":
+    case "list": {
+      const items =
+        part.each.kind === "value"
+          ? element(
+              "ul",
+              [staticProp("className", "list-disc pl-6 text-sm")],
+              [
+                {
+                  kind: "each",
+                  items: part.items,
+                  item: part.item,
+                  index: part.index,
+                  key: ref(part.index),
+                  body: element("li", [], [exprNode(part.each.value)]),
+                },
+              ],
+            )
+          : element(
+              "ol",
+              // Numbered: an item has no name of its own, and "the third
+              // line" is how one is pointed at.
+              [staticProp("className", "flex list-decimal flex-col gap-2 pl-6 text-sm")],
+              [
+                {
+                  kind: "each",
+                  items: part.items,
+                  item: part.item,
+                  index: part.index,
+                  key: ref(part.index),
+                  body: element("li", [], itemParts(site, part.each, depth + 1)),
+                },
+              ],
+            );
+
       return under([
         partHeading(part.heading, depth),
-        when(
-          binary("===", member(part.items, "length"), lit(0)),
-          quiet(site.none),
-          part.each.kind === "value"
-            ? element(
-                "ul",
-                [staticProp("className", "list-disc pl-6 text-sm")],
-                [
-                  {
-                    kind: "each",
-                    items: part.items,
-                    item: part.item,
-                    index: part.index,
-                    key: ref(part.index),
-                    body: element("li", [], [exprNode(part.each.value)]),
-                  },
-                ],
-              )
-            : element(
-                "ol",
-                // Numbered: an item has no name of its own, and "the third
-                // line" is how one is pointed at.
-                [staticProp("className", "flex list-decimal flex-col gap-2 pl-6 text-sm")],
-                [
-                  {
-                    kind: "each",
-                    items: part.items,
-                    item: part.item,
-                    index: part.index,
-                    key: ref(part.index),
-                    body: element(
-                      "li",
-                      [],
-                      part.each.parts.map((inner) => drawPart(site, inner, depth + 1)),
-                    ),
-                  },
-                ],
-              ),
-        ),
+        part.filled === true
+          ? items
+          : when(binary("===", member(part.items, "length"), lit(0)), quiet(site.none), items),
       ]);
+    }
+    case "held":
+      return when(part.present, drawPart(site, part.part, depth));
   }
 };
 
@@ -1230,7 +1254,10 @@ const details: UiAdapter["details"] = (site) =>
   element(
     "div",
     [staticProp("className", "flex flex-col gap-4")],
-    site.parts.map((part) => drawPart(site, part, 0)),
+    [
+      ...site.parts.map((part) => drawPart(site, part, 0)),
+      ...(site.blank === undefined ? [] : [when(site.blank.when, quiet(site.blank.words))]),
+    ],
   );
 
 // ---- A page of records ----------------------------------------------------------

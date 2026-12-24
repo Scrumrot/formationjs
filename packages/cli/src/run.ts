@@ -4,7 +4,7 @@ import type { TemplateChoices } from "@formationjs/project";
 import pc from "picocolors";
 
 import { messageOf } from "./cause.js";
-import type { DeliveredFile, Delivery } from "./deliver.js";
+import type { DeliveredFile, Delivery, TemplateOutcome } from "./deliver.js";
 import { listed } from "./deliver.js";
 import { printDiagnostics } from "./report.js";
 import { shownFirst } from "./shown.js";
@@ -209,6 +209,23 @@ const statusLine: Readonly<
     dryRun ? `  ${pc.dim("remove")} ${path}` : `  ${pc.yellow("gone")}   ${path}`,
 };
 
+/** What became of a template's file, after its path. Exhaustive, so that a new outcome has to have words. */
+const upgradedAs: Readonly<Record<TemplateOutcome, string>> = {
+  new: "new in the template",
+  taken: "the template's, nobody had edited it",
+  same: "already as the template has it",
+  merged: "merged with the template's changes",
+  "holds-it": "edited here, and the template's change was in it already",
+  conflict: "merged, but for what both changed, which is as it was here",
+  beside: "left as it was, with the template's beside it",
+  kept: "edited here, and the template has not changed it",
+};
+
+const fileLine = (file: DeliveredFile, dryRun: boolean): string =>
+  `${statusLine[file.status](seen(file.path), dryRun)}${
+    file.upgraded === undefined ? "" : pc.dim(`  (${upgradedAs[file.upgraded]})`)
+  }`;
+
 const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /**
@@ -394,7 +411,7 @@ export const printRun = (result: RunResult, dryRun: boolean = false): number => 
   [
     ...result.files.filter((file) => file.status !== "unchanged"),
     ...result.files.filter((file) => file.status === "unchanged"),
-  ].forEach((file) => say(statusLine[file.status](seen(file.path), dry)));
+  ].forEach((file) => say(fileLine(file, dry)));
 
   // What each file would lose and gain, where the run was asked to show it.
   shownFirst(result.files).forEach((file) => {

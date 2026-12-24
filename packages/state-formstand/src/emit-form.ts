@@ -6,8 +6,10 @@ import {
   DATE_HELPERS,
   DICT_TYPE,
   FIRST_OF_GIVEN,
+  HALF_TYPED,
   HOLD_GIVEN,
   PATTERN_OF,
+  SAME_VALUES,
   blankRowsTable,
   dateEncodingsTable,
   givenHook,
@@ -17,6 +19,7 @@ import {
   handlesSection,
   pathsSection,
   section,
+  submitsSection,
   unionsTable,
   usageOf,
   valuesSection,
@@ -100,16 +103,7 @@ const formSection = (
   checked: Checked,
 ): string => `
 ${section("Form")}
-/**
- * The formstand form. One per module, created at load: it outlives the
- * component, so a form that should start fresh each time it mounts calls
- * \`${names.instance}.reset()\` on mount.
- *
- * Everything formstand offers hangs off this object — \`setError\` for a
- * verdict only the server knows, \`useIsDirty(${names.instance})\`, \`diff()\`,
- * the devtools panel.
- */
-export const ${names.instance} = createForm(${checked.schema}, {
+const ${names.made} = createForm(${checked.schema}, {
   // The cast is deliberate. A form starts blank, and "blank" has no spelling in
   // the schema's input type for a required number or a required choice; the
   // working values admit \`undefined\` there and validation reports the gap.
@@ -118,6 +112,26 @@ export const ${names.instance} = createForm(${checked.schema}, {
   // blank form is not a wall of red and a fixed mistake clears as it is typed.
   mode: "onTouched",
 });
+
+/**
+ * The formstand form. One per module, created at load: it outlives the
+ * component, so a form that should start fresh each time it mounts calls
+ * \`${names.instance}.reset()\` on mount.
+ *
+ * Everything formstand offers hangs off this object — \`setError\` for a
+ * verdict only the server knows, \`useIsDirty(${names.instance})\`, \`diff()\`,
+ * the devtools panel. Its \`reset\` is formstand's, counted.
+ */
+export const ${names.instance}: typeof ${names.made} = {
+  ...${names.made},
+  reset: (...to) => {
+    ${names.resets}.count += 1;
+    ${names.made}.reset(...to);
+    // formstand goes on saying "submitting" over a reset, for as long as
+    // anything is out. What is out is no longer this form's.
+    ${names.made}.setSubmitting(false);
+  },
+};
 
 // formstand types a path against the schema's input, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
@@ -129,7 +143,11 @@ const untyped: FieldFormApi${when(usage.list, " & FieldArrayFormApi")} = ${names
 `;
 
 const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => {
-  const given = givenHook(input, names);
+  const given = givenHook(
+    input,
+    names,
+    `${names.instance}.reset(${names.initialValues} as unknown as Parameters<typeof ${names.instance}.reset>[0])`,
+  );
   const gives = givenOf(input).length > 0;
 
   return `
@@ -185,7 +203,10 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
             : field.emptyValue;
 
       setTyped({ text, stored });
-      if (parsed.kind !== "invalid") field.setValue(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed.kind === "invalid") ${names.unfinished}.count += 1;
+      else field.setValue(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -354,13 +375,21 @@ export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect
     edited,
     error,
     handleSubmit: (onValid) => (event) => {${given.submit}
+      const begun = ${names.resets}.count;${when(
+        usage.number,
+        `
+      const ${HALF_TYPED} = ${names.unfinished}.count;`,
+      )}
+      const sent = ${names.instance}.getState().values;
+
       // formstand resolves rather than rejects when \`onValid\` throws, so that
       // its handler is safe to hand to a form. Rejecting here keeps a failed
       // save from passing in silence: it reaches the console and any error
       // reporting. To show it in the form, catch it in \`onSubmit\` and call
       // \`${names.instance}.setError("", message)\`.
       void ${names.instance}
-        .handleSubmit(async (data) => {
+        .handleSubmit(
+          async (data) => {
           // What a server said about the values before is not known of these:
           // it is about to judge the whole of what it is sent, so an issue it
           // does not name again is one it no longer has. Nothing of
@@ -368,13 +397,39 @@ export const ${names.form} = (${given.parameter}): FormHandle => {${given.effect
           // accepts, so the server's are the only errors there are.
           untyped.clearErrors();
 
+          const outcome = await onValid(
+            data,
+            () =>
+              begun === ${names.resets}.count &&${when(
+                usage.number,
+                `
+              ${HALF_TYPED} === ${names.unfinished}.count &&`,
+              )}
+              ${SAME_VALUES}(sent, ${names.instance}.getState().values),
+          );
+
+          if (begun !== ${names.resets}.count) return;
+
           // What the server found wrong, where it answered with anything,
           // goes into formstand's own channel for it.
-          Object.entries(placedIssues(await onValid(data))).forEach(([path, message]) =>
+          Object.entries(placedIssues(outcome)).forEach(([path, message]) =>
             untyped.setError(path, message),
           );
-        })(event)
-        .then((result) => (result.kind === "error" ? Promise.reject(result.error) : undefined));
+          },
+          // formstand skips a submit while another is out, one the form was
+          // since reset from too. Where the form is not submitting, only such a
+          // one can be, and this one is sent.
+          { force: !${names.instance}.getState().isSubmitting },
+        )(event)
+        .then((result) => {
+          // Said here and not left to formstand, which says it once nothing is
+          // out at all: one the form was reset from may still be.
+          if (result.kind !== "skipped" && begun === ${names.resets}.count) {
+            ${names.instance}.setSubmitting(false);
+          }
+
+          return result.kind === "error" ? Promise.reject(result.error) : undefined;
+        });
     },
     // Always told what to go back to. Handed values, formstand keeps them as
     // its new starting point, so a bare reset() after an edit would reopen the
@@ -395,7 +450,10 @@ export const emitForm = (input: StateAdapterInput, names: FormNames): string => 
   const usage = usageOf(bindings);
   const checked = checkedSchema(input, BLANKS);
   const given = givenOf(input).length > 0;
-  const fromReact = [...(given ? ["useEffect"] : []), ...(usage.number ? ["useState"] : [])];
+  const fromReact = [
+    ...(given ? ["useEffect", "useRef"] : []),
+    ...(usage.number ? ["useState"] : []),
+  ];
 
   return `import {
   ${formstandImports(usage, given)},
@@ -408,5 +466,8 @@ ${valuesSection(input, names, BLANKS)}${givenSection(input, names, "dotted")}${p
     names,
     usage,
     `They are in the form; bind them with formstand's own \`useField(${names.instance}, path)\`.`,
-  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${submitsSection({
+    resets: names.resets,
+    ...(usage.number ? { unfinished: names.unfinished } : {}),
+  })}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

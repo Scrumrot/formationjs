@@ -292,7 +292,10 @@ const shelf = `${JSON.stringify(
  * turn away, it would tell them of threads, and `sync` refuses that.
  *
  * And the list of messages can be followed, which is a second way to be given
- * records and has to be kept to the same rules for as long as it is open.
+ * records and has to be kept to the same rules for as long as it is open. It
+ * says no more than that, so it keeps to its turn: a message is not every
+ * caller's, and a write that ended a wait would show in when the next thing
+ * comes. `askingForTheWake` is the same project having asked for that anyway.
  */
 const MESSAGING = {
   "schemas/thread.json": {
@@ -340,9 +343,67 @@ const addMessaging = (directory, formation) => {
   // project that asks who is calling, and then told whose each record is.
   rewriteJson(join(directory, "formation.config.json"), withRecordRules);
   formation("sync");
+  closesStreams(join(directory, "src", "server.ts"));
   copyFileSync(
     join(root, "scripts", "following-in-app.ts"),
     join(directory, "test", "following.test.ts"),
+  );
+  addBrokenAnswers(directory);
+};
+
+/**
+ * Has the list of messages ask for the wake by name (`"wake": "shows-writes"`
+ * beside its `"follow": true`), and generates it again: a write then ends the
+ * wait of whoever follows. The test beside the app's own
+ * reads the config, and holds the list to what it says there.
+ */
+const askingForTheWake = (directory, formation) => {
+  rewriteJson(join(directory, "formation.config.json"), (config) => ({
+    ...config,
+    resources: config.resources.map((resource) =>
+      resource.schema === "schemas/message.json" ? { ...resource, wake: "shows-writes" } : resource,
+    ),
+  }));
+  // It says what that shows, as every run of such a project does.
+  formation("sync");
+};
+
+/**
+ * The lines `sync` tells a project with a followed list to add to the entry point
+ * it was created with (`project/follow-unclosed`), added as they are given. That
+ * they compile there is the project's typecheck to say.
+ */
+const closesStreams = (path) => {
+  const added = [
+    [
+      "const listening = await listen(\n",
+      "const leaving = new AbortController();\nconst listening = await listen(\n",
+    ],
+    ["INFO, identify),\n", "INFO, identify, undefined, { leaving: leaving.signal }),\n"],
+    ["const stop = (): void => {\n", "const stop = (): void => {\n  leaving.abort();\n"],
+  ].reduce(
+    (text, [from, to]) => {
+      if (text.split(from).length !== 2) {
+        throw new Error(
+          `${path} does not hold ${JSON.stringify(from)} exactly once. What project/follow-unclosed tells a project to add no longer fits the file the template writes: change the two together.`,
+        );
+      }
+
+      return text.replace(from, () => to);
+    },
+    readFileSync(path, "utf8"),
+  );
+
+  writeFileSync(path, added);
+};
+
+/** Puts the test of an answer cut off on its way beside the tests of an app that has something in between. */
+const addBrokenAnswers = (directory) => {
+  if (!existsSync(join(directory, "vite.config.ts"))) return;
+
+  copyFileSync(
+    join(root, "scripts", "broken-answer-in-app.ts"),
+    join(directory, "test", "broken-answer.test.ts"),
   );
 };
 
@@ -534,6 +595,11 @@ const variants = [
       project.typecheck();
       project.test();
       if (existsSync(join(project.copy, "vite.config.ts"))) project.buildWeb();
+      // And again with the list of messages woken by a write, which is other
+      // text in its handlers and other things to hold it to.
+      askingForTheWake(project.copy, project.formation);
+      project.typecheck();
+      project.test();
     },
   },
   {
@@ -1350,31 +1416,40 @@ const recordFaults = [
 
 // ---- A list that is followed -----------------------------------------------------
 //
-// And ten in following one. A page is asked for once, and who asked, whether
+// And sixteen in following one. A page is asked for once, and who asked, whether
 // they may, and what they are given are each asked once. A stream has to ask
 // them again at every turn, for a quarter of an hour, and a thing kept from the
 // turn before looks right for as long as nothing about its caller changes. The
 // rest are what a stream has that a page has not: how far back it looks for a
 // record that was written late, the place it can be gone on from, an entry that
-// has to be kept before the bytes go, and an end.
+// has to be kept before the bytes go, and an end. Four are in what a connection
+// makes of hearing that something was written: that it hears, how often it looks,
+// that it sends nothing for a look that found nothing, and that its turn stays put. One
+// is in closing it when the process stops, and one is in the client, which has to give
+// up on a connection that says nothing more.
+//
+// The four are marked `woken`, and are planted in the project after its list of
+// messages has asked for the wake (`askingForTheWake`). As the project is, that list
+// keeps to its turn and holds none of the text they are in.
 //
 // What notices is `scripts/following-in-app.ts`, which `addMessaging` puts beside
 // the app's own tests.
 const MESSAGES_HANDLERS = "src/resources/messages/handlers.ts";
 const MESSAGES_MEMORY = "src/resources/messages/repository.ts";
 const MESSAGES_ROUTES = "src/resources/messages/routes.ts";
+const MESSAGES_CLIENT = "src/resources/messages/client.ts";
 
 const followFaults = [
   {
     name: "a followed list whose caller is kept from when it was opened",
     file: MESSAGES_HANDLERS,
-    from: "              const caller = await who();\n\n",
+    from: "      const caller = await who();\n      const subject = subjectOf(caller);\n",
     to: "",
   },
   {
     name: "a followed list that does not ask again whether its caller may",
     file: MESSAGES_HANDLERS,
-    from: "                refusal(caller, MAY.list) !== undefined ||\n",
+    from: "        refusal(caller, MAY.list) !== undefined ||\n",
     to: "",
   },
   {
@@ -1420,17 +1495,56 @@ const followFaults = [
     name: "a batch sent and then put on record",
     file: MESSAGES_HANDLERS,
     from: [
-      "              if (fresh > 0) await recorded(caller, 200, fresh);",
+      "              if (seen.fresh > 0) await recorded(seen.caller, 200, seen.fresh);",
       "              if (stop.signal.aborted) return;",
+      "",
+      "              held.state = seen.state;",
       "",
       "              // Something every turn, so that whatever is between the two can tell a list",
       "              // with nothing new from a connection that is gone.",
-      '              controller.enqueue(encoder.encode(text === "" ? ":\\n\\n" : text));',
+      '              controller.enqueue(encoder.encode(seen.text === "" ? ":\\n\\n" : seen.text));',
     ].join("\n"),
     to: [
-      '              controller.enqueue(encoder.encode(text === "" ? ":\\n\\n" : text));',
-      "              if (fresh > 0) await recorded(caller, 200, fresh);",
+      "              held.state = seen.state;",
+      '              controller.enqueue(encoder.encode(seen.text === "" ? ":\\n\\n" : seen.text));',
+      "              if (seen.fresh > 0) await recorded(seen.caller, 200, seen.fresh);",
     ].join("\n"),
+  },
+  {
+    name: "a new message that nobody who follows the list hears of",
+    woken: true,
+    file: MESSAGES_HANDLERS,
+    from: '    if (result.kind === "created") tell();\n',
+    to: "",
+  },
+  {
+    name: "a followed list asked for at once by every write",
+    woken: true,
+    file: MESSAGES_HANDLERS,
+    from: "        await wait(next - gone, stop.signal);\n",
+    to: "",
+  },
+  {
+    // A byte sent, or the wait begun again: either tells a caller that somebody has
+    // just written something they are not given.
+    name: "a followed list that says it has looked for what is not its caller's",
+    woken: true,
+    file: MESSAGES_HANDLERS,
+    from: "return seen === undefined || seen.fresh === 0 ? looking() : seen;",
+    to: "return seen;",
+  },
+  {
+    name: "a followed list whose turn is put off by what is sent before it",
+    woken: true,
+    file: MESSAGES_HANDLERS,
+    from: "const beat = (held.beat ??= {",
+    to: "const beat = (held.beat = {",
+  },
+  {
+    name: "a followed list that is left open when the process stops",
+    file: MESSAGES_HANDLERS,
+    from: 'leaving?.addEventListener("abort", () => close(controller), { signal: stop.signal });',
+    to: "",
   },
   {
     name: "a place that whoever hung up still has",
@@ -1450,12 +1564,20 @@ const followFaults = [
     from: 'c.req.method === "GET" && asksForEvents(',
     to: "asksForEvents(",
   },
+  {
+    // What a proxy leaves that lost the service and says nothing of it. The page then
+    // looks as it does when there is nothing new, for good.
+    name: "a client that waits for ever on a connection that has gone silent",
+    file: MESSAGES_CLIENT,
+    from: "wait(FOLLOW_SILENCE, heard.signal).then(",
+    to: "wait(FOLLOW_SILENCE, heard.signal).then(() => new Promise<never>(() => undefined)).then(",
+  },
 ];
 
 // ---- The page a full-stack app draws for a resource ------------------------------
 //
-// And one in what the app does, and not what the service does: the page's own
-// hook. A full-stack project's `test/web.test.tsx` takes a file of records in
+// And two in what the app does, and not what the service does. One is in the page's
+// own hook. A full-stack project's `test/web.test.tsx` takes a file of records in
 // through the page's Import, and reads the list it then shows. These are made
 // in the full-stack app as it was created, where that page is.
 const FULL_STACK = "examples/golden-app-fullstack";
@@ -1470,6 +1592,14 @@ const pageFaults = [
     file: PAGE,
     from: "              asked: { ...shown(held), offset: 0 },\n",
     to: "              asked: held.asked,\n",
+  },
+  {
+    // Made in how the app is served while it is worked on, and noticed by
+    // `scripts/broken-answer-in-app.ts`. Vite leaves the browser waiting.
+    name: "an answer the service stopped in the middle of, left open by the development proxy",
+    file: "vite.config.ts",
+    from: "              if (!answer.complete) response.destroy();\n",
+    to: "              if (!answer.complete) response.uncork();\n",
   },
 ];
 
@@ -1895,10 +2025,14 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       routerFaults.length +
       pageFaults.length +
       position,
-    (copy) =>
-      addMessaging(copy, (...args) =>
-        execFileSync(process.execPath, [cli, ...args], { cwd: copy, stdio: "inherit" }),
-      ),
+    (copy) => {
+      const formation = (...args) =>
+        execFileSync(process.execPath, [cli, ...args], { cwd: copy, stdio: "inherit" });
+
+      addMessaging(copy, formation);
+      // A fault in what a write does to a wait is in a list that a write wakes.
+      if (fault.woken === true) askingForTheWake(copy, formation);
+    },
   ),
 );
 // And in the full-stack app, as it was created: see the note over `pageFaults`.
@@ -1913,5 +2047,6 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
       bodyFaults.length +
       routerFaults.length +
       position,
+    addBrokenAnswers,
   ),
 );

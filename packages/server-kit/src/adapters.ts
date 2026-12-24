@@ -382,6 +382,12 @@ export type Mounted = Readonly<{
    * `following` last. Left out for any other, as the config leaves it out.
    */
   followed?: true;
+  /**
+   * Present where a record its own routes store ends the wait of whoever follows
+   * its list (`tells`). The gate an app makes for its followed lists then lets a
+   * turn through before a look.
+   */
+  woken?: true;
   repositoryType: string;
   memoryRepository: string;
   /**
