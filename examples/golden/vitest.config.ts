@@ -16,6 +16,10 @@ export const config = defineConfig({
       // rendered: what is drawn is, file for file, the text the zustand and
       // MUI 9 project above renders and drives, and this project's one spec is
       // what says so. It reads files and needs no DOM to do it.
+      //
+      // The spec of a theme's colours (`theme.test.ts`) runs here too, for the
+      // same reason and no other: it works out numbers from a palette and
+      // draws nothing. It is about the MUI 9 and MUI 7 trees, not this one.
       {
         test: {
           name: "zustand-mui9-axum",

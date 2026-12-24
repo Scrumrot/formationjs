@@ -1757,7 +1757,11 @@ const listPage: UiAdapter["listPage"] = ({
     [
       element(
         "div",
-        [staticProp("className", "flex items-center justify-between gap-4")],
+        // Wrapped where the heading and its buttons do not fit side by side.
+        // A shadcn button neither shrinks nor breaks its word, so a row of
+        // Export, Import and New that cannot wrap is wider than a phone, and
+        // pushes the page sideways. At a desk's width nothing wraps.
+        [staticProp("className", "flex flex-wrap items-center justify-between gap-4")],
         [
           element(
             "h1",
@@ -1772,7 +1776,7 @@ const listPage: UiAdapter["listPage"] = ({
             : [
                 element(
                   "div",
-                  [staticProp("className", "flex items-center gap-2")],
+                  [staticProp("className", "flex flex-wrap items-center gap-2")],
                   [...files, ...creating],
                 ),
               ]),

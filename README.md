@@ -514,7 +514,9 @@ out is the UI library's own.
 - `mode` is `light`, `dark`, or `system` for whichever the reader's system asks for.
 - `primary` and `secondary` are colours, as `#rgb` or `#rrggbb`. On a dark page a colour
   too dark for text to be read in is written as the nearest lighter one that can be (4.5
-  to 1). On a light page it is the colour you gave.
+  to 1). On a light page it is the colour you gave. A dark page's red for an error is no
+  token: it is MUI's own, written lighter by the same rule, since as MUI has it the line
+  under a field that says what is wrong with it is 3.13 to 1 in a dialog.
 - `radius` is how round a corner is, in pixels: a whole number from 0 to 32.
 - `density` is `comfortable` or `compact`. Compact is smaller controls and less room
   between them.

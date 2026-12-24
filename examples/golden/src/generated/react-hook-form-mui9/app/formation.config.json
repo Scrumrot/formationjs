@@ -10,7 +10,10 @@
     "state": "react-hook-form",
     "ui": "mui@9",
     "list": "page",
-    "app": "web/pages.tsx"
+    "app": "web/pages.tsx",
+    "theme": {
+      "mode": "system"
+    }
   },
   "resources": [
     {

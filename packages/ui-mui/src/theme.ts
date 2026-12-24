@@ -12,6 +12,10 @@ import { tsString } from "@formationjs/core";
  * all is `createTheme({})`, which is the theme an app has with no
  * `ThemeProvider` round it.
  *
+ * One thing is written that no token asks for: the red of an error on a dark
+ * page (`DARK_ERROR`). What is written by default is held to what text is
+ * read at (WCAG 2, level AA), and MUI's own red there is not.
+ *
  * The values are trusted to be what the tokens' own patterns allow (a hex
  * colour, a font family with nothing in it that ends a declaration). Whoever
  * reads the tokens from a file holds them to that before this is asked.
@@ -116,6 +120,33 @@ const onDark = (hex: string): string => {
   return share === 0 ? hex : hexOf(whitened(asked, share));
 };
 
+/** The red MUI's dark palette calls an error (`error.main` there). */
+const STOCK_DARK_ERROR = "#f44336";
+
+/**
+ * The red of an error on a dark page. No token says it, so it was MUI's own,
+ * and MUI's own could not be read in two places, each measured in a browser:
+ *
+ * - `#f44336` on a dialog (`#393939`) is 3.13 to 1. That is the line under a
+ *   field that says what is wrong with it, the field's label and its mark.
+ * - White on `#f44336` is 3.68 to 1. That is the word on "Remove", the one
+ *   button filled with it.
+ *
+ * `main` is the stock red held to what a token's colour is held to (`onDark`),
+ * so the two cannot come apart: `#f8857c`, 4.74 to 1 on a dialog. MUI writes
+ * on a red that light in black, at 7.5 to 1.
+ *
+ * `dark` is what the filled button turns under a pointer. MUI works it out
+ * from `main` where it is not given, and from the lighter `main` it is a red
+ * the black word reads on at 4.1 to 1. Given as the stock red, it is 5.18.
+ *
+ * The light palette's red is left as it comes: `#d32f2f` on white is 4.98
+ * to 1, and so is white on it.
+ */
+const DARK_ERROR: Options = {
+  error: { main: onDark(STOCK_DARK_ERROR), dark: STOCK_DARK_ERROR },
+};
+
 /** The two colours, as a palette holds them. MUI works out the lighter, the darker and the text over each. */
 const coloursOf = (
   tokens: ThemeTokens,
@@ -133,11 +164,13 @@ const coloursOf = (
  * out, nothing is said of a mode, and MUI's is light.
  *
  * The colours are the tokens' on a light page, and on a dark one whatever of
- * them can be read there (`onDark`).
+ * them can be read there (`onDark`). A dark page also has a red of its own
+ * for an error (`DARK_ERROR`), whatever the tokens are: so `system` always
+ * says what its dark scheme is, and its light one only where a token does.
  */
 const paletteOf = (tokens: ThemeTokens): Options => {
   const colours = coloursOf(tokens);
-  const dark = coloursOf(tokens, onDark);
+  const dark = { ...coloursOf(tokens, onDark), ...DARK_ERROR };
   const some = Object.keys(colours).length > 0;
 
   const { mode } = tokens;
@@ -152,9 +185,7 @@ const paletteOf = (tokens: ThemeTokens): Options => {
       return { palette: { mode, ...dark } };
     case "system":
       return {
-        colorSchemes: some
-          ? { light: { palette: colours }, dark: { palette: dark } }
-          : { light: true, dark: true },
+        colorSchemes: { light: some ? { palette: colours } : true, dark: { palette: dark } },
       };
   }
 };
@@ -197,7 +228,9 @@ export const emitMuiTheme = (tokens: ThemeTokens): string =>
       ? [
           "//",
           "// On a dark page a colour is the one asked for where text in it can be read",
-          "// there (4.5 to 1), and otherwise the nearest lighter one that can.",
+          "// there (4.5 to 1), and otherwise the nearest lighter one that can. The red",
+          "// of an error is MUI's own held to the same: as it comes it is 3.13 to 1 on",
+          "// a dialog, where a form says what is wrong with a field.",
         ]
       : []),
     "",

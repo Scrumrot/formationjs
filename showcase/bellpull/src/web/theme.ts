@@ -8,12 +8,20 @@ import { createTheme } from "@mui/material";
 // over this one, in a file of yours: `createTheme(theme, { ... })`.
 //
 // On a dark page a colour is the one asked for where text in it can be read
-// there (4.5 to 1), and otherwise the nearest lighter one that can.
+// there (4.5 to 1), and otherwise the nearest lighter one that can. The red
+// of an error is MUI's own held to the same: as it comes it is 3.13 to 1 on
+// a dialog, where a form says what is wrong with a field.
 
 export const theme = createTheme({
   colorSchemes: {
     light: { palette: { primary: { main: "#7a4a12" }, secondary: { main: "#2f6b5e" } } },
-    dark: { palette: { primary: { main: "#bda589" }, secondary: { main: "#8daea6" } } },
+    dark: {
+      palette: {
+        primary: { main: "#bda589" },
+        secondary: { main: "#8daea6" },
+        error: { main: "#f8857c", dark: "#f44336" },
+      },
+    },
   },
   shape: { borderRadius: 10 },
   typography: { fontFamily: "Seravek, 'Gill Sans', Calibri, 'Trebuchet MS', sans-serif" },

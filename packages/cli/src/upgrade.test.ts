@@ -829,7 +829,8 @@ describe("a template's entry that needs a key the project's config does not have
 
       expect(run.ok, said(run)).toBe(true);
       expect(await project.read("src/web/main.tsx")).toBe(ENTRY);
-      expect(await project.read("src/web/theme.ts")).toContain('palette: { mode: "dark" }');
+      // The palette's opening and no more: a dark one goes on to say other things.
+      expect(await project.read("src/web/theme.ts")).toContain('palette: { mode: "dark"');
       expect(said(run)).not.toContain("./theme");
     }));
 });

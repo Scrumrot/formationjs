@@ -1555,6 +1555,34 @@ describe("what this package's templates are put together from", () => {
     expect(outside).toEqual([]);
   });
 
+  // Seen in a browser: the app's frame drew its page on a grey of its own
+  // (`grey.50`, a shade off white), and MUI's own blue, which every outlined
+  // and text button is written in, was 4.41 to 1 on it. On the theme's white
+  // it is 4.6. A theme's colours are held to the theme's surfaces
+  // (`theme.test.ts` in the golden forms), which holds nothing once the app
+  // draws on a surface the theme does not know of. So the app names none.
+  it("draws the app on the theme's own surfaces, and names no colour for one itself", async () => {
+    const SURFACES = ['"background.default"', '"background.paper"'];
+    // What a line of a comment says is not what is drawn: "background: a
+    // grey" in prose would otherwise be read as a surface named a grey.
+    const code = (content: string): string =>
+      content
+        .split("\n")
+        .filter((line) => !/^\s*(?:\/\/|\/?\*|\{\/\*)/.test(line))
+        .join("\n");
+    const named = (await everyFile("web-app"))
+      .filter(({ path }) => path.endsWith(".tsx"))
+      .flatMap(({ layer, path, content }) =>
+        [...code(content).matchAll(/\b(?:bgcolor|backgroundColor|background):\s*([^,}\n]+)/g)].map(
+          ([, value = ""]) => ({ file: `${layer}/${path}`, value: value.trim() }),
+        ),
+      );
+
+    // The frame's page and the strip its navigation is on: there is something to hold.
+    expect(named.map(({ file }) => file)).toContain("base/src/web/App.tsx");
+    expect(named.filter(({ value }) => !SURFACES.includes(value))).toEqual([]);
+  });
+
   // A write that a page of another site had a browser send is refused where
   // a browser's request arrives, and what arrives first differs by project:
   // a TypeScript service's listener, the Node program in front of a service

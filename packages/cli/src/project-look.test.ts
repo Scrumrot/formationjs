@@ -885,7 +885,8 @@ describe("a project's theme", () => {
     inProject(async ({ synced, read }) => {
       sound(await synced(themed({ mode: "dark" }, { app: "src/front/routes.tsx" })));
 
-      expect(await read("src/front/theme.ts")).toContain('palette: { mode: "dark" }');
+      // The palette's opening and no more: a dark one goes on to say other things.
+      expect(await read("src/front/theme.ts")).toContain('palette: { mode: "dark"');
       expect(await read(THEME)).toBeUndefined();
     }));
 

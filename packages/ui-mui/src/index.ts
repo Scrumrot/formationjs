@@ -1220,7 +1220,7 @@ const filterBar = (filters: ListFilters): ElementNode =>
     ],
   );
 
-/** Children side by side, as a heading and its button are, or the pager's parts. */
+/** Children side by side, as the pager's parts are. */
 const across = (justifyContent: string, children: readonly ElementNode[]): ElementNode =>
   element(
     "Stack",
@@ -1228,6 +1228,36 @@ const across = (justifyContent: string, children: readonly ElementNode[]): Eleme
       staticProp("direction", "row"),
       staticProp("spacing", 2),
       exprProp("sx", object({ alignItems: lit("center"), justifyContent: lit(justifyContent) })),
+    ],
+    children,
+  );
+
+/**
+ * Children side by side where there is room, and under one another where
+ * there is not: a page's heading and its buttons, and the buttons themselves.
+ *
+ * Seen in a browser 390 pixels wide: a heading with Export, Import and New
+ * beside it is wider than a phone, and a row that cannot wrap pushed the last
+ * button off the page and the page sideways with it. The gap is the row's own
+ * (`useFlexGap`) so that it is the gap between the rows of one that wrapped
+ * too, which margins on the children would not be. Where everything fits on
+ * one row, as at a desk, this is drawn as `across` draws it.
+ */
+const acrossOrUnder = (justifyContent: string, children: readonly ElementNode[]): ElementNode =>
+  element(
+    "Stack",
+    [
+      staticProp("direction", "row"),
+      staticProp("spacing", 2),
+      staticProp("useFlexGap"),
+      exprProp(
+        "sx",
+        object({
+          alignItems: lit("center"),
+          justifyContent: lit(justifyContent),
+          flexWrap: lit("wrap"),
+        }),
+      ),
     ],
     children,
   );
@@ -1398,7 +1428,7 @@ const listPage: UiAdapter["listPage"] = ({
   ];
 
   return stack([
-    across("space-between", [
+    acrossOrUnder("space-between", [
       element(
         "Typography",
         [staticProp("variant", "h5"), staticProp("component", "h1")],
@@ -1406,8 +1436,13 @@ const listPage: UiAdapter["listPage"] = ({
       ),
       // The files beside the new record, and quieter: they change nothing.
       // One group, so that the heading keeps the other side of the row to
-      // itself.
-      ...(files.length === 0 ? creating : [across("flex-end", [...files, ...creating])]),
+      // itself. The group goes under the heading where the two do not fit
+      // side by side, and its buttons under one another where they do not.
+      // From the start, which only shows once its buttons have wrapped: a
+      // group on one row is as wide as its buttons and has no room to place
+      // them in, and one that wrapped then starts where the heading over it
+      // does, as a group that went under the heading whole already did.
+      ...(files.length === 0 ? creating : [acrossOrUnder("flex-start", [...files, ...creating])]),
     ]),
     ...(filters === undefined ? [] : [filterBar(filters)]),
     problemBanner(problem, reload),

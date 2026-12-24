@@ -134,12 +134,25 @@ targets.forEach(({ state, ui }) => {
 // under one. It is what a screen of an app's own is made from (`resource-map`)
 // and what the pages offer where a record says whose it is (`records`).
 // `resource-map.test.tsx` and `record-rules.test.tsx` render what comes of it.
+//
+// Under MUI it has a theme too, of the one token that writes both a light and
+// a dark palette and names no colour: what an app looks like before anybody
+// chose anything. `theme.test.ts` makes MUI's own theme of it, under each
+// major, and holds the colours text is drawn in to what text is read at.
+// shadcn has none: its colours are the app's own stylesheet, and the key is
+// refused there.
 targets.forEach(({ state, ui }) => {
   const folder = `src/generated/${state}-${ui.replace("@", "")}/app`;
   const open = { read: "signed-in", write: "signed-in" };
   const config = {
     server: { api: "hono", client: "fetch", auth: "oidc", out: "resources", app: "app.ts" },
-    web: { state, ui, list: "page", app: "web/pages.tsx" },
+    web: {
+      state,
+      ui,
+      list: "page",
+      app: "web/pages.tsx",
+      ...(ui.startsWith("mui") ? { theme: { mode: "system" } } : {}),
+    },
     resources: [
       {
         schema: "../../../../schemas/topic.json",
