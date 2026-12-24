@@ -3,7 +3,7 @@ import type { DateFormat } from "./cell.js";
 import { absent, cellOf, dateFormatSetup, lastSegment, reasonFor } from "./cell.js";
 import type { ComponentIR, ComponentModule, Expr, ImportMap } from "./component-ir.js";
 import { array, binary, lit, member, ref, undefinedExpr } from "./component-ir.js";
-import type { FieldNode, FieldShape } from "./form-ir.js";
+import type { FieldNode, FieldShape, StringFormat } from "./form-ir.js";
 import { pointedComponent, relatedContent, relatedFields, relatedProp } from "./related.js";
 
 /**
@@ -60,6 +60,12 @@ export type DetailsInput = Readonly<{
    * Absent, every field is shown.
    */
   shown?: readonly string[];
+  /**
+   * Whether a field that holds nothing is left out, its name with it, in
+   * place of being shown as not set. For the whole record, down to what is in
+   * its groups and lists: see `heldIn` for what holding nothing is.
+   */
+  hideBlank?: boolean;
 }>;
 
 export type AssembledDetails = Readonly<{
@@ -129,10 +135,144 @@ const itemAt = (depth: number): string => (depth === 0 ? "item" : `item${depth +
 
 const indexAt = (depth: number): string => (depth === 0 ? "index" : `index${depth + 1}`);
 
+const allOf = (tests: readonly Expr[]): Expr | undefined =>
+  tests.length === 0 ? undefined : tests.reduce((all, test) => binary("&&", all, test));
+
+const anyOf = (tests: readonly Expr[]): Expr | undefined =>
+  tests.length === 0 ? undefined : tests.reduce((any, test) => binary("||", any, test));
+
+/** Both ways of not being there ruled out, spelled so that TypeScript narrows on it. */
+const thereTests = (field: FieldNode, access: Expr): readonly Expr[] => [
+  ...(field.optional ? [binary("!==", access, undefinedExpr)] : []),
+  ...(field.nullable ? [binary("!==", access, lit(null))] : []),
+];
+
+/** The formats a validator holds text to, and that no empty text has. The rest say how it is typed. */
+const NEVER_EMPTY: readonly StringFormat[] = ["email", "url", "uuid"];
+
+/**
+ * When a field holds something, for a record that leaves out what does not.
+ * `undefined` for one that always does, by what its schema says.
+ *
+ * Nothing is: no value, `null`, text with no characters in it, a list with no
+ * rows, and a group with nothing in it that would be drawn. A switch that is
+ * off and a zero are values, and somebody's answer: they are shown. `inside`
+ * is what is drawn of a group.
+ */
+const heldIn = (
+  field: FieldNode,
+  access: Expr,
+  inside: readonly DetailsPart[] = [],
+): Expr | undefined => {
+  const { shape } = field;
+  // Only text its schema lets be empty is asked about: a title of at least
+  // one character is never "", and nor is a UUID.
+  const mayBeEmpty =
+    shape.kind === "string" &&
+    (shape.format === undefined || !NEVER_EMPTY.includes(shape.format)) &&
+    (shape.min?.value ?? 0) === 0;
+  const within = shape.kind === "object" ? anyShown(inside) : undefined;
+
+  return allOf([
+    ...thereTests(field, access),
+    ...(mayBeEmpty ? [binary("!==", access, lit(""))] : []),
+    ...(shape.kind === "array" ? [binary("!==", member(access, "length"), lit(0))] : []),
+    ...(within === undefined ? [] : [within]),
+  ]);
+};
+
+/** When a part is drawn, where that is ever in question. */
+const shownWhen = (part: DetailsPart): Expr | undefined => {
+  switch (part.kind) {
+    case "held":
+      return part.present;
+    case "entries": {
+      const tests = part.entries.flatMap(({ present }) => (present === undefined ? [] : [present]));
+
+      return tests.length < part.entries.length ? undefined : anyOf(tests);
+    }
+    case "group":
+    case "list":
+      return undefined;
+  }
+};
+
+/** When any of some parts is drawn: `undefined` where one always is, or where there are none. */
+const anyShown = (parts: readonly DetailsPart[]): Expr | undefined => {
+  const tests = parts.flatMap((part) => {
+    const test = shownWhen(part);
+
+    return test === undefined ? [] : [test];
+  });
+
+  return tests.length < parts.length ? undefined : anyOf(tests);
+};
+
+/** A field as it is once it is known to hold something, which is how it is drawn there. */
+const asHeld = (field: FieldNode): FieldNode => ({ ...field, optional: false, nullable: false });
+
+const heldPart = (present: Expr | undefined, part: DetailsPart): DetailsPart =>
+  present === undefined ? part : { kind: "held", present, part };
+
+/**
+ * A run of values every one of which may be left out is left out whole where
+ * they all are: a description list with nothing in it is still announced as
+ * one. Of a run of one, the run's own condition is the value's.
+ */
+const settled = (part: DetailsPart): DetailsPart => {
+  const present = part.kind === "entries" ? shownWhen(part) : undefined;
+
+  return part.kind !== "entries" || present === undefined
+    ? part
+    : heldPart(
+        present,
+        part.entries.length > 1
+          ? part
+          : {
+              kind: "entries",
+              entries: part.entries.map(({ term, value, content }) => ({
+                term,
+                value,
+                ...(content === undefined ? {} : { content }),
+              })),
+            },
+      );
+};
+
+/** What walking some fields came to, where nothing more is to be joined to it. */
+const whole = (walked: Walked): Walked => ({ ...walked, parts: walked.parts.map(settled) });
+
+/**
+ * The parts under a heading that is only drawn where one of them is. Where
+ * there is one, the heading's condition is its own, and is not asked twice.
+ */
+const underHeld = (parts: readonly DetailsPart[]): readonly DetailsPart[] => {
+  const [only] = parts;
+
+  return parts.length === 1 && only?.kind === "held" ? [only.part] : parts;
+};
+
 const omit = (field: FieldNode, reason: string): Walked => ({
   ...NOTHING,
   omitted: [{ field, reason }],
 });
+
+/**
+ * A group none of whose fields can be shown, or a list of such groups, in a
+ * record that leaves out what is blank. It is left out as well: its heading
+ * would stand over nothing, for a record that has it and for one that has not,
+ * and nothing in the record says which. Named as not shown beside whichever of
+ * its fields are, since a reader who looks for the heading looks for its name.
+ *
+ * A record that shows what is blank draws the heading, as it always has.
+ */
+const nothingUnder = (field: FieldNode, inside: Walked): Walked =>
+  together([omit(field, NOTHING_UNDER[field.shape.kind === "array" ? "list" : "group"]), inside]);
+
+const NOTHING_UNDER: Readonly<Record<"group" | "list", string>> = {
+  group: "a group with nothing in it that can be shown",
+  list: "a list of groups with nothing in them that can be shown",
+};
 
 /**
  * Why a list is not shown, from what it is a list of. The `default` arm is
@@ -167,23 +307,40 @@ const listOf = (
   access: Expr,
   wire: boolean,
   depth: number,
+  hides: boolean,
 ): Walked => {
   const item = itemAt(depth);
   // An absent list and an empty one are told apart by nobody reading a record.
-  const items = absent(field, access) === undefined ? access : binary("??", access, array([]));
-  const part = (each: Extract<DetailsPart, { kind: "list" }>["each"]): DetailsPart => ({
-    kind: "list",
-    heading: field.label,
-    items,
-    item,
-    index: indexAt(depth),
-    each,
-  });
+  const items =
+    hides || absent(field, access) === undefined ? access : binary("??", access, array([]));
+  const part = (each: Extract<DetailsPart, { kind: "list" }>["each"]): DetailsPart =>
+    heldPart(hides ? heldIn(field, access) : undefined, {
+      kind: "list",
+      heading: field.label,
+      items,
+      ...(hides ? { filled: true as const } : {}),
+      item,
+      index: indexAt(depth),
+      each,
+    });
 
   if (of.kind === "object") {
-    const inside = walk(of.fields, ref(item), wire, depth + 1);
+    const inside = whole(walk(of.fields, ref(item), wire, depth + 1, hides));
 
-    return { ...inside, parts: [part({ kind: "parts", parts: inside.parts })] };
+    if (hides && inside.parts.length === 0) return nothingUnder(field, inside);
+
+    const present = anyShown(inside.parts);
+
+    return {
+      ...inside,
+      parts: [
+        part({
+          kind: "parts",
+          parts: underHeld(inside.parts),
+          ...(present === undefined ? {} : { present }),
+        }),
+      ],
+    };
   }
 
   // An item is always there: a list holds no gaps. So the field it is read as
@@ -213,14 +370,19 @@ const walk = (
   holder: Expr,
   wire: boolean,
   depth: number,
+  hides: boolean,
   pointing: Pointing = NOT_POINTING,
 ): Walked => {
   const walked = together(
     fields.map((field): Walked => {
       const access = member(holder, lastSegment(field));
-      const line = cellOf(field, access, wire, ABSENT);
+      // Left out where it is blank, a value is only ever drawn as one.
+      const drawn = hides ? asHeld(field) : field;
+      const line = cellOf(drawn, access, wire, ABSENT);
 
       if (line !== undefined) {
+        const present = hides ? heldIn(field, access) : undefined;
+
         return {
           parts: [
             {
@@ -230,8 +392,9 @@ const walk = (
                   term: field.label,
                   value: line.cell,
                   ...(pointing.fields.includes(field)
-                    ? { content: relatedContent(field, access, line.cell, pointing.component) }
+                    ? { content: relatedContent(drawn, access, line.cell, pointing.component) }
                     : {}),
+                  ...(present === undefined ? {} : { present }),
                 },
               ],
             },
@@ -245,39 +408,38 @@ const walk = (
       // and each of those is drawn its own way or said to be left out.
       switch (field.shape.kind) {
         case "object": {
-          const inside = walk(field.shape.fields, access, wire, depth);
-          const missing = absent(field, access);
+          const inside = whole(walk(field.shape.fields, access, wire, depth, hides));
+
+          if (hides && inside.parts.length === 0) return nothingUnder(field, inside);
+
+          // Both ways of not being there are ruled out in one test, which is
+          // also what tells the compiler the parts below read something that
+          // is there.
+          const there = hides ? undefined : allOf(thereTests(field, access));
 
           return {
             ...inside,
             parts: [
-              {
+              heldPart(hides ? heldIn(field, access, inside.parts) : undefined, {
                 kind: "group",
                 heading: field.label,
-                ...(missing === undefined
-                  ? {}
-                  : // Both ways of not being there are ruled out in one test,
-                    // which is also what tells the compiler the parts below
-                    // read something that is there.
-                    {
-                      present: [
-                        ...(field.optional ? [binary("!==", access, undefinedExpr)] : []),
-                        ...(field.nullable ? [binary("!==", access, lit(null))] : []),
-                      ].reduce((all, test) => binary("&&", all, test)),
-                    }),
-                parts: inside.parts,
-              },
+                ...(there === undefined ? {} : { present: there }),
+                parts: underHeld(inside.parts),
+              }),
             ],
           };
         }
         case "array":
-          return listOf(field, field.shape.of, access, wire, depth);
+          return listOf(field, field.shape.of, access, wire, depth, hides);
         default:
           return omit(field, reasonFor(field));
       }
     }),
   );
 
+  // Not settled here: a run at the end of one untitled section may yet be
+  // joined to the run that begins the next. Whoever has the whole of a run
+  // settles it.
   return { ...walked, parts: merged(walked.parts) };
 };
 
@@ -292,9 +454,10 @@ const walkSections = (
   sections: NonNullable<DetailsInput["sections"]>,
   pointing: Pointing,
 ): Walked => {
+  const hides = input.hideBlank === true;
   const named = sections.flatMap((section) => section.fields);
   const walkOf = (fields: readonly FieldNode[]): Walked =>
-    walk(fields, ref(RECORD), input.record.wire, 0, pointing);
+    walk(fields, ref(RECORD), input.record.wire, 0, hides, pointing);
   const walked = together([
     ...sections.map((section): Walked => {
       const inside = walkOf(
@@ -305,7 +468,17 @@ const walkSections = (
 
       return section.title === undefined || inside.parts.length === 0
         ? inside
-        : { ...inside, parts: [{ kind: "group", heading: section.title, parts: inside.parts }] };
+        : {
+            ...inside,
+            parts: [
+              // A title over nothing goes with what was under it.
+              heldPart(anyShown(inside.parts), {
+                kind: "group",
+                heading: section.title,
+                parts: underHeld(inside.parts.map(settled)),
+              }),
+            ],
+          };
     }),
     walkOf(input.fields.filter((field) => !named.includes(lastSegment(field)))),
   ]);
@@ -319,10 +492,18 @@ const walkSections = (
  * schema's order. For whoever reads a choice of them from a file, to refuse
  * a name that is none of these and say which there are. A group is one of
  * them whatever is in it: its name is drawn, and what is missing under it is
- * reported.
+ * reported. Except in a record that leaves out its blanks (`hides`): there a
+ * group with nothing to show is never drawn, and a choice of nothing else
+ * would be a record that shows nothing whatever it holds.
  */
-export const detailFields = (fields: readonly FieldNode[], wire: boolean): readonly string[] =>
-  fields.filter((field) => walk([field], ref(RECORD), wire, 0).parts.length > 0).map(lastSegment);
+export const detailFields = (
+  fields: readonly FieldNode[],
+  wire: boolean,
+  hides = false,
+): readonly string[] =>
+  fields
+    .filter((field) => walk([field], ref(RECORD), wire, 0, hides).parts.length > 0)
+    .map(lastSegment);
 
 /** `fields` as a choice of them has them: those named, in the order named. */
 const chosen = (
@@ -333,9 +514,10 @@ const chosen = (
     ? fields
     : shown.flatMap((name) => fields.filter((field) => lastSegment(field) === name));
 
-const docOf = (noun: string, omitted: readonly Omitted[]): string =>
+const docOf = (noun: string, omitted: readonly Omitted[], hides: boolean): string =>
   [
     `One ${noun}, read on its own: each field's name beside what it holds, a group under its own name, and a list item by item. It draws the record it is handed and nothing else. Where that record came from, and what may be done with it, are whoever draws this one's to decide.`,
+    ...(hides ? ["A field that holds nothing is left out, and its name with it."] : []),
     ...(omitted.length === 0
       ? []
       : [
@@ -355,16 +537,19 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
       cellOf(field, member(ref(RECORD), lastSegment(field)), input.record.wire) !== undefined,
   );
   const shownAs: Pointing = { fields: pointing, component: pointed };
-  const walked =
+  const hides = input.hideBlank === true;
+  const walked = whole(
     input.sections === undefined || input.shown !== undefined
-      ? walk(fields, ref(RECORD), input.record.wire, 0, shownAs)
-      : walkSections(input, input.sections, shownAs);
+      ? walk(fields, ref(RECORD), input.record.wire, 0, hides, shownAs)
+      : walkSections(input, input.sections, shownAs),
+  );
+  const present = anyShown(walked.parts);
   const record = input.record.type;
   const related = pointing.length > 0;
 
   const root: ComponentIR = {
     name: componentName,
-    doc: docOf(input.noun, walked.omitted),
+    doc: docOf(input.noun, walked.omitted, hides),
     props: [
       {
         name: RECORD,
@@ -376,7 +561,19 @@ export const assembleDetails = (input: DetailsInput, ui: UiAdapter): AssembledDe
       ...(related ? [relatedProp(pointing, input.noun)] : []),
     ],
     setup: dateFormatSetup(walked.formats),
-    root: ui.details({ parts: walked.parts, absent: ABSENT, none: NONE }),
+    root: ui.details({
+      parts: walked.parts,
+      absent: ABSENT,
+      none: NONE,
+      ...(present === undefined
+        ? {}
+        : {
+            blank: {
+              when: binary("===", present, lit(false)),
+              words: `Nothing in this ${input.noun} is filled in.`,
+            },
+          }),
+    }),
   };
 
   return {

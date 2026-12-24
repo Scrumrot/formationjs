@@ -17,8 +17,8 @@ import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, legible, ok } from "@formationjs/core";
 import type { TextRead } from "./read-text.js";
 import { readText } from "./read-text.js";
-import type { AppPageInput, PageOperation } from "@formationjs/framework-react";
-import { EXTENSION as TSX, emitAppPages } from "@formationjs/framework-react";
+import type { AppPageInput, PageOperation, ResourceMapEntry } from "@formationjs/framework-react";
+import { EXTENSION as TSX, emitAppPages, emitResourceMap } from "@formationjs/framework-react";
 import type {
   ProjectConfig,
   ResourceEntry,
@@ -71,6 +71,7 @@ import type {
   RecordRules,
   RecordsStated,
   ReferenceTarget,
+  Resource,
 } from "@formationjs/resource";
 import { AUDITED, operations as allOperations, isAudited, readAccess } from "@formationjs/resource";
 import type { AppComposer, MigrationPlanner, Mounted } from "@formationjs/server-kit";
@@ -91,6 +92,8 @@ import type { IngestedSchema } from "./ingest.js";
 import { ingestSchema, schemasInDocument } from "./ingest.js";
 import { withHeader } from "./header.js";
 import { LOCK_FILE, exclusively } from "./lock.js";
+import type { Copied, Known as KnownEntry } from "./like.js";
+import { copiedRefused, copiedSaid, copyFrom, entryLike, lacking } from "./like.js";
 import type { ViewTarget } from "./pipeline.js";
 import { grantsOf, settleRecords, statedRecords } from "./records.js";
 import type { ImportEnding } from "./relative-imports.js";
@@ -112,6 +115,7 @@ import type { RunProblem, RunResult } from "./run.js";
 import { deliveredRun, failedRun } from "./run.js";
 import { toSelection } from "./stack-command.js";
 import { themeFile, themeProblems } from "./theme.js";
+import { cliRangeIn } from "./upgrade-plan.js";
 import type { PruneScope } from "./write.js";
 
 /**
@@ -1085,7 +1089,12 @@ const pagesOf = (
         title: page.title,
         slug: browsed.slug,
         ...(browsed.path === undefined ? {} : { path: browsed.path }),
-        client: { from: `${folder}/${page.client.module}`, factory: page.client.factory },
+        client: {
+          from: `${folder}/${page.client.module}`,
+          factory: page.client.factory,
+          record: page.client.record,
+        },
+        ...(page.theirs === undefined ? {} : { theirs: page.theirs }),
         page: {
           from: `${folder}/${page.componentName}`,
           component: page.componentName,
@@ -1116,6 +1125,55 @@ const pagesOf = (
       },
     ];
   });
+
+/** The module that maps every resource to what is generated for it: beside `app`, by this name. */
+const RESOURCE_MAP = "resource-map";
+
+const mapPath = (app: string): string => posixPath(join(dirname(app), `${RESOURCE_MAP}.${TSX}`));
+
+/**
+ * Every resource with a client, as the map is told of it: in config order,
+ * and by the segment and the path the module of pages has it at (`browsedAt`).
+ */
+const mappedIn = (
+  resources: readonly GeneratedResource[],
+  module: string,
+  out: string,
+  webOut: string | undefined,
+): readonly ResourceMapEntry[] => {
+  const placed = resources.flatMap((resource) => {
+    const browsed = browsedAt(resource, out, webOut);
+
+    return resource.mapped === undefined || browsed === undefined
+      ? []
+      : [{ mapped: resource.mapped, browsed }];
+  });
+
+  return placed.map(({ mapped: { references, ...mapped }, browsed }) => {
+    const folder = importFrom(module, browsed.folder);
+    const at = <Part extends Readonly<{ from: string }>>(part: Part): Part => ({
+      ...part,
+      from: `${folder}/${part.from}`,
+    });
+
+    return {
+      ...mapped,
+      slug: browsed.slug,
+      path: browsed.path ?? `/${browsed.slug}`,
+      pointsAt: references.flatMap(({ field, to }) => {
+        const pointed = placed.find((other) => other.mapped.name === to);
+
+        return pointed === undefined ? [] : [{ field, to: pointed.browsed.slug }];
+      }),
+      client: at(mapped.client),
+      ...(mapped.form === undefined ? {} : { form: at(mapped.form) }),
+      ...(mapped.outcome === undefined ? {} : { outcome: at(mapped.outcome) }),
+      ...(mapped.details === undefined ? {} : { details: at(mapped.details) }),
+      ...(mapped.listPage === undefined ? {} : { listPage: at(mapped.listPage) }),
+      ...(mapped.recordPage === undefined ? {} : { recordPage: at(mapped.recordPage) }),
+    };
+  });
+};
 
 /**
  * The config's `web` section, checked against the rest of the config: what
@@ -1474,6 +1532,12 @@ type SettledProject = Readonly<{
    * resource is left out, and generating it says why.
    */
   known: (entries: readonly ResourceEntry[]) => Promise<Known>;
+  /**
+   * The resource each of a list of entries reads as beside the others, in
+   * their order, and nothing for one that reads as none. Beside the others,
+   * since a field that points at a record of one needs it to be there.
+   */
+  readAs: (entries: readonly ResourceEntry[]) => Promise<readonly (Resource | undefined)[]>;
   /** One entry, generated as a resource beside the ones it is told of. */
   resource: (
     entry: ResourceEntry,
@@ -1640,6 +1704,7 @@ const settleProject = async (
       ...(entry.plural === undefined ? {} : { plural: entry.plural }),
       ...(entry.label === undefined ? {} : { label: entry.label }),
       ...(entry.follow === undefined ? {} : { follow: entry.follow }),
+      ...(entry.wake === undefined ? {} : { wake: entry.wake }),
       ...(entry.layout === undefined
         ? {}
         : { layout: { ...entry.layout, at: [...path, "layout"] } }),
@@ -1779,6 +1844,12 @@ const settleProject = async (
       return Promise.all(read.map((one) => generated(one, others, pointed)));
     },
     known: async (entries) => knownOf(await Promise.all(entries.map(asked))),
+    readAs: async (entries) => {
+      const read = await Promise.all(entries.map(asked));
+      const targets = read.flatMap(targetOf);
+
+      return read.map((one) => statedOf(one, targets)[0]?.resource);
+    },
     // Tried alone, to learn whether it can be a resource of this project:
     // what points at it from the others is nothing that could stop it.
     resource: async (entry, index, others) => generated(await asked(entry, index), others, []),
@@ -1989,6 +2060,18 @@ export const generateProject = async (
             key: ["web", "app"],
             named: true,
           },
+          {
+            file: withHeader({
+              path: mapPath(web.app),
+              content: emitResourceMap({
+                pages: `./${basename(web.app).replace(/\.[^.]+$/, "")}`,
+                resources: mappedIn(resources, web.app, out, webOut),
+              }),
+            }),
+            what: "the module that maps every resource to what is generated for it",
+            key: ["web", "app"],
+            named: false,
+          },
         ]),
     ...(web?.theme === undefined
       ? []
@@ -2027,6 +2110,10 @@ export const generateProject = async (
   if (collisions.length > 0) return failed([...everything, ...collisions]);
 
   const files = placed.map((entry) => entry.file);
+  const unclosed =
+    appModule !== undefined && mounted.some((entry) => entry.followed === true)
+      ? await followsUnclosed(root, appModule)
+      : [];
 
   return ok(
     {
@@ -2050,8 +2137,41 @@ export const generateProject = async (
         .filter((name, at, all) => all.indexOf(name) === at)
         .sort(),
     },
-    everything,
+    [...everything, ...unclosed],
   );
+};
+
+/**
+ * What a project with a followed list is told to add to its entry point.
+ *
+ * `createApp` takes a signal to close the streams by only where a list is
+ * followed, and the entry point is written once, when the project is created,
+ * and is its owner's from then on. A template that passed the signal would not
+ * compile in the projects that follow nothing, which is every one of them on its
+ * first day. So the lines are given here, on the run that makes them wanted, and
+ * on each one after it until they are there.
+ *
+ * Looked for where the templates put it: `server.ts`, beside the app module. One
+ * that is somewhere else, or does not call `createApp`, is a project that starts
+ * its own way, and nothing is said of a file that was not read.
+ */
+const followsUnclosed = async (root: string, appModule: string): Promise<readonly Diagnostic[]> => {
+  const path = posixPath(join(dirname(appModule), "server.ts"));
+  const read = await readText(join(root, path));
+
+  return read.kind !== "text" ||
+    !read.text.includes("createApp(") ||
+    // The property, and not the word: the file says "leaving" in its comments.
+    /\bleaving\s*[:,}]/.test(read.text)
+    ? []
+    : [
+        {
+          severity: "warning",
+          code: "project/follow-unclosed",
+          message: `A list is followed, and ${path} does not close its streams when the process stops: a stop waits for them and then cuts them off. Three lines there do it. Above the call of createApp: const leaving = new AbortController(); As the last argument of createApp, with undefined for any it is not given before that one (identify, audit): { leaving: leaving.signal } And first in what stops the server: leaving.abort();`,
+          source: path,
+        },
+      ];
 };
 
 // ---- Commands ----------------------------------------------------------------
@@ -2446,6 +2566,10 @@ export type AddOptions = ProjectRunOptions &
     all?: boolean;
     /** With `all`: schemas to leave out, by name or pointer. */
     except?: readonly string[];
+    /** A resource of the config to copy from what a schema does not say: see `like.ts`. */
+    like?: string;
+    /** With `like`: parts of that entry to leave out. */
+    without?: readonly string[];
   }>;
 
 /** The config file itself as a run reports it: it travels beside the delivery, not in it. */
@@ -2474,6 +2598,90 @@ const notWithAll = (options: AddOptions): readonly string[] =>
     ] as const
   ).flatMap(([flag, value]) => (value === undefined ? [] : [flag]));
 
+/** What `--like` came to for a run: whom it copied from, what, and whether that fits a schema. */
+type Likened = Readonly<{
+  from: KnownEntry;
+  copied: Copied;
+  /** What the copied parts name that an entry's schema does not have, read beside the entries given. */
+  unfit: (entry: ResourceEntry, beside: readonly ResourceEntry[]) => Promise<readonly Diagnostic[]>;
+}>;
+
+/**
+ * The entry a run's flags describe, with what `--like` copies under it, or
+ * nothing where the flag was not given.
+ *
+ * Not for a schema that is in the config already. Adding one again changes
+ * the options its flags name and keeps the rest, which somebody wrote by hand,
+ * and this would put another resource's rules over them.
+ */
+const likenedTo = async (
+  config: ProjectConfig,
+  stated: ResourceEntry,
+  options: AddOptions,
+  cwd: string,
+  within: string | undefined,
+): Promise<Outcome<Likened | undefined>> => {
+  const without = options.without ?? [];
+
+  if (options.like === undefined) {
+    return without.length === 0
+      ? ok(undefined)
+      : failed([invalidConfig("--without says what --like leaves out, and --like was not given.")]);
+  }
+
+  if (options.all !== true && config.resources.some((entry) => sameResource(entry, stated))) {
+    return failed([
+      invalidConfig(
+        `"${legible(stated.schema)}" is in the config already, with what it says of itself. --like is for a new resource, and would replace that with another's: change the entry in ${CONFIG_FILE}, then run sync.`,
+      ),
+    ]);
+  }
+
+  // With the new entry in it, so that a run that is confined has refused its
+  // path before any schema is opened.
+  const settled = await settleProject(
+    { ...config, resources: [...config.resources, stated] },
+    cwd,
+    cwd,
+    within,
+  );
+
+  if (settled.kind === "failed") return settled;
+
+  // With rules, since without any a project that identifies its callers reads
+  // no entry at all, and what is asked here is only names and fields.
+  const read = (entries: readonly ResourceEntry[]) =>
+    settled.value.readAs(withStarterAccess({ ...config, resources: entries }).resources);
+  const names = (await read(config.resources)).map((resource) => resource?.name);
+  const known = config.resources.map((entry, index): KnownEntry => {
+    const name = names[index];
+
+    return { entry, ...(name === undefined ? {} : { name }) };
+  });
+  const from = entryLike(options.like, known);
+
+  if (from.kind === "failed") return from;
+
+  const copied = copyFrom(from.value, stated, without);
+
+  return copied.kind === "failed"
+    ? copied
+    : ok({
+        from: from.value,
+        copied: copied.value,
+        unfit: async (entry, beside) => {
+          // Read without what was copied, some of which is what may not fit.
+          // One that is no resource is left to generation to say so of.
+          const [own] = await read([
+            { ...stated, ...(entry.select === undefined ? {} : { select: entry.select }) },
+            ...beside,
+          ]);
+
+          return own === undefined ? [] : lacking(from.value, copied.value, own, without);
+        },
+      });
+};
+
 /**
  * The entries a run adds: the one its flags describe, or with `--all` one for
  * each of the document's schemas that can be a resource here.
@@ -2482,15 +2690,22 @@ const entriesToAdd = async (
   config: ProjectConfig,
   stated: ResourceEntry,
   options: AddOptions,
+  likened: Likened | undefined,
   cwd: string,
   within: string | undefined,
 ): Promise<Outcome<readonly ResourceEntry[]>> => {
   const except = options.except ?? [];
 
   if (options.all !== true) {
-    return except.length === 0
-      ? ok([stated])
-      : failed([invalidConfig("--except says what --all leaves out, and --all was not given.")]);
+    if (except.length > 0) {
+      return failed([
+        invalidConfig("--except says what --all leaves out, and --all was not given."),
+      ]);
+    }
+
+    const unfit = (await likened?.unfit(stated, config.resources)) ?? [];
+
+    return unfit.length > 0 ? failed(unfit) : ok([stated]);
   }
 
   const unfit = notWithAll(options);
@@ -2540,7 +2755,7 @@ const entriesToAdd = async (
   // What a field of one of them may point at: the project's resources, and
   // every schema of the document, since two of those may point at each other
   // and each is tried alone. Asked once, and not once for each one tried.
-  const others = await settled.value.known([
+  const beside = [
     ...config.resources,
     ...read.value.schemas
       .filter((schema) => schema.object)
@@ -2548,7 +2763,8 @@ const entriesToAdd = async (
         ...stated,
         ...(schema.select === undefined ? {} : { select: schema.select }),
       })),
-  ]);
+  ];
+  const others = await settled.value.known(beside);
 
   return everyEntry({
     path: stated.schema,
@@ -2558,12 +2774,17 @@ const entriesToAdd = async (
     except,
     // With the starter rules it will be given: without any, a project that
     // identifies its callers refuses every one.
-    attempt: (entry) =>
-      settled.value.resource(
-        withStarterAccess({ ...config, resources: [entry] }).resources[0] ?? entry,
-        0,
-        others,
-      ),
+    attempt: async (entry) => {
+      const lacks = (await likened?.unfit(entry, beside)) ?? [];
+
+      return lacks.length > 0
+        ? failed(lacks)
+        : settled.value.resource(
+            withStarterAccess({ ...config, resources: [entry] }).resources[0] ?? entry,
+            0,
+            others,
+          );
+    },
   });
 };
 
@@ -2592,7 +2813,25 @@ const addResource = async (
     ...(options.plural === undefined ? {} : { plural: options.plural }),
     ...(options.operations.length === 0 ? {} : { operations: options.operations }),
   };
-  const adding = await entriesToAdd(parsed.value, described, options, cwd, within);
+  const likened = await likenedTo(parsed.value, described, options, cwd, within);
+
+  if (likened.kind === "failed") {
+    return failedRun(
+      { command: "add" },
+      generationProblem(likened.diagnostics),
+      likened.diagnostics,
+    );
+  }
+
+  const like = likened.value;
+  const adding = await entriesToAdd(
+    parsed.value,
+    like?.copied.entry ?? described,
+    options,
+    like,
+    cwd,
+    within,
+  );
 
   if (adding.kind === "failed") {
     return failedRun({ command: "add" }, generationProblem(adding.diagnostics), adding.diagnostics);
@@ -2639,6 +2878,9 @@ const addResource = async (
             path: given.length === 1 ? ["resources", String(first.index), "access"] : ["resources"],
           },
         ];
+  const places = config.resources.flatMap((entry, index) =>
+    added.some((one) => sameResource(entry, one)) ? [["resources", String(index)]] : [],
+  );
   // The new entry's schema is one of the config's paths by now, so a run that
   // is confined holds it to the same rule as the ones that were there before.
   const project = await generateProject(config, cwd, cwd, within);
@@ -2646,6 +2888,13 @@ const addResource = async (
   if (project.kind === "failed") {
     return failedRun({ command: "add" }, generationProblem(project.diagnostics), [
       ...project.diagnostics,
+      ...(like === undefined
+        ? []
+        : places
+            .flatMap((at) =>
+              copiedRefused(like.from, like.copied, project.diagnostics, at, options.without ?? []),
+            )
+            .slice(0, 1)),
       // Each schema was fine by itself, so unless something was wrong before
       // this run, it is two of them together. The message above then asks for
       // a key of a config entry that was never written.
@@ -2678,7 +2927,20 @@ const addResource = async (
         prune: pruneScope(config, cwd),
       },
     }),
-    [...adding.diagnostics, ...started, ...project.diagnostics],
+    [
+      ...adding.diagnostics,
+      ...(like === undefined || added.length === 0
+        ? []
+        : [
+            copiedSaid(
+              like.from,
+              like.copied,
+              places.length === 1 ? (places[0] ?? ["resources"]) : ["resources"],
+            ),
+          ]),
+      ...started,
+      ...project.diagnostics,
+    ],
   );
 
   if (!run.ok) return run;
@@ -2830,7 +3092,7 @@ const refusedCrateName = (name: string | undefined): readonly Diagnostic[] => {
  * way (see `written` in `@formationjs/project`); it is the reading that
  * would not be.
  */
-const refusedCliRange = (cli: string): readonly Diagnostic[] =>
+export const refusedCliRange = (cli: string): readonly Diagnostic[] =>
   /^[\x20-\x7e]+$/.test(cli)
     ? []
     : [
@@ -3193,6 +3455,7 @@ export const executeCreate = async (
     const project = { value: drafted.value.project, diagnostics: drafted.value.diagnostics };
     const scripts = scriptsOf(skeleton);
     const app = appFolderOf(skeleton, config);
+    const range = cliRangeIn(skeleton.find((file) => file.path === "package.json")?.content);
     const delivery = await deliver({
       files: [
         ...skeleton,
@@ -3208,6 +3471,7 @@ export const executeCreate = async (
       template: {
         ...(ours ? { id: options.template } : {}),
         ...(options.version === undefined ? {} : { version: options.version }),
+        ...(range === undefined ? {} : { cli: range }),
         name,
         files: skeleton.map((file) => file.path),
       },

@@ -56,6 +56,7 @@ import {
   followingType,
   follows,
   followProblems,
+  tells,
 } from "./emit-follow.js";
 import {
   CSV_LIMIT,
@@ -2430,6 +2431,7 @@ const auditing = (
   names: ServerNames,
   guarded: boolean,
   audited: Audited | undefined,
+  kept: Kept | undefined,
 ): readonly string[] => {
   const who = guarded ? ["caller"] : [];
   const counts = countsListed(resource, audited);
@@ -2479,9 +2481,18 @@ const auditing = (
     `export const ${names.handlersFactory} = (repository: ${names.repositoryType}, audit?: ${AUDIT_TYPE}${follows(resource) ? `, following: ${FOLLOWING_TYPE} = {}` : ""}): ${names.handlersType} => {`,
     ...(follows(resource)
       ? [
+          ...(tells(resource, kept)
+            ? [
+                "// The connections that hear of a record this process stored: each adds itself when",
+                "// it is opened and takes itself out when it ends. Nothing is handed to them.",
+                "const hearers = new Set<() => void>();",
+              ]
+            : []),
           "const handlers = {",
-          "...answering(repository),",
-          `follow: followed(repository, ${keepsReads(audited) ? "audit, " : ""}following),`,
+          tells(resource, kept)
+            ? "...answering(repository, () => hearers.forEach((hear) => hear())),"
+            : "...answering(repository),",
+          `follow: followed(repository, ${keepsReads(audited) ? "audit, " : ""}following${tells(resource, kept) ? ", hearers" : ""}),`,
           "};",
         ]
       : ["const handlers = answering(repository);"]),
@@ -3216,6 +3227,7 @@ const importing = (
         "",
       ]
     : []),
+  ...(tells(resource, kept) ? ["// Once for the file, however many it held.", "tell();", ""] : []),
   "return { status: 201, body: { created: result.count } };",
   "},",
 ];
@@ -3420,6 +3432,14 @@ const bodies = (
     "",
     ...(dangles(resource)
       ? [`if (result.kind === "dangling") return astray(result.field);`, ""]
+      : []),
+    ...(tells(resource, kept)
+      ? [
+          "// Whoever follows the list looks for it now. That there is something is all they",
+          "// are told: what they are given comes of their own statement.",
+          `if (result.kind === "created") tell();`,
+          "",
+        ]
       : []),
     `return result.kind === "conflict"`,
     `  ? { status: 409, body: { error: "conflict" } }`,
@@ -3777,7 +3797,9 @@ export const emitHandlers = (
     ...answerType(resource, names, guard, kept),
     ...(guarded ? callerTypes : []),
     ...(records ? auditTypes(resource, guarded, audited) : follows(resource) ? arrivedType : []),
-    ...(follows(resource) ? [...followAnswerType(names), ...followingType] : []),
+    ...(follows(resource)
+      ? [...followAnswerType(names), ...followingType(tells(resource, kept))]
+      : []),
     "/**",
     ` * What each operation on ${article(nounOf(resource))} ${nounOf(resource)} answers, with no web framework in it:`,
     " *",
@@ -3905,11 +3927,11 @@ export const emitHandlers = (
     ...(records
       ? [
           "/** What each operation answers, with nothing put on record of it. */",
-          `const answering = (repository: ${names.repositoryType}): ${follows(resource) ? `Omit<${names.handlersType}, "follow">` : names.handlersType} => ({`,
+          `const answering = (repository: ${names.repositoryType}${tells(resource, kept) ? ", tell: () => void" : ""}): ${follows(resource) ? `Omit<${names.handlersType}, "follow">` : names.handlersType} => ({`,
           ...resource.operations.flatMap((operation) => body[operation]),
           "});",
           "",
-          ...auditing(resource, names, guarded, audited),
+          ...auditing(resource, names, guarded, audited, kept),
           ...(guarded ? ["", ...unidentified(resource, audited)] : []),
         ]
       : [

@@ -631,7 +631,7 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
     {
       title: "Add a resource to the project",
       description:
-        "Add an entity to a formation project: writes it into the project's formation.config.json, generates its folder (validator, repository, routes, table, client, an example record the project's tests write with), mounts it in the app and, where the project keeps migrations, writes the one that creates its table. Where the config has a web section its web side is written too (its form, table and pages, and its page in the module that lists them): into the same folder beside TypeScript routes, and in a project whose service is in Rust into a folder of its own under that section's out. Use this, not generate_resource, for a project that has a formation.config.json, so the app that mounts the resources stays in step. Say which project with directory; left out, it is the directory this server runs in. Adding a schema that is already there changes its options instead of adding it twice. Nothing is written, and the result says why, when two resources would share a name or a folder, or when the config names a path outside the directory this server runs in.",
+        "Add an entity to a formation project: writes it into the project's formation.config.json, generates its folder (validator, repository, routes, table, client, an example record the project's tests write with), mounts it in the app and, where the project keeps migrations, writes the one that creates its table. Where the config has a web section its web side is written too (its form, table and pages, and its page in the module that lists them): into the same folder beside TypeScript routes, and in a project whose service is in Rust into a folder of its own under that section's out. Use this, not generate_resource, for a project that has a formation.config.json, so the app that mounts the resources stays in step. Say which project with directory; left out, it is the directory this server runs in. Adding a schema that is already there changes its options instead of adding it twice. For a new kind that is like one the project has, and for one refused because it points at records not everybody may see, like copies that one's rules and layout. Nothing is written, and the result says why, when two resources would share a name or a folder, or when the config names a path outside the directory this server runs in.",
       inputSchema: {
         ...located,
         ...source,
@@ -661,6 +661,18 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
             "For a JSON Schema / OpenAPI document: add every schema in it that can be a resource, in place of one named by select. The result says which were passed over and why. Not with select, exportName, name or plural. Run it with write: false first, since it also adds request bodies such as NewPet.",
           ),
         except: z.array(z.string()).optional().describe("With all: names of schemas to leave out."),
+        like: z
+          .string()
+          .optional()
+          .describe(
+            "The name of a resource already in the project's config to copy from what a schema does not say: its label, operations, access (who may do what), records (which records each caller is given), follow and layout. Never its schema, name, plural or key, and never a wake it asked for. What another argument gives wins over what is copied. A copied part that names a field this schema does not have is refused, and the message says which part to put in without. Not for a schema that is in the config already. The result says what was copied, access and records in full: read them, since they decide who sees the new records.",
+          ),
+        without: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "With like: parts not to copy. label, operations, access, records, follow, layout, or one part of it: layout.form, layout.given, layout.list, layout.details.",
+          ),
         ...run,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
@@ -694,6 +706,8 @@ export const createServer = (options: ServerOptions = {}): McpServer => {
           ...(args.plural === undefined ? {} : { plural: args.plural }),
           ...(args.all === undefined ? {} : { all: args.all }),
           ...(args.except === undefined ? {} : { except: args.except }),
+          ...(args.like === undefined ? {} : { like: args.like }),
+          ...(args.without === undefined ? {} : { without: args.without }),
         },
         // The project is where the run works; this server's directory is what
         // nothing the project's config names may leave.

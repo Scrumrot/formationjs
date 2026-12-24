@@ -70,7 +70,7 @@ describe("the form instance", () => {
   const source = moduleFor(kitchenSink);
 
   it("is a formstand form over the schema, started from the blank working values", () => {
-    expect(source).toContain("export const sampleForm = createForm(sampleSchema, {");
+    expect(source).toContain("const sampleFormMade = createForm(sampleSchema, {");
     // Working values are looser than the schema's input, so this cast is the
     // one place the two are reconciled.
     expect(source).toContain(
@@ -179,7 +179,7 @@ describe("a form with no controls at all", () => {
   const source = moduleFor([field(["meta"], { kind: "unsupported", reason: "no shape" })]);
 
   it("still exports a form and its handle", () => {
-    expect(source).toContain("export const sampleForm = createForm(");
+    expect(source).toContain("export const sampleForm: typeof sampleFormMade = {");
     expect(source).toContain("export const useSampleForm = (): FormHandle =>");
   });
 
@@ -238,15 +238,21 @@ describe("what a submit was answered with", () => {
 
   it("goes into formstand's own channel for a server's errors, by plain path", () => {
     expect(source).toContain(
-      "Object.entries(placedIssues(await onValid(data))).forEach(([path, message]) => untyped.setError(path, message), );",
+      "Object.entries(placedIssues(outcome)).forEach(([path, message]) => untyped.setError(path, message), );",
     );
+  });
+
+  it("is dropped where the form was reset since, and does not keep the next from being sent", () => {
+    expect(source).toContain("if (begun !== sampleFormResets.count) return;");
+    expect(source).toContain("{ force: !sampleForm.getState().isSubmitting },");
+    expect(source).toContain("sampleFormResets.count += 1; sampleFormMade.reset(...to);");
   });
 
   it("takes the place of what the answer before it said", () => {
     const cleared = source.indexOf("untyped.clearErrors();");
 
     expect(cleared).toBeGreaterThan(-1);
-    expect(cleared).toBeLessThan(source.indexOf("placedIssues(await onValid(data))"));
+    expect(cleared).toBeLessThan(source.indexOf("placedIssues(outcome)"));
   });
 });
 
@@ -332,9 +338,19 @@ describe("a form that is given some of its fields", () => {
   });
 
   it("takes them where it is drawn and again where it is submitted", () => {
-    expect(source).toContain("export const useSampleForm = (given?: SampleGiven): FormHandle =>");
-    expect(source.split("if (given !== undefined) holdGiven(given);")).toHaveLength(3);
+    expect(source).toContain(
+      "export const useSampleForm = (given?: SampleGiven, startsAgain = false): FormHandle =>",
+    );
+    expect(source.split("holdGiven(given);")).toHaveLength(3);
     expect(source).toContain("[given?.threadId, given?.source, given?.internal, given?.tags]");
+  });
+
+  // What it does is run in `examples/golden` (`given-form.test.tsx`), under
+  // every state library. Here: that nothing is emptied that nobody asked for.
+  it("empties itself for something new only where whoever draws it asked", () => {
+    expect(source).toMatch(/const now = JSON\.stringify\(given\);/);
+    expect(source).toMatch(/if \(startsAgain && other\) \S+\.reset\(/);
+    expect(source.split("startsAgain")).toHaveLength(3);
   });
 
   it("clears what was said of a given field when what it is given changes, and shows it as the form's", () => {
@@ -348,5 +364,68 @@ describe("a form that is given some of its fields", () => {
     expect(written({ given: [] })).toEqual(written({}));
     expect(written({}).binding).not.toHaveProperty("given");
     expect(written({}).files[0]?.content).not.toMatch(/given\b.*=>|holdGiven|withGiven/i);
+  });
+});
+
+// The module imports the schema under the name its author exported it by, and
+// one that also declares that name does not compile. `made` and `resets`
+// were constants here.
+describe("a schema exported under a name the module might have used", () => {
+  /** What the module declares at its top level, which is what an import can be in the way of. */
+  const declaredIn = (source: string): readonly string[] =>
+    [...source.matchAll(/^(?:export )?(?:const|function|type) (\w+)/gm)].map(
+      (match) => match[1] ?? "",
+    );
+  const moduleOf = (schemaExport: string): string => {
+    const form: FormIR = { name: "Sample", fields: kitchenSink, diagnostics: [] };
+
+    return formstandAdapter({ form, schemaModule: "schema", schemaExport }).files[0]?.content ?? "";
+  };
+
+  it.each(["reset", "made", "resets", "resolver"])(
+    "declares nothing called %s beside it",
+    (name) => {
+      const source = moduleOf(name);
+
+      expect(source).toContain(`import { ${name} } from "./schema";`);
+      expect(declaredIn(source)).not.toContain(name);
+    },
+  );
+
+  it("names what it holds beside the form after the form, as the form is named", () => {
+    expect(declaredIn(moduleOf("sampleSchema"))).toEqual(
+      expect.arrayContaining([
+        "sampleForm",
+        "sampleFormMade",
+        "sampleFormResets",
+        "sampleFormUnfinished",
+      ]),
+    );
+  });
+});
+
+// Half a number ("3e", a lone "-") is text of its control's own, and the form's
+// values are what they were. What it does is run in `examples/golden`
+// (`given-form.test.tsx` and `resource-map.test.tsx`), under every state
+// library. Here: that it is counted, and only by a form that has a number.
+describe("a number that is begun and not finished", () => {
+  it("is counted, so that a save still out is told somebody has typed on", () => {
+    const source = moduleFor(kitchenSink).replace(/\s+/g, " ");
+
+    expect(source).toContain(
+      'if (parsed.kind === "invalid") sampleFormUnfinished.count += 1; else field.setValue(stored);',
+    );
+    expect(source).toContain(
+      "begun === sampleFormResets.count && halfTyped === sampleFormUnfinished.count && sameValues(sent, sampleForm.getState().values),",
+    );
+  });
+
+  it("is not looked for in a form with no number to type", () => {
+    const source = moduleFor([field(["title"], { kind: "string" })]);
+
+    expect(source).toContain(
+      "begun === sampleFormResets.count && sameValues(sent, sampleForm.getState().values),",
+    );
+    expect(source).not.toMatch(/unfinished|halfTyped/i);
   });
 });

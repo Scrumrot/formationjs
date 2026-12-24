@@ -86,6 +86,10 @@ export type DiagnosticCode =
   // A list said to be followed that cannot be: there is none, a new record
   // does not come last in it, or it is not read on from a cursor.
   | "resource/follow-unusable"
+  // A warning, on every run: a followed list that keeps records from some of
+  // its callers was given a wake because its config asked for one, and what
+  // the time of their own next record can then show.
+  | "resource/follow-shows-writes"
   // Project: a directory of resources described by one config file
   | "project/config-missing"
   | "project/config-invalid"
@@ -94,6 +98,12 @@ export type DiagnosticCode =
   | "project/cli-range-invalid"
   | "project/template-invalid"
   | "project/access-started"
+  // What `add --like` took from another entry of the config, and beside a
+  // refusal, which of the refused lines it was that took them.
+  | "project/copied"
+  // A list is followed, and the entry point the project was created with does
+  // not close its streams when the process stops: the lines that do.
+  | "project/follow-unclosed"
   | "project/schema-passed-over"
   | "project/adopt-refused"
   | "project/adopted"

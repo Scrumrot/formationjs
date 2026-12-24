@@ -584,6 +584,46 @@ describe("a whole project", () => {
     }
   });
 
+  it("adds a resource like another one, and says what it copied", async () => {
+    await inShop(async ({ root, client }) => {
+      const config = join(root, "formation.config.json");
+      const first = await call(client, "add_resource", {
+        schema: "schemas/product.json",
+        key: "sku",
+      });
+
+      expect(first.failed).toBe(false);
+
+      const before = JSON.parse(await readFile(config, "utf8"));
+
+      await writeFile(
+        config,
+        JSON.stringify({
+          ...before,
+          resources: before.resources.map((entry: Readonly<{ schema: string }>) =>
+            entry.schema === "schemas/product.json"
+              ? { ...entry, operations: ["list", "read"] }
+              : entry,
+          ),
+        }),
+      );
+
+      const added = await call(client, "add_resource", {
+        schema: "schemas/library.yaml",
+        select: "Book",
+        like: "product",
+      });
+
+      expect(added.failed, said(added)).toBe(false);
+      expect(said(added)).toContain("Copied from Product: operations.");
+      expect(JSON.parse(await readFile(config, "utf8")).resources).toContainEqual({
+        schema: "schemas/library.yaml",
+        select: "Book",
+        operations: ["list", "read"],
+      });
+    });
+  });
+
   it("says what to pass when there is no project where it looked", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "formation-mcp-nowhere-"));
 

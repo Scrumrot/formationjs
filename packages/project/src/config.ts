@@ -33,6 +33,18 @@ import { orderedLayout, orderedTheme, parseLayout, parseTheme } from "./shape.js
 /** The file's name, looked for in the directory a command runs in. */
 export const CONFIG_FILE = "formation.config.json";
 
+/**
+ * What `"wake"` may say of a followed list: whether a record its own process
+ * stored ends the wait of whoever follows it, where the entry does not leave
+ * that to what the list hides. The words are the config's, so they are held
+ * here. What each means is said where it is generated from (`Wake` in
+ * `@formationjs/resource`, which this package does not read): whoever hands an
+ * entry on does not compile if this set has a word that one lacks.
+ */
+export type Wake = "never" | "shows-writes";
+
+export const WAKES: readonly Wake[] = ["never", "shows-writes"];
+
 export type ResourceEntry = Readonly<{
   /** The schema file, relative to the config file. */
   schema: string;
@@ -74,6 +86,15 @@ export type ResourceEntry = Readonly<{
    * that is said where the schema is read (`resourceFromForm`).
    */
   follow?: boolean;
+  /**
+   * Whether a write in the same process ends the wait of whoever follows the
+   * list. Left out, that is settled by what the list hides: no wake where its
+   * `records` keep some from somebody who may list it, and one where they keep
+   * none. One of `WAKES` settles it by name. Held to that set here, and to
+   * standing beside `"follow": true`, since both are matters of this file's
+   * and not of the schema's.
+   */
+  wake?: Wake;
   /**
    * Where its fields go: the sections of its form, and the columns of its
    * table. Unlike the rest of an entry it is held to its rules when the file
@@ -287,7 +308,8 @@ export const SERVER_KEYS = [
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
 // `records` after `access`: what it says narrows what `access` said just before
 // it. `follow` after both, since a list is followed by whoever they let list
-// it. `layout` last, as what a resource looks like comes after what it is.
+// it, and `wake` after `follow`, which it is said of. `layout` last, as what a
+// resource looks like comes after what it is.
 export const RESOURCE_KEYS = [
   "schema",
   ...RESOURCE_STRINGS,
@@ -295,6 +317,7 @@ export const RESOURCE_KEYS = [
   "access",
   "records",
   "follow",
+  "wake",
   "layout",
 ] as const;
 
@@ -399,6 +422,8 @@ const parseWeb = (value: unknown, source: string): Checked<WebConfig> => {
   };
 };
 
+const isWake = (value: unknown): value is Wake => WAKES.some((wake) => wake === value);
+
 const parseResource = (value: unknown, index: number, source: string): Checked<ResourceEntry> => {
   const path = ["resources", String(index)];
 
@@ -414,6 +439,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
   const access = value["access"];
   const records = value["records"];
   const follow = value["follow"];
+  const wake = value["wake"];
   const layout =
     value["layout"] === undefined
       ? undefined
@@ -466,6 +492,27 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
             source,
           ),
         ]),
+    ...(wake === undefined
+      ? []
+      : !isWake(wake)
+        ? [
+            invalid(
+              `"wake" must be ${WAKES.map((word) => `"${word}"`).join(" or ")}: whether a record this process stored ends the wait of whoever follows the list. ${JSON.stringify(wake) ?? String(wake)} is neither.`,
+              [...path, "wake"],
+              source,
+            ),
+          ]
+        : // Said of a `follow` that is a yes or a no. One that is neither is refused
+          // above, and what `wake` stands beside is then not known.
+          follow === undefined || follow === false
+          ? [
+              invalid(
+                `"wake" is said of a list that is followed, and this one is not: "follow" is ${follow === undefined ? "left out" : "false"}. Set "follow" to true beside it, or leave "wake" out.`,
+                [...path, "wake"],
+                source,
+              ),
+            ]
+          : []),
     ...(layout?.problems ?? []),
   ];
 
@@ -484,6 +531,7 @@ const parseResource = (value: unknown, index: number, source: string): Checked<R
               ? {}
               : { records: records as Readonly<Record<string, unknown>> }),
             ...(follow === undefined ? {} : { follow: follow as boolean }),
+            ...(wake === undefined ? {} : { wake: wake as Wake }),
             layout: layout?.value,
           }) as ResourceEntry),
     problems,
@@ -718,8 +766,9 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
           ? // Its rules are kept where the new entry states none. They are
             // written by hand and never by a flag, and adding a
             // schema again to change its key must not reopen who may delete it,
-            // nor which records each caller is given. Whether its list is followed
-            // and its layout are kept for the same reason: no flag writes either.
+            // nor which records each caller is given. Whether its list is followed,
+            // whether a write wakes it, and its layout are kept for the same reason:
+            // no flag writes any of them.
             {
               ...entry,
               ...(entry.access === undefined && existing.access !== undefined
@@ -730,6 +779,13 @@ export const withResource = (config: ProjectConfig, entry: ResourceEntry): Proje
                 : {}),
               ...(entry.follow === undefined && existing.follow !== undefined
                 ? { follow: existing.follow }
+                : {}),
+              // With the `follow` it stands beside, and not without it: an entry that
+              // says its own `follow` says all of it.
+              ...(entry.follow === undefined &&
+              entry.wake === undefined &&
+              existing.wake !== undefined
+                ? { wake: existing.wake }
                 : {}),
               ...(entry.layout === undefined && existing.layout !== undefined
                 ? { layout: existing.layout }

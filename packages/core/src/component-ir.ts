@@ -87,6 +87,12 @@ export type ElementNode =
    * `{:else}`, the other arm of a JSX ternary.
    */
   | Readonly<{ kind: "when"; test: Expr; then: ElementNode; otherwise?: ElementNode }>
+  /**
+   * Several nodes where one stands, with nothing drawn round them: a term and
+   * its value, which a description list wants as two children of its own and
+   * a condition chooses together.
+   */
+  | Readonly<{ kind: "fragment"; children: readonly ElementNode[] }>
   /** A note left in the output, used for `TODO` stubs where a field could not be bound. */
   | Readonly<{ kind: "comment"; text: string }>;
 
@@ -201,6 +207,11 @@ export const element = (
   props: readonly PropBinding[] = [],
   children: readonly ElementNode[] = [],
 ): ElementNode => ({ kind: "element", tag, props, children });
+
+export const fragment = (children: readonly ElementNode[]): ElementNode => ({
+  kind: "fragment",
+  children,
+});
 
 export const text = (value: string): ElementNode => ({ kind: "text", value });
 

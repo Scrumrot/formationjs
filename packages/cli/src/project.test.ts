@@ -5196,13 +5196,13 @@ describe("the module that lists a project's pages", () => {
         (diagnostic) => diagnostic.code === "run/left-in-place",
       );
 
-      // Such a record cannot say which file was which module, so neither is
-      // said to be the one "app" under "server" named, and neither is removed.
+      // Such a record cannot say which file was which module, so none is
+      // said to be the one "app" under "server" named, and none is removed.
       expect(synced.ok).toBe(true);
       expect(said).toHaveLength(1);
       expect(said[0]).toMatchObject({ severity: "warning" });
       expect(said[0]?.message).toContain(
-        `formation no longer generates 2 files that this run leaves where they are: src/app.ts, ${PAGES}. `,
+        `formation no longer generates 3 files that this run leaves where they are: src/app.ts, ${PAGES}, src/web/resource-map.tsx. `,
       );
       expect(said[0]?.message).not.toContain("was taken out of");
       expect(await project.read("src/app.ts")).toBeDefined();
@@ -5805,11 +5805,18 @@ describe("a list that is followed", () => {
     schema: Entry,
     entry: Entry = {},
     server: Entry = {},
+    entryPoint?: string,
+    /** How many times the project is synced. What is handed back is the last. */
+    runs = 1,
   ): Promise<RunResult> => {
     const root = await mkdtemp(join(tmpdir(), "formation-follow-"));
 
     try {
       await mkdir(join(root, "schemas"));
+      if (entryPoint !== undefined) {
+        await mkdir(join(root, "src"));
+        await writeFile(join(root, "src/server.ts"), entryPoint, "utf8");
+      }
       await writeFile(join(root, "schemas/notice.json"), JSON.stringify(schema), "utf8");
       await writeFile(join(root, "schemas/tag.json"), JSON.stringify({ ...schema, title: "Tag" }));
       await writeFile(
@@ -5824,12 +5831,26 @@ describe("a list that is followed", () => {
             openapi: "/openapi.json",
             ...server,
           },
-          resources: [{ schema: "schemas/notice.json", ...entry }, { schema: "schemas/tag.json" }],
+          resources: [
+            { schema: "schemas/notice.json", ...entry },
+            // The other resource says who it is open to where the first does: a project
+            // that identifies its callers has every resource say.
+            {
+              schema: "schemas/tag.json",
+              ...(entry["access"] === undefined ? {} : { access: entry["access"] }),
+            },
+          ],
         }),
         "utf8",
       );
 
-      return await executeSync(run, root);
+      const again = async (left: number): Promise<RunResult> => {
+        const ran = await executeSync({ ...run, force: true }, root);
+
+        return left === 1 ? ran : again(left - 1);
+      };
+
+      return runs === 1 ? await executeSync(run, root) : await again(runs);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -5864,6 +5885,40 @@ describe("a list that is followed", () => {
     // Written as it always was: with nothing said, and with "no" said aloud.
     expect(Object.values(plain).join("\n")).not.toMatch(/event-stream|Following|follow:/);
     expect(filesOf(await synced(stamped, { follow: false }))).toEqual(plain);
+  });
+
+  // The entry point is written once, before anything is followed, and `createApp`
+  // takes the signal only once something is. So its lines are given here.
+  it("says what the entry point is to add so that a stop closes the streams, until it is there", async () => {
+    const entry = [
+      "// Whatever sends requests here is told that this server is leaving.",
+      "const listening = await listen(createApp(postgresRepositories(client), INFO, identify));",
+    ].join("\n");
+    const told = (ran: RunResult) =>
+      ran.diagnostics.filter(({ code }) => code === "project/follow-unclosed");
+    const [warned, ...more] = told(await synced(stamped, { follow: true }, {}, entry));
+
+    expect(more).toEqual([]);
+    expect(warned).toMatchObject({ severity: "warning", source: "src/server.ts" });
+    [
+      "const leaving = new AbortController();",
+      "{ leaving: leaving.signal }",
+      "leaving.abort();",
+    ].forEach((line) => expect(warned?.message).toContain(line));
+    expect(
+      told(
+        await synced(
+          stamped,
+          { follow: true },
+          {},
+          entry.replace("identify)", "identify, undefined, { leaving: leaving.signal })"),
+        ),
+      ),
+    ).toEqual([]);
+    // Nothing is followed; there is no such file; it starts some other way.
+    expect(told(await synced(stamped, {}, {}, entry))).toEqual([]);
+    expect(told(await synced(stamped, { follow: true }))).toEqual([]);
+    expect(told(await synced(stamped, { follow: true }, {}, "start();"))).toEqual([]);
   });
 
   it.each([
@@ -5914,21 +5969,167 @@ describe("a list that is followed", () => {
     expect((await synced(schema, entry)).ok).toBe(true);
   });
 
-  it("is refused of a Rust API, and of a value that is neither yes nor no", async () => {
-    const rust = await synced(
-      stamped,
-      { follow: true },
-      { api: "axum", client: undefined, app: "src/app.rs" },
-    );
+  // A wake is said of a followed list, so a Rust API refuses it as it refuses the list.
+  it.each([{}, { wake: "never" }, { wake: "shows-writes" }])(
+    "is refused of a Rust API, whatever is said of a wake: %o",
+    async (wake) => {
+      const rust = await synced(
+        stamped,
+        { follow: true, ...wake },
+        { api: "axum", client: undefined, app: "src/app.rs" },
+      );
+
+      expect(rust.ok).toBe(false);
+      expect(refusal(rust).map(([, message]) => message)).toContainEqual(
+        expect.stringContaining("cannot yet generate a list that can be followed"),
+      );
+      expect(filesOf(rust)).toEqual({});
+    },
+  );
+
+  it("is refused of a value that is neither yes nor no", async () => {
     const asked = await synced(stamped, { follow: "yes" });
 
-    expect(rust.ok).toBe(false);
-    expect(refusal(rust).map(([, message]) => message)).toContainEqual(
-      expect.stringContaining("cannot yet generate a list that can be followed"),
-    );
-    expect(errors(asked).map(({ code, path }) => [code, path?.join(".")])).toEqual([
-      ["project/config-invalid", "resources.0.follow"],
+    expect(
+      errors(asked).map(({ code, path, message }) => [code, path?.join("."), message]),
+    ).toEqual([
+      [
+        "project/config-invalid",
+        "resources.0.follow",
+        '"follow" must be true or false: whether a caller may be sent each new record of the list as it is made.',
+      ],
     ]);
+    // A word that is a wake's is not a follow's.
+    expect((await synced(stamped, { follow: "shows-writes" })).ok).toBe(false);
+  });
+
+  it.each([
+    {
+      why: "a word that is neither of the two",
+      entry: { follow: true, wake: "always" },
+      message:
+        '"wake" must be "never" or "shows-writes": whether a record this process stored ends the wait of whoever follows the list. "always" is neither.',
+    },
+    {
+      why: "a yes",
+      entry: { follow: true, wake: true },
+      message:
+        '"wake" must be "never" or "shows-writes": whether a record this process stored ends the wait of whoever follows the list. true is neither.',
+    },
+    {
+      why: "one of the words in another case",
+      entry: { follow: true, wake: "Shows-Writes" },
+      message:
+        '"wake" must be "never" or "shows-writes": whether a record this process stored ends the wait of whoever follows the list. "Shows-Writes" is neither.',
+    },
+    {
+      why: "a word beside no follow",
+      entry: { wake: "shows-writes" },
+      message:
+        '"wake" is said of a list that is followed, and this one is not: "follow" is left out. Set "follow" to true beside it, or leave "wake" out.',
+    },
+    {
+      why: "a word beside a follow that is false",
+      entry: { follow: false, wake: "never" },
+      message:
+        '"wake" is said of a list that is followed, and this one is not: "follow" is false. Set "follow" to true beside it, or leave "wake" out.',
+    },
+  ])(
+    "refuses a wake that is $why, in a sentence, and writes nothing",
+    async ({ entry, message }) => {
+      const asked = await synced(stamped, entry);
+
+      expect(asked.ok).toBe(false);
+      expect(
+        errors(asked).map(({ code, path, message: said }) => [code, path?.join("."), said]),
+      ).toEqual([["project/config-invalid", "resources.0.wake", message]]);
+      expect(filesOf(asked)).toEqual({});
+    },
+  );
+
+  it("takes either word of a wake beside a follow that is true", async () => {
+    expect((await synced(stamped, { follow: true, wake: "never" })).ok).toBe(true);
+    expect((await synced(stamped, { follow: true, wake: "shows-writes" })).ok).toBe(true);
+  });
+
+  // Which lists a write wakes. What a wake does, and what it shows, is held in
+  // `laws/following.test.ts`. Here it is what each word makes a project write, and
+  // what its run says.
+  const owned: Entry = {
+    ...stamped,
+    required: ["text", "createdAt", "author"],
+    properties: {
+      text: { type: "string" },
+      createdAt: { type: "string", format: "date-time", readOnly: true },
+      author: { type: "string", readOnly: true, "x-formation-caller": "creator" },
+    },
+  };
+  const signedIn = { access: { read: "signed-in", write: "signed-in" } };
+  const HANDLERS = "src/resources/notices/handlers.ts";
+  const wakes = (ran: RunResult): boolean => /\bFOLLOW_WAKE\b/.test(filesOf(ran)[HANDLERS] ?? "");
+  const shown = (ran: RunResult): RunResult["diagnostics"] =>
+    ran.diagnostics.filter(({ code }) => code === "resource/follow-shows-writes");
+
+  it.each([
+    // No record is kept from anybody who may list: a write is nothing to hide.
+    { rule: "none", wake: undefined, woken: true, said: 0 },
+    { rule: "none", wake: "shows-writes", woken: true, said: 0 },
+    { rule: "none", wake: "never", woken: false, said: 0 },
+    { rule: "all", wake: undefined, woken: true, said: 0 },
+    // Some are: the list keeps to its turn unless it asks, and a run says what asking shows.
+    { rule: "author", wake: undefined, woken: false, said: 0 },
+    { rule: "author", wake: "never", woken: false, said: 0 },
+    { rule: "author", wake: "shows-writes", woken: true, said: 1 },
+  ] as const)(
+    'ends a wait at a write or keeps to its turn: "read" is $rule and "wake" is $wake',
+    async ({ rule, wake, woken, said }) => {
+      const ran = await synced(
+        owned,
+        {
+          ...signedIn,
+          ...(rule === "none" ? {} : { records: { read: rule, write: "author" } }),
+          follow: true,
+          ...(wake === undefined ? {} : { wake }),
+        },
+        { auth: "oidc" },
+      );
+
+      expect(errors(ran)).toEqual([]);
+      expect(wakes(ran)).toBe(woken);
+      expect(shown(ran)).toHaveLength(said);
+      // The list is followed either way: the stream, its turn and its client are there.
+      expect(filesOf(ran)[HANDLERS]).toContain("FOLLOW_TURN");
+    },
+  );
+
+  it("says what a wake shows on every run, of the list that asked and hides records", async () => {
+    const entry = {
+      ...signedIn,
+      records: { read: "author", write: "author" },
+      follow: true,
+      wake: "shows-writes",
+    };
+    const [first, third] = await Promise.all([
+      synced(owned, entry, { auth: "oidc" }),
+      synced(owned, entry, { auth: "oidc" }, undefined, 3),
+    ]);
+
+    // Nothing changed between the runs of the second project, and it is said again.
+    expect(shown(third)).toEqual(shown(first));
+    expect(errors(third)).toEqual([]);
+    expect(third.ok).toBe(true);
+    expect(shown(first)).toEqual([
+      expect.objectContaining({
+        severity: "warning",
+        message: expect.stringContaining('"wake" is "shows-writes" for Notice') as string,
+      }),
+    ]);
+    // What can show, and what cannot.
+    expect(shown(first)[0]?.message).toContain("something was written, and about when");
+    expect(shown(first)[0]?.message).toContain("Never what it was, by whom or for whom");
+    // And what leaving the word out gives, said as it is: nobody looks. Not that nothing shows.
+    expect(shown(first)[0]?.message).toContain("a write makes nobody look");
+    expect(shown(first)[0]?.message).not.toContain("shows in nothing");
   });
 });
 

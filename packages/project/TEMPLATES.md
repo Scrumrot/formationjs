@@ -402,7 +402,8 @@ In TypeScript (`src/app.ts`):
 
 With a `web` section, the module its `app` names (`src/web/pages.tsx`) exports `pages`,
 `authentication` and `callerPath`, and the types `Api`, `AppPage`, `Navigation`, `Viewer`,
-`PageProps` and `RecordPageProps`.
+`PageProps` and `RecordPageProps`. `resource-map.tsx` is written beside it, for an
+app's own screens.
 
 In Rust (`src/app.rs`): `memory_app()`, `memory_app_with(audit, identify)`,
 `postgres_app(pool)` and `postgres_app_with(pool, audit, identify)`; the traits `Identify`

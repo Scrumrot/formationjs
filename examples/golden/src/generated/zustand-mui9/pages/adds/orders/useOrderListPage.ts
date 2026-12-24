@@ -340,9 +340,11 @@ type View = Readonly<{
   viewing: Readonly<{ open: boolean; record: OrderWire | undefined }>;
   /**
    * The form's dialog. `record` outlives `open`, so that a dialog on its way
-   * shut still says what it was opened on.
+   * shut still says what it was opened on. `opening` counts the times it has
+   * been opened: a save notes which it was made in, and one answered after
+   * the dialog was opened again shuts nothing.
    */
-  editing: Readonly<{ open: boolean; record: OrderWire | undefined }>;
+  editing: Readonly<{ open: boolean; record: OrderWire | undefined; opening: number }>;
   /** Whether a file of records is on its way. A second is not sent while it is. */
   importing: boolean;
   /** What came of the last file, until it is dismissed or another is picked. */
@@ -449,7 +451,7 @@ const START: View = {
   problem: undefined,
   narrowing: UNNARROWED,
   viewing: { open: false, record: undefined },
-  editing: { open: false, record: undefined },
+  editing: { open: false, record: undefined, opening: 0 },
   importing: false,
   imported: undefined,
 };
@@ -594,7 +596,10 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
   const create = (): void => {
     // Blank, whatever the form was last open on.
     form.reset();
-    change({ editing: { open: true, record: undefined } });
+    setView((held) => ({
+      ...held,
+      editing: { open: true, record: undefined, opening: held.editing.opening + 1 },
+    }));
   };
 
   const close = (): void =>
@@ -609,13 +614,17 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
    * to be said: the list's banner is behind the dialog.
    */
   const save = async (data: OrderData) => {
+    const { opening } = view.editing;
     const reply = await client.create(data);
 
     if (reply.kind === "created") {
-      // Shut, and the page in view fetched again: the record may be on it.
+      // The page in view is fetched again: the record may be on it. And the
+      // dialog is shut, where it is still the opening this save was made in.
+      // One answered late, after that was cancelled and the form opened on
+      // another record, would shut it over whatever had been typed there.
       setView((held) => ({
         ...held,
-        editing: { ...held.editing, open: false },
+        editing: held.editing.opening === opening ? { ...held.editing, open: false } : held.editing,
         asked: { ...held.asked },
         loading: true,
         problem: undefined,

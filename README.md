@@ -122,6 +122,11 @@ and the state library you chose:
   `if (reply.kind === "invalid") return reply.issues;` is the whole of the wiring. An issue
   about something the form draws no control for is shown as the form's own error with its
   path named, never dropped: a form that swallowed it would refuse to save and not say why.
+  An answer that arrives after the form was reset is about something it no longer holds,
+  and is not shown. `onSubmit` is handed a second argument for the same moment, a function
+  that says whether the form still holds what was sent: `if (still()) form.reset()` empties
+  it after a save and leaves alone what somebody has typed since, a number they have begun
+  and not finished (`3e`, a lone `-`) included.
 - **Opened on a record, for editing.** Every form's folder exports `<name>ValuesFrom`, and
   the form hook's `reset` takes what it returns:
   `useOrderForm().reset(orderValuesFrom(record))`. The record may be the schema's own
@@ -252,6 +257,23 @@ passed over and why: the words of an enum, a list, a name already taken. It cann
 record from a request body (`NewPet` beside `Pet`), so look with `--dry-run` first and leave
 those out with `--except NewPet,PetUpdate`. Entries that are in the config already are left
 as they are, so the same command run again adds what the document has gained since.
+
+A new kind of record is often one the project has settled already: the same people may do
+the same things with it, and it is laid out the same way. `--like` copies that from a
+resource the config has:
+
+```bash
+formation add schemas/late-choice.json --like spend-decision
+formation add schemas/window.json --like spend-decision --without layout.form,layout.list
+```
+
+It copies `label`, `operations`, `access`, `records`, `follow` and `layout`, and the run writes
+out the rules it copied. It never copies which schema an entry is or what it is called or
+known by (`name`, `key`, `plural`), and never a `wake`: that a list's writes may show is
+chosen for one list. A flag you give wins over what would be copied. A part
+that names a field the new schema does not have stops the run with nothing written, and
+the message says which to leave out with `--without`: a rule is never dropped unsaid. What
+is copied is held to the new schema as a line written by hand is.
 
 #### An app that is already there
 
@@ -404,8 +426,10 @@ for every resource, into the resource's own folder:
   the module that mounts the routes. It exports `pages` (a path, a title and a component
   each, in the config's order) and, in a project that identifies its callers, holds each
   resource's rules: `shownTo(viewer)` says whether a page is in the navigation, and the
-  page is handed which of its buttons that viewer may be offered. The `fullstack`
-  template is an app written against it.
+  page is handed which of its buttons that viewer may be offered, on every record or, by
+  the resource's `"records"`, on each. The `fullstack` template is an app written against
+  it. Beside it is written `resource-map.tsx` (from 0.7.0), for
+  [a screen that is not one resource's page](#what-the-app-is-made-of).
 - `theme` is what the app looks like, as a few tokens (from 0.7.0). It is described
   under [What it looks like](#what-it-looks-like), with `layout`, which says where a
   resource's fields go.
@@ -517,6 +541,9 @@ position: sections, columns and order, and no coordinates.
   has no column.
 - `details` is the fields one record read on its own shows, in order, in place of the
   form's sections. A field not named is not shown.
+- `detailsBlank` is what a record read on its own does with a field that holds nothing:
+  `"show"` says it is not set, which is also what it is left out, and `"hide"` leaves the
+  field out, its name with it. See below.
 
 A field the form's layout does not name is never dropped. It is drawn after the sections,
 in the schema's order, and the run says which fields those are (`project/layout-unplaced`,
@@ -537,6 +564,37 @@ is no control for it to stand beside. The resource's list page shows every recor
 knows no one thread, so it has no New button, and no Import. Edit stays: the record has
 the values. A field is in `given` or in a section of `form`, and not in both. The table
 and the details still show it, unless `list` and `details` say otherwise.
+
+**When what it is given changes**, the form keeps what somebody typed and sends it with the
+new values. It keeps it over being taken off the screen and drawn again too. That is the
+rule under every `state`. A screen that uses one form for one thread after another says
+so, with `startsAgain`: the form is then empty each time it is drawn and each time `given`
+holds something else. The same values in a new object are not something else.
+
+**What the client answers is not yet what `onSubmit` returns**, and a resource with a form
+and a client has the function between them, in `outcome.ts`:
+
+```tsx
+<AnswerForm
+  given={{ threadId, questionId }}
+  startsAgain
+  onSubmit={async (data) => answerOutcome(await client.create(data))}
+/>
+```
+
+What the server found wrong goes beside its field, and anything else is said under the
+form, in the words the resource's own pages use. A second argument replaces a sentence:
+`answerOutcome(reply, { forbidden: "Only a member of this thread can answer." })`.
+
+**A record that leaves out what is blank** (`"detailsBlank": "hide"`) shows a field only
+where it holds something, on the record's own page and in `<Name>Details` wherever an app
+draws it. Blank is a value that is absent or null, text with no characters, a list with no
+rows, and a group with nothing in it to show. A group none of whose fields can be shown is left
+out of every record, and the component's comment names it. A switch that is off and a zero are answers,
+and are shown. A section or a group with nothing left in it goes with its title, and a
+record with nothing to show says so in one line. It is one choice for the whole record: if
+it were made field by field, nobody reading a record could tell a field that is blank from
+one that was never going to be shown.
 
 Only a record's top-level fields are placed. A group or a list is one unit: it is placed
 by its name and laid out inside as it always is. A name that is not a field the form has
@@ -676,6 +734,49 @@ is compared, catalog to catalog in a real Postgres, with one created fresh from 
 schema. And every pair of column types a generated table can have, with and without rules
 (870 pairs), and every pair of key forms (90) is planned and run on an empty table, so no
 migration holds a statement that cannot run.
+
+### What the app is made of
+
+From 0.7.0 a project whose `web` section names an `app` gets a second module beside it,
+`resource-map.tsx`. `pages.tsx` is for an app that draws each resource's own page. This one
+is for a screen that is none of them: a conversation in which a record of one resource says
+which other resource it is to be answered in, say. It is written again on every sync, so a
+schema added to the config is on such a screen after the next one.
+
+```tsx
+import { DetailsOf, givenExactly, recordIn, resources } from "./resource-map";
+import type { RecordIn } from "./resource-map";
+
+// The resources whose form is given these fields and no others: here, every answer.
+const kinds = givenExactly("threadId", "questionId");
+type Answer = RecordIn<(typeof kinds)[number]>;
+
+const kind = kinds.find((name) => name === question.asks);
+const Create = kind === undefined ? undefined : resources[kind].Create;
+
+<Create api={api} given={{ threadId, questionId }} startsAgain onCreated={setAnswer} />
+<DetailsOf {...answer} />
+```
+
+`resources` has an entry for each resource, by the name its routes go by. Each holds what
+was generated for it and nothing else: `title` and `path` as `pages.tsx` has them, `key`,
+`followed`, `given` (the fields its form is given), `pointsAt` (which resource each
+reference names), `clientFor(api)`, `Form`, `useForm`, `outcomeOf` (what turns the client's
+answer into the form's), `Create`, `Details`, `ListPage` and `RecordPage`. An entry does
+not have a key for what its resource does not have, so to ask for it does not compile.
+Everything is typed as the resource's own files type it: there is no `any` in it, and an
+app reading it needs no cast.
+
+`Create` is the form with the saving done. It takes the form's own props without
+`onSubmit`, and `api`; it creates the record with the generated client, puts what the
+server found wrong beside its field, empties the form once the record is stored, and hands
+`onCreated` the record beside its resource's name. A form that by then holds something else,
+the next thread's or more of this one's, is not emptied. That pair is `RecordIn`, which
+`DetailsOf` draws and `recordIn(name, record)` makes from a record you read yourself.
+
+The module imports every form and every page, so an app that uses it loads them all where
+it is imported. `pages.tsx` does not import it. A resource the project does not have is not
+in it, and neither is one a user makes while the app runs.
 
 ### Who may call it
 
@@ -1043,9 +1144,14 @@ What it does not do, so that nobody assumes it:
   record that points. It says that something points there and nothing of what.
 - **A field the server signs that no rule names** is written and is never asked about:
   the project's tests hold the signature only where a rule reads it.
-- **The pages of a full-stack app do not go by a rule.** Buttons are drawn by `"access"`
-  alone, so a record a caller is given and may not change shows Edit and Delete, and the
-  click is answered `403`, which the page says.
+- **The pages of an app ask the same question and decide nothing.** Edit and Remove are
+  left out of a row, and Edit of the record in view, where the rule for that write says the
+  record is not the viewer's. That is so nobody is offered what will be refused. The
+  service asks again of the record as it is held, and its answer is the one that counts.
+  The page goes by the record as it was read. Where that has changed since, a button may be
+  missing, or may be there and be refused, until the list is read again. Where the viewer
+  has no subject the page offers the button, and says so if the service then answers `403`.
+  A page of your own asks nothing unless you write it to.
 - **Rust is not there yet.** `"api": "axum"` refuses a project that states `"records"` or
   marks a field `x-formation-caller`, in a sentence, until the Rust output keeps them.
 
@@ -1369,6 +1475,14 @@ first wrote. It is looked for in the project's own git history, and where it was
 committed the run says how to make it again with the version that wrote it
 (`--from`). Nothing is fetched and nothing is run but git. A project created before 0.4 has
 no record of its template: say it once, `--template fullstack`.
+
+The run says of each file what became of it (merged with the template's changes, already
+as the template has it, left as it was) and names every line of `package.json` it changed,
+with what it was and what it is. The range the project has for `@formationjs/cli` is the
+project's: it stays unless `--cli` says another, and the run says so when that range
+leaves out the version you are upgrading with. What a merged file was merged from is kept
+in `.formation/merged-from.json`, and the next upgrade needs it. Commit it, with
+`.formation/manifest.json`.
 
 What a created project is made of is fetched from three places, and each is named once,
 where a build can say otherwise: the image it starts from (`--build-arg NODE_IMAGE=...`,
@@ -1804,8 +1918,8 @@ many there are. Stored, the list is read again from its start.
 A list can also be followed. A resource whose entry in `formation.config.json` says
 `"follow": true` offers its list as server-sent events: ask the list's own address with
 `Accept: text/event-stream` and the list's filters. The answer is the records the list has,
-oldest first, then an event that says it has caught up, then each new record, usually within
-about two seconds of its being stored, for as long as the connection is open. The client
+oldest first, then an event that says it has caught up, then each new record, for as long as
+the connection is open. The client
 reads it with `fetch`, in a browser and in Node. One call is one connection, so whoever wants
 the list for longer calls again:
 
@@ -1838,6 +1952,68 @@ const following = async (place: Place, stop: AbortSignal): Promise<void> => {
 };
 ```
 
+The service asks the database again every two seconds. That is a turn, and every followed
+list has it. What a write does besides depends on whether the list keeps records from anybody
+who may list it.
+
+Where it keeps none (no `"records"`, or a `"read"` of `"all"`), a write wakes it. A create, or
+a file of records, that the same process answered ends the wait of whoever follows: the record
+is usually sent within about a tenth of a second. So it is with one process, in development
+and in production. With several, a record that another process stored waits for the turn, two
+seconds at the most and one on average. So does a record written by anything but these routes,
+one that became visible late, and any in a list that has had more than 200 new records in the
+last half minute.
+
+Where it keeps some (a `"read"` under `"records"` that names a field: whose the record is, who
+is listed on it, or the record it points at), the list keeps to its turn and a write makes
+nobody look. The code that would end a wait is not generated. So one write, or a few, that are
+not a caller's show them nothing: what they are sent is the same, to the byte, and so is when,
+however long a statement takes. A new record comes with the next turn, two seconds at the most
+and one on average.
+
+What is left there is load, and it is not closed. Where 200 records or more come within about
+half a minute, as a large import does, whoever is given them reads them a page of 200 after
+another, and reads them again each turn until they are half a minute old. Those statements go
+through the same four places as everybody's turns (below). So the turns of the other
+followers, of this list and of any other in the process, can come later by the time that
+takes. Measured with a file of 1,000 records and statements of 40 milliseconds: nothing where
+6 others are given the file; 40 milliseconds, once, where 12 are; up to half a second a turn
+where 60 are; and with 198, a turn every three and a half to four seconds where it was every
+two. So a large import can show to somebody who is not given it: that a lot was written, and
+about when. Never what it was, by whom or for whom. That is what any heavy load on a shared
+service does.
+
+Such a list can ask to be woken all the same, with `"wake": "shows-writes"` beside
+`"follow": true`. The word is the trade. A write then ends the wait of everybody who follows
+the list in that process, also of a caller who is not given the record. What ends the wait
+says that something was written, and not what or whose. That caller is sent nothing for it,
+and the records they are sent are the same ones whatever else was written. When those come can
+differ, so somebody who follows the list and measures it can tell that something they are not
+given was written, and about when. Never what it was, by whom or for whom:
+
+- Their own next record can come sooner, found by a look that was already on its way for the
+  other one, or later, where a look takes a tenth of a second or more and is still under way.
+  The difference is at most a tenth of a second and what two looks take: finding out who is
+  calling, the wait for a place, and the statement.
+- Where several processes store records, it can bring another process's record to them before
+  its turn.
+
+Every `sync` of a project that asks this of a list that keeps records says so, each run
+(`resource/follow-shows-writes`). Asked of a list that keeps none, it changes nothing and
+nothing is said. `"wake": "never"` is the other way about: no wake whatever the list keeps, so
+a list that keeps none is held to its turn. `"wake"` is one of those two words, beside
+`"follow": true`, or it is left out: anything else is refused when the config is read. Several
+processes change nothing in any of this: a wake is within one process and nothing passes
+between them. A list that keeps to its turn is the same list behind one process or many.
+
+All the followed lists of a process share four statements at a time, and a turn that waits
+goes before a look that waits. So a write to a list that is woken does not put the turns of
+another list behind its looks, and a look that nobody needs by the time there is room for it
+is let go unasked. What is left is what any load on a database does: a turn can wait for a
+statement that is already under way, a write takes the database some milliseconds from
+everybody, and a page of new records or more is read a page after another by whoever is given
+them, as said above, whichever followed list they are in.
+
 Every batch is read from the database for the caller as they are at that moment: they are
 identified again, `"access"` is asked again, and the rule under `"records"` is in the
 statement. So a stream gives nobody a record the list would not give them then, and it
@@ -1855,16 +2031,27 @@ new records, the next can be half a minute late.
 
 It needs a TypeScript API (`--api axum` is refused) and a list whose records carry a
 required `createdAt` the server fills, as a date and time. `sync` refuses the rest with
-`resource/follow-unusable`. Each open stream costs one statement every two seconds, and no
-index serves the list's order, so follow a list narrowed by a field that points at another
-record. All the followed lists of a process have at most four statements in flight. A process
+`resource/follow-unusable`. Each open stream costs one statement every two seconds. Where a
+write wakes the list, it costs one more for each tenth of a second in which its own process
+stored a record of the resource, whoever that record is for. No index serves the list's order,
+so follow a list narrowed by a field that points at another record. A process
 holds 200 streams of a resource (past that, a 503) and 6 of them for one caller (a 429),
 each with `Retry-After`. Each stream is a connection, and a browser gives a site six where
 nothing in front speaks HTTP/2. `createApp` takes a last argument, `following`, with the
 clock and the pause for tests, and `leaving`, a signal that closes every stream in order when
-the process is about to stop. The `src/server.ts` a project is created with does not pass it
-yet, so a stop waits for the streams and then cuts them, and the client goes on from its
-place.
+the process is about to stop. A project's `src/server.ts` is written once, before anything is
+followed, so `sync` gives the three lines that pass it (`project/follow-unclosed`) until they
+are there. Without them a stop waits for the streams and then cuts them, and the client goes
+on from its place.
+
+The service writes something every two seconds, if only a comment, while the process keeps
+up. With many streams and slow statements a turn comes round every streams times statement
+time over four, which has to stay well under 20 seconds: 200 streams at 40 milliseconds are 2
+seconds, and at 400 milliseconds are all 20. The client ends a
+connection as `cut` when it has read nothing for 20 seconds: a proxy that lost the service
+can leave the browser's half open, and nothing else tells that from a list with nothing new.
+The `vite.config.ts` of a full-stack project closes such an answer at once, for a service that
+restarts while it is worked on.
 
 | Flag            | Meaning                                                                                 |
 | --------------- | --------------------------------------------------------------------------------------- |
@@ -2469,7 +2656,7 @@ answered 422 at create.
   is checked two ways: against the OpenAPI specification's own schema, and by validating
   the server's real answers against what the document says of each.
 
-What this does not do yet (rules about records in Rust, or in the pages of an app; a
+What this does not do yet (rules about records in Rust; a
 table of its own for a nested list, or for a link between two resources; a filter by any
 of several values; a search across fields or with an index behind it) is listed in
 [`docs/product.md`](./docs/product.md), with the plan for the whole project generator this

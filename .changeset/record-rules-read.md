@@ -132,9 +132,7 @@ What it does not do: keep a record a caller is given from showing the keys it ho
 records they are not given too; hand out copies from the in-memory repository, which
 gives the record it holds; tell two issuers that vouch for one subject apart; say anything to a
 cache (no `Cache-Control`); hold a hidden record and a missing one to the same time to
-answer; keep a delete of a record others point at from saying what points (`409`); or
-draw the pages of a full-stack app by a rule: buttons are drawn by `access` alone, and a
-write a rule refuses is the `403` the page reports.
+answer; or keep a delete of a record others point at from saying what points (`409`).
 `"api": "axum"` refuses both the key and the keyword, in a sentence, until the Rust output
 keeps them.
 

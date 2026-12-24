@@ -35,6 +35,7 @@ import {
 import type { Command } from "commander";
 
 import { SCHEMA_MODULE } from "./ingest.js";
+import { likeParts } from "./like.js";
 
 /**
  * The CLI described as data, for whatever drives it without reading `--help`:
@@ -193,6 +194,7 @@ export const CHOICES: Readonly<Record<string, () => readonly Choice[]>> = {
   // told the values for one was left to guess that they hold for the other.
   "add --schema": schemaChoices,
   "add --operations": operationChoices,
+  "add --without": () => likeParts.map((id) => ({ id, label: id, status: "available" })),
 };
 
 /**
@@ -376,7 +378,7 @@ const RESULT: CliDescription["result"] = {
   name: "what was generated, such as ProfileForm or Order; for schemas, the file name of the dump read",
   stack: "the stack it was generated for, as a label",
   files:
-    'every generated file as { path, content, status }; status is "written", "unchanged", "planned" under --dry-run, or "removed": a file an earlier sync or add generated that the config no longer produces and nobody had edited, deleted (under --dry-run: it would be), with empty content. With --diff, a file that would change also has diff: the lines it would lose and gain, as a unified diff without its two file lines; a new SQL file has every line of it, and any other new file has none. Each path is relative to the working directory. A resource written with --web-out has two folders, and the files of both are here, those of the routes first. So has every resource of a project whose service is in Rust and whose config has a "web" section: sync and add list each resource\'s Rust module, then its web side under that section\'s "out"',
+    'every generated file as { path, content, status }; status is "written", "unchanged", "planned" under --dry-run, or "removed": a file an earlier sync or add generated that the config no longer produces and nobody had edited, deleted (under --dry-run: it would be), with empty content. With --diff, a file that would change also has diff: the lines it would lose and gain, as a unified diff without its two file lines; a new SQL file has every line of it, and any other new file has none. After an upgrade a file of the template\'s also has upgraded, what became of it: "new", "taken" (nobody had edited it), "same" (it already was the template\'s), "merged", "holds-it" (edited here, and the template\'s change was in it already), "conflict" (merged, but for what both changed, which is as it was here), "beside" (left as it was, with the template\'s under .formation/upgrade/) or "kept" (edited here, and the template has not changed it). Each path is relative to the working directory. A resource written with --web-out has two folders, and the files of both are here, those of the routes first. So has every resource of a project whose service is in Rust and whose config has a "web" section: sync and add list each resource\'s Rust module, then its web side under that section\'s "out"',
   diagnostics:
     "everything the run has to say as { severity, code, message, path?, source? }: errors when it failed, approximations when it did not",
   problem:

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { API_URL } from "./api";
 import { callerPath } from "./pages";
 import type { Viewer } from "./pages";
+import { clock, waitedFor } from "./waited";
 
 // Who is looking, and how the app speaks to the service on their behalf.
 //
@@ -37,7 +38,11 @@ import type { Viewer } from "./pages";
 
 export type Session =
   /** Finding out who is looking. Nothing else is drawn until it is known. */
-  | Readonly<{ kind: "starting" }>
+  | Readonly<{
+      kind: "starting";
+      /** What is being waited for, where that is more than an answer on its way. */
+      said?: string;
+    }>
   /** Nobody is signed in, and the app is of no use until somebody is. */
   | Readonly<{
       kind: "signed-out";
@@ -67,9 +72,18 @@ export const SIGNS_IN = true;
 
 /** What this file knows, before it is turned into what the app is told. */
 type Held =
-  | Readonly<{ kind: "starting" }>
+  | Readonly<{ kind: "starting"; said?: string }>
   | Readonly<{ kind: "signed-out"; said: string }>
   | Readonly<{ kind: "signed-in"; viewer: Viewer; name: string }>;
+
+/**
+ * What is said while the service is waited for (`./waited`). Not that nobody is
+ * signed in: that is what is not known yet, and it is the service's to say.
+ */
+const AWAY: Held = {
+  kind: "starting",
+  said: "The service is not answering. Waiting for it to be back...",
+};
 
 /** Where the service says who it takes a caller to be. */
 const WHO = `${API_URL}${callerPath ?? ""}`;
@@ -84,11 +98,14 @@ const NO_LONGER =
  * Who the service takes this browser to be: what every route will go by. The
  * request says nothing of who is asking, and has nothing to say. What answers
  * that is in front of the app, on the connection the request travels over.
+ *
+ * Asked again while the service is away. Nothing is held meanwhile: nobody is
+ * taken to be anybody until the service has said so.
  */
-const asked = async (): Promise<Held> => {
+const asked = async (waiting: () => void): Promise<Held> => {
   // Never out of a cache: who is looking is the one answer that must be the
   // service's own, now.
-  const response = await fetch(WHO, { cache: "no-store" });
+  const response = await waitedFor(() => fetch(WHO, { cache: "no-store" }), clock, waiting);
 
   // Not read: the service answers this route 200 to anyone, so anything else
   // is somebody else's answer, and need not be JSON at all.
@@ -116,8 +133,8 @@ const asked = async (): Promise<Held> => {
 };
 
 /** The same, with a request that went nowhere said as that and not thrown. */
-const found = (): Promise<Held> =>
-  asked().catch((cause: unknown): Held => ({
+const found = (waiting: () => void): Promise<Held> =>
+  asked(waiting).catch((cause: unknown): Held => ({
     kind: "signed-out",
     said: `The service could not be reached to ask who you are (${cause instanceof Error ? cause.message : String(cause)}).`,
   }));
@@ -134,7 +151,9 @@ export const useSession = (): Session => {
 
     // Asked twice while developing, where React draws a component twice. It
     // is a question, and asking it again changes nothing.
-    void found().then((answer) => (leaving.signal.aborted ? undefined : setHeld(answer)));
+    void found(() => (leaving.signal.aborted ? undefined : setHeld(AWAY))).then((answer) =>
+      leaving.signal.aborted ? undefined : setHeld(answer),
+    );
 
     return () => leaving.abort();
   }, [asking]);

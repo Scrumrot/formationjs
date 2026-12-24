@@ -3,6 +3,72 @@
   "migrations": ["0001_create_tables.sql"],
   "tables": [
     {
+      "name": "alerts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": true,
+          "default": "gen_random_uuid()",
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "thread_id",
+          "type": "uuid",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": [
+            {
+              "name": "alerts_body_min_length",
+              "expression": "char_length(\"body\") >= 1"
+            }
+          ]
+        },
+        {
+          "name": "author",
+          "type": "text",
+          "nullable": false,
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz",
+          "nullable": false,
+          "default": "now()",
+          "primaryKey": false,
+          "identity": false,
+          "checks": []
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "alerts_thread_id_fkey",
+          "column": "thread_id",
+          "table": "threads",
+          "key": "id"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "alerts_thread_id_idx",
+          "column": "thread_id"
+        }
+      ]
+    },
+    {
       "name": "messages",
       "columns": [
         {

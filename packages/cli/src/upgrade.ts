@@ -10,6 +10,7 @@ import { chooseOptions, readTemplate, templateIds } from "@formationjs/project";
 
 import { attempt, codeOf, messageOf } from "./cause.js";
 import { staysInside } from "./contain.js";
+import type { DeliveredFile, TemplateOutcome } from "./deliver.js";
 import { deliver, forget } from "./deliver.js";
 import { formatFiles } from "./format.js";
 import { exclusively } from "./lock.js";
@@ -18,6 +19,7 @@ import {
   isTemplatePath,
   missingConfig,
   readConfig,
+  refusedCliRange,
   syncProject,
   templateFor,
   variablesFor,
@@ -25,8 +27,15 @@ import {
 import type { RunResult } from "./run.js";
 import { deliveredRun, failedRun } from "./run.js";
 import { THEME_MODULE, themePath } from "./theme.js";
-import type { Step, TemplateFile } from "./upgrade-plan.js";
-import { mergeJson, stepFor } from "./upgrade-plan.js";
+import type { JsonChange, Step, TemplateFile } from "./upgrade-plan.js";
+import {
+  cliRangeIn,
+  jsonChanges,
+  leavesOut,
+  mergeJson,
+  stepFor,
+  withCliRange,
+} from "./upgrade-plan.js";
 import type { Manifest } from "./write.js";
 import { fingerprintOf, keyKind, parseManifest } from "./write.js";
 
@@ -60,10 +69,17 @@ export type UpgradeOptions = ProjectRunOptions &
     from?: string;
     /** This version of formation, for the record. */
     version?: string;
-    /** The version range of `@formationjs/cli` the template's `package.json` names. */
-    cli: string;
+    /**
+     * The range of `@formationjs/cli` the project is to depend on. Left out,
+     * it keeps the one it has, whatever kind that is: the range is the
+     * project's, and a `workspace:*` was once made a release's with no word
+     * said.
+     */
+    cli?: string;
   }>;
 
+const CLI = "@formationjs/cli";
+const PACKAGE = "package.json";
 const RECORDS = ".formation";
 const MANIFEST = `${RECORDS}/manifest.json`;
 /**
@@ -210,10 +226,27 @@ type Settled =
       kind: "merged";
       key: string;
       next: string;
+      existing: string;
       content: string;
       kept: readonly string[];
     }>
-  | Readonly<{ kind: "unmerged"; key: string; next: string; why: string; lost?: true }>;
+  | Readonly<{
+      kind: "unmerged";
+      key: string;
+      next: string;
+      existing: string;
+      why: string;
+      lost?: true;
+    }>;
+
+/**
+ * Whether a merge gave the project anything. One that did not is of a file
+ * that already held what the template changed, or whose every change was kept
+ * as it was here, and is not written again: a JSON file would only be laid
+ * out another way.
+ */
+const gave = (step: Readonly<{ key: string; existing: string; content: string }>): boolean =>
+  fingerprintOf(step.key, step.content) !== fingerprintOf(step.key, step.existing);
 
 const settle = async (step: Step, cwd: string, started: Started): Promise<Settled> => {
   if (step.kind !== "both") return step;
@@ -226,6 +259,7 @@ const settle = async (step: Step, cwd: string, started: Started): Promise<Settle
       kind: "unmerged",
       key,
       next,
+      existing,
       why: "it was edited here, and what formation first wrote is not at hand to merge from",
       lost: true,
     };
@@ -234,12 +268,49 @@ const settle = async (step: Step, cwd: string, started: Started): Promise<Settle
   const merged = await merge(key, base, existing, next);
 
   return merged.kind === "merged"
-    ? { kind: "merged", key, next, content: merged.content, kept: merged.kept }
+    ? { kind: "merged", key, next, existing, content: merged.content, kept: merged.kept }
     : {
         kind: "unmerged",
         key,
         next,
+        existing,
         why: "it was edited here in the same lines the template changed",
+      };
+};
+
+/**
+ * `package.json` with the range `--cli` asked for, where the merge kept
+ * another. To a merge a range moved by hand is a change of the project's, and
+ * is kept. The flag is the same person's later word on that one name, and it
+ * was dropped for a warning that did not mention it.
+ *
+ * A `keep` is changed too: the run that dropped the flag had put the range
+ * on record as the template's, so the next run given the same flag found
+ * nothing new in the template and said nothing at all. As a `merged` step it
+ * has to be committed first, and is reported, written and recorded like any
+ * other merge.
+ *
+ * Every other kind is left. A file that is taken, or the same, has the range
+ * from the template already, and one that is put beside is said to be as it
+ * was, which has to stay true.
+ */
+const withRangeAsked = (step: Settled, asked: string, next: string | undefined): Settled => {
+  if (step.key !== PACKAGE || next === undefined) return step;
+  if (step.kind !== "merged" && step.kind !== "keep") return step;
+
+  const before = step.kind === "merged" ? step.content : step.existing;
+  const moved = cliRangeIn(before) === asked ? undefined : withCliRange(before, asked);
+
+  return moved === undefined
+    ? step
+    : {
+        kind: "merged",
+        key: step.key,
+        next,
+        existing: step.existing,
+        content: moved.content,
+        // What else both sides changed is still the project's, and still said.
+        kept: step.kind === "merged" ? step.kept.filter((path) => path !== moved.at.join(".")) : [],
       };
 };
 
@@ -303,19 +374,172 @@ const warning = (message: string): Diagnostic => ({
   message,
 });
 
+/** One path a line, below the sentence they are about: a list of forty is read, and a line of forty is not. */
+const below = (lines: readonly string[]): string => lines.map((line) => `\n  ${line}`).join("");
+
+/**
+ * A value of a flag, as a command to paste holds it. In double quotes unless
+ * it is plain: `*` is a pattern to one shell and `^` an escape to another,
+ * and both are ranges. It is read from a file of the checkout, so one with a
+ * character that still means something inside the quotes is not put in a
+ * command at all.
+ */
+const quoted = (value: string): string =>
+  /^[\w./@:-]+$/.test(value)
+    ? value
+    : /^[\w./@:~^*<>=|#+ -]+$/.test(value)
+      ? `"${value}"`
+      : "<as it was>";
+
+/** A range no registry answers: the package is in the same workspace, or in a folder. */
+const inCheckout = (range: string): boolean => /^(workspace|file|link|portal):/.test(range);
+
 /**
  * How to have the texts a merge needs, where the project never committed
  * them: the version that wrote them still can. It is for a person to run,
  * since it fetches that version.
+ *
+ * Every flag the project's record holds is in it. A text is used only if it
+ * is, by its hash, what was written here, so one flag left out makes a file
+ * that can never match: `--cli` was, and a project created with it was sent
+ * to make a `package.json` that was not its own.
+ *
+ * `range` is what the project was created with, or for a record made before
+ * that was kept, what it names now.
  */
-const againWith = (manifest: Manifest, template: string, choices: TemplateChoices): string => {
+const againWith = (
+  manifest: Manifest,
+  template: string,
+  choices: TemplateChoices,
+  range: string | undefined,
+): string => {
   const { version, name } = manifest.template ?? {};
-  const flags = Object.entries(choices)
-    .map(([option, choice]) => ` --${option} ${choice}`)
+  const flags = [
+    ["template", template],
+    ...Object.entries(choices),
+    ...(name === undefined ? [] : [["name", name]]),
+    ...(range === undefined ? [] : [["cli", range]]),
+  ]
+    .map(([flag = "", value = ""]) => ` --${flag} ${quoted(value)}`)
     .join("");
+  const make = `create ../as-created${flags}`;
+  // A checkout carries the number of the release before it, and that release
+  // may never have written what the checkout did.
+  const by =
+    range !== undefined && inCheckout(range)
+      ? `with the formation that created this project, and say where. Its range for ${CLI} is ${range}, which no release answers, so that was likely a checkout of formation${version === undefined ? "" : ` (one that calls itself ${version})`}: in that checkout, as it was then and built, the command is packages/cli/dist/bin.js. Run from here: node <that checkout>/packages/cli/dist/bin.js ${make}`
+      : `with the version that created this project, and say where: npx ${CLI}@${version === undefined ? "<that version>" : quoted(version)} ${make}`;
+  const guessed =
+    range !== undefined && manifest.template?.cli === undefined
+      ? " The range after --cli is the one package.json has now: if that was changed since, give the one it was created with."
+      : "";
 
-  return `What formation first wrote is not in this project's git history, as when it was edited before its first commit. Make it again somewhere else with the version that created this project, and say where: npx @formationjs/cli@${version ?? "<that version>"} create ../as-created --template ${template}${flags}${name === undefined ? "" : ` --name ${name}`}, then formation upgrade --from ../as-created. A text is only used if it is exactly what was written here.`;
+  return `What formation first wrote is not in this project's git history, as when it was edited before its first commit. Make it again somewhere else ${by}, then formation upgrade --from ../as-created. A text is only used if it is exactly what was written here.${guessed}`;
 };
+
+/** A value of a `package.json`, short enough to be read in a list. */
+const shownValue = (value: JsonChange["from"]): string => {
+  const text = JSON.stringify(value);
+
+  return text.length > 100 ? `${text.slice(0, 97)}...` : text;
+};
+
+/**
+ * What this run changes in a `package.json`, each name with what it was and
+ * what it is. The one file of the template's that says what is installed and
+ * run, and a merge of it is by name: nothing marks the place, and "merged"
+ * alone left it to whoever read the diff to find that a range had moved.
+ */
+const packagesChanged = (steps: readonly Settled[]): readonly Diagnostic[] =>
+  steps.flatMap((step) => {
+    if (posix.basename(step.key) !== "package.json") return [];
+
+    const after = step.kind === "take" ? step.next : step.kind === "merged" ? step.content : "";
+    const before = step.kind === "take" || step.kind === "merged" ? step.existing : undefined;
+
+    if (before === undefined) return [];
+
+    const changes = jsonChanges(parsed(before), parsed(after));
+
+    return changes.length === 0
+      ? []
+      : [
+          info(
+            `What changes in ${step.key}:${below(
+              changes.map(({ at, from, to }) =>
+                from === undefined
+                  ? `${at.join(".")}: added, ${shownValue(to)}`
+                  : to === undefined
+                    ? `${at.join(".")}: removed, it was ${shownValue(from)}`
+                    : `${at.join(".")}: ${shownValue(from)} is now ${shownValue(to)}`,
+              ),
+            )}`,
+          ),
+        ];
+  });
+
+/** What `package.json` holds once a run is over, or nothing where the project has none. */
+const packageAfter = (steps: readonly Settled[]): string | undefined =>
+  steps.flatMap((step) =>
+    step.key !== PACKAGE
+      ? []
+      : step.kind === "merged"
+        ? [step.content]
+        : step.kind === "take" || step.kind === "same"
+          ? [step.next]
+          : step.kind === "keep" || step.kind === "stranger" || step.kind === "unmerged"
+            ? [step.existing]
+            : [],
+  )[0];
+
+/**
+ * The range is the project's and is kept, and below 1.0 that is a range the
+ * next minor is not in: the `sync` the project runs is then the older
+ * version's, and writes over what this one generated.
+ *
+ * Where the range is the one `--cli` asked for, it is not as it was, and a
+ * line that moves it would undo what was asked: then only what follows from
+ * it is said.
+ */
+const rangeLeft = (
+  steps: readonly Settled[],
+  version: string | undefined,
+  asked: string | undefined,
+): readonly Diagnostic[] => {
+  const range = cliRangeIn(packageAfter(steps));
+
+  return range === undefined || version === undefined || !leavesOut(range, version)
+    ? []
+    : [
+        warning(
+          range === asked
+            ? `${PACKAGE} now asks for ${CLI} ${range}, as --cli said, which leaves out ${version}, the version this run was made with, so "npm run sync" would write the generated files as the version it installs does.`
+            : `${PACKAGE} asks for ${CLI} ${range}, which leaves out ${version}, the version this run was made with. The range is the project's, so it is as it was, and "npm run sync" would write the generated files as the version it installs does. To move it: npm install --save-dev "${CLI}@^${version}".`,
+        ),
+      ];
+};
+
+/**
+ * The texts the next upgrade starts from are in one file, which nothing else
+ * of the project would miss. So a run that writes it says to commit it, and
+ * says so louder where the project's git is told to pass it over: it is then
+ * on one machine, and every merge after the next clone has nothing to start
+ * from.
+ */
+const basesTold = (written: boolean, ignored: boolean): readonly Diagnostic[] =>
+  !written
+    ? []
+    : ignored
+      ? [
+          warning(
+            `${BASES} holds the template's text of each file that was merged, which is what the next upgrade merges from, and this project's git ignores it. Take it out of the .gitignore that names it (a line after that one, "!${BASES}", or "!${RECORDS}/" where the folder is ignored) and commit it.`,
+          ),
+        ]
+      : [
+          info(
+            `${BASES} holds the template's text of each file that was merged, which is what the next upgrade merges from. Commit it with the rest.`,
+          ),
+        ];
 
 /**
  * The one thing a template's file can need that an upgrade cannot carry: a
@@ -362,17 +586,27 @@ const themeLeft = (
 
 const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[] => {
   const merged = steps.flatMap((step) => (step.kind === "merged" ? [step] : []));
+  const changed = merged.filter(gave);
+  const held = merged.filter((step) => !gave(step) && step.kept.length === 0);
   const deleted = steps.flatMap((step) => (step.kind === "deleted" ? [step.key] : []));
   const released = steps.flatMap((step) => (step.kind === "release" ? [step.key] : []));
 
   return [
-    ...(merged.length === 0
+    ...(changed.length === 0
       ? []
       : [
           info(
-            `Edited here and changed in the template, and merged: ${merged.map(({ key }) => key).join(", ")}. A merge is of lines and not of meaning, so read each before it is committed.`,
+            `Edited here and changed in the template, and merged. A merge is of lines and not of meaning, so read each before it is committed:${below(changed.map(({ key }) => key))}`,
           ),
         ]),
+    ...(held.length === 0
+      ? []
+      : [
+          info(
+            `Edited here and changed in the template, and what the template changed was in it already, so it is as it was:${below(held.map(({ key }) => key))}`,
+          ),
+        ]),
+    ...packagesChanged(steps),
     ...merged.flatMap(({ key, kept }) =>
       kept.length === 0
         ? []
@@ -398,14 +632,12 @@ const toldOf = (steps: readonly Settled[], again: string): readonly Diagnostic[]
           : [],
     ),
     ...(steps.some((step) => step.kind === "unmerged" && step.lost === true) ? [info(again)] : []),
-    ...(deleted.length === 0
-      ? []
-      : [info(`Deleted here, and not brought back: ${deleted.join(", ")}.`)]),
+    ...(deleted.length === 0 ? [] : [info(`Deleted here, and not brought back:${below(deleted)}`)]),
     ...(released.length === 0
       ? []
       : [
           info(
-            `No longer in the template, and edited here, so left in place: ${released.join(", ")}. From now on the project's own.`,
+            `No longer in the template, and edited here, so left in place, the project's own from now on:${below(released)}`,
           ),
         ]),
   ];
@@ -434,7 +666,7 @@ const carried = (
 
   return {
     alongside: [
-      ...merged.map(({ key, content }) => ({ path: key, content })),
+      ...merged.filter(gave).map(({ key, content }) => ({ path: key, content })),
       ...steps.flatMap((step) =>
         step.kind === "unmerged" ||
         step.kind === "stranger" ||
@@ -448,6 +680,28 @@ const carried = (
     ],
     recorded: Object.fromEntries(merged.map(({ key, next }) => [key, fingerprintOf(key, next)])),
   };
+};
+
+/** What became of each file, for the run's own list of them. */
+const outcomeOf = (step: Settled): TemplateOutcome | undefined => {
+  switch (step.kind) {
+    case "take":
+      return step.existing === undefined ? "new" : "taken";
+    case "same":
+      return "same";
+    case "merged":
+      return step.kept.length > 0 ? "conflict" : gave(step) ? "merged" : "holds-it";
+    case "unmerged":
+    case "stranger":
+      return "beside";
+    case "keep":
+      return "kept";
+    // Not there when the run is over, or no file of the template's any more.
+    case "deleted":
+    case "drop":
+    case "release":
+      return undefined;
+  }
 };
 
 const strings = (value: unknown): Readonly<Record<string, string>> =>
@@ -487,6 +741,10 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   if (config === undefined) return missingConfig("upgrade");
   if (config.kind === "failed") return failedRun(identity, "usage", config.diagnostics);
 
+  const unranged = options.cli === undefined ? [] : refusedCliRange(options.cli);
+
+  if (unranged.length > 0) return failedRun(identity, "usage", unranged);
+
   const manifest = parseManifest(await textAt(join(cwd, MANIFEST)));
   const source = await sourceFor(options.template, manifest, cwd);
 
@@ -497,9 +755,16 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   if (choices.kind === "failed") return failedRun(identity, "usage", choices.diagnostics);
 
   const name = manifest.template?.name ?? (await nameIn(cwd));
+  // With no range asked for, the template is written with the one the project
+  // was, so that the line is the same on both sides of a merge and whatever
+  // the project says there now is kept. No record of it, and it is the range
+  // the project names; none there either, and it is what a create gives.
+  const range = manifest.template?.cli ?? cliRangeIn(await textAt(join(cwd, PACKAGE)));
+  const cli =
+    options.cli ?? range ?? `^${manifest.template?.version ?? options.version ?? "0.0.0"}`;
   const read = await readTemplate(
     source.value.root,
-    variablesFor(config.value, name, options.cli),
+    variablesFor(config.value, name, cli),
     choices.value,
     source.value.below,
   );
@@ -543,8 +808,9 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       };
     }),
   );
-  const kept = strings(parsed((await textAt(join(cwd, BASES))) ?? "{}"));
-  const steps = await Promise.all(
+  const basesBefore = await textAt(join(cwd, BASES));
+  const kept = strings(parsed(basesBefore ?? "{}"));
+  const settled = await Promise.all(
     files.flatMap((file) => {
       const step = stepFor(file, manifest);
 
@@ -558,9 +824,14 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
           ];
     }),
   );
+  const { cli: wanted } = options;
+  const steps =
+    wanted === undefined
+      ? settled
+      : settled.map((step) => withRangeAsked(step, wanted, next.get(PACKAGE)));
   const atRisk = await uncommitted(
     cwd,
-    steps.flatMap((step) => (step.kind === "merged" ? [step.key] : [])),
+    steps.flatMap((step) => (step.kind === "merged" && gave(step) ? [step.key] : [])),
   );
 
   if (atRisk.length > 0) {
@@ -585,6 +856,19 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       ? styled.files.map(({ file, content }) => [file.path, content] as const)
       : [],
   );
+  const bases = alongside.find(({ path }) => path === BASES)?.content;
+  const basesHeld = bases !== undefined && Object.keys(strings(parsed(bases))).length > 0;
+  // Asked of git and not read from a `.gitignore`: there may be several, one
+  // above the project and one that is only this machine's.
+  const basesIgnored =
+    basesHeld && (await git(cwd, ["check-ignore", "-q", "--", BASES])).code === 0;
+  // Where a file was left for want of a merge, what it started from is still
+  // what the older version wrote, and the record goes on saying which that
+  // was: it is the one that can make the text again.
+  const behind = steps.some((step) => step.kind === "unmerged");
+  const version = behind ? manifest.template?.version : options.version;
+  const packageBehind = steps.some((step) => step.kind === "unmerged" && step.key === PACKAGE);
+  const recordedRange = packageBehind ? manifest.template?.cli : cliRangeIn(next.get(PACKAGE));
   const delivery = await deliver({
     files: steps.flatMap((step) =>
       step.kind === "take" || step.kind === "same" ? [{ path: step.key, content: step.next }] : [],
@@ -602,7 +886,8 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
       ...(isTemplatePath(options.template ?? "")
         ? {}
         : { id: options.template ?? manifest.template?.id ?? source.value.name }),
-      ...(options.version === undefined ? {} : { version: options.version }),
+      ...(version === undefined ? {} : { version }),
+      ...(recordedRange === undefined ? {} : { cli: recordedRange }),
       name,
       files: [...next.keys()],
       recorded,
@@ -615,8 +900,13 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
         manifest,
         options.template ?? manifest.template?.id ?? source.value.name,
         choices.value,
+        // Only where the template has the line: a project in Rust names no CLI.
+        cliRangeIn(next.get(PACKAGE)) === undefined ? undefined : range,
       ),
     ),
+    ...rangeLeft(steps, options.version, options.cli),
+    // Every time where git passes it over, and otherwise when it changed.
+    ...basesTold(basesHeld && (basesIgnored || bases !== basesBefore), basesIgnored),
     ...themeLeft(steps, config.value, source.value.template.config),
   ];
   const written = deliveredRun(identity, delivery, said);
@@ -650,23 +940,42 @@ const upgradeProject = async (options: UpgradeOptions, cwd: string): Promise<Run
   const synced = options.dryRun
     ? asked
     : await syncProject({ force: options.force, dryRun: false }, cwd, undefined);
+  const became = new Map(
+    steps.flatMap((step) => {
+      const outcome = outcomeOf(step);
+
+      return outcome === undefined ? [] : [[step.key, outcome] as const];
+    }),
+  );
+  const marked = (file: DeliveredFile): DeliveredFile => {
+    const outcome = became.get(file.path);
+
+    return outcome === undefined ? file : { ...file, upgraded: outcome };
+  };
+
   return {
     ...synced,
     ...identity,
     name,
     stack: `${source.value.template.label} template`,
     files: [
-      ...written.files,
+      ...written.files.map(marked),
+      // The ones the delivery was not handed as the template's.
       ...steps.flatMap((step) =>
-        step.kind === "merged"
+        step.kind === "merged" && gave(step)
           ? [
-              {
+              marked({
                 path: step.key,
                 content: layout.get(step.key) ?? step.content,
-                status: options.dryRun ? ("planned" as const) : ("written" as const),
-              },
+                status: options.dryRun ? "planned" : "written",
+              }),
             ]
-          : [],
+          : step.kind === "merged" ||
+              step.kind === "unmerged" ||
+              step.kind === "stranger" ||
+              step.kind === "keep"
+            ? [marked({ path: step.key, content: step.existing, status: "unchanged" })]
+            : [],
       ),
       ...dropped
         .filter((entry) => entry.ok)

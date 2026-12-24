@@ -157,6 +157,12 @@ produces (a resource you took out, an option you dropped) when you have not edit
 and leaves an edited one where it is, with a warning. Commit the manifest, and
 `migrations/snapshot.json` with it.
 
+`formation upgrade` brings these files up to a newer formation and keeps your changes: it
+says of each file what it did, and leaves for you what it could not put together. What it
+merges against next time is in `.formation/merged-from.json` once a file has been merged.
+Commit that too: without it the next upgrade merges against an older version, and asks
+again about what you have settled.
+
 ## Add a resource
 
 Write a schema (JSON Schema, an OpenAPI document or a Zod module) with at least one

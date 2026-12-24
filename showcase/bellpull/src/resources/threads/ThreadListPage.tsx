@@ -185,6 +185,7 @@ export const ThreadListPage = ({
         onSort={page.sortBy}
         onView={onView ?? page.view}
         onEdit={page.edit}
+        mayEdit={page.mayEdit}
       />
       <Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "flex-end" }}>
         <Typography variant="body2" role="status">

@@ -105,14 +105,14 @@ const text = { type: "string" };
 describe("a schema whose name is a form library's own", () => {
   it("does not declare the function the module imports", async () => {
     expect((await form(object("Create", { a: text }), "formstand")).text).toContain(
-      "export const createFormInstance = createForm(",
+      "export const createFormInstance: typeof createFormInstanceMade = {",
     );
     expect((await form(object("Use", { a: text }), "react-hook-form")).text).toContain(
       "export const useFormInstance",
     );
     // And every other schema's is called what it was.
     expect((await form(object("Order", { a: text }), "formstand")).text).toContain(
-      "export const orderForm = createForm(",
+      "export const orderForm: typeof orderFormMade = {",
     );
   });
 });

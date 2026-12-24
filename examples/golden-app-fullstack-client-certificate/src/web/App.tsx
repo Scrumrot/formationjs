@@ -133,7 +133,9 @@ const body = ({ session, url, path }: BodyProps): ReactElement => {
     case "starting":
       return (
         <Container component="main" sx={{ py: 3 }}>
-          <Typography sx={{ color: "text.secondary" }}>Finding out who you are...</Typography>
+          <Typography role="status" sx={{ color: "text.secondary" }}>
+            {session.said ?? "Finding out who you are..."}
+          </Typography>
         </Container>
       );
     case "signed-out":

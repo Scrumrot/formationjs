@@ -7,7 +7,7 @@ import {
   useField,
   useStore,
 } from "@tanstack/react-form";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
 import { answerInputSchema } from "./schema";
@@ -229,6 +229,66 @@ const parseNumber = (text: string): number | "empty" | "unfinished" => {
  */
 const checked = z.preprocess(withGiven, answerInputSchema) as unknown as typeof answerInputSchema;
 
+// ---- Submits -----------------------------------------------------------------
+
+/**
+ * How many times the form has been reset. A submit notes it, and an answer
+ * that arrives under a later count is about what the form held before: it is
+ * dropped, and nothing of it is shown on what the form holds now.
+ */
+const answerFormResets = { count: 0 };
+
+/**
+ * How many times a number field has been left holding text that is not yet a
+ * number ("3e", a lone "-"). That text is the control's own, and the form's
+ * values do not have it: so this is what tells a save that is still out that
+ * somebody has typed on.
+ */
+const answerFormUnfinished = { count: 0 };
+
+/** A section or a row, as opposed to a date or a file, which are objects too and are values. */
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether two of the form's values hold the same: a section or a row by what
+ * is in it, a date by its time, and a file by being that very file. What is
+ * missing and what is `undefined` are one blank.
+ */
+const sameValues = (one: unknown, other: unknown): boolean =>
+  Object.is(one, other) ||
+  (one instanceof Date && other instanceof Date
+    ? one.getTime() === other.getTime()
+    : Array.isArray(one) && Array.isArray(other)
+      ? one.length === other.length &&
+        one.every((row: unknown, index) => sameValues(row, other[index]))
+      : isGroup(one) &&
+        isGroup(other) &&
+        Object.keys({ ...one, ...other }).every((key) => sameValues(one[key], other[key])));
+
+/**
+ * What a submit is answered with, handed on only while the form has not been
+ * reset since.
+ *
+ * TanStack Form ends its submitting with whichever submit ends first.
+ * Taken for the one on screen, it would offer the button again with another
+ * still out. So one the form has left behind does not end, as far as the
+ * library is told. One that fails is still a rejection nobody handles, which
+ * reaches the console and any error reporting.
+ */
+const unlessReset = <Answer>(begun: number, ask: () => Answer | Promise<Answer>): Promise<Answer> =>
+  new Promise<Answer>((resolve, reject) => {
+    void (async () => ask())().then(
+      (answer) => {
+        if (begun === answerFormResets.count) resolve(answer);
+      },
+      (error: unknown) => {
+        if (begun !== answerFormResets.count) throw error;
+        reject(error);
+      },
+    );
+  });
+
 // ---- Form --------------------------------------------------------------------
 
 // What a submit carries from the form hook to `onSubmit` below: the caller's
@@ -270,6 +330,16 @@ export const answerForm = new FormApi({
   // defaults filled in — and it cannot fail: this runs only after validation.
   onSubmit: async ({ value, meta }) => meta.onValid(checked.parse(value)),
 });
+
+// Every reset is counted, whoever asks for it: this module, the app, or the
+// devtools, which call the form's own. Put in the form and not in a copy of it,
+// since a `FormApi` reads its state off itself.
+const blankOut = answerForm.reset;
+
+answerForm.reset = (...to) => {
+  answerFormResets.count += 1;
+  blankOut(...to);
+};
 
 // TanStack Form types a path against the form's values, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
@@ -358,8 +428,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * `still` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: AnswerData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: AnswerData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: `reset(answerValuesFrom(record))`
@@ -467,7 +546,10 @@ export const useAnswerNumber = (path: AnswerNumberPath): FieldHandle<string> => 
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") change(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed === "unfinished") answerFormUnfinished.count += 1;
+      else change(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -500,15 +582,28 @@ const holdGiven = (given: AnswerGiven): void => {
   void untyped.validate("change");
 };
 
-export const useAnswerForm = (given?: AnswerGiven): FormHandle => {
+export const useAnswerForm = (given?: AnswerGiven, startsAgain = false): FormHandle => {
   // What `useForm()` does for a form it owns: announces it to the devtools
   // while this component is mounted. `mount` returns its own cleanup.
   useEffect(() => answerForm.mount(), []);
 
+  // What this form was last given, as text: a group written where the form is
+  // drawn is a new object on every render, and says the same.
+  const last = useRef<string | undefined>(undefined);
+
   // The form hands its own; anyone else who takes this handle (a page, to
   // reset it) hands none, and changes nothing.
   useEffect(() => {
-    if (given !== undefined) holdGiven(given);
+    if (given === undefined) return;
+
+    const now = JSON.stringify(given);
+    const other = last.current !== now;
+
+    last.current = now;
+    holdGiven(given);
+    // Only where whoever draws the form asked for it. Otherwise what was
+    // typed stays, and is sent with what the form is given now.
+    if (startsAgain && other) answerForm.reset(answerInitialValues);
   }, [
     given?.threadId,
     given?.questionId,
@@ -554,9 +649,23 @@ export const useAnswerForm = (given?: AnswerGiven): FormHandle => {
       untyped.setErrorMap({ onServer: undefined });
       // This form's own, where two of it are on one screen.
       if (given !== undefined) holdGiven(given);
+
+      const begun = answerFormResets.count;
+      const halfTyped = answerFormUnfinished.count;
+      const sent = answerForm.state.values;
+
       void answerForm.handleSubmit({
         onValid: async (data) => {
-          const placed = placedIssues(await onValid(data));
+          const outcome = await unlessReset(begun, () =>
+            onValid(
+              data,
+              () =>
+                begun === answerFormResets.count &&
+                halfTyped === answerFormUnfinished.count &&
+                sameValues(sent, answerForm.state.values),
+            ),
+          );
+          const placed = placedIssues(outcome);
 
           // What the server found wrong, where it answered with anything,
           // goes under TanStack Form's "server" cause. Written to each path's

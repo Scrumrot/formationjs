@@ -7,9 +7,12 @@ import {
   DICT_TYPE,
   EMPTY_OF,
   FIRST_OF_GIVEN,
+  HALF_TYPED,
   HOLD_GIVEN,
   NUMBER_HELPERS,
   PATTERN_OF,
+  SAME_VALUES,
+  UNLESS_RESET,
   blankRowsTable,
   dateEncodingsTable,
   emptyValuesTable,
@@ -19,6 +22,7 @@ import {
   handlesSection,
   pathsSection,
   section,
+  submitsSection,
   unionsTable,
   usageOf,
   valuesSection,
@@ -66,8 +70,12 @@ const libraryImports = (usage: Usage): string => {
     .join(",\n  ");
 };
 
-const reactImports = (usage: Usage): string =>
-  ["useEffect", ...(usage.number || usage.list ? ["useState"] : [])].join(", ");
+const reactImports = (usage: Usage, given: boolean): string =>
+  [
+    "useEffect",
+    ...(given ? ["useRef"] : []),
+    ...(usage.number || usage.list ? ["useState"] : []),
+  ].join(", ");
 
 const tablesSection = (bindings: FormBindings, usage: Usage): string =>
   when(
@@ -133,6 +141,16 @@ export const ${names.instance} = new FormApi({
   onSubmit: async ({ value, meta }) => meta.onValid(${checked.schema}.parse(value)),
 });
 
+// Every reset is counted, whoever asks for it: this module, the app, or the
+// devtools, which call the form's own. Put in the form and not in a copy of it,
+// since a \`FormApi\` reads its state off itself.
+const blankOut = ${names.instance}.reset;
+
+${names.instance}.reset = (...to) => {
+  ${names.resets}.count += 1;
+  blankOut(...to);
+};
+
 // TanStack Form types a path against the form's values, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
 // take this module's own path unions instead and address the same form by
@@ -195,7 +213,7 @@ const useError = (path: string): string | undefined =>
 )}`;
 
 const hooksSection = (input: StateAdapterInput, names: FormNames, usage: Usage): string => {
-  const given = givenHook(input, names);
+  const given = givenHook(input, names, `${names.instance}.reset(${names.initialValues})`);
   const gives = givenOf(input).length > 0;
 
   return `
@@ -272,7 +290,10 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") change(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed === "unfinished") ${names.unfinished}.count += 1;
+      else change(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -491,9 +512,29 @@ ${given.effect}
       // edited, though the server may no longer say what it said.
       release(() => true);
       untyped.setErrorMap({ onServer: undefined });${given.submit}
+
+      const begun = ${names.resets}.count;${when(
+        usage.number,
+        `
+      const ${HALF_TYPED} = ${names.unfinished}.count;`,
+      )}
+      const sent = ${names.instance}.state.values;
+
       void ${names.instance}.handleSubmit({
         onValid: async (data) => {
-          const placed = placedIssues(await onValid(data));
+          const outcome = await ${UNLESS_RESET}(begun, () =>
+            onValid(
+              data,
+              () =>
+                begun === ${names.resets}.count &&${when(
+                  usage.number,
+                  `
+                ${HALF_TYPED} === ${names.unfinished}.count &&`,
+                )}
+                ${SAME_VALUES}(sent, ${names.instance}.state.values),
+            ),
+          );
+          const placed = placedIssues(outcome);
 
           // What the server found wrong, where it answered with anything,
           // goes under TanStack Form's "server" cause. Written to each path's
@@ -534,7 +575,7 @@ export const emitForm = (input: StateAdapterInput, names: FormNames): string => 
   return `import {
   ${libraryImports(usage)},
 } from "@tanstack/react-form";
-import { ${reactImports(usage)} } from "react";
+import { ${reactImports(usage, given)} } from "react";
 import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 
 import { ${input.schemaExport} } from "./${input.schemaModule}";
@@ -543,5 +584,9 @@ ${valuesSection(input, names, BLANKS)}${givenSection(input, names, "bracketed")}
     names,
     usage,
     `They are in the form; reach them with \`${names.instance}.getFieldValue\` and \`${names.instance}.setFieldValue\`.`,
-  )}${tablesSection(bindings, usage)}${checked.source}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
+  )}${tablesSection(bindings, usage)}${checked.source}${submitsSection({
+    resets: names.resets,
+    ...(usage.number ? { unfinished: names.unfinished } : {}),
+    holdsBack: "TanStack Form ends its submitting with whichever submit ends first.",
+  })}${formSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

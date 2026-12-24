@@ -875,6 +875,14 @@ export const threadOpenApi = (mount = "/threads") => {
                                 },
                                 required: ["resource", "field"],
                               },
+                              {
+                                type: "object",
+                                properties: {
+                                  resource: { const: "Alert" },
+                                  field: { const: "threadId" },
+                                },
+                                required: ["resource", "field"],
+                              },
                             ],
                           },
                         },

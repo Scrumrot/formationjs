@@ -5,8 +5,8 @@ import { BooleanControl, ChoiceControl, DateControl, TextControl } from "./contr
 import { type SubmitOutcome, type TaskData, useTaskForm } from "./store";
 
 export type TaskFormProps = Readonly<{
-  /** Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path. */
-  onSubmit: (data: TaskData) => SubmitOutcome | Promise<SubmitOutcome>;
+  /** Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path. `still` answers whether the form still holds what was sent: ask it before emptying the form after a save, since somebody may have typed on, or the form may be on something else by then. */
+  onSubmit: (data: TaskData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>;
   submitLabel?: string;
   /** Given, a Cancel button is drawn beside the submit one and calls this. For a form in a dialog, where it is what closes the dialog. It does not reset the form: whoever opens it next says what it opens on. */
   onCancel?: (() => void) | undefined;

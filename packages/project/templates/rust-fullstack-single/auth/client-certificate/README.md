@@ -72,6 +72,7 @@ somebody's when it carries what the proxy writes of a certificate.
 | `Cargo.toml`                    | the crates the generated code uses, and why each feature is on             | you                                 |
 | `web/src/resources/<name>/`     | a resource in the app: client, form, table, pages                          | generated, then you                 |
 | `web/src/web/pages.tsx`         | every resource's page, and who each is shown to                            | generated                           |
+| `web/src/web/resource-map.tsx`  | each resource's form, details and client, for a screen of yours            | generated                           |
 | `web/src/web/theme.ts`          | what the app looks like, from `theme` in the config                        | generated                           |
 | `web/src/web/App.tsx`           | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
 | `web/src/web/session.ts`        | who is looking, and what requests are sent with                            | you                                 |

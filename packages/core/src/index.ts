@@ -124,6 +124,7 @@ export {
   eventProp,
   exprNode,
   exprProp,
+  fragment,
   isDefined,
   lit,
   member,
@@ -165,6 +166,7 @@ export type {
   TableColumn,
   TableColumnSort,
   TableSite,
+  ByRecord,
   UiAdapter,
 } from "./adapters.js";
 

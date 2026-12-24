@@ -26,7 +26,22 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api": { target: SERVICE, rewrite: (path) => path.replace(/^\/api/, "") },
+      "/api": {
+        target: SERVICE,
+        rewrite: (path) => path.replace(/^\/api/, ""),
+        // An answer the service stopped in the middle of is cut off here too. Vite
+        // does not do it: its proxy reports the broken connection, or nothing where
+        // the service closed it, and leaves the browser waiting for the rest. A
+        // list that is followed is an answer with no end, so every restart of the
+        // service would leave the page waiting on a list that says nothing more.
+        configure: (proxy) => {
+          proxy.on("proxyRes", (answer, _request, response) => {
+            answer.on("close", () => {
+              if (!answer.complete) response.destroy();
+            });
+          });
+        },
+      },
     },
   },
 });

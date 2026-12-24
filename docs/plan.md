@@ -283,6 +283,10 @@ the way a call can. How it is stored is each library's own (a second error map i
 zustand store, formstand's `setError`, react-hook-form's errors of type `"server"`,
 TanStack Form's `onServer` cause). What the contract fixes is what a user sees: the message
 at once, released when that field is edited, and replaced by the next submit's answer.
+An answer that arrives after the form was reset is dropped, and "submitting" is the submit
+of what the form holds now. The handler's second argument says whether that is still what
+was sent: not reset since, the same values, and no number begun since that is not yet one,
+which is text of its control's own and in nobody's values.
 
 `reset` takes the form back to blank, or to the values it is handed. That second use is how
 a form is opened on a stored record, and the values come from a function every state module

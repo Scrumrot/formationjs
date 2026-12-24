@@ -773,6 +773,9 @@ export const composeAppWith =
     // Whether any list here can be followed. An app with none takes nothing to
     // do with it and is the app it always was.
     const followed = mounted.some((entry) => entry.followed === true);
+    // Whether any of them looks before its turn. Only then does the gate they share
+    // know a look from a turn: an app whose lists all keep to their turns has none.
+    const woken = mounted.some((entry) => entry.woken === true);
     /** What an app is handed, as the function that reads it declares it. */
     const takes = [
       // An underscore is how a parameter says it is not read, which is what
@@ -890,7 +893,7 @@ export const composeAppWith =
       "",
       ...identity(mounted, options.auth?.id),
       ...recording(mounted, options.audited),
-      ...(followed ? [...followingType, ...gateFunction] : []),
+      ...(followed ? [...followingType(woken), ...gateFunction(woken)] : []),
       ...(described === undefined ? [] : description(mounted, options.auth?.securityScheme, asks)),
       ...(binding.declarations ?? []),
       // Only where `/whoami` is: it is the one route here that reads a header.

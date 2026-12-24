@@ -181,6 +181,7 @@ newer.
 | `Cargo.toml`                    | the crates the generated code uses, and why each feature is on             | you                                 |
 | `web/src/resources/<name>/`     | a resource in the app: client, form, table, pages                          | generated, then you                 |
 | `web/src/web/pages.tsx`         | every resource's page, and who each is shown to                            | generated                           |
+| `web/src/web/resource-map.tsx`  | each resource's form, details and client, for a screen of yours            | generated                           |
 | `web/src/web/theme.ts`          | what the app looks like, from `theme` in the config                        | generated                           |
 | `web/src/web/App.tsx`           | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
 | `web/src/web/session.ts`        | who is looking, and what requests are sent with                            | you                                 |
@@ -220,7 +221,14 @@ Code of your own goes in a file beside a generated one, and not in it. formation
 what it wrote in `.formation/manifest.json`: syncing again regenerates the files you have
 not touched and refuses, writing nothing, if you have edited one it would change
 (`--force` overwrites). Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays
-it out, so formatting the project does not count as editing it.
+it out, so formatting the project does not count as editing it. Commit the
+manifest.
+
+`formation upgrade` brings these files up to a newer formation and keeps your changes: it
+says of each file what it did, and leaves for you what it could not put together. What it
+merges against next time is in `.formation/merged-from.json` once a file has been merged.
+Commit that too: without it the next upgrade merges against an older version, and asks
+again about what you have settled.
 
 ## Changing it
 
@@ -266,7 +274,9 @@ no place in a folder of Rust, so it is given one of its own. `web/src/web/pages.
 regenerated on every sync and lists a page for each resource that can be listed, in the
 config's order. `web/src/web/App.tsx` is yours: it draws the bar and a navigation tab for
 each page, and shows the page the address names. A page you write yourself goes in
-`App.tsx`, beside the generated ones, not in `pages.tsx`.
+`App.tsx`, beside the generated ones, not in `pages.tsx`. For such a page
+`web/src/web/resource-map.tsx`, generated with it, holds each resource's form, details and
+client by name.
 
 **What it looks like is in the config as well.** `"theme"` under `"web"` is a few
 tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and

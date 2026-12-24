@@ -121,7 +121,12 @@ export type ThreadRemoveReply =
   | Readonly<{ kind: "unauthenticated" }>
   | Readonly<{ kind: "forbidden" }>
   | Readonly<{ kind: "not_found" }>
-  | Readonly<{ kind: "referenced"; by: Readonly<{ resource: "Message"; field: "threadId" }> }>
+  | Readonly<{
+      kind: "referenced";
+      by:
+        | Readonly<{ resource: "Message"; field: "threadId" }>
+        | Readonly<{ resource: "Alert"; field: "threadId" }>;
+    }>
   | Readonly<{ kind: "conflict" }>
   | Readonly<{ kind: "changed" }>
   | ThreadFailure;
@@ -316,12 +321,19 @@ const pageIn = async (response: Response): Promise<OnTheWire<ThreadPage> | typeo
  */
 const referrerIn = async (
   response: Response,
-): Promise<Readonly<{ resource: "Message"; field: "threadId" }> | typeof UNDECODED> => {
+): Promise<
+  | Readonly<{ resource: "Message"; field: "threadId" }>
+  | Readonly<{ resource: "Alert"; field: "threadId" }>
+  | typeof UNDECODED
+> => {
   const value = await decode(response);
   const by = isObject(value) && value["error"] === "referenced" ? value["by"] : undefined;
 
   return isObject(by) && typeof by["resource"] === "string" && typeof by["field"] === "string"
-    ? typed<Readonly<{ resource: "Message"; field: "threadId" }>>(by)
+    ? typed<
+        | Readonly<{ resource: "Message"; field: "threadId" }>
+        | Readonly<{ resource: "Alert"; field: "threadId" }>
+      >(by)
     : UNDECODED;
 };
 

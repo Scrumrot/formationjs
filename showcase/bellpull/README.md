@@ -101,6 +101,14 @@ seconds. An open thread holds two connections: one for its messages, and one for
 the viewer may see, which the list of what is waiting shares. A browser gives a site six where
 nothing in front of it speaks HTTP/2, so a kind of answer has no connection of its own.
 
+Messages ask for the wake (`"wake": "shows-writes"` in `formation.config.json`): one that the
+process answering has just stored is sent within about a tenth of a second, which is what lets a
+thread read as a conversation. It has a price, and `sync` says it on every run. Somebody who
+follows messages can tell, from when their own arrive, that a message was written in a thread
+they are not in. Never what it says or which thread. Among the people of one workshop that is
+taken. Questions and answers are left as formation makes them: they keep to their turn every two
+seconds, and a write makes nobody look.
+
 Pick-ups, answers and the thread itself are read again when either connection tells something,
 and every 10 seconds. An agent that goes on says so in a message, so its pick-up is on the screen
 with that. What no message goes with can be 10 seconds late: somebody else's answer, or being

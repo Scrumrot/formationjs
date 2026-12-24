@@ -20,10 +20,18 @@ import {
   MAX_CSV_BYTES,
   namesCaller,
   nounOf,
+  tells,
 } from "@formationjs/server-kit";
 import { tsString, article } from "@formationjs/core";
 
-import { followMember, followMethod, followReaders, followTypes, followsList } from "./follow.js";
+import {
+  followMember,
+  followMethod,
+  followOption,
+  followReaders,
+  followTypes,
+  followsList,
+} from "./follow.js";
 import { countsItself, remoteMethods, remoteReaders } from "./remote.js";
 
 /**
@@ -283,6 +291,7 @@ const followNames = (names: ClientNames) => ({
   replyType: names.followReply,
   wireType: names.wireType,
   failureType: names.failureType,
+  optionsType: names.optionsType,
 });
 
 /** One way a method can answer: the word a caller switches on, and its type as it is written out. */
@@ -631,7 +640,13 @@ const members = (
           ]
         : []),
       ...(followsList(input)
-        ? [followMember(followNames(names), narrows(input) ? server.names.filterType : undefined)]
+        ? [
+            followMember(
+              followNames(names),
+              narrows(input) ? server.names.filterType : undefined,
+              tells(input.resource, server.kept),
+            ),
+          ]
         : []),
     ].join("\n"),
     read: `read: (id: ${server.names.keyType}) => Promise<${names.replies.read}>;`,
@@ -1344,6 +1359,7 @@ export const emitClient = (input: ClientAdapterInput): string => {
     "  fetch?: (url: string, init?: RequestInit) => Promise<Response>;",
     "  /** Sent with every request, an `Authorization` header for one. A function is called per request. */",
     "  headers?: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>);",
+    ...(followsList(input) ? followOption : []),
     "}>;",
     "",
     "/**",

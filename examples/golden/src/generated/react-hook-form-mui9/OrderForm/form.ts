@@ -274,17 +274,92 @@ const textToDate = (text: string, encoding: DateEncoding): unknown => {
       : date;
 };
 
+// ---- Submits -----------------------------------------------------------------
+
+/**
+ * How many times the form has been reset. A submit notes it, and an answer
+ * that arrives under a later count is about what the form held before: it is
+ * dropped, and nothing of it is shown on what the form holds now.
+ */
+const orderFormResets = { count: 0 };
+
+/**
+ * How many times a number field has been left holding text that is not yet a
+ * number ("3e", a lone "-"). That text is the control's own, and the form's
+ * values do not have it: so this is what tells a save that is still out that
+ * somebody has typed on.
+ */
+const orderFormUnfinished = { count: 0 };
+
+/** A section or a row, as opposed to a date or a file, which are objects too and are values. */
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether two of the form's values hold the same: a section or a row by what
+ * is in it, a date by its time, and a file by being that very file. What is
+ * missing and what is `undefined` are one blank.
+ */
+const sameValues = (one: unknown, other: unknown): boolean =>
+  Object.is(one, other) ||
+  (one instanceof Date && other instanceof Date
+    ? one.getTime() === other.getTime()
+    : Array.isArray(one) && Array.isArray(other)
+      ? one.length === other.length &&
+        one.every((row: unknown, index) => sameValues(row, other[index]))
+      : isGroup(one) &&
+        isGroup(other) &&
+        Object.keys({ ...one, ...other }).every((key) => sameValues(one[key], other[key])));
+
+/**
+ * What a submit is answered with, handed on only while the form has not been
+ * reset since.
+ *
+ * react-hook-form does not say what it makes of a submit that ends after a reset.
+ * Taken for the one on screen, it would offer the button again with another
+ * still out. So one the form has left behind does not end, as far as the
+ * library is told. One that fails is still a rejection nobody handles, which
+ * reaches the console and any error reporting.
+ */
+const unlessReset = <Answer>(begun: number, ask: () => Answer | Promise<Answer>): Promise<Answer> =>
+  new Promise<Answer>((resolve, reject) => {
+    void (async () => ask())().then(
+      (answer) => {
+        if (begun === orderFormResets.count) resolve(answer);
+      },
+      (error: unknown) => {
+        if (begun !== orderFormResets.count) throw error;
+        reject(error);
+      },
+    );
+  });
+
 // ---- Form --------------------------------------------------------------------
 
 // The schema does the validating. The cast is deliberate: the resolver is
 // typed by the schema's input, and the form's working values are looser than
 // that (a blank required number is `undefined`) so that validation has a gap
 // to report.
-const resolver = zodResolver(orderSchema) as unknown as Resolver<OrderValues, unknown, OrderData>;
+const orderFormResolver = zodResolver(orderSchema) as unknown as Resolver<
+  OrderValues,
+  unknown,
+  OrderData
+>;
 
 // A field is judged when it is left and on every change after that, so a blank
 // form is not a wall of red and a fixed mistake clears as it is typed.
 const MODE = "onTouched";
+
+const orderFormMade = createFormControl<OrderValues, unknown, OrderData>({
+  defaultValues: orderInitialValues,
+  resolver: orderFormResolver,
+  mode: MODE,
+});
+
+const orderFormReset: typeof orderFormMade.reset = (...to) => {
+  orderFormResets.count += 1;
+  orderFormMade.reset(...to);
+};
 
 /**
  * The react-hook-form form. One per module, created at load rather than by
@@ -295,13 +370,15 @@ const MODE = "onTouched";
  * `setValue`, `reset`, `watch`, `trigger`. For a verdict only the server
  * knows, `orderForm.setError("email", { type: "server", message })`: an
  * error of type "server" is released when that field is next edited. For one
- * that belongs to the whole form, `setError("root", { message })`.
+ * that belongs to the whole form, `setError("root", { message })`. Its
+ * `reset` is react-hook-form's, counted.
  */
-export const orderForm = createFormControl<OrderValues, unknown, OrderData>({
-  defaultValues: orderInitialValues,
-  resolver,
-  mode: MODE,
-});
+export const orderForm: typeof orderFormMade = {
+  ...orderFormMade,
+  reset: orderFormReset,
+  // What `useForm({ formControl })` hands back the methods of.
+  formControl: { ...orderFormMade.formControl, reset: orderFormReset },
+};
 
 // react-hook-form types a path against the form's values, and that type cannot
 // name a field inside one branch of a union ("payment.last4"). The hooks below
@@ -321,6 +398,16 @@ const messageOf = (entry: unknown): string | undefined => {
 
   return typeof message === "string" ? message : undefined;
 };
+
+// react-hook-form writes into the values it holds, so what was sent is only
+// known later from a copy. Its sections and rows are copied, and what they hold
+// is not: a file has to stay that very file to be told from another.
+const copied = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(copied)
+    : isGroup(value)
+      ? Object.fromEntries(Object.entries(value).map(([key, held]) => [key, copied(held)]))
+      : value;
 
 const messageAt = (errors: unknown, path: string): string | undefined =>
   messageOf(get(errors, path));
@@ -376,8 +463,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * `still` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: OrderData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: OrderData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: `reset(orderValuesFrom(record))`
@@ -497,7 +593,10 @@ export const useOrderNumber = (path: OrderNumberPath): FieldHandle<string> => {
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") change(stored);
+      // Counted, since the form's values will not show it: a save that is
+      // still out is told by it that somebody has typed on.
+      if (parsed === "unfinished") orderFormUnfinished.count += 1;
+      else change(stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -608,7 +707,7 @@ export const useOrderForm = (): FormHandle => {
   // option it is not handed, and that would drop the resolver.
   const { formState } = useForm<OrderValues, unknown, OrderData>({
     formControl: orderForm.formControl,
-    resolver,
+    resolver: orderFormResolver,
     mode: MODE,
   });
   // Named, so this component re-renders for a form-level error and not for
@@ -627,8 +726,21 @@ export const useOrderForm = (): FormHandle => {
     error: messageOf(errors.root) ?? messageOf(errors[""]),
     handleSubmit: (onValid) => (event) => {
       event.preventDefault();
+      const begun = orderFormResets.count;
+      const halfTyped = orderFormUnfinished.count;
+      const sent = copied(orderForm.getValues());
+
       void orderForm.handleSubmit(async (data) => {
-        const placed = Object.entries(placedIssues(await onValid(data)));
+        const outcome = await unlessReset(begun, () =>
+          onValid(
+            data,
+            () =>
+              begun === orderFormResets.count &&
+              halfTyped === orderFormUnfinished.count &&
+              sameValues(sent, orderForm.getValues()),
+          ),
+        );
+        const placed = Object.entries(placedIssues(outcome));
 
         // What the server found wrong, where it answered with anything, goes
         // in as errors of type "server": the type the hooks release when the

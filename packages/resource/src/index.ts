@@ -58,6 +58,7 @@ export type {
   ResourceOptions,
   SortField,
   SortKind,
+  Wake,
 } from "./resource.js";
 export {
   AFTER_PARAMETER,
@@ -75,6 +76,7 @@ export {
   SORT_DESCENDING,
   SORT_MESSAGES,
   SORT_PARAMETER,
+  WAKES,
   newRecordPlace,
   containsFields,
   cursorOrders,

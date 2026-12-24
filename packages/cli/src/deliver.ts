@@ -88,6 +88,23 @@ const posix = (path: string): string => path.split("\\").join("/");
  */
 export type FileStatus = "written" | "unchanged" | "planned" | "removed";
 
+/**
+ * What an upgrade did with a file of the template's, which its status does not
+ * say: a file that was written may have been taken whole or merged, and one
+ * that was not may hold the template's text or somebody's own.
+ *
+ * - `new`       the project had no such file, and has the template's now.
+ * - `taken`     nobody had edited it, and it is the template's now.
+ * - `same`      it already was what the template has.
+ * - `merged`    edited here and changed there, and it holds both.
+ * - `holds-it`  edited here, and what the template changed was in it already.
+ * - `conflict`  merged but for what both sides changed, which is as it was here.
+ * - `beside`    left as it was, with the template's put in `.formation/upgrade/`.
+ * - `kept`      edited here, and the template has not changed it.
+ */
+export type TemplateOutcome =
+  "new" | "taken" | "same" | "merged" | "holds-it" | "conflict" | "beside" | "kept";
+
 export type DeliveredFile = Readonly<{
   /** Relative to `cwd`, forward slashes: the same spelling the manifest keys files by. */
   path: string;
@@ -97,6 +114,8 @@ export type DeliveredFile = Readonly<{
    */
   content: string;
   status: FileStatus;
+  /** On a file of the template's, in an `upgrade`. A delivery never sets it. */
+  upgraded?: TemplateOutcome;
   /**
    * The lines this file would lose and gain, as a unified diff without its
    * two file lines. Only on a file a run would write, and only where the run
@@ -800,6 +819,7 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
           template: {
             ...(origin.id === undefined ? {} : { id: origin.id }),
             ...(origin.version === undefined ? {} : { version: origin.version }),
+            ...(origin.cli === undefined ? {} : { cli: origin.cli }),
             name: origin.name,
             files: origin.files,
           },

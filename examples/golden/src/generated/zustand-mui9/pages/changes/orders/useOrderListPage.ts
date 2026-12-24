@@ -344,7 +344,9 @@ type View = Readonly<{
   viewing: Readonly<{ open: boolean; record: OrderWire | undefined }>;
   /**
    * The form's dialog. `record` outlives `open`, so that a dialog on its way
-   * shut still says what it was opened on.
+   * shut still says what it was opened on. `opening` counts the times it has
+   * been opened: a save notes which it was made in, and one answered after
+   * the dialog was opened again shuts nothing.
    *
    * `version` is which version of the record the form was filled from, once
    * the record's own answer has said: a save names it, and is refused where
@@ -352,16 +354,19 @@ type View = Readonly<{
    * comes, a save names none and writes over whatever is there.
    *
    * `answered` is that answer, from when it arrives until it has been acted
-   * on. `behind` holds where it said the row was out of date and somebody had
-   * already started typing over it: what they typed is kept, and a save is
-   * not sent.
+   * on. `sent` is whether a save has been made from this opening. `behind`
+   * holds where the answer said the row was out of date and the form was
+   * somebody's by then: they had typed in it, or pressed Save on it. What it
+   * holds is kept, and nothing more is sent from it.
    */
   editing: Readonly<{
     open: boolean;
     record: OrderWire | undefined;
+    opening: number;
     version: string | undefined;
     behind: boolean;
     answered: Readonly<{ record: OrderWire; version: string | undefined }> | undefined;
+    sent: boolean;
   }>;
 }>;
 
@@ -397,9 +402,11 @@ const START: View = {
   editing: {
     open: false,
     record: undefined,
+    opening: 0,
     version: undefined,
     behind: false,
     answered: undefined,
+    sent: false,
   },
 };
 
@@ -508,7 +515,7 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
   // What the record's own answer comes to, once it is here. Decided here and
   // not where it arrives, because whether somebody has started typing is the
   // form's to say as it is now, and not as it was when the question was asked.
-  const { answered } = view.editing;
+  const { answered, sent } = view.editing;
 
   useEffect(() => {
     if (answered === undefined || opened === undefined) return;
@@ -517,20 +524,26 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
     // fetched. Compared as text: both are what one server wrote, a moment
     // apart.
     const behind = JSON.stringify(answered.record) !== JSON.stringify(opened);
+    // Whether what the form holds is somebody's by now: they have typed in
+    // it, or pressed Save on it as it was. A save counts as typing does. Put
+    // on the newer record while one is out, the form would have left what was
+    // sent, and a refusal of it would be dropped as late and never said. Put
+    // there after one was refused, it would lose what it had just been told.
+    const theirs = form.edited || sent;
 
-    // Nobody has typed yet, so the form is put on what is there now: a
-    // version beside values somebody has since replaced would let the save
-    // undo their work, which is the thing a version is there to stop. Where
-    // somebody has typed, what they typed is not taken from under them, and
-    // the save is refused instead (`behind`).
-    if (behind && !form.edited) form.reset(orderValuesFrom(answered.record));
+    // Nobody's yet, so the form is put on what is there now: a version
+    // beside values somebody has since replaced would let the save undo
+    // their work, which is the thing a version is there to stop. Where it is
+    // somebody's, what it holds is not taken from under them, and the next
+    // save is refused instead (`behind`).
+    if (behind && !theirs) form.reset(orderValuesFrom(answered.record));
 
     setView((held) => ({
       ...held,
       editing: {
         ...held.editing,
         version: answered.version,
-        behind: behind && form.edited,
+        behind: behind && theirs,
         answered: undefined,
       },
     }));
@@ -606,7 +619,15 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
     // The form goes over the list, and not over the record it was opened from.
     setView((held) => ({
       ...held,
-      editing: { open: true, record, version: undefined, behind: false, answered: undefined },
+      editing: {
+        open: true,
+        record,
+        opening: held.editing.opening + 1,
+        version: undefined,
+        behind: false,
+        answered: undefined,
+        sent: false,
+      },
       viewing: { ...held.viewing, open: false },
     }));
   };
@@ -623,7 +644,7 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
    * to be said: the list's banner is behind the dialog.
    */
   const save = async (data: OrderData) => {
-    const { record, version, behind } = view.editing;
+    const { record, opening, version, behind } = view.editing;
 
     // Opened by `edit` and by nothing else, so there is one. Said for the
     // compiler, which sees a dialog that starts shut.
@@ -636,13 +657,20 @@ export const useOrderListPage = ({ client, pageSize, may }: OrderListPageOptions
       return [{ path: "", message: SAID.changed }];
     }
 
+    // Noted for the record's own answer, where that is still to come: what
+    // the form holds has been sent, and is not to be replaced under it.
+    setView((held) => ({ ...held, editing: { ...held.editing, sent: true } }));
+
     const reply = await client.update(record.id, data, version);
 
     if (reply.kind === "replaced") {
-      // Shut, and the page in view fetched again: the record may be on it.
+      // The page in view is fetched again: the record may be on it. And the
+      // dialog is shut, where it is still the opening this save was made in.
+      // One answered late, after that was cancelled and the form opened on
+      // another record, would shut it over whatever had been typed there.
       setView((held) => ({
         ...held,
-        editing: { ...held.editing, open: false },
+        editing: held.editing.opening === opening ? { ...held.editing, open: false } : held.editing,
         asked: { ...held.asked },
         loading: true,
         problem: undefined,

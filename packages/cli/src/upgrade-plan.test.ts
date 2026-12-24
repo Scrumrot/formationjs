@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeJson, stepFor } from "./upgrade-plan.js";
+import {
+  cliRangeIn,
+  jsonChanges,
+  leavesOut,
+  mergeJson,
+  stepFor,
+  withCliRange,
+} from "./upgrade-plan.js";
 import { fingerprintOf } from "./write.js";
 
 const KEY = "src/server.ts";
@@ -83,5 +90,67 @@ describe("JSON merged as a value", () => {
     });
     // Removed here and changed there is a change on both sides too.
     expect(mergeJson({ a: 1 }, {}, { a: 2 })).toEqual({ value: {}, conflicts: [["a"]] });
+  });
+});
+
+describe("what a package.json says differently", () => {
+  it("names each value as deep as it is, in a section that arrives as well", () => {
+    expect(
+      jsonChanges(
+        { name: "a", scripts: { dev: "x", old: "y" }, files: [1] },
+        { name: "a", scripts: { dev: "z" }, files: [1, 2], extra: { b: "c" } },
+      ),
+    ).toEqual([
+      { at: ["scripts", "dev"], from: "x", to: "z" },
+      { at: ["scripts", "old"], from: "y", to: undefined },
+      { at: ["files"], from: [1], to: [1, 2] },
+      { at: ["extra", "b"], from: undefined, to: "c" },
+    ]);
+    expect(jsonChanges({ a: 1, b: 2 }, { b: 2, a: 1 })).toEqual([]);
+  });
+
+  it("holds formation's own range in whichever section it is", () => {
+    expect(cliRangeIn('{"devDependencies":{"@formationjs/cli":"workspace:*"}}')).toBe(
+      "workspace:*",
+    );
+    expect(cliRangeIn('{"dependencies":{"@formationjs/cli":"^1.0.0"}}')).toBe("^1.0.0");
+    expect(cliRangeIn('{"dependencies":{}}')).toBeUndefined();
+    expect(cliRangeIn("not json")).toBeUndefined();
+    expect(cliRangeIn(undefined)).toBeUndefined();
+  });
+
+  it("moves the range in the section it is in, and puts it in none where it is in none", () => {
+    const moved = withCliRange(
+      '{"name":"app","dependencies":{"@formationjs/cli":"~0.6.0","zod":"^4.0.0"}}',
+      "^0.7.0",
+    );
+
+    expect(moved?.at).toEqual(["dependencies", "@formationjs/cli"]);
+    expect(JSON.parse(moved?.content ?? "")).toEqual({
+      name: "app",
+      dependencies: { "@formationjs/cli": "^0.7.0", zod: "^4.0.0" },
+    });
+    expect(withCliRange('{"dependencies":{}}', "^0.7.0")).toBeUndefined();
+  });
+
+  it("tells a range that leaves a version out, and says nothing of one it cannot read", () => {
+    const pairs = [
+      ["^0.6.2", "0.6.2", false],
+      ["^0.6.2", "0.6.9", false],
+      ["^0.6.2", "0.7.0", true],
+      ["^0.6.2", "0.6.1", true],
+      ["^0.0.2", "0.0.3", true],
+      ["^1.2.0", "1.9.0", false],
+      ["^1.2.0", "2.0.0", true],
+      ["~1.2.0", "1.3.0", true],
+      ["0.6.2", "0.6.3", true],
+      ["workspace:*", "0.7.0", false],
+      ["latest", "0.7.0", false],
+      [">=0.6 <1", "0.7.0", false],
+    ] as const;
+
+    expect(pairs.map(([range, version]) => leavesOut(range, version))).toEqual(
+      pairs.map(([, , left]) => left),
+    );
   });
 });

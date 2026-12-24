@@ -174,6 +174,14 @@ export type Resource = Readonly<{
    * request that stays open, which a deployment has to be ready for.
    */
   followed?: true;
+  /**
+   * Whether a record its own process stored ends the wait of whoever follows
+   * the list, where the config says (`Wake`). Only beside `followed`. Absent
+   * where the config leaves it out, and then what is generated decides: a list
+   * that keeps a record from somebody who may list it keeps to its turn, and
+   * any other is woken by a write.
+   */
+  wake?: Wake;
   /** The fields that point at another record, in schema order. Empty for most. */
   references: readonly Reference[];
   /**
@@ -189,6 +197,30 @@ export type Resource = Readonly<{
    */
   examples?: readonly unknown[];
 }>;
+
+/**
+ * Whether a write wakes a followed list, said by a config that does not leave
+ * it to what the list hides (`"wake"` beside `"follow": true`).
+ *
+ * - `never`: the list is asked for every two seconds and at no other time. A
+ *   write makes nobody look.
+ * - `shows-writes`: a write also ends the wait of every connection of its
+ *   process, and each looks at once. The word says what is paid for that,
+ *   because the price is not one a list's owner would guess: where the list
+ *   keeps records from some of its callers, a look is made for them too, and
+ *   when their own next record comes can then show that something was written.
+ *   Never what, by whom or for whom.
+ *
+ * A key of its own and not a third and fourth value of `follow`: a key that is
+ * yes or no beside some words is one formation's own reader of schemas has no
+ * field for, and the config's schema is read by it like any other.
+ *
+ * A closed set, as every choice in a config is: a third way is a third word,
+ * and the config's schema lists them.
+ */
+export type Wake = "never" | "shows-writes";
+
+export const WAKES: readonly Wake[] = ["never", "shows-writes"];
 
 export type ResourceOptions = Readonly<{
   /** Which top-level field identifies a record. Default: `id`, added when the schema has none. */
@@ -208,6 +240,12 @@ export type ResourceOptions = Readonly<{
    * cursor: see `unfollowable`.
    */
   follow?: boolean;
+  /**
+   * Whether a write wakes the list (`Resource.wake`). Of a followed list only:
+   * beside a `follow` that is not `true` it says nothing and is left out, and
+   * whoever reads a config refuses it there.
+   */
+  wake?: Wake;
   /**
    * Set where an API formation did not write holds the records. What is said
    * below of filling a record in is then nobody's to act on: no repository is
@@ -1396,6 +1434,7 @@ export const FOLLOWED_NAMES: readonly string[] = [
   "AbortController",
   "AbortSignal",
   "Followed",
+  "FollowedTurn",
   "Following",
   "Parameters",
   "Readable",
@@ -1537,7 +1576,12 @@ export const resourceFromForm = (
         .map((reference) => ({ from: self, field: reference.field })),
       ...(options.referrers ?? []).filter((referrer) => referrer.from.name !== form.name),
     ],
-    ...(options.follow === true ? { followed: true as const } : {}),
+    ...(options.follow === true
+      ? {
+          followed: true as const,
+          ...(options.wake === undefined ? {} : { wake: options.wake }),
+        }
+      : {}),
   };
   // Asked of the whole resource, since what decides it is the order of its
   // list and its key, and both are read off a resource.

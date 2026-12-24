@@ -1860,6 +1860,9 @@ type Followed = Readonly<{
   current: boolean;
 }>;
 
+/** What one statement came to: the text to send, how many records are in it, and where the connection is then. */
+type FollowedTurn = Readonly<{ state: Followed; text: string; fresh: number }>;
+
 const stampOf = (record: Pick<InvoiceReading, "createdAt">): number =>
   new Date(record.createdAt).getTime();
 
@@ -1942,7 +1945,7 @@ const turnOf = (
   state: Followed,
   records: readonly InvoiceReading[],
   clock: Readonly<{ asked: number; answered: number }>,
-): Readonly<{ state: Followed; text: string; fresh: number }> => {
+): FollowedTurn => {
   const full = records.length >= FOLLOW_PAGE;
   const began = state.began ?? clock.asked;
   const read = records.map((record) => ({
@@ -2139,25 +2142,28 @@ const followed = (
     open.set(stop, whose);
     stop.signal.addEventListener("abort", () => open.delete(stop));
 
-    // Where this connection has got to. Moved on by each turn, and by nothing else.
+    // Where this connection has got to. Moved on by what is sent, and by nothing else.
     const held = { state: followedFrom(after) };
-    const turn = async (subject: string): Promise<Readonly<{ text: string; fresh: number }>> => {
-      const { from } = held.state;
+
+    const turn = async (subject: string): Promise<FollowedTurn> => {
+      const { state } = held;
+      const { from } = state;
       // Read before the gate and not after it: whatever is there by now, a statement
       // that has yet to be sent will find.
       const asked = now();
-      const records = await gate(() =>
-        repository.follow(subject, {
-          limit: FOLLOW_PAGE,
-          ...(from === undefined ? {} : { after: from }),
-          filter,
-        }),
+
+      // Not asked where whoever it was for has hung up by the time there is room.
+      const records = await gate(async () =>
+        stop.signal.aborted
+          ? []
+          : repository.follow(subject, {
+              limit: FOLLOW_PAGE,
+              ...(from === undefined ? {} : { after: from }),
+              filter,
+            }),
       );
-      const { state, text, fresh } = turnOf(held.state, records, { asked, answered: now() });
 
-      held.state = state;
-
-      return { text, fresh };
+      return turnOf(state, records, { asked, answered: now() });
     };
     const letGo = (failure: unknown): never => {
       stop.abort();
@@ -2165,6 +2171,34 @@ const followed = (
       throw failure;
     };
     const first = await turn(subject).catch(letGo);
+
+    held.state = first.state;
+
+    /**
+     * Looks once for what is new, for whoever is calling by now, or answers nothing
+     * where they may no longer. It changes nothing: what it found is yet to be sent.
+     */
+    const look = async (): Promise<FollowedTurn | undefined> => {
+      const caller = await who();
+      const subject = subjectOf(caller);
+
+      // They have hung up, or may no longer, or are somebody else by now.
+      if (
+        stop.signal.aborted ||
+        refusal(caller, MAY.list) !== undefined ||
+        subject === undefined ||
+        whoseIs(caller) !== whose
+      )
+        return undefined;
+
+      const { rest } = held.state;
+      const found =
+        rest !== undefined && now() < rest
+          ? { state: held.state, text: "", fresh: 0 }
+          : await turn(subject);
+
+      return found;
+    };
 
     const encoder = new TextEncoder();
     const close = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
@@ -2194,31 +2228,19 @@ const followed = (
             try {
               // Not in the middle of a pass: there is more to read already.
               if (held.state.began === undefined) await wait(FOLLOW_TURN, stop.signal);
-              if (stop.signal.aborted) return;
-
-              const caller = await who();
 
               if (stop.signal.aborted) return;
 
-              const subject = subjectOf(caller);
-
-              // They may no longer, or are somebody else by now.
-              if (
-                refusal(caller, MAY.list) !== undefined ||
-                subject === undefined ||
-                whoseIs(caller) !== whose
-              )
-                return close(controller);
-
-              const { rest } = held.state;
-              const { text } =
-                rest !== undefined && now() < rest ? { text: "" } : await turn(subject);
+              const seen = await look();
 
               if (stop.signal.aborted) return;
+              if (seen === undefined) return close(controller);
+
+              held.state = seen.state;
 
               // Something every turn, so that whatever is between the two can tell a list
               // with nothing new from a connection that is gone.
-              controller.enqueue(encoder.encode(text === "" ? ":\n\n" : text));
+              controller.enqueue(encoder.encode(seen.text === "" ? ":\n\n" : seen.text));
             } catch (failure) {
               if (stop.signal.aborted) return;
 

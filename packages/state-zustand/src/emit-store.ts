@@ -6,10 +6,14 @@ import {
   DATE_HELPERS,
   DICT_TYPE,
   EMPTY_OF,
+  HALF_TYPED,
   HOLD_GIVEN,
   NUMBER_HELPERS,
   OF_GIVEN,
   PATTERN_OF,
+  SAME_VALUES,
+  STILL,
+  STILL_TYPE,
   SUBMIT_OUTCOME_TYPE,
   blankRowsTable,
   dateEncodingsTable,
@@ -20,6 +24,7 @@ import {
   handlesSection,
   pathsSection,
   section,
+  submitsSection,
   unionsTable,
   usageOf,
   valuesSection,
@@ -145,7 +150,23 @@ type ${names.stateType} = Readonly<{
   serverErrors: Dict<string>;
   touched: Dict<true>;
   submitCount: number;
-  submitting: boolean;${when(
+  submitting: boolean;
+  /**
+   * How many times the form has been reset. A submit notes it, and an answer
+   * that arrives under a later count is about what the form held before: it is
+   * dropped, and nothing of it is shown on what the form holds now.
+   */
+  resets: number;${when(
+    usage.number,
+    `
+  /**
+   * How many times a number field has been left holding text that is not yet
+   * a number ("3e", a lone "-"). That text is the control's own, and \`values\`
+   * does not have it: so this is what tells a save that is still out that
+   * somebody has typed on.
+   */
+  unfinished: number;`,
+  )}${when(
     usage.list,
     `
   /** Stable React keys per list, so removing a row does not remount the ones after it. */
@@ -163,7 +184,7 @@ type ${names.stateType} = Readonly<{
   )}
   reset: (values?: ${names.valuesType}) => void;
   submit: (
-    onValid: (data: ${names.dataType}) => ${SUBMIT_OUTCOME_TYPE} | Promise<${SUBMIT_OUTCOME_TYPE}>,
+    onValid: (data: ${names.dataType}, ${STILL}: ${STILL_TYPE}) => ${SUBMIT_OUTCOME_TYPE} | Promise<${SUBMIT_OUTCOME_TYPE}>,
   ) => Promise<void>;
 }>;
 
@@ -204,6 +225,7 @@ const idsFor = (ids: readonly string[] | undefined, length: number): readonly st
  */
 export const ${names.store} = create<${names.stateType}>()((set, get) => ({
   ...idle(${names.initialValues}),
+  resets: 0,${when(usage.number, "\n  unfinished: 0,")}
 
   setValue: (path, value) =>
     set((state) => {
@@ -268,10 +290,13 @@ ${when(
     }),
 `,
 )}
-  reset: (values = ${names.initialValues}) => set(idle(values)),
+  reset: (values = ${names.initialValues}) =>
+    set((state) => ({ ...idle(values), resets: state.resets + 1 })),
 
   submit: async (onValid) => {
-    const result = ${checked.schema}.safeParse(get().values);
+    const { values: sent, resets: begun${when(usage.number, `, unfinished: ${HALF_TYPED}`)} } = get();
+    const result = ${checked.schema}.safeParse(sent);
+    const here = (): boolean => get().resets === begun;
 
     // Counting the attempt is what reveals errors on fields never visited.
     set((state) => ({ submitCount: state.submitCount + 1 }));
@@ -283,20 +308,32 @@ ${when(
     // name again is one it no longer has.
     set({ submitting: true, serverErrors: {} });
     try {
-      const outcome = await onValid(result.data);
+      const outcome = await onValid(
+        result.data,
+        () =>
+          here() &&${when(
+            usage.number,
+            `
+          ${HALF_TYPED} === get().unfinished &&`,
+          )}
+          ${SAME_VALUES}(sent, get().values),
+      );
+
+      if (!here()) return;
 
       // What the server found wrong, where it answered with anything, beside
       // whatever \`onValid\` filed itself with \`setFieldError\`.
       set((state) => ({ serverErrors: { ...state.serverErrors, ...placedIssues(outcome) } }));
     } finally {
-      set({ submitting: false });
+      // Under a later count it is another submit's to say, or nobody's.
+      if (here()) set({ submitting: false });
     }
   },
 }));
 `;
 
 const hooksSection = (input: StateAdapterInput, names: StoreNames, usage: Usage): string => {
-  const given = givenHook(input, names);
+  const given = givenHook(input, names, `${names.store}.getState().reset()`);
 
   return `
 ${section("Hooks")}
@@ -369,7 +406,11 @@ export const ${names.hooks.number.name} = (path: ${names.hooks.number.pathType})
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") setValue(path, stored);
+      // Counted, since \`values\` will not show it: a save that is still
+      // out is told by it that somebody has typed on.
+      if (parsed === "unfinished") {
+        ${names.store}.setState((state) => ({ unfinished: state.unfinished + 1 }));
+      } else setValue(path, stored);
     },
     onBlur: () => {
       setTyped(undefined);
@@ -530,7 +571,10 @@ export const emitStore = (input: StateAdapterInput, names: StoreNames): string =
   const usage = usageOf(bindings);
   const checked = checkedSchema(input, BLANKS);
   const given = givenOf(input).length > 0;
-  const fromReact = [...(given ? ["useEffect"] : []), ...(usage.number ? ["useState"] : [])];
+  const fromReact = [
+    ...(given ? ["useEffect", "useRef"] : []),
+    ...(usage.number ? ["useState"] : []),
+  ];
 
   return `${when(fromReact.length > 0, `import { ${fromReact.join(", ")} } from "react";\n`)}import ${when(!checked.callsZod, "type ")}{ z } from "zod";
 import { create } from "zustand";
@@ -543,5 +587,5 @@ ${valuesSection(input, names, BLANKS)}${givenSection(input, names)}${pathsSectio
     `They are in the store; bind them through \`${names.store}\`.`,
   )}
 ${DICT_TYPE}
-${when(usage.patterns, section("Field tables"))}${tablesSection(bindings, usage)}${helpersSection(usage)}${checked.source}${storeSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
+${when(usage.patterns, section("Field tables"))}${tablesSection(bindings, usage)}${helpersSection(usage)}${checked.source}${submitsSection({})}${storeSection(input, names, usage, checked)}${handlesSection(names, usage, bindings, given)}${hooksSection(input, names, usage)}`;
 };

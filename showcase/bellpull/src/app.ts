@@ -594,37 +594,56 @@ const toOutput: Audit = (entry) => {
  * flight at a time in a process, however many are following, so that followers
  * cannot take every connection the database has. The app makes one and hands it
  * to every resource; a resource handed none makes its own.
+ *
+ * `over` is given with a look made before a turn, for a write this process
+ * answered, and says whether nobody needs the look any more. One that waits goes
+ * after every turn that waits, so that what is written to one list does not put
+ * off the turn of another. One that is over is let go without being asked.
  */
 export type Following = Readonly<{
   leaving?: AbortSignal;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
-  gate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;
 }>;
 
 /**
- * Lets `most` through at a time, and the rest in the order they came. Who is
- * waiting, and how many are through, change as they come and go: the two things
- * here that do.
+ * Lets `most` through at a time. Of the rest, a turn goes before a look made
+ * before one, which is what is given with an `over`, and each of the two in the
+ * order they came. A look that is over goes before both: it asks nothing, and
+ * left to wait it would stay for as long as turns keep coming. Who is waiting,
+ * and how many are through, change as they come and go: the things here that do.
  */
 const atMost = (most: number): NonNullable<Following["gate"]> => {
-  const waiting = new Set<() => void>();
+  const turns = new Set<() => void>();
+  // Each look that waits, with what says whether anybody still needs it.
+  const looks = new Map<() => void, () => boolean>();
   const through = { count: 0 };
 
-  return async (ask) => {
-    if (through.count >= most) await new Promise<void>((go) => waiting.add(go));
+  return async (ask, over) => {
+    if (through.count >= most)
+      await new Promise<void>(
+        (go) => void (over === undefined ? turns.add(go) : looks.set(go, over)),
+      );
     else through.count += 1;
 
     try {
       return await ask();
     } finally {
-      const [next] = waiting;
+      // A look nobody needs first, so that none is left behind. Then a look only where
+      // no turn waits: what is written to one list must not put off the turn of
+      // another.
+      const gone = [...looks].find(([, past]) => past())?.[0];
+      const [turn] = turns;
+      const [look] = looks.keys();
+      const next = gone ?? turn ?? look;
 
       // The place is handed on to whoever is next, and only given up where nobody
       // is: given up first, somebody who has just come would take it before them.
       if (next === undefined) through.count -= 1;
       else {
-        waiting.delete(next);
+        turns.delete(next);
+        looks.delete(next);
         next();
       }
     }

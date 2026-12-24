@@ -47,6 +47,37 @@ export const instanceName = (formName: string): string => {
 /** Of what the form libraries export, the names a schema's could come out as. */
 const LIBRARY_NAMES: readonly string[] = ["createForm", "useForm"];
 
+/**
+ * What a library's form goes by in its own module: the instance, and what the
+ * module holds beside it that nothing outside reads.
+ *
+ * Those are named after the form, as the instance is, and not by a short word.
+ * The module imports the schema under the name its author exported it by, and
+ * a schema exported as `reset` or `resets` (a password reset's form) made a
+ * module that imported a name and declared it, which does not compile.
+ */
+export type InstanceNames = Readonly<{
+  /** `profileForm`: the form, as an app reaches it. */
+  instance: string;
+  /** `profileFormMade`: the library's own object, where the instance is that with its resets counted. */
+  made: string;
+  /** `profileFormResets`: how many times the form has been reset. */
+  resets: string;
+  /** `profileFormUnfinished`: how many times a number has been left half typed. */
+  unfinished: string;
+}>;
+
+export const instanceNames = (formName: string): InstanceNames => {
+  const instance = instanceName(formName);
+
+  return {
+    instance,
+    made: `${instance}Made`,
+    resets: `${instance}Resets`,
+    unfinished: `${instance}Unfinished`,
+  };
+};
+
 export const stateNames = (formName: string): StateNames => {
   const hook = (kind: string): HookRef => ({
     name: `use${formName}${kind}`,

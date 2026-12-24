@@ -23,6 +23,8 @@ export type FollowNames = Readonly<{
   replyType: string;
   wireType: string;
   failureType: string;
+  /** What the client is made with, which holds the pause. */
+  optionsType: string;
 }>;
 
 /**
@@ -39,6 +41,15 @@ export const followsList = ({ resource, routes }: ClientAdapterInput): boolean =
  */
 const MOST_HELD = 16_777_216;
 
+/** The pause a client is given, as its options declare it. In those of a followed resource alone. */
+export const followOption: readonly string[] = [
+  "  /**",
+  "   * How `follow` measures how long it has read nothing: a pause that ends early when",
+  "   * its signal is aborted. Default: a timer. A test passes its own, and does not sleep.",
+  "   */",
+  "  wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;",
+];
+
 /** What a follower is told, and how a connection ends. `others` is what the routes answer instead of one. */
 export const followTypes = (names: FollowNames, others: readonly string[]): readonly string[] => [
   "/**",
@@ -53,10 +64,10 @@ export const followTypes = (names: FollowNames, others: readonly string[]): read
   "/**",
   " * How following the list ended. `ended` is the service closing the connection in",
   " * order, as it does every quarter of an hour: call again at once. `cut` is the",
-  " * connection failing, and `busy` the service having no room for another: call",
-  " * again after a pause, of `retryAfter` seconds where there is one. `stopped` is",
-  " * the signal that was passed in. `after` is the place to go on from, and is left",
-  " * out where nothing was told and none was given.",
+  ` * connection failing, or saying nothing for ${FOLLOW.silence / 1000} seconds, and \`busy\` the service`,
+  " * having no room for another: call again after a pause, of `retryAfter` seconds",
+  " * where there is one. `stopped` is the signal that was passed in. `after` is the",
+  " * place to go on from, and is left out where nothing was told and none was given.",
   " */",
   `export type ${names.replyType} =`,
   `  | Readonly<{ kind: "ended"; after?: string }>`,
@@ -68,15 +79,32 @@ export const followTypes = (names: FollowNames, others: readonly string[]): read
   "",
 ];
 
-/** The method, as the client's type declares it. */
-export const followMember = (names: FollowNames, filterType: string | undefined): string =>
+/**
+ * The method, as the client's type declares it.
+ *
+ * `woken` is whether a record the answering process stored ends the wait of
+ * whoever follows (`tells` in the server kit). Only then is a record said to
+ * come sooner than a turn: a list that keeps to its turn was once said to send
+ * one "at once" too, and whoever wrote a page against it waited two seconds for
+ * what the comment had promised.
+ */
+export const followMember = (
+  names: FollowNames,
+  filterType: string | undefined,
+  woken: boolean,
+): string =>
   [
     "/**",
     "   * Follows the list: `onEvent` is called with each record it has, oldest first,",
     "   * once with `current` when there are no more, and then with each new one,",
-    "   * usually within about two seconds of its being stored. One call is one",
-    "   * connection, and this resolves when it is over. Passed to `follow` again, the",
-    "   * `after` it ended with goes on from there.",
+    ...(woken
+      ? [
+          "   * usually within about two seconds of its being stored, and within about a tenth",
+          "   * of a second where the process that answers is the one that stored it.",
+        ]
+      : ["   * usually within about two seconds of its being stored."]),
+    "   * One call is one connection, and this resolves when it is over. Passed to",
+    "   * `follow` again, the `after` it ended with goes on from there.",
     "   *",
     "   * New records only. A record that was changed or deleted, or is no longer the",
     "   * caller's, is not told: read the list again for those. On one connection a",
@@ -215,6 +243,41 @@ export const followReaders = (
     ],
   },
   {
+    name: "pause",
+    lines: [
+      "/** A pause that ends when its time is up or its signal is aborted, and leaves nothing behind. */",
+      "const pause = (milliseconds: number, signal: AbortSignal): Promise<void> =>",
+      "new Promise((resolve) => {",
+      "const done = (): void => {",
+      "clearTimeout(timer);",
+      `signal.removeEventListener("abort", done);`,
+      "resolve();",
+      "};",
+      "const timer = setTimeout(done, milliseconds);",
+      "",
+      `signal.addEventListener("abort", done);`,
+      "});",
+      "",
+    ],
+  },
+  {
+    name: "FOLLOW_SILENCE",
+    lines: [
+      "// How long nothing is read, in milliseconds, before the connection is taken for",
+      `// dead. The service writes something every ${FOLLOW.turn / 1000} seconds, if only a comment, while`,
+      "// its process keeps up. Behind a proxy that lost the service and says nothing of",
+      "// it, no more ever comes, and that is all there is to tell it from a list with",
+      "// nothing new.",
+      "//",
+      `// A process asks ${FOLLOW.atOnce} statements at a time for all its streams. With many streams and`,
+      "// slow statements a turn comes round every streams times statement time over",
+      `// ${FOLLOW.atOnce}, which has to stay well under this: ${FOLLOW.open} streams at 40 milliseconds are ${(FOLLOW.open * 40) / FOLLOW.atOnce / 1000} seconds,`,
+      `// and at 400 milliseconds are all ${(FOLLOW.open * 400) / FOLLOW.atOnce / 1000}.`,
+      `const FOLLOW_SILENCE = ${FOLLOW.silence.toLocaleString("en-US").replaceAll(",", "_")};`,
+      "",
+    ],
+  },
+  {
     name: "followedIn",
     lines: [
       "/**",
@@ -224,6 +287,10 @@ export const followReaders = (
       " * would hold every one of them until the connection was over. Nothing more is read",
       " * until what was told has been dealt with, so whoever is slow is sent no more than",
       " * they can take.",
+      " *",
+      " * A read that brings nothing for `FOLLOW_SILENCE` ends it as a cut connection does.",
+      " * Only reading is timed, and not what `onEvent` takes over an event: that is the",
+      " * caller's own, and the service is not asked for more meanwhile.",
       " */",
       "const followedIn = (",
       "response: Response,",
@@ -231,15 +298,22 @@ export const followReaders = (
       "begun: string | undefined,",
       `onEvent: (event: ${names.eventType}) => void | Promise<void>,`,
       "stopped: () => boolean,",
+      `wait: NonNullable<${names.optionsType}["wait"]>,`,
       `): Promise<${names.replyType}> =>`,
       "new Promise((resolve, reject) => {",
       "const decoder = new TextDecoder();",
       "const turn = async (held: string, after: string | undefined): Promise<void> => {",
-      "const chunk = await reader.read().then(",
+      "const heard = new AbortController();",
+      "const chunk = await Promise.race([",
+      "reader.read().then(",
       "({ done, value }) =>",
       `done ? ({ kind: "ended" } as const) : ({ kind: "text", text: decoder.decode(value, { stream: true }) } as const),`,
       `() => ({ kind: "cut" }) as const,`,
-      ");",
+      "),",
+      `wait(FOLLOW_SILENCE, heard.signal).then(() => ({ kind: "cut" }) as const),`,
+      "]);",
+      "",
+      "heard.abort();",
       "",
       `if (stopped() || chunk.kind !== "text") {`,
       `const kind = stopped() || chunk.kind === "text" ? "stopped" : chunk.kind;`,
@@ -305,7 +379,7 @@ export const followMethod = (refused: readonly string[]): readonly string[] => [
   "try {",
   "return reader === undefined || !isEvents(reply.response)",
   "? unexpected(reply.response)",
-  ": await followedIn(reply.response, reader, query.after, onEvent, stopped);",
+  ": await followedIn(reply.response, reader, query.after, onEvent, stopped, options.wait ?? pause);",
   "} finally {",
   `signal?.removeEventListener("abort", letGo);`,
   "letGo();",

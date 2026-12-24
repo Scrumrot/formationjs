@@ -49,6 +49,7 @@
     {
       "schema": "schemas/message.json",
       "follow": true,
+      "wake": "shows-writes",
       "operations": ["list", "read", "create"],
       "access": {
         "read": "signed-in",

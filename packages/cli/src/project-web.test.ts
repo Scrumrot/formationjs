@@ -72,10 +72,13 @@ const DRAWN = { state: "zustand", ui: "mui", list: "page" } as const;
 // resources as a TypeScript project's is, and imports them by the same path.
 const WEB_OUT = "web/src/resources";
 const PAGES = "web/src/web/pages.tsx";
+// Beside it: what maps each resource to what is generated for it.
+const MAP = "web/src/web/resource-map.tsx";
 const RUST_WEB = { ...DRAWN, out: WEB_OUT, app: PAGES } as const;
 
 const TWIN_OUT = "src/resources";
 const TWIN_PAGES = "src/web/pages.tsx";
+const TWIN_MAP = "src/web/resource-map.tsx";
 const TWIN_WEB = { ...DRAWN, app: TWIN_PAGES } as const;
 
 const paths = (result: RunResult): readonly string[] => result.files.map((file) => file.path);
@@ -184,6 +187,7 @@ const WEB_SIDE = [
   "types.ts",
   "client.ts",
   "index.ts",
+  "outcome.ts",
   "TaskListTable.tsx",
   "TaskListPage.tsx",
   "useTaskListPage.ts",
@@ -206,7 +210,7 @@ describe("syncing a Rust project whose config asks for a web side", () => {
       expect(synced.diagnostics).toEqual([]);
       expect(synced.stack).toBe("1 resource, axum + postgres, zustand + mui + page");
       // The second half and the one module about all of it are what is new.
-      expect(withStatus(synced, "written")).toEqual([...WEB_SIDE, PAGES]);
+      expect(withStatus(synced, "written")).toEqual([...WEB_SIDE, PAGES, MAP]);
       // The first half is the module it was before a web side was asked for,
       // file for file and to the character: asking changes nothing in Rust.
       expect(withStatus(synced, "unchanged")).toEqual(
@@ -260,7 +264,7 @@ describe("syncing a Rust project whose config asks for a web side", () => {
 
       // What `--json` prints is this list: every file, where it would go,
       // what it would hold.
-      expect(withStatus(planned, "planned")).toEqual([...WEB_SIDE, PAGES]);
+      expect(withStatus(planned, "planned")).toEqual([...WEB_SIDE, PAGES, MAP]);
       expect(
         planned.files.find((file) => file.path === PAGES)?.content.includes("TaskListPage"),
       ).toBe(true);
@@ -579,15 +583,20 @@ describe("a Rust project's web side, as the config changes where it is written",
       expect(removed(synced)).toEqual(WEB_SIDE);
       expect(withStatus(synced, "written")).toEqual([
         ...WEB_SIDE.map((file) => file.replace(WEB_OUT, MOVED)),
-        // It imports from where they are now.
+        // They import from where they are now.
         PAGES,
+        MAP,
       ]);
       expect(synced.diagnostics).toEqual([]);
       expect(await project.read(PAGES)).toContain('from "../generated/tasks/TaskListPage"');
       // The old directory was formation's to fill, and is gone. What holds
       // it is the project's, and stays with what the project keeps there.
       expect(await readdir(join(project.root, "web/src"))).toEqual(["generated", "web"]);
-      expect(await readdir(join(project.root, "web/src/web"))).toEqual(["App.tsx", "pages.tsx"]);
+      expect(await readdir(join(project.root, "web/src/web"))).toEqual([
+        "App.tsx",
+        "pages.tsx",
+        "resource-map.tsx",
+      ]);
       expect(await readdir(join(project.root, "web"))).toEqual(["package.json", "src"]);
       expect(known(await manifestOf(project)).filter((key) => key.startsWith(WEB_OUT))).toEqual([]);
       expect((await manifestOf(project)).folders).toEqual(["src/resources", MOVED]);
@@ -667,7 +676,7 @@ describe("a Rust project's web side, as the config changes where it is written",
       await reconfigured(project.root, withWebSide(withoutApp));
 
       // The key alone: the pages are still asked for, and stay.
-      expect(removed(sound(await executeSync(run, project.root)))).toEqual([PAGES]);
+      expect(removed(sound(await executeSync(run, project.root)))).toEqual([PAGES, MAP]);
       expect(await project.read(`${WEB_OUT}/tasks/TaskListPage.tsx`)).toBeDefined();
       expect(await readdir(join(project.root, "web/src/web"))).toEqual(["App.tsx"]);
 
@@ -685,6 +694,7 @@ describe("a Rust project's web side, as the config changes where it is written",
         `${WEB_OUT}/tasks/TaskDetailsPage.tsx`,
         `${WEB_OUT}/tasks/useTaskDetailsPage.ts`,
         PAGES,
+        MAP,
       ]);
       expect(await project.read(PAGES)).toBeUndefined();
       expect(await project.read(`${WEB_OUT}/tasks/TaskListTable.tsx`)).toBeDefined();
@@ -698,7 +708,7 @@ describe("a Rust project's web side, as the config changes where it is written",
 
       const synced = sound(await executeSync(run, project.root));
 
-      expect(removed(synced)).toEqual([...WEB_SIDE, PAGES]);
+      expect(removed(synced)).toEqual([...WEB_SIDE, PAGES, MAP]);
       expect(await filesIn(join(project.root, "web"))).toEqual(["package.json", "src/web/App.tsx"]);
       // The directory the section named went with what was in it.
       expect(await readdir(join(project.root, "web/src"))).toEqual(["web"]);
@@ -725,7 +735,7 @@ describe("a Rust project's web side, as the config changes where it is written",
 
       const synced = sound(await executeSync({ ...run, force: true }, project.root));
 
-      expect(removed(synced)).toEqual(WEB_SIDE);
+      expect(removed(synced)).toEqual([...WEB_SIDE, MAP]);
       expect(await project.read(PAGES)).toBe("// mine now\n");
       expect(
         synced.diagnostics.find((diagnostic) => diagnostic.code === "run/left-in-place")?.message,
@@ -768,7 +778,7 @@ describe("a Rust project's web side, as the config changes where it is written",
 
       const synced = sound(await executeSync(run, project.root));
 
-      expect(removed(synced)).toEqual([...WEB_SIDE, PAGES]);
+      expect(removed(synced)).toEqual([...WEB_SIDE, PAGES, MAP]);
       expect(await filesIn(join(project.root, "web"))).toEqual([
         "package.json",
         "src/resources/shared.ts",
@@ -1041,6 +1051,7 @@ describe.each(RULES)(
         const pages = (await rust.read(PAGES)) ?? "";
 
         expect(pages).toBe(await twin.read(TWIN_PAGES));
+        expect(await rust.read(MAP)).toBe(await twin.read(TWIN_MAP));
         // And that is a module with both pages in it, not two empty ones.
         expect(pages).toContain('path: "/open-tasks"');
         expect(pages).toContain('path: "/products"');
@@ -1310,7 +1321,7 @@ describe("a Rust project's web side and its module of pages, compiled together",
             `${AT}/${WEB_OUT}/products/types.ts`,
           ]),
         );
-        expect(files).toHaveLength(33);
+        expect(files).toHaveLength(36);
         expect(complaintsOf(files)).toEqual([]);
 
         // And the check is one that can fail, in the two ways that matter.

@@ -250,12 +250,17 @@ export type MessageFollowAnswer =
  * flight at a time in a process, however many are following, so that followers
  * cannot take every connection the database has. The app makes one and hands it
  * to every resource; a resource handed none makes its own.
+ *
+ * `over` is given with a look made before a turn, for a write this process
+ * answered, and says whether nobody needs the look any more. One that waits goes
+ * after every turn that waits, so that what is written to one list does not put
+ * off the turn of another. One that is over is let go without being asked.
  */
 export type Following = Readonly<{
   leaving?: AbortSignal;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
-  gate?: <T>(ask: () => Promise<T>) => Promise<T>;
+  gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;
 }>;
 
 /**
@@ -1700,6 +1705,10 @@ const FOLLOW_LATE = 30_000;
 const FOLLOW_SENT = 10_000;
 const FOLLOW_LIFE = 900_000;
 
+// How far apart the moments are at which a connection may look before its turn,
+// having been told that something was written.
+const FOLLOW_WAKE = 100;
+
 // The first moment of the year 1: before it there is no stamp a database holds.
 const FIRST_MOMENT = -62_135_596_800_000;
 
@@ -1725,6 +1734,9 @@ type Followed = Readonly<{
   sent: ReadonlyMap<string, number>;
   current: boolean;
 }>;
+
+/** What one statement came to: the text to send, how many records are in it, and where the connection is then. */
+type FollowedTurn = Readonly<{ state: Followed; text: string; fresh: number }>;
 
 const stampOf = (record: Pick<Message, "createdAt">): number =>
   new Date(record.createdAt).getTime();
@@ -1808,7 +1820,7 @@ const turnOf = (
   state: Followed,
   records: readonly Message[],
   clock: Readonly<{ asked: number; answered: number }>,
-): Readonly<{ state: Followed; text: string; fresh: number }> => {
+): FollowedTurn => {
   const full = records.length >= FOLLOW_PAGE;
   const began = state.began ?? clock.asked;
   const read = records.map((record) => ({
@@ -1900,28 +1912,42 @@ const pause = (milliseconds: number, signal: AbortSignal): Promise<void> =>
 const elapsed = (): number => performance.timeOrigin + performance.now();
 
 /**
- * Lets `most` through at a time, and the rest in the order they came. Who is
- * waiting, and how many are through, change as they come and go: the two things
- * here that do.
+ * Lets `most` through at a time. Of the rest, a turn goes before a look made
+ * before one, which is what is given with an `over`, and each of the two in the
+ * order they came. A look that is over goes before both: it asks nothing, and
+ * left to wait it would stay for as long as turns keep coming. Who is waiting,
+ * and how many are through, change as they come and go: the things here that do.
  */
 const atMost = (most: number): NonNullable<Following["gate"]> => {
-  const waiting = new Set<() => void>();
+  const turns = new Set<() => void>();
+  // Each look that waits, with what says whether anybody still needs it.
+  const looks = new Map<() => void, () => boolean>();
   const through = { count: 0 };
 
-  return async (ask) => {
-    if (through.count >= most) await new Promise<void>((go) => waiting.add(go));
+  return async (ask, over) => {
+    if (through.count >= most)
+      await new Promise<void>(
+        (go) => void (over === undefined ? turns.add(go) : looks.set(go, over)),
+      );
     else through.count += 1;
 
     try {
       return await ask();
     } finally {
-      const [next] = waiting;
+      // A look nobody needs first, so that none is left behind. Then a look only where
+      // no turn waits: what is written to one list must not put off the turn of
+      // another.
+      const gone = [...looks].find(([, past]) => past())?.[0];
+      const [turn] = turns;
+      const [look] = looks.keys();
+      const next = gone ?? turn ?? look;
 
       // The place is handed on to whoever is next, and only given up where nobody
       // is: given up first, somebody who has just come would take it before them.
       if (next === undefined) through.count -= 1;
       else {
-        waiting.delete(next);
+        turns.delete(next);
+        looks.delete(next);
         next();
       }
     }
@@ -1946,8 +1972,18 @@ const whoseIs = (caller: Caller): string | undefined =>
  * the repository, as them, for what is new. Nothing read in one turn is sent in another.
  * A caller who may no longer is closed on without a word, and told why when they
  * ask again.
+ *
+ * `hearers` is how a connection hears that this process stored a record, and all
+ * it hears: what is called is given nothing. It then looks before its turn, in
+ * the way every turn does. Where that finds nothing for its caller it sends
+ * nothing, so that nobody is told of a record that is not theirs. That something
+ * was written can still show in the time their own next record takes (`untilTurn`).
  */
-const followed = (repository: MessageRepository, given: Following): MessageHandlers["follow"] => {
+const followed = (
+  repository: MessageRepository,
+  given: Following,
+  hearers: Set<() => void>,
+): MessageHandlers["follow"] => {
   const { leaving, wait = pause, now = elapsed } = given;
   const gate = given.gate ?? atMost(4);
   // The connections open, each with whose it is. They come and go, so this changes.
@@ -1998,25 +2034,47 @@ const followed = (repository: MessageRepository, given: Following): MessageHandl
     open.set(stop, whose);
     stop.signal.addEventListener("abort", () => open.delete(stop));
 
-    // Where this connection has got to. Moved on by each turn, and by nothing else.
-    const held = { state: followedFrom(after) };
-    const turn = async (subject: string): Promise<Readonly<{ text: string; fresh: number }>> => {
-      const { from } = held.state;
+    // Where this connection has got to, moved on by what is sent and by nothing else;
+    // and the wait for its next turn, which goes on whatever is sent before it.
+    const held: {
+      state: Followed;
+      beat?: Readonly<{ since: number; over: Promise<void> }> | undefined;
+    } = { state: followedFrom(after) };
+    // Whether something was written since this connection last looked, and what to do
+    // on hearing of it. From before the first statement, so that nothing falls between.
+    const hint = { told: false, hear: (): void => undefined };
+    const heard = (): void => {
+      hint.told = true;
+      hint.hear();
+    };
+
+    hearers.add(heard);
+    stop.signal.addEventListener("abort", () => hearers.delete(heard));
+
+    const turn = async (subject: string, over?: () => boolean): Promise<FollowedTurn> => {
+      const { state } = held;
+      const { from } = state;
       // Read before the gate and not after it: whatever is there by now, a statement
       // that has yet to be sent will find.
       const asked = now();
-      const records = await gate(() =>
-        repository.follow(subject, {
-          limit: FOLLOW_PAGE,
-          ...(from === undefined ? {} : { after: from }),
-          filter,
-        }),
+
+      // Not asked where nobody needs the answer by the time there is room: whoever it
+      // was for has hung up, or it was a look and its turn has come (`over`). A look
+      // waits behind every turn that waits, of this list and of any other, and is let
+      // go by the gate once it is over.
+      const records = await gate(
+        async () =>
+          stop.signal.aborted || over?.() === true
+            ? []
+            : repository.follow(subject, {
+                limit: FOLLOW_PAGE,
+                ...(from === undefined ? {} : { after: from }),
+                filter,
+              }),
+        over && (() => stop.signal.aborted || over()),
       );
-      const { state, text, fresh } = turnOf(held.state, records, { asked, answered: now() });
 
-      held.state = state;
-
-      return { text, fresh };
+      return turnOf(state, records, { asked, answered: now() });
     };
     const letGo = (failure: unknown): never => {
       stop.abort();
@@ -2024,6 +2082,79 @@ const followed = (repository: MessageRepository, given: Following): MessageHandl
       throw failure;
     };
     const first = await turn(subject).catch(letGo);
+
+    held.state = first.state;
+
+    /**
+     * Looks once for what is new, for whoever is calling by now, or answers nothing
+     * where they may no longer. It changes nothing: what it found is yet to be sent.
+     * `over` says whether it is still wanted, and is asked when there is room for it.
+     */
+    const look = async (over?: () => boolean): Promise<FollowedTurn | undefined> => {
+      hint.told = false;
+
+      const caller = await who();
+      const subject = subjectOf(caller);
+
+      // They have hung up, or may no longer, or are somebody else by now.
+      if (
+        stop.signal.aborted ||
+        refusal(caller, MAY.list) !== undefined ||
+        subject === undefined ||
+        whoseIs(caller) !== whose
+      )
+        return undefined;
+
+      const { rest } = held.state;
+      const found =
+        rest !== undefined && now() < rest
+          ? { state: held.state, text: "", fresh: 0 }
+          : await turn(subject, over);
+
+      return found;
+    };
+    /**
+     * Waits for the next turn. Told meanwhile that something was written, it looks
+     * for it, and ends early with what it found. Where that is nothing for this
+     * caller it goes on waiting, for the turn it was waiting for, and nothing is sent.
+     *
+     * What a caller is sent is the same whatever was written that is not theirs. When
+     * it comes can differ: a look on its way for such a write finds their own next
+     * record a little sooner, and one that is slow puts off the look for it. The
+     * moments to look at are counted from the turn and not from the last look, which
+     * keeps that to 100 milliseconds and what two looks take: finding out who is
+     * calling, the wait for a place, and the statement.
+     */
+    const untilTurn = async (): Promise<FollowedTurn | undefined> => {
+      const beat = (held.beat ??= { since: now(), over: wait(FOLLOW_TURN, stop.signal) });
+      const over = beat.over.then(() => undefined);
+      const looking = async (): Promise<FollowedTurn | undefined> => {
+        if (!hint.told) await new Promise<void>((go) => (hint.hear = go));
+
+        const gone = now() - beat.since;
+        const next = (Math.floor(gone / FOLLOW_WAKE) + 1) * FOLLOW_WAKE;
+
+        // So near the turn that the turn will find it.
+        if (next >= FOLLOW_TURN) return over;
+
+        await wait(next - gone, stop.signal);
+
+        if (stop.signal.aborted || held.beat !== beat) return undefined;
+
+        const seen = await look(() => held.beat !== beat).catch(() => undefined);
+
+        // Its turn came while it was asked, and has gone on from there. What it found is
+        // for that one to find. Waiting on, it would take the hearing of the next one.
+        if (stop.signal.aborted || held.beat !== beat) return undefined;
+
+        return seen === undefined || seen.fresh === 0 ? looking() : seen;
+      };
+      const seen = await Promise.race([over, looking()]);
+
+      if (seen === undefined) held.beat = undefined;
+
+      return seen;
+    };
 
     const encoder = new TextEncoder();
     const close = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
@@ -2052,32 +2183,20 @@ const followed = (repository: MessageRepository, given: Following): MessageHandl
           pull: async (controller) => {
             try {
               // Not in the middle of a pass: there is more to read already.
-              if (held.state.began === undefined) await wait(FOLLOW_TURN, stop.signal);
-              if (stop.signal.aborted) return;
-
-              const caller = await who();
+              const early = held.state.began === undefined ? await untilTurn() : undefined;
 
               if (stop.signal.aborted) return;
 
-              const subject = subjectOf(caller);
-
-              // They may no longer, or are somebody else by now.
-              if (
-                refusal(caller, MAY.list) !== undefined ||
-                subject === undefined ||
-                whoseIs(caller) !== whose
-              )
-                return close(controller);
-
-              const { rest } = held.state;
-              const { text } =
-                rest !== undefined && now() < rest ? { text: "" } : await turn(subject);
+              const seen = early ?? (await look());
 
               if (stop.signal.aborted) return;
+              if (seen === undefined) return close(controller);
+
+              held.state = seen.state;
 
               // Something every turn, so that whatever is between the two can tell a list
               // with nothing new from a connection that is gone.
-              controller.enqueue(encoder.encode(text === "" ? ":\n\n" : text));
+              controller.enqueue(encoder.encode(seen.text === "" ? ":\n\n" : seen.text));
             } catch (failure) {
               if (stop.signal.aborted) return;
 
@@ -2100,7 +2219,10 @@ const followed = (repository: MessageRepository, given: Following): MessageHandl
 };
 
 /** What each operation answers, with nothing put on record of it. */
-const answering = (repository: MessageRepository): Omit<MessageHandlers, "follow"> => ({
+const answering = (
+  repository: MessageRepository,
+  tell: () => void,
+): Omit<MessageHandlers, "follow"> => ({
   list: async (caller, url, accept) => {
     const denied = refusal(caller, MAY.list);
 
@@ -2215,6 +2337,10 @@ const answering = (repository: MessageRepository): Omit<MessageHandlers, "follow
 
     if (result.kind === "dangling") return astray(result.field);
 
+    // Whoever follows the list looks for it now. That there is something is all they
+    // are told: what they are given comes of their own statement.
+    if (result.kind === "created") tell();
+
     return result.kind === "conflict"
       ? { status: 409, body: { error: "conflict" } }
       : {
@@ -2310,6 +2436,9 @@ const answering = (repository: MessageRepository): Omit<MessageHandlers, "follow
         })),
       );
 
+    // Once for the file, however many it held.
+    tell();
+
     return { status: 201, body: { created: result.count } };
   },
 });
@@ -2324,9 +2453,12 @@ export const createMessageHandlers = (
   audit?: Audit,
   following: Following = {},
 ): MessageHandlers => {
+  // The connections that hear of a record this process stored: each adds itself when
+  // it is opened and takes itself out when it ends. Nothing is handed to them.
+  const hearers = new Set<() => void>();
   const handlers = {
-    ...answering(repository),
-    follow: followed(repository, following),
+    ...answering(repository, () => hearers.forEach((hear) => hear())),
+    follow: followed(repository, following, hearers),
   };
 
   // Nowhere to put anything on record: the handlers as they are.

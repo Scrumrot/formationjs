@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import type { MouseEvent, ReactElement } from "react";
 
+import type { ThreadWire } from "../resources/threads/client";
 import { InvoiceReadingDetailsPage } from "../resources/invoice-readings/InvoiceReadingDetailsPage";
 import { InvoiceReadingListPage } from "../resources/invoice-readings/InvoiceReadingListPage";
 import { LateOrderChoiceDetailsPage } from "../resources/late-order-choices/LateOrderChoiceDetailsPage";
@@ -131,6 +132,18 @@ const allows = (viewer: Viewer, grant: Grant): boolean =>
   (viewer.kind === "signed-in" &&
     (grant === "signed-in" || grant.some((role) => viewer.roles.includes(role))));
 
+/**
+ * Whether a record is this viewer's to change, as a question for a page to
+ * ask of each one it shows. It hides a button the service would answer with
+ * a refusal, and decides nothing: the service asks the same of the record it
+ * holds. So where there is no name to compare, the answer is yes. A button
+ * that is refused says why, and one that is missing says nothing.
+ */
+const theirs =
+  <T,>(viewer: Viewer, holds: (record: T, subject: string) => boolean) =>
+  (record: T): boolean =>
+    viewer.kind !== "signed-in" || viewer.subject === "" || holds(record, viewer.subject);
+
 /** Who each thing the Threads page does is open to, as formation.config.json has it. */
 const THREAD_OPEN_TO = {
   list: "signed-in",
@@ -138,6 +151,11 @@ const THREAD_OPEN_TO = {
   create: "signed-in",
   update: "signed-in",
 } as const satisfies Readonly<Record<string, Grant>>;
+
+/** Whose one of the Threads page's records is to change, as the service asks it of the record it holds. */
+const THREAD_THEIRS = {
+  update: (record: ThreadWire, subject: string): boolean => record.owner === subject,
+};
 
 const ThreadPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
   // Made when the API it calls changes and not on every render: a new client
@@ -154,7 +172,7 @@ const ThreadPage = ({ api, viewer, navigation }: PageProps): ReactElement => {
       // same rules, and are what keeps anyone out.
       may={{
         create: allows(viewer, THREAD_OPEN_TO.create),
-        edit: allows(viewer, THREAD_OPEN_TO.update),
+        edit: allows(viewer, THREAD_OPEN_TO.update) && theirs(viewer, THREAD_THEIRS.update),
       }}
       // Given somewhere to go, View goes to the record's own page, which has
       // an address. Without, the record is opened over the list.

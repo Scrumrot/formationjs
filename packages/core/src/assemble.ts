@@ -200,6 +200,9 @@ const renderList = (list: ListField, parts: PathParts, context: Context): Render
 /** The form's prop for the values of the fields it draws no control for. */
 const GIVEN = "given";
 
+/** The form's prop for whether it is blank each time it is drawn or given something else. */
+const STARTS_AGAIN = "startsAgain";
+
 /** The form's prop for what each field that points at a record may be picked from. */
 const CHOICES = "choices";
 
@@ -512,10 +515,10 @@ export const assembleForm = (
     props: [
       {
         name: "onSubmit",
-        type: `(data: ${state.dataType}) => ${state.outcomeType} | Promise<${state.outcomeType}>`,
+        type: `(data: ${state.dataType}, still: () => boolean) => ${state.outcomeType} | Promise<${state.outcomeType}>`,
         uses: [state.dataType, state.outcomeType],
         optional: false,
-        doc: "Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path.",
+        doc: "Called with the parsed, validated values. A returned promise keeps the form submitting. Answer with a server's issues (`{ path, message }`, as a generated client's `invalid` reply carries them) and each is shown beside the field at its path. `still` answers whether the form still holds what was sent: ask it before emptying the form after a save, since somebody may have typed on, or the form may be on something else by then.",
       },
       // Required, and not optional with a blank: a form drawn without them
       // would be one nobody could submit, with nothing on it to fill in.
@@ -527,7 +530,14 @@ export const assembleForm = (
               type: state.given.type,
               uses: [state.given.type],
               optional: false,
-              doc: "The values of the fields this form draws no control for, which whoever draws it knows. They are checked and sent with what is typed. What is wrong with one is shown as the form's own error, under the field's label.",
+              doc: "The values of the fields this form draws no control for, which whoever draws it knows. They are checked and sent with what is typed. What is wrong with one is shown as the form's own error, under the field's label. Given others while it is on screen, the form keeps what was typed and sends it with those (see `startsAgain`).",
+            },
+            {
+              name: STARTS_AGAIN,
+              type: "boolean",
+              optional: true,
+              defaultValue: lit(false),
+              doc: "Whether the form is blank each time it is drawn, and each time `given` comes to hold something else: for a screen that draws one form for one thread after another. What was typed is then gone. Left out, nothing typed is ever taken away: it stays through a change of `given`, and is still there when the form is drawn again, until `reset` is called.",
             },
           ]),
       { name: "submitLabel", type: "string", optional: true, defaultValue: lit("Submit") },
@@ -561,7 +571,10 @@ export const assembleForm = (
     setup: [
       {
         name: "form",
-        init: call(ref(state.form), state.given === undefined ? [] : [ref(GIVEN)]),
+        init: call(
+          ref(state.form),
+          state.given === undefined ? [] : [ref(GIVEN), ref(STARTS_AGAIN)],
+        ),
       },
     ],
     root: ui.form({

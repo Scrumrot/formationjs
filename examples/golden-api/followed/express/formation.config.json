@@ -30,6 +30,19 @@
         "read": "threadId"
       },
       "follow": true
+    },
+    {
+      "schema": "../schemas/alert.json",
+      "operations": ["list", "create"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "threadId"
+      },
+      "follow": true,
+      "wake": "shows-writes"
     }
   ]
 }

@@ -1,5 +1,5 @@
-import type { BlankPolicy, StateNames } from "@formationjs/state-kit";
-import { instanceName, stateNames } from "@formationjs/state-kit";
+import type { BlankPolicy, InstanceNames, StateNames } from "@formationjs/state-kit";
+import { instanceNames, stateNames } from "@formationjs/state-kit";
 
 /**
  * formstand's own answer to what a cleared optional-and-nullable field holds.
@@ -12,13 +12,16 @@ export const BLANKS: BlankPolicy = "prefer-undefined";
 /** File holding the form, relative to the form folder. */
 export const FORM_MODULE = "form";
 
-/** The contract's names, plus the form instance formstand's own API hangs off. */
-export type FormNames = StateNames & Readonly<{ instance: string }>;
+/**
+ * The contract's names, plus the form instance formstand's own API hangs off
+ * and what the module holds beside it.
+ */
+export type FormNames = StateNames & InstanceNames;
 
 export const formNames = (formName: string): FormNames => ({
   ...stateNames(formName),
   // `profileForm`, beside the component `ProfileForm`. The near-collision is
   // accepted: this is the name a formstand user would give it by hand, and it
   // is what they will pass to `useIsDirty`, the devtools, and `setError`.
-  instance: instanceName(formName),
+  ...instanceNames(formName),
 });

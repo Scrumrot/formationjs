@@ -43,6 +43,8 @@ export type AppPageInput = Readonly<{
     from: string;
     /** The exported function that makes a client. */
     factory: string;
+    /** Exported type of one record as the client hands it back. Needed beside `theirs`. */
+    record?: string;
   }>;
   page: Readonly<{
     /** The page component's module, as this file imports it. */
@@ -80,6 +82,15 @@ export type AppPageInput = Readonly<{
    * no button is withheld.
    */
   access?: Readonly<Partial<Record<PageOperation, PageGrant>>>;
+  /**
+   * Whether a record is the viewer's to change and to delete, each where the
+   * record says so and not everybody `access` lets through may. A TypeScript
+   * expression over `record` and `subject`, and the one the service's own
+   * handlers ask, made by what makes theirs: this package knows no rule, and
+   * one it wrote for itself would be a second reading of it. The page the
+   * entry is for must take the question (`ListPageStateInput.byRecord`).
+   */
+  theirs?: Readonly<Partial<Record<"update" | "delete", string>>>;
 }>;
 
 export type AppPagesInput = Readonly<{
@@ -245,6 +256,46 @@ const buttonsOf = (page: AppPageInput): readonly (keyof typeof BUTTONS)[] =>
     (button) => page.page.can[button] && page.access?.[BUTTONS[button]] !== undefined,
   );
 
+/** `PurchaseOrder` → `PURCHASE_ORDER_THEIRS`. */
+const theirsName = (name: string): string => rulesName(name).replace(/_OPEN_TO$/, "_THEIRS");
+
+/** What the record is asked for a button, or nothing where every record answers alike. */
+const askedOf = (
+  page: AppPageInput,
+  button: keyof typeof BUTTONS,
+): "update" | "delete" | undefined => {
+  const operation = BUTTONS[button];
+
+  return (operation === "update" || operation === "delete") &&
+    page.client.record !== undefined &&
+    page.theirs?.[operation] !== undefined
+    ? operation
+    : undefined;
+};
+
+/** Whether any button of a page is offered by what the record says. */
+const asksRecords = (page: AppPageInput): boolean =>
+  buttonsOf(page).some((button) => askedOf(page, button) !== undefined);
+
+const theirsOf = (page: AppPageInput): readonly string[] =>
+  !asksRecords(page)
+    ? []
+    : [
+        `/** Whose one of the ${page.title} page's records is to change, as the service asks it of the record it holds. */`,
+        `const ${theirsName(page.name)} = {`,
+        ...buttonsOf(page).flatMap((button) => {
+          const operation = askedOf(page, button);
+
+          return operation === undefined
+            ? []
+            : [
+                `  ${operation}: (record: ${page.client.record ?? ""}, subject: string): boolean => ${page.theirs?.[operation] ?? ""},`,
+              ];
+        }),
+        "};",
+        "",
+      ];
+
 const rulesOf = (page: AppPageInput): readonly string[] => {
   const access = page.access;
 
@@ -278,6 +329,7 @@ const componentOf = (page: AppPageInput, pages: readonly AppPageInput[]): readon
 
   return [
     ...rulesOf(page),
+    ...theirsOf(page),
     `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
     ...clientOf(page, pages),
     ...(buttons.length === 0 && page.record === undefined && related.length === 0
@@ -293,9 +345,15 @@ const componentOf = (page: AppPageInput, pages: readonly AppPageInput[]): readon
                 "      // Which buttons are drawn, and no more than that: the routes hold the",
                 "      // same rules, and are what keeps anyone out.",
                 "      may={{",
-                ...buttons.map(
-                  (button) => `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]}),`,
-                ),
+                ...buttons.map((button) => {
+                  const asked = askedOf(page, button);
+
+                  return `        ${button}: allows(viewer, ${rules}.${BUTTONS[button]})${
+                    asked === undefined
+                      ? ""
+                      : ` && theirs(viewer, ${theirsName(page.name)}.${asked})`
+                  },`;
+                }),
                 "      }}",
               ]),
           ...(page.record === undefined
@@ -347,6 +405,9 @@ export const emitAppPages = (input: AppPagesInput): string => {
     .flatMap((page) => [
       `import { ${page.page.component} } from ${quoted(page.page.from)};`,
       `import { ${page.client.factory} } from ${quoted(page.client.from)};`,
+      ...(asksRecords(page)
+        ? [`import type { ${page.client.record ?? ""} } from ${quoted(page.client.from)};`]
+        : []),
       ...(page.record === undefined
         ? []
         : [`import { ${page.record.component} } from ${quoted(page.record.from)};`]),
@@ -466,6 +527,22 @@ export const emitAppPages = (input: AppPagesInput): string => {
           '  grant === "anyone" ||',
           '  (viewer.kind === "signed-in" &&',
           '    (grant === "signed-in" || grant.some((role) => viewer.roles.includes(role))));',
+          "",
+        ]
+      : []),
+    ...(input.pages.some(asksRecords)
+      ? [
+          "/**",
+          " * Whether a record is this viewer's to change, as a question for a page to",
+          " * ask of each one it shows. It hides a button the service would answer with",
+          " * a refusal, and decides nothing: the service asks the same of the record it",
+          " * holds. So where there is no name to compare, the answer is yes. A button",
+          " * that is refused says why, and one that is missing says nothing.",
+          " */",
+          "const theirs =",
+          "  <T,>(viewer: Viewer, holds: (record: T, subject: string) => boolean) =>",
+          "  (record: T): boolean =>",
+          '    viewer.kind !== "signed-in" || viewer.subject === "" || holds(record, viewer.subject);',
           "",
         ]
       : []),

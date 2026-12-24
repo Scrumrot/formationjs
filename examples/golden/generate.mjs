@@ -91,9 +91,11 @@ targets.forEach(({ state, ui }) =>
 );
 
 // And a resource whose form is given some of its fields by whoever draws it,
-// and whose details were chosen. That is said by a `layout`, which only a
+// and whose details were chosen, and one whose details leave out what is
+// blank. That is said by a `layout`, which only a
 // project's config holds, so each target has a config of its own and is
-// synced. `given-form.test.tsx` renders and submits what comes of it.
+// synced. `given-form.test.tsx` and
+// `blank-details.test.tsx` render what comes of it.
 targets.forEach(({ state, ui }) => {
   const folder = `src/generated/${state}-${ui.replace("@", "")}/given`;
   const config = {
@@ -108,6 +110,15 @@ targets.forEach(({ state, ui }) => {
           details: ["body", "confidence", "source"],
         },
       },
+      // Its details leave out what is blank, and all of them are drawn: a
+      // value of every kind, a group in a group and a list of groups.
+      {
+        schema: "../../../../schemas/visit-note.json",
+        layout: {
+          details: ["summary", "count", "paid", "seenAt", "tags", "place", "steps"],
+          detailsBlank: "hide",
+        },
+      },
     ],
   };
 
@@ -115,6 +126,41 @@ targets.forEach(({ state, ui }) => {
   writeFileSync(`${folder}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
   // Committed, so held to the repository's format check, and `JSON.stringify`
   // breaks a short list over lines where Prettier does not.
+  execFileSync(process.execPath, [prettier, "--write", `${folder}/formation.config.json`]);
+  execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
+});
+
+// And a small app: a topic that is somebody's, and two kinds of answer given
+// under one. It is what a screen of an app's own is made from (`resource-map`)
+// and what the pages offer where a record says whose it is (`records`).
+// `resource-map.test.tsx` and `record-rules.test.tsx` render what comes of it.
+targets.forEach(({ state, ui }) => {
+  const folder = `src/generated/${state}-${ui.replace("@", "")}/app`;
+  const open = { read: "signed-in", write: "signed-in" };
+  const config = {
+    server: { api: "hono", client: "fetch", auth: "oidc", out: "resources", app: "app.ts" },
+    web: { state, ui, list: "page", app: "web/pages.tsx" },
+    resources: [
+      {
+        schema: "../../../../schemas/topic.json",
+        access: { ...open, delete: ["moderator", "member"] },
+        records: { read: "all", update: "members", delete: "owner" },
+      },
+      {
+        schema: "../../../../schemas/decision.json",
+        access: open,
+        layout: { given: ["topicId"], detailsBlank: "hide" },
+      },
+      {
+        schema: "../../../../schemas/estimate.json",
+        access: open,
+        layout: { given: ["topicId"], detailsBlank: "hide" },
+      },
+    ],
+  };
+
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(`${folder}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
   execFileSync(process.execPath, [prettier, "--write", `${folder}/formation.config.json`]);
   execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
 });
@@ -175,3 +221,39 @@ pages.forEach(({ folder, operations, form }) =>
     { stdio: "inherit" },
   ),
 );
+
+// A form's state module imports its schema under the name the schema was
+// exported by, and declares constants of its own beside it. These are forms
+// of schemas exported by names such constants once had (`schemas/names.ts`).
+// Nothing renders them. They are here to be typechecked, since a module that
+// imports a name and declares it is a file that does not compile, and the only
+// way to know that is to compile it.
+//
+// Under each state library once: what a state module declares does not depend
+// on what draws the form.
+const named = ["reset", "made", "resets", "resolver"];
+
+targets
+  .filter(({ ui }) => ui === "mui@9")
+  .forEach(({ state }) =>
+    named.forEach((name) =>
+      execFileSync(
+        process.execPath,
+        [
+          cli,
+          "generate",
+          "schemas/names.ts",
+          "--export",
+          name,
+          "--state",
+          state,
+          "--ui",
+          "mui@9",
+          "--out",
+          `src/generated/${state}-mui9/names`,
+          "--force",
+        ],
+        { stdio: "inherit" },
+      ),
+    ),
+  );

@@ -145,6 +145,28 @@ const parseNumber = (text: string): number | "empty" | "unfinished" => {
       : "unfinished";
 };
 
+// ---- Submits -----------------------------------------------------------------
+
+/** A section or a row, as opposed to a date or a file, which are objects too and are values. */
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * Whether two of the form's values hold the same: a section or a row by what
+ * is in it, a date by its time, and a file by being that very file. What is
+ * missing and what is `undefined` are one blank.
+ */
+const sameValues = (one: unknown, other: unknown): boolean =>
+  Object.is(one, other) ||
+  (one instanceof Date && other instanceof Date
+    ? one.getTime() === other.getTime()
+    : Array.isArray(one) && Array.isArray(other)
+      ? one.length === other.length &&
+        one.every((row: unknown, index) => sameValues(row, other[index]))
+      : isGroup(one) &&
+        isGroup(other) &&
+        Object.keys({ ...one, ...other }).every((key) => sameValues(one[key], other[key])));
+
 // ---- Validation --------------------------------------------------------------
 
 // The whole schema is parsed on every change. That keeps cross-field rules
@@ -182,12 +204,27 @@ type VisitState = Readonly<{
   touched: Dict<true>;
   submitCount: number;
   submitting: boolean;
+  /**
+   * How many times the form has been reset. A submit notes it, and an answer
+   * that arrives under a later count is about what the form held before: it is
+   * dropped, and nothing of it is shown on what the form holds now.
+   */
+  resets: number;
+  /**
+   * How many times a number field has been left holding text that is not yet
+   * a number ("3e", a lone "-"). That text is the control's own, and `values`
+   * does not have it: so this is what tells a save that is still out that
+   * somebody has typed on.
+   */
+  unfinished: number;
   setValue: (path: VisitPath, value: unknown) => void;
   blur: (path: VisitPath) => void;
   /** Pass "" as the path for an error that belongs to the form as a whole. */
   setFieldError: (path: VisitPath | "", message: string) => void;
   reset: (values?: VisitValues) => void;
-  submit: (onValid: (data: VisitData) => SubmitOutcome | Promise<SubmitOutcome>) => Promise<void>;
+  submit: (
+    onValid: (data: VisitData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
+  ) => Promise<void>;
 }>;
 
 const idle = (values: VisitValues) => ({
@@ -206,6 +243,8 @@ const idle = (values: VisitValues) => ({
  */
 export const useVisitStore = create<VisitState>()((set, get) => ({
   ...idle(visitInitialValues),
+  resets: 0,
+  unfinished: 0,
 
   setValue: (path, value) =>
     set((state) => {
@@ -225,10 +264,13 @@ export const useVisitStore = create<VisitState>()((set, get) => ({
   setFieldError: (path, message) =>
     set((state) => ({ serverErrors: { ...state.serverErrors, [path]: message } })),
 
-  reset: (values = visitInitialValues) => set(idle(values)),
+  reset: (values = visitInitialValues) =>
+    set((state) => ({ ...idle(values), resets: state.resets + 1 })),
 
   submit: async (onValid) => {
-    const result = visitSchema.safeParse(get().values);
+    const { values: sent, resets: begun, unfinished: halfTyped } = get();
+    const result = visitSchema.safeParse(sent);
+    const here = (): boolean => get().resets === begun;
 
     // Counting the attempt is what reveals errors on fields never visited.
     set((state) => ({ submitCount: state.submitCount + 1 }));
@@ -240,13 +282,19 @@ export const useVisitStore = create<VisitState>()((set, get) => ({
     // name again is one it no longer has.
     set({ submitting: true, serverErrors: {} });
     try {
-      const outcome = await onValid(result.data);
+      const outcome = await onValid(
+        result.data,
+        () => here() && halfTyped === get().unfinished && sameValues(sent, get().values),
+      );
+
+      if (!here()) return;
 
       // What the server found wrong, where it answered with anything, beside
       // whatever `onValid` filed itself with `setFieldError`.
       set((state) => ({ serverErrors: { ...state.serverErrors, ...placedIssues(outcome) } }));
     } finally {
-      set({ submitting: false });
+      // Under a later count it is another submit's to say, or nobody's.
+      if (here()) set({ submitting: false });
     }
   },
 }));
@@ -292,8 +340,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * `still` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: VisitData) => SubmitOutcome | Promise<SubmitOutcome>,
+    onValid: (data: VisitData, still: () => boolean) => SubmitOutcome | Promise<SubmitOutcome>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: `reset(visitValuesFrom(record))`
@@ -389,7 +446,11 @@ export const useVisitNumber = (path: VisitNumberPath): FieldHandle<string> => {
         parsed === "unfinished" ? value : parsed === "empty" ? emptyOf(path, undefined) : parsed;
 
       setTyped({ text, stored });
-      if (parsed !== "unfinished") setValue(path, stored);
+      // Counted, since `values` will not show it: a save that is still
+      // out is told by it that somebody has typed on.
+      if (parsed === "unfinished") {
+        useVisitStore.setState((state) => ({ unfinished: state.unfinished + 1 }));
+      } else setValue(path, stored);
     },
     onBlur: () => {
       setTyped(undefined);

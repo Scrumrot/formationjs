@@ -1,6 +1,6 @@
 import { tsString } from "@formationjs/core";
 import type { Audited, Resource, SortField } from "@formationjs/resource";
-import { narrowsList, ownOrderFields } from "@formationjs/resource";
+import { narrowsList, ownOrderFields, supports } from "@formationjs/resource";
 
 import type { Guard } from "./adapters.js";
 import type { ServerNames } from "./names.js";
@@ -21,7 +21,7 @@ import type { Kept } from "./records.js";
  * followed (`Resource.followed`) has in it besides, and nothing of any other's.
  *
  * A follower is sent the list's records and then each new one, as server-sent
- * events on one connection. There is no bus and no notification behind it: the
+ * events on one connection. No record is ever handed to a connection: the
  * server asks the repository again, every two seconds, for what follows a
  * place in the list's own order. Three things decided that.
  *
@@ -35,6 +35,67 @@ import type { Kept } from "./records.js";
  *   has to hear of a record another one made.
  * - **Nothing is held between two turns but places and keys.** What a caller
  *   may see is asked afresh each turn, of who they are then.
+ *
+ * Two seconds is long to wait for an answer in a conversation, so a create
+ * can tell the connections of this process that there was one (`tells`), and
+ * each then looks before its turn: the wake. What it is told is that and
+ * nothing else: not which record, nor whose. A look that finds nothing for its
+ * caller sends nothing and changes nothing, and the wait for the turn goes on
+ * under it, so the records a caller is sent are the same ones whatever was
+ * written that is kept from them. *When* they are sent is not. A look is made
+ * for a write its caller may not know of, and somebody who watches the time
+ * closely can tell that there was one, though never what it was or whose:
+ *
+ * - A look already on its way to the database finds a record of the caller's own
+ *   that was stored meanwhile, and sends it a moment before its own look would.
+ * - A connection looks once at a time. Where a statement takes a tenth of a
+ *   second or more, one under way puts off the look for the caller's own record,
+ *   and that record comes later. Both together are held to a bound by the law: a
+ *   tenth of a second (`wake`) and what two looks take. A look is finding out who
+ *   is calling, the wait for one of the four places, and the statement.
+ * - Where records are also made by another process, or become visible late, a
+ *   look can bring one of those to its caller before its turn.
+ *
+ * Nothing done to a look closes that: whatever moment one is made at, it can
+ * find the caller's own record. Only a list that never looks early would. So
+ * that is what a list is that keeps records from some of its callers
+ * (`hides`): it has no wake, a write makes nobody look, and none of the above
+ * is about it. Its config can ask for the wake by a word that says what is
+ * traded (`"wake": "shows-writes"`), and every run then says what shows. A
+ * list that hides nothing has the wake without asking, since a write there is
+ * nothing to hide: every follower is sent the record. `"wake": "never"` is the
+ * other way about.
+ *
+ * What is left where nobody looks early is load, and it is not closed. One
+ * write or a few move nothing. Where a page of records (200) or more come
+ * within about half a minute, whoever is given them reads a page after
+ * another, and reads them again each turn until they have grown old (`late`),
+ * through the same four places. The turns of the other followers, of this
+ * list and of any other, can come later by the time that takes. Measured with
+ * a file of 1,000 records and statements of 40 milliseconds: nothing where 6
+ * others are given it, 40 milliseconds, once, where 12 are, up to half a second
+ * a turn where 60 are, and with 198 a turn every three and a half to four
+ * seconds where it was two.
+ * So a large import can show to somebody who is not given it: that a lot was
+ * written, and about when. Never what, by whom or for whom. That is what any
+ * heavy load on a shared service does. The law holds both halves: nothing
+ * moves short of a page, and it does for 1,000 with 60 others at 40
+ * milliseconds. Putting later pages behind the turns at the gate was measured
+ * and not taken: it removes nearly all of it, and a later page is then never
+ * let in while turns keep waiting, so with 198 at 60 milliseconds the longest
+ * silence of somebody who is given the records went from 5 seconds to over 9,
+ * towards the 20 at which a client gives up.
+ *
+ * Dropping a look when the four places are taken was tried and is worse: the turns
+ * still move, and an ordinary record waits for its turn as soon as more than four
+ * connections look at the same moment. What is done at the gate is an order: a
+ * turn that waits goes before a look that waits (`gateFunction`), so that a
+ * write to a list that is woken does not move the turn of one that is not. And
+ * a look that nobody needs any more is let go before either, since it asks
+ * nothing.
+ *
+ * Several processes change none of this. A wake is within one process, and a
+ * follower connected to another waits for its turn. Nothing passes between them.
  *
  * The one hard part is which records are new. A database stamps a record when
  * its transaction begins and shows it when that commits, so a record can turn
@@ -53,25 +114,101 @@ export const EVENTS_MEDIA_TYPE = "text/event-stream";
 export const follows = (resource: Resource): boolean => resource.followed === true;
 
 /**
+ * Whether a list keeps a record from somebody who may list it: the rule for
+ * reading one, as resolved (`RecordScopes.read`), is anything but every record.
+ * That is a field the server fills with who made the record (`caller-field`),
+ * a list of callers' names (`list-field`), and a rule that goes through the
+ * record pointed at (`through`). Asked as "not all", so that a kind of rule
+ * added later hides until somebody says here that it does not.
+ *
+ * Nothing else hides. Who may list at all is `access`, and whoever it turns
+ * away follows nothing. A filter is the caller's own choice among records they
+ * are given. And a repository of a list with no such rule is handed no caller
+ * (`asksWho`), so no statement of it can answer two callers differently.
+ */
+export const hides = (kept: Kept | undefined): boolean => kept?.read !== undefined;
+
+/**
+ * Whether a write in this process ends the wait of whoever follows the list
+ * (the wake): whether its handlers hold any of that at all.
+ *
+ * Its own routes have to make records, or nothing here could say there is a
+ * new one. A resource that is only read is filled by somebody else, and its
+ * followers wait out their turns. A create and a file of them, and neither an
+ * update nor a delete: a follower is sent new records only, so there would be
+ * nothing to look for.
+ *
+ * And the list has to hide nothing, or to have asked by name
+ * (`"wake": "shows-writes"`). A look made for a write is made for every
+ * follower, also for one who is not given the record, and it can find that
+ * follower's own next record or stand in the way of the look that would have.
+ * So when their record comes shows that something was written, and nothing
+ * done to a look closes that (see the top of this file). A list that hides
+ * records therefore has no wake unless its config says the words. Not a wake
+ * that is switched off: the text is not written, so that what is not there is
+ * the proof. `"wake": "never"` leaves it unwritten whatever the list hides.
+ */
+export const tells = (resource: Resource, kept: Kept | undefined): boolean =>
+  follows(resource) &&
+  supports(resource, "create") &&
+  resource.wake !== "never" &&
+  (resource.wake === "shows-writes" || !hides(kept));
+
+/**
+ * Whether a list was given a wake that it would not have had: it hides
+ * records, and its config asked. What a run says of it each time
+ * (`resource/follow-shows-writes`).
+ */
+export const wakeShowsWrites = (resource: Resource, kept: Kept | undefined): boolean =>
+  tells(resource, kept) && hides(kept);
+
+/**
  * What a follower is held to, and what a process is. Exported for the API's
  * description and the README of a project, which say the same numbers.
  *
  * - `turn`: how long after one statement the next is asked. Two seconds is
  *   soon enough for a person and seldom enough for a database: a statement a
  *   connection every two seconds, over an index the list already has or not.
+ * - `wake`: how far apart the moments are at which a connection that was told
+ *   of a write may look before its turn, in a list that has a wake (`tells`).
+ *   A tenth of a second is as soon as a
+ *   person can tell, and is many times what the statement usually takes, so one
+ *   look is over before the next. Where it is not, the next waits for it, and the
+ *   record it would have found comes later. However many writes there are, a
+ *   connection asks ten times a second and no more. The moments are counted from
+ *   the last turn and not from the last look: counted from a look, every write a
+ *   caller may not know of would put off the next record that is theirs, however
+ *   quick the statements.
  * - `late`: how long a write may take to become visible and still be sent.
  * - `sent`: how many records made in that time a connection remembers having
  *   sent before it stops to let some of them grow old.
  * - `life`: how long a connection is kept. One that outlived every token and
  *   every deployment would be asked who it is by nothing but itself, and a
  *   caller identified by a certificate has no token to expire.
+ * - `silence`: how long the generated client reads nothing before it takes the
+ *   connection for dead. Something is written every turn, also by a connection
+ *   that rests, so this is ten of them, and still soon enough for whoever is
+ *   looking at a page that has stopped. It is room for a process whose statements
+ *   wait for each other, up to a bound: connections, of every followed list in
+ *   the process, times what a statement takes, over the four in flight, is how
+ *   long all of them take to have a turn, and has to stay well under this. 200
+ *   connections at 40 milliseconds are 2 seconds, and at 400 are all 20. So
+ *   something is written every two seconds only while the process keeps up.
+ *   A look adds nothing to it but a statement that was already under way: a turn
+ *   that waits goes before a look that waits, and a look whose turn has come is
+ *   not asked (`over`). Records do add to it where a page of them or more come
+ *   within half a minute: whoever is given them has a statement for each page,
+ *   every turn until they have grown old, and each of those is one more to wait
+ *   for.
  */
 export const FOLLOW = {
   page: 200,
   turn: 2_000,
+  wake: 100,
   late: 30_000,
   sent: 10_000,
   life: 900_000,
+  silence: 20_000,
   open: 200,
   each: 6,
   atOnce: 4,
@@ -97,8 +234,13 @@ export const followProblems: readonly string[] = [
 /**
  * What following is given by whoever runs the service. One text for each
  * resource's handlers and for the app that hands one to all of them.
+ *
+ * `woken` is whether a list is in it that looks before its turn: the handlers'
+ * own (`tells`), or any of an app's. Only then does a gate know of looks. A
+ * gate that knows of them is given to one that does not, and the other way
+ * about, since the second thing it takes may be left out.
  */
-export const followingType: readonly string[] = [
+export const followingType = (woken: boolean): readonly string[] => [
   "/**",
   " * What following a list is given by whoever runs the service. All of it may be",
   " * left out.",
@@ -116,48 +258,133 @@ export const followingType: readonly string[] = [
   " * flight at a time in a process, however many are following, so that followers",
   " * cannot take every connection the database has. The app makes one and hands it",
   " * to every resource; a resource handed none makes its own.",
+  ...(woken
+    ? [
+        " *",
+        " * `over` is given with a look made before a turn, for a write this process",
+        " * answered, and says whether nobody needs the look any more. One that waits goes",
+        " * after every turn that waits, so that what is written to one list does not put",
+        " * off the turn of another. One that is over is let go without being asked.",
+      ]
+    : []),
   " */",
   `export type ${FOLLOWING_TYPE} = Readonly<{`,
   "leaving?: AbortSignal;",
   "wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;",
   "now?: () => number;",
-  "gate?: <T>(ask: () => Promise<T>) => Promise<T>;",
+  woken
+    ? "gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;"
+    : "gate?: <T>(ask: () => Promise<T>) => Promise<T>;",
   "}>;",
   "",
 ];
 
-/** What lets a number of statements through at a time: in each resource's handlers, and in the app. */
-export const gateFunction: readonly string[] = [
-  "/**",
-  " * Lets `most` through at a time, and the rest in the order they came. Who is",
-  " * waiting, and how many are through, change as they come and go: the two things",
-  " * here that do.",
-  " */",
-  `const atMost = (most: number): NonNullable<${FOLLOWING_TYPE}["gate"]> => {`,
-  "const waiting = new Set<() => void>();",
-  "const through = { count: 0 };",
-  "",
-  "return async (ask) => {",
-  "if (through.count >= most) await new Promise<void>((go) => waiting.add(go));",
-  "else through.count += 1;",
-  "",
-  "try {",
-  "return await ask();",
-  "} finally {",
-  "const [next] = waiting;",
-  "",
-  "// The place is handed on to whoever is next, and only given up where nobody",
-  "// is: given up first, somebody who has just come would take it before them.",
-  "if (next === undefined) through.count -= 1;",
-  "else {",
-  "waiting.delete(next);",
-  "next();",
-  "}",
-  "}",
-  "};",
-  "};",
-  "",
-];
+/**
+ * What lets a number of statements through at a time: in each resource's
+ * handlers, and in the app.
+ *
+ * Where a list looks before its turn (`woken`), a turn that waits goes before a
+ * look that waits. All the followed lists of an app wait for the same places,
+ * so in the order they came a look for a write to one list stood ahead of
+ * another list's turn, and writes to a list that is woken moved the turns of a
+ * list that keeps to them, where a write is to make nobody look. A look is
+ * never dropped for it. That was tried at a full gate and broke ordinary
+ * delivery: more than four connections looking at one moment is what every
+ * write to a list with a few followers is.
+ *
+ * A look that waits until its own turn has come is then not asked (`over`). It
+ * also has to leave. While a process has more turns than it can keep up with, a
+ * turn always waits, so a look is never let through, and each connection would
+ * leave one behind every turn for as long as the list goes on being written to:
+ * 3,992 of them after a minute with 198 connections, statements of 60
+ * milliseconds and a write every half second, each holding what its connection
+ * had sent. So a look that waits carries its own `over`, and whenever a place is
+ * handed on, one that is over is let go before anything else. It asks nothing,
+ * so it costs a turn nothing, and hands the place on at once to the next that
+ * is over, and then to a turn. What can wait is then about one look a
+ * connection, which the law counts.
+ *
+ * What is left: a turn still waits for the statements already let through, a
+ * look among them, for as long as one of those takes. That is what any load on
+ * the database does to it. And it waits behind the pages of whoever is given a
+ * page of new records or more, of this list or of another, which are turns like
+ * its own (see the top of this file).
+ */
+export const gateFunction = (woken: boolean): readonly string[] =>
+  woken
+    ? [
+        "/**",
+        " * Lets `most` through at a time. Of the rest, a turn goes before a look made",
+        " * before one, which is what is given with an `over`, and each of the two in the",
+        " * order they came. A look that is over goes before both: it asks nothing, and",
+        " * left to wait it would stay for as long as turns keep coming. Who is waiting,",
+        " * and how many are through, change as they come and go: the things here that do.",
+        " */",
+        `const atMost = (most: number): NonNullable<${FOLLOWING_TYPE}["gate"]> => {`,
+        "const turns = new Set<() => void>();",
+        "// Each look that waits, with what says whether anybody still needs it.",
+        "const looks = new Map<() => void, () => boolean>();",
+        "const through = { count: 0 };",
+        "",
+        "return async (ask, over) => {",
+        "if (through.count >= most) await new Promise<void>((go) => void (over === undefined ? turns.add(go) : looks.set(go, over)));",
+        "else through.count += 1;",
+        "",
+        "try {",
+        "return await ask();",
+        "} finally {",
+        "// A look nobody needs first, so that none is left behind. Then a look only where",
+        "// no turn waits: what is written to one list must not put off the turn of",
+        "// another.",
+        "const gone = [...looks].find(([, past]) => past())?.[0];",
+        "const [turn] = turns;",
+        "const [look] = looks.keys();",
+        "const next = gone ?? turn ?? look;",
+        "",
+        "// The place is handed on to whoever is next, and only given up where nobody",
+        "// is: given up first, somebody who has just come would take it before them.",
+        "if (next === undefined) through.count -= 1;",
+        "else {",
+        "turns.delete(next);",
+        "looks.delete(next);",
+        "next();",
+        "}",
+        "}",
+        "};",
+        "};",
+        "",
+      ]
+    : [
+        "/**",
+        " * Lets `most` through at a time, and the rest in the order they came. Who is",
+        " * waiting, and how many are through, change as they come and go: the two things",
+        " * here that do.",
+        " */",
+        `const atMost = (most: number): NonNullable<${FOLLOWING_TYPE}["gate"]> => {`,
+        "const waiting = new Set<() => void>();",
+        "const through = { count: 0 };",
+        "",
+        "return async (ask) => {",
+        "if (through.count >= most) await new Promise<void>((go) => waiting.add(go));",
+        "else through.count += 1;",
+        "",
+        "try {",
+        "return await ask();",
+        "} finally {",
+        "const [next] = waiting;",
+        "",
+        "// The place is handed on to whoever is next, and only given up where nobody",
+        "// is: given up first, somebody who has just come would take it before them.",
+        "if (next === undefined) through.count -= 1;",
+        "else {",
+        "waiting.delete(next);",
+        "next();",
+        "}",
+        "}",
+        "};",
+        "};",
+        "",
+      ];
 
 /** The stamp a followed list is in the order of, which it was refused without. */
 const firstStamp = (resource: Resource): SortField => {
@@ -256,8 +483,15 @@ export const asksForEvents = (csvMediaType: string): readonly string[] => [
   "",
 ];
 
+/** Declared in the module, so no resource that is followed may have the name (`FOLLOWED_NAMES`). */
+const FOLLOWED_TURN = "FollowedTurn";
+
 /** The turn: the state a connection has, and the pure function that moves it on. */
-const turning = (resource: Resource, names: ServerNames): readonly string[] => {
+const turning = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => {
   const stamp = firstStamp(resource).name;
   const key = resource.key.name;
   const others = ownOrderFields(resource).slice(1);
@@ -277,6 +511,14 @@ const turning = (resource: Resource, names: ServerNames): readonly string[] => {
     `const FOLLOW_SENT = ${FOLLOW.sent.toLocaleString("en-US").replaceAll(",", "_")};`,
     `const FOLLOW_LIFE = ${FOLLOW.life.toLocaleString("en-US").replaceAll(",", "_")};`,
     "",
+    ...(tells(resource, kept)
+      ? [
+          "// How far apart the moments are at which a connection may look before its turn,",
+          "// having been told that something was written.",
+          `const FOLLOW_WAKE = ${FOLLOW.wake};`,
+          "",
+        ]
+      : []),
     "// The first moment of the year 1: before it there is no stamp a database holds.",
     `const FIRST_MOMENT = ${FIRST_MOMENT.toLocaleString("en-US").replaceAll(",", "_")};`,
     "",
@@ -302,6 +544,9 @@ const turning = (resource: Resource, names: ServerNames): readonly string[] => {
     "sent: ReadonlyMap<string, number>;",
     "current: boolean;",
     "}>;",
+    "",
+    "/** What one statement came to: the text to send, how many records are in it, and where the connection is then. */",
+    `type ${FOLLOWED_TURN} = Readonly<{ state: Followed; text: string; fresh: number }>;`,
     "",
     `const stampOf = (record: Pick<${names.recordType}, ${tsString(stamp)}>): number => new Date(${access("record", stamp)}).getTime();`,
     "",
@@ -382,7 +627,7 @@ const turning = (resource: Resource, names: ServerNames): readonly string[] => {
     "state: Followed,",
     `records: readonly ${names.recordType}[],`,
     "clock: Readonly<{ asked: number; answered: number }>,",
-    "): Readonly<{ state: Followed; text: string; fresh: number }> => {",
+    `): ${FOLLOWED_TURN} => {`,
     "const full = records.length >= FOLLOW_PAGE;",
     "const began = state.began ?? clock.asked;",
     `const read = records.map((record) => ({ record, key: String(${access("record", key)}), stamp: stampOf(record) }));`,
@@ -437,7 +682,7 @@ const turning = (resource: Resource, names: ServerNames): readonly string[] => {
 };
 
 /** What a process does for its followers whatever they follow: the time, the gate, the refusals. */
-const attending = (names: ServerNames, guarded: boolean): readonly string[] => [
+const attending = (names: ServerNames, guarded: boolean, woken: boolean): readonly string[] => [
   "/** What the events are sent with: never stored, and never held back to be sent together. */",
   "export const EVENT_HEADERS = {",
   `"Content-Type": "${EVENTS_MEDIA_TYPE}; charset=utf-8",`,
@@ -472,7 +717,7 @@ const attending = (names: ServerNames, guarded: boolean): readonly string[] => [
   "/** This process's clock: when it started, and how long ago that was. It never goes back. */",
   "const elapsed = (): number => performance.timeOrigin + performance.now();",
   "",
-  ...gateFunction,
+  ...gateFunction(woken),
   ...(guarded
     ? [
         "/** Whose a connection is: the name and who vouched for it, or nobody's. */",
@@ -481,6 +726,62 @@ const attending = (names: ServerNames, guarded: boolean): readonly string[] => [
         "",
       ]
     : []),
+];
+
+/**
+ * The wait for a turn, of a connection that hears of what this process stores.
+ *
+ * Whatever goes wrong with a look of its own is left for the turn to meet: a
+ * caller who may no longer is closed on when they would have been, and a
+ * repository that fails is said to have failed once. A look still under way when
+ * the turn comes is left behind, and the turn asks for itself. If the look has
+ * yet to be let through the gate it is then not asked at all: with many
+ * connections and slow statements there would be one ahead of every turn, and
+ * the turns would come half as often for answers nobody waits for.
+ */
+const early = (looked: string, guarded: boolean): readonly string[] => [
+  "/**",
+  " * Waits for the next turn. Told meanwhile that something was written, it looks",
+  " * for it, and ends early with what it found. Where that is nothing for this",
+  " * caller it goes on waiting, for the turn it was waiting for, and nothing is sent.",
+  " *",
+  " * What a caller is sent is the same whatever was written that is not theirs. When",
+  " * it comes can differ: a look on its way for such a write finds their own next",
+  " * record a little sooner, and one that is slow puts off the look for it. The",
+  " * moments to look at are counted from the turn and not from the last look, which",
+  ` * keeps that to ${FOLLOW.wake} milliseconds and what two looks take: ${guarded ? "finding out who is" : "the wait for a"}`,
+  guarded ? " * calling, the wait for a place, and the statement." : " * place, and the statement.",
+  " */",
+  `const untilTurn = async (): Promise<${looked.endsWith("undefined") ? looked : `${looked} | undefined`}> => {`,
+  "const beat = (held.beat ??= { since: now(), over: wait(FOLLOW_TURN, stop.signal) });",
+  "const over = beat.over.then(() => undefined);",
+  `const looking = async (): Promise<${looked.endsWith("undefined") ? looked : `${looked} | undefined`}> => {`,
+  "if (!hint.told) await new Promise<void>((go) => (hint.hear = go));",
+  "",
+  "const gone = now() - beat.since;",
+  "const next = (Math.floor(gone / FOLLOW_WAKE) + 1) * FOLLOW_WAKE;",
+  "",
+  "// So near the turn that the turn will find it.",
+  "if (next >= FOLLOW_TURN) return over;",
+  "",
+  "await wait(next - gone, stop.signal);",
+  "",
+  "if (stop.signal.aborted || held.beat !== beat) return undefined;",
+  "",
+  "const seen = await look(() => held.beat !== beat).catch(() => undefined);",
+  "",
+  "// Its turn came while it was asked, and has gone on from there. What it found is",
+  "// for that one to find. Waiting on, it would take the hearing of the next one.",
+  "if (stop.signal.aborted || held.beat !== beat) return undefined;",
+  "",
+  "return seen === undefined || seen.fresh === 0 ? looking() : seen;",
+  "};",
+  "const seen = await Promise.race([over, looking()]);",
+  "",
+  "if (seen === undefined) held.beat = undefined;",
+  "",
+  "return seen;",
+  "};",
 ];
 
 /**
@@ -500,7 +801,11 @@ const following = (
   const named = guarded && namesCaller(kept).list;
   const asked = asksWho(kept).list;
   const filtered = narrowsList(resource);
+  const told = tells(resource, kept);
   const caller = guarded ? "caller, " : "";
+  // What a look comes to. Who it was for goes with it where the entry says so.
+  const seen = `${FOLLOWED_TURN}${guarded && reads ? ` & Readonly<{ caller: ${CALLER_TYPE} }>` : ""}`;
+  const looked = guarded ? `(${seen}) | undefined` : seen;
   const refused = (answer: string): string =>
     reads ? `return refused(${caller}${answer});` : `return ${answer};`;
 
@@ -521,6 +826,16 @@ const following = (
           " * ask again.",
         ]
       : []),
+    ...(told
+      ? [
+          " *",
+          " * `hearers` is how a connection hears that this process stored a record, and all",
+          " * it hears: what is called is given nothing. It then looks before its turn, in",
+          " * the way every turn does. Where that finds nothing for its caller it sends",
+          " * nothing, so that nobody is told of a record that is not theirs. That something",
+          " * was written can still show in the time their own next record takes (`untilTurn`).",
+        ]
+      : []),
     ...(reads
       ? [
           " *",
@@ -530,7 +845,7 @@ const following = (
         ]
       : []),
     " */",
-    `const followed = (repository: ${names.repositoryType}, ${reads ? `audit: ${AUDIT_TYPE} | undefined, ` : ""}given: ${FOLLOWING_TYPE}): ${names.handlersType}["follow"] => {`,
+    `const followed = (repository: ${names.repositoryType}, ${reads ? `audit: ${AUDIT_TYPE} | undefined, ` : ""}given: ${FOLLOWING_TYPE}${told ? ", hearers: Set<() => void>" : ""}): ${names.handlersType}["follow"] => {`,
     "const { leaving, wait = pause, now = elapsed } = given;",
     `const gate = given.gate ?? atMost(${FOLLOW.atOnce});`,
     `// The connections open, ${guarded ? "each with whose it is" : "each by what closes it"}. They come and go, so this changes.`,
@@ -617,21 +932,53 @@ const following = (
     guarded ? "open.set(stop, whose);" : "open.add(stop);",
     `stop.signal.addEventListener("abort", () => open.delete(stop));`,
     "",
-    "// Where this connection has got to. Moved on by each turn, and by nothing else.",
-    "const held = { state: followedFrom(after) };",
-    `const turn = async (${asked ? "subject: string" : ""}): Promise<Readonly<{ text: string; fresh: number }>> => {`,
-    "const { from } = held.state;",
+    ...(told
+      ? [
+          "// Where this connection has got to, moved on by what is sent and by nothing else;",
+          "// and the wait for its next turn, which goes on whatever is sent before it.",
+          "const held: { state: Followed; beat?: Readonly<{ since: number; over: Promise<void> }> | undefined } = { state: followedFrom(after) };",
+          "// Whether something was written since this connection last looked, and what to do",
+          "// on hearing of it. From before the first statement, so that nothing falls between.",
+          "const hint = { told: false, hear: (): void => undefined };",
+          "const heard = (): void => {",
+          "hint.told = true;",
+          "hint.hear();",
+          "};",
+          "",
+          "hearers.add(heard);",
+          `stop.signal.addEventListener("abort", () => hearers.delete(heard));`,
+          "",
+        ]
+      : [
+          "// Where this connection has got to. Moved on by what is sent, and by nothing else.",
+          "const held = { state: followedFrom(after) };",
+          "",
+        ]),
+    // Only a look can be over before it is asked, so only a list that has them is asked.
+    // `over` is given by a look and by nothing else, which is how the gate knows one.
+    `const turn = async (${[...(asked ? ["subject: string"] : []), ...(told ? ["over?: () => boolean"] : [])].join(", ")}): Promise<${FOLLOWED_TURN}> => {`,
+    "const { state } = held;",
+    "const { from } = state;",
     "// Read before the gate and not after it: whatever is there by now, a statement",
     "// that has yet to be sent will find.",
     "const asked = now();",
-    "const records = await gate(() =>",
-    `repository.follow(${asked ? "subject, " : ""}{ limit: FOLLOW_PAGE, ...(from === undefined ? {} : { after: from })${filtered ? ", filter" : ""} }),`,
+    "",
+    ...(told
+      ? [
+          "// Not asked where nobody needs the answer by the time there is room: whoever it",
+          "// was for has hung up, or it was a look and its turn has come (`over`). A look",
+          "// waits behind every turn that waits, of this list and of any other, and is let",
+          "// go by the gate once it is over.",
+        ]
+      : ["// Not asked where whoever it was for has hung up by the time there is room."]),
+    "const records = await gate(async () =>",
+    `stop.signal.aborted${told ? " || over?.() === true" : ""} ? [] : repository.follow(${asked ? "subject, " : ""}{ limit: FOLLOW_PAGE, ...(from === undefined ? {} : { after: from })${filtered ? ", filter" : ""} }),`,
+    // What the gate asks while the look waits: a look is over when its turn has come,
+    // and when whoever it was for has hung up.
+    ...(told ? ["over && (() => stop.signal.aborted || over()),"] : []),
     ");",
-    "const { state, text, fresh } = turnOf(held.state, records, { asked, answered: now() });",
     "",
-    "held.state = state;",
-    "",
-    "return { text, fresh };",
+    "return turnOf(state, records, { asked, answered: now() });",
     "};",
     "const letGo = (failure: unknown): never => {",
     "stop.abort();",
@@ -651,6 +998,45 @@ const following = (
           `await recorded(${caller}200, first.fresh).catch(letGo);`,
         ]
       : [`const first = await turn(${asked ? "subject" : ""}).catch(letGo);`]),
+    "",
+    "held.state = first.state;",
+    "",
+    ...(guarded
+      ? [
+          "/**",
+          " * Looks once for what is new, for whoever is calling by now, or answers nothing",
+          " * where they may no longer. It changes nothing: what it found is yet to be sent.",
+          ...(told
+            ? [" * `over` says whether it is still wanted, and is asked when there is room for it."]
+            : []),
+          " */",
+        ]
+      : [
+          "/**",
+          " * Looks once for what is new. It changes nothing: what it found is yet to be sent.",
+          ...(told
+            ? [" * `over` says whether it is still wanted, and is asked when there is room for it."]
+            : []),
+          " */",
+        ]),
+    `const look = async (${told ? "over?: () => boolean" : ""}): Promise<${looked}> => {`,
+    ...(told ? ["hint.told = false;", ""] : []),
+    ...(guarded
+      ? [
+          "const caller = await who();",
+          ...(named ? ["const subject = subjectOf(caller);"] : []),
+          "",
+          "// They have hung up, or may no longer, or are somebody else by now.",
+          `if (stop.signal.aborted || refusal(caller, MAY.list) !== undefined || ${named ? "subject === undefined || " : ""}whoseIs(caller) !== whose) return undefined;`,
+          "",
+        ]
+      : []),
+    "const { rest } = held.state;",
+    `const found = rest !== undefined && now() < rest ? { state: held.state, text: "", fresh: 0 } : await turn(${[...(asked ? ["subject"] : []), ...(told ? ["over"] : [])].join(", ")});`,
+    "",
+    guarded && reads ? "return { caller, ...found };" : "return found;",
+    "};",
+    ...(told ? early(looked, guarded) : []),
     "",
     "const encoder = new TextEncoder();",
     "const close = (controller: ReadableStreamDefaultController<Uint8Array>): void => {",
@@ -677,31 +1063,28 @@ const following = (
     "pull: async (controller) => {",
     "try {",
     "// Not in the middle of a pass: there is more to read already.",
-    "if (held.state.began === undefined) await wait(FOLLOW_TURN, stop.signal);",
+    ...(told
+      ? ["const early = held.state.began === undefined ? await untilTurn() : undefined;"]
+      : ["if (held.state.began === undefined) await wait(FOLLOW_TURN, stop.signal);"]),
+    "",
     "if (stop.signal.aborted) return;",
     "",
-    ...(guarded
+    `const seen = ${told ? "early ?? (await look())" : "await look()"};`,
+    "",
+    "if (stop.signal.aborted) return;",
+    ...(guarded ? ["if (seen === undefined) return close(controller);"] : []),
+    ...(reads
       ? [
-          "const caller = await who();",
-          "",
+          `if (seen.fresh > 0) await recorded(${guarded ? "seen.caller, " : ""}200, seen.fresh);`,
           "if (stop.signal.aborted) return;",
-          ...(named ? ["", "const subject = subjectOf(caller);", ""] : []),
-          "// They may no longer, or are somebody else by now.",
-          `if (refusal(caller, MAY.list) !== undefined || ${named ? "subject === undefined || " : ""}whoseIs(caller) !== whose) return close(controller);`,
-          "",
         ]
       : []),
-    "const { rest } = held.state;",
-    `const { text${reads ? ", fresh" : ""} } = rest !== undefined && now() < rest ? { text: ""${reads ? ", fresh: 0" : ""} } : await turn(${asked ? "subject" : ""});`,
     "",
-    ...(reads
-      ? ["if (stop.signal.aborted) return;", `if (fresh > 0) await recorded(${caller}200, fresh);`]
-      : []),
-    "if (stop.signal.aborted) return;",
+    "held.state = seen.state;",
     "",
     "// Something every turn, so that whatever is between the two can tell a list",
     "// with nothing new from a connection that is gone.",
-    'controller.enqueue(encoder.encode(text === "" ? ":\\n\\n" : text));',
+    'controller.enqueue(encoder.encode(seen.text === "" ? ":\\n\\n" : seen.text));',
     "} catch (failure) {",
     "if (stop.signal.aborted) return;",
     "",
@@ -731,7 +1114,7 @@ export const followHelpers = (
   kept: Kept | undefined,
   audited: Audited | undefined,
 ): readonly string[] => [
-  ...turning(resource, names),
-  ...attending(names, guard !== undefined),
+  ...turning(resource, names, kept),
+  ...attending(names, guard !== undefined, tells(resource, kept)),
   ...following(resource, names, guard, kept, audited === "reads-and-writes"),
 ];

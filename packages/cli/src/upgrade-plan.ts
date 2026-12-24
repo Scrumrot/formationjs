@@ -30,17 +30,17 @@ export type TemplateFile = Readonly<{
 
 export type Step =
   /** Nobody edited it, or there was none: the template's file is written. */
-  | Readonly<{ kind: "take"; key: string; next: string }>
+  | Readonly<{ kind: "take"; key: string; next: string; existing?: string }>
   /** It already holds what the template has. */
   | Readonly<{ kind: "same"; key: string; next: string }>
   /** Edited here, and the template did not change: nothing to carry. */
-  | Readonly<{ kind: "keep"; key: string }>
+  | Readonly<{ kind: "keep"; key: string; existing: string }>
   /** The project deleted it, and goes on without it. */
   | Readonly<{ kind: "deleted"; key: string }>
   /** Changed on both sides since `recorded`, the fingerprint of what both started from. */
   | Readonly<{ kind: "both"; key: string; next: string; existing: string; recorded: string }>
   /** A file of that name formation has no record of writing: what it started from is not known. */
-  | Readonly<{ kind: "stranger"; key: string; next: string }>
+  | Readonly<{ kind: "stranger"; key: string; next: string; existing: string }>
   /** The template no longer has it, and nobody edited it. */
   | Readonly<{ kind: "drop"; key: string }>
   /** The template no longer has it, and somebody edited it: it stays, as the project's own. */
@@ -63,11 +63,11 @@ export const stepFor = (
     return recorded === undefined ? { kind: "take", key, next } : { kind: "deleted", key };
   }
   if (fingerprintOf(key, existing) === fingerprintOf(key, next)) return { kind: "same", key, next };
-  if (isUntouched(key, existing, manifest)) return { kind: "take", key, next };
-  if (recorded === undefined) return { kind: "stranger", key, next };
+  if (isUntouched(key, existing, manifest)) return { kind: "take", key, next, existing };
+  if (recorded === undefined) return { kind: "stranger", key, next, existing };
 
   return recorded === fingerprintOf(key, next)
-    ? { kind: "keep", key }
+    ? { kind: "keep", key, existing }
     : { kind: "both", key, next, existing, recorded };
 };
 
@@ -136,4 +136,122 @@ export const mergeJson = (
     ),
     conflicts: merged.flatMap(({ conflicts }) => conflicts),
   };
+};
+
+/** One thing a JSON file says differently: the path of names to it, and the value on each side. */
+export type JsonChange = Readonly<{
+  at: readonly string[];
+  from: Json | undefined;
+  to: Json | undefined;
+}>;
+
+/**
+ * What differs between two values, each named as deep as it can be: a version
+ * that moved is that dependency and not "dependencies". An object that is only
+ * on one side is gone into as well, so that a section that arrives is every
+ * name in it.
+ */
+export const jsonChanges = (
+  from: Json | undefined,
+  to: Json | undefined,
+  at: readonly string[] = [],
+): readonly JsonChange[] => {
+  if (same(from, to)) return [];
+  if (
+    (isObject(from) && (isObject(to) || to === undefined)) ||
+    (from === undefined && isObject(to))
+  ) {
+    const [before, after] = [isObject(from) ? from : {}, isObject(to) ? to : {}];
+    const names = [
+      ...Object.keys(before),
+      ...Object.keys(after).filter((name) => !Object.hasOwn(before, name)),
+    ];
+
+    // An empty object that comes or goes has no name in it to say it by.
+    return names.length === 0
+      ? [{ at, from, to }]
+      : names.flatMap((name) =>
+          jsonChanges(member(before, name), member(after, name), [...at, name]),
+        );
+  }
+
+  return [{ at, from, to }];
+};
+
+/** The program that writes the rest of a project, as the package it is. */
+const CLI_PACKAGE = "@formationjs/cli";
+
+type CliNamed = Readonly<{ value: JsonObject; section: string; held: JsonObject; range: string }>;
+
+/** Where a `package.json` names formation's own command, and by what range. */
+const cliNamedIn = (text: string | undefined): CliNamed | undefined => {
+  const value = ((): Json | undefined => {
+    try {
+      return text === undefined ? undefined : (JSON.parse(text) as Json);
+    } catch {
+      return undefined;
+    }
+  })();
+
+  if (!isObject(value)) return undefined;
+
+  return ["devDependencies", "dependencies", "optionalDependencies"].flatMap((section) => {
+    const held = member(value, section);
+    const range = isObject(held) ? member(held, CLI_PACKAGE) : undefined;
+
+    return isObject(held) && typeof range === "string" ? [{ value, section, held, range }] : [];
+  })[0];
+};
+
+/** The range a `package.json` names formation's own command by, wherever in it that is. */
+export const cliRangeIn = (text: string | undefined): string | undefined => cliNamedIn(text)?.range;
+
+/**
+ * A `package.json` with another range for formation's own command, in the
+ * section it is already in, and the path of names to it. Nothing where the
+ * file does not name the command: which section it would go in is not ours to
+ * choose.
+ */
+export const withCliRange = (
+  text: string,
+  range: string,
+): Readonly<{ content: string; at: readonly string[] }> | undefined => {
+  const named = cliNamedIn(text);
+
+  return named === undefined
+    ? undefined
+    : {
+        content: `${JSON.stringify(
+          { ...named.value, [named.section]: { ...named.held, [CLI_PACKAGE]: range } },
+          null,
+          2,
+        )}\n`,
+        at: [named.section, CLI_PACKAGE],
+      };
+};
+
+/**
+ * Whether a range leaves a version out, where that can be told: a version by
+ * itself, or one with `^` or `~` before it, which is every range formation
+ * writes. Of anything else (`workspace:*`, a path, a tag, two ranges) it is
+ * not said, since npm's whole grammar is not worth a guess.
+ */
+export const leavesOut = (range: string, version: string): boolean => {
+  const asked = /^([\^~]?)(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  const held = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+
+  if (asked === null || held === null) return false;
+
+  const [major = 0, minor = 0, patch = 0] = asked.slice(2).map(Number);
+  const [heldMajor = 0, heldMinor = 0, heldPatch = 0] = held.slice(1).map(Number);
+  const older =
+    heldMajor < major ||
+    (heldMajor === major && (heldMinor < minor || (heldMinor === minor && heldPatch < patch)));
+
+  if (asked[1] === "") return range !== version;
+  if (older || heldMajor !== major) return true;
+  // Below 1.0 a caret holds the minor, and below 0.1 the patch.
+  return asked[1] === "~" || major === 0
+    ? heldMinor !== minor || (asked[1] === "^" && minor === 0 && heldPatch !== patch)
+    : false;
 };

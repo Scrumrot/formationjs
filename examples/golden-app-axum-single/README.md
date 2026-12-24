@@ -155,52 +155,53 @@ newer.
 
 ## What is here
 
-| Path                        | What it is                                                                 | Who owns it                         |
-| --------------------------- | -------------------------------------------------------------------------- | ----------------------------------- |
-| `schemas/`                  | one schema per entity: the description everything follows from             | you                                 |
-| `formation.config.json`     | which schemas are resources, and what each is generated for                | you                                 |
-| `src/resources/<name>/`     | a resource in the service: types, validation, repository, routes, table    | generated, then you                 |
-| `src/resources/mod.rs`      | the resources' modules, declared                                           | generated                           |
-| `src/app.rs`                | every resource mounted on one app, in memory or on Postgres                | generated                           |
-| `migrations/*.sql`          | how the database gets from one version of the schemas to next              | written once, yours                 |
-| `migrations/snapshot.json`  | the tables the last migration left behind                                  | formation: commit it, never edit it |
-| `src/main.rs`               | the entry point: database, migrations, listen                              | you                                 |
-| `src/database.rs`           | connecting to Postgres, and applying migrations                            | you                                 |
-| `src/auth.rs`               | how the server finds out who is calling, if it asks                        | you                                 |
-| `src/settings.rs`           | where it listens and how long a request is given, from settings            | you                                 |
-| `src/timeout.rs`            | what happens to a request that takes too long                              | you                                 |
-| `src/listen.rs`             | serving connections: how long one has to ask, and how a stop goes          | you                                 |
-| `src/logging.rs`            | how what the server says about itself is written                           | you                                 |
-| `src/web.rs`                | the built app, served by the service: what each request is answered with   | you                                 |
-| `src/told.rs`               | what the app is told where it runs: as created, nothing                    | you                                 |
-| `src/lib.rs`                | the crate's modules                                                        | you                                 |
-| `.cargo/config.toml`        | what `cargo run` sets: this machine alone                                  | you                                 |
-| `tests/app.rs`              | the service as a whole, in memory and on Postgres                          | you                                 |
-| `tests/web.rs`              | the service as the whole site: the app at the root, the API under `/api`   | you                                 |
-| `Cargo.toml`                | the crates the generated code uses, and why each feature is on             | you                                 |
-| `web/src/resources/<name>/` | a resource in the app: client, form, table, pages                          | generated, then you                 |
-| `web/src/web/pages.tsx`     | every resource's page, and who each is shown to                            | generated                           |
-| `web/src/web/theme.ts`      | what the app looks like, from `theme` in the config                        | generated                           |
-| `web/src/web/App.tsx`       | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
-| `web/src/web/session.ts`    | who is looking, and what requests are sent with                            | you                                 |
-| `web/src/web/router.ts`     | which page an address is: the browser's own history, no library            | you                                 |
-| `web/src/web/main.tsx`      | the entry point: the theme, and the app put on the page                    | you                                 |
-| `web/src/web/mount.tsx`     | putting the app on the page, and the screen shown if it stops              | you                                 |
-| `web/index.html`            | the one page the browser is sent                                           | you                                 |
-| `web/vite.config.ts`        | the development server, the build, and where `/api` goes                   | you                                 |
-| `web/scripts/dev.mjs`       | `npm run dev`: the API and the app, started and stopped together           | you                                 |
-| `web/scripts/zip.mjs`       | the end of `npm run build`: a compressed copy beside each built file       | you                                 |
-| `web/test/service.ts`       | the service as cargo built it, started for a test of the app               | you                                 |
-| `web/test/caller.ts`        | who a test of the app calls the service as: here, nobody in particular     | you                                 |
-| `web/test/service.test.ts`  | that starting it says what to do, and does not wait, where it is not built | you                                 |
-| `web/test/web.test.tsx`     | the app in a browser's document, against the real service                  | you                                 |
-| `web/test/in-one.test.tsx`  | the real service as the whole site: serving an app, and asked under `/api` | you                                 |
-| `web/package.json`          | the app's packages, and its scripts                                        | you                                 |
-| `Dockerfile`                | the project as one image: the program, its migrations and the built app    | you                                 |
-| `compose.yaml`              | that image beside a real Postgres, migrations as their own step            | you                                 |
-| `.github/workflows/ci.yml`  | each half checked, known vulnerabilities in each, the image                | you                                 |
-| `deploy/kubernetes/`        | the project on a cluster: a base, and an overlay per place                 | you                                 |
-| `deploy/terraform/aws/`     | a cluster, a Postgres and a registry on AWS, for that base                 | you                                 |
+| Path                           | What it is                                                                 | Who owns it                         |
+| ------------------------------ | -------------------------------------------------------------------------- | ----------------------------------- |
+| `schemas/`                     | one schema per entity: the description everything follows from             | you                                 |
+| `formation.config.json`        | which schemas are resources, and what each is generated for                | you                                 |
+| `src/resources/<name>/`        | a resource in the service: types, validation, repository, routes, table    | generated, then you                 |
+| `src/resources/mod.rs`         | the resources' modules, declared                                           | generated                           |
+| `src/app.rs`                   | every resource mounted on one app, in memory or on Postgres                | generated                           |
+| `migrations/*.sql`             | how the database gets from one version of the schemas to next              | written once, yours                 |
+| `migrations/snapshot.json`     | the tables the last migration left behind                                  | formation: commit it, never edit it |
+| `src/main.rs`                  | the entry point: database, migrations, listen                              | you                                 |
+| `src/database.rs`              | connecting to Postgres, and applying migrations                            | you                                 |
+| `src/auth.rs`                  | how the server finds out who is calling, if it asks                        | you                                 |
+| `src/settings.rs`              | where it listens and how long a request is given, from settings            | you                                 |
+| `src/timeout.rs`               | what happens to a request that takes too long                              | you                                 |
+| `src/listen.rs`                | serving connections: how long one has to ask, and how a stop goes          | you                                 |
+| `src/logging.rs`               | how what the server says about itself is written                           | you                                 |
+| `src/web.rs`                   | the built app, served by the service: what each request is answered with   | you                                 |
+| `src/told.rs`                  | what the app is told where it runs: as created, nothing                    | you                                 |
+| `src/lib.rs`                   | the crate's modules                                                        | you                                 |
+| `.cargo/config.toml`           | what `cargo run` sets: this machine alone                                  | you                                 |
+| `tests/app.rs`                 | the service as a whole, in memory and on Postgres                          | you                                 |
+| `tests/web.rs`                 | the service as the whole site: the app at the root, the API under `/api`   | you                                 |
+| `Cargo.toml`                   | the crates the generated code uses, and why each feature is on             | you                                 |
+| `web/src/resources/<name>/`    | a resource in the app: client, form, table, pages                          | generated, then you                 |
+| `web/src/web/pages.tsx`        | every resource's page, and who each is shown to                            | generated                           |
+| `web/src/web/resource-map.tsx` | each resource's form, details and client, for a screen of yours            | generated                           |
+| `web/src/web/theme.ts`         | what the app looks like, from `theme` in the config                        | generated                           |
+| `web/src/web/App.tsx`          | the frame around a page: the bar, the navigation, what went wrong          | you                                 |
+| `web/src/web/session.ts`       | who is looking, and what requests are sent with                            | you                                 |
+| `web/src/web/router.ts`        | which page an address is: the browser's own history, no library            | you                                 |
+| `web/src/web/main.tsx`         | the entry point: the theme, and the app put on the page                    | you                                 |
+| `web/src/web/mount.tsx`        | putting the app on the page, and the screen shown if it stops              | you                                 |
+| `web/index.html`               | the one page the browser is sent                                           | you                                 |
+| `web/vite.config.ts`           | the development server, the build, and where `/api` goes                   | you                                 |
+| `web/scripts/dev.mjs`          | `npm run dev`: the API and the app, started and stopped together           | you                                 |
+| `web/scripts/zip.mjs`          | the end of `npm run build`: a compressed copy beside each built file       | you                                 |
+| `web/test/service.ts`          | the service as cargo built it, started for a test of the app               | you                                 |
+| `web/test/caller.ts`           | who a test of the app calls the service as: here, nobody in particular     | you                                 |
+| `web/test/service.test.ts`     | that starting it says what to do, and does not wait, where it is not built | you                                 |
+| `web/test/web.test.tsx`        | the app in a browser's document, against the real service                  | you                                 |
+| `web/test/in-one.test.tsx`     | the real service as the whole site: serving an app, and asked under `/api` | you                                 |
+| `web/package.json`             | the app's packages, and its scripts                                        | you                                 |
+| `Dockerfile`                   | the project as one image: the program, its migrations and the built app    | you                                 |
+| `compose.yaml`                 | that image beside a real Postgres, migrations as their own step            | you                                 |
+| `.github/workflows/ci.yml`     | each half checked, known vulnerabilities in each, the image                | you                                 |
+| `deploy/kubernetes/`           | the project on a cluster: a base, and an overlay per place                 | you                                 |
+| `deploy/terraform/aws/`        | a cluster, a Postgres and a registry on AWS, for that base                 | you                                 |
 
 `cargo test` writes to every resource, including ones you add later. Each resource is
 generated with an example of itself (`src/resources/<name>/example.rs`: a body to create a
@@ -214,7 +215,14 @@ Code of your own goes in a file beside a generated one, and not in it. formation
 what it wrote in `.formation/manifest.json`: syncing again regenerates the files you have
 not touched and refuses, writing nothing, if you have edited one it would change
 (`--force` overwrites). Generated Rust is laid out by `rustfmt`, the way `cargo fmt` lays
-it out, so formatting the project does not count as editing it.
+it out, so formatting the project does not count as editing it. Commit the
+manifest.
+
+`formation upgrade` brings these files up to a newer formation and keeps your changes: it
+says of each file what it did, and leaves for you what it could not put together. What it
+merges against next time is in `.formation/merged-from.json` once a file has been merged.
+Commit that too: without it the next upgrade merges against an older version, and asks
+again about what you have settled.
 
 ## Changing it
 
@@ -260,7 +268,9 @@ no place in a folder of Rust, so it is given one of its own. `web/src/web/pages.
 regenerated on every sync and lists a page for each resource that can be listed, in the
 config's order. `web/src/web/App.tsx` is yours: it draws the bar and a navigation tab for
 each page, and shows the page the address names. A page you write yourself goes in
-`App.tsx`, beside the generated ones, not in `pages.tsx`.
+`App.tsx`, beside the generated ones, not in `pages.tsx`. For such a page
+`web/src/web/resource-map.tsx`, generated with it, holds each resource's form, details and
+client by name.
 
 **What it looks like is in the config as well.** `"theme"` under `"web"` is a few
 tokens, each of which may be left out: `mode` (`light`, `dark` or `system`), `primary` and

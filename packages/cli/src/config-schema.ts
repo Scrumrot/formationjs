@@ -16,7 +16,7 @@ import type {
   SERVER_KEYS,
   WEB_KEYS,
 } from "@formationjs/project";
-import { CONFIG_FILE, DEFAULT_OUT, NO_AUTH } from "@formationjs/project";
+import { CONFIG_FILE, DEFAULT_OUT, DETAILS_BLANK, NO_AUTH, WAKES } from "@formationjs/project";
 import {
   apiClientIds,
   apiClients,
@@ -323,6 +323,12 @@ const LAYOUT: Readonly<Record<(typeof LAYOUT_KEYS)[number], ConfigSchema>> = {
     "The top-level fields one record read on its own shows, in order. One not named is not shown. Left out, every field is, in the form's sections.",
     { minItems: 1 },
   ),
+  detailsBlank: {
+    description:
+      'Whether one record read on its own shows a field that holds nothing: "show" says it is not set, and "hide" leaves the field out, its name with it. It is for the whole record. Left out, it is "show".',
+    type: "string",
+    enum: DETAILS_BLANK,
+  },
 };
 
 /**
@@ -377,6 +383,10 @@ const RESOURCE: Readonly<Record<(typeof RESOURCE_KEYS)[number], ConfigSchema>> =
       'Whether a caller may follow the list: be sent its records on one connection, and then each new one as it is made. Left out, or false, no route offers it. The list has to be in the order its records were made (a required, read-only date and time such as "createdAt"), and "api" has to be hono, express or fastify.',
     type: "boolean",
   },
+  wake: oneOf(
+    'Whether a record this process stored ends the wait of whoever follows the list, so that they are sent it within about a tenth of a second and not at their next turn, which comes every two seconds. Only beside "follow": true. Left out, it is settled by what the list hides: a list that keeps no record from anybody who may list it ("records" has no "read", or "all") is woken, and one whose "records" keep some from some callers is not, so that a write there makes nobody look. "never": the list is not woken, whatever it hides. "shows-writes": it is woken also where records are hidden. A caller who is not given a record that was written is sent nothing for it, and can tell from when their own next record or comment comes that something was written, and about when. Never what, by whom or for whom. Every run says so. Several processes change none of this: a wake is within one process.',
+    WAKES,
+  ),
   layout: {
     description:
       'Where the resource\'s fields go: the sections of its form, the fields the form is given and does not ask for, the columns of its table, and what one record read on its own shows. Top-level fields only, by name. It needs a "web" section that writes what it lays out.',

@@ -6,6 +6,7 @@ import { section, table, tableKey, union, when } from "./emit.js";
 import { OF_GIVEN, givenOf } from "./given.js";
 import type { StateNames } from "./names.js";
 import { SUBMIT_ISSUE_TYPE, SUBMIT_OUTCOME_TYPE } from "./names.js";
+import { STILL, STILL_TYPE } from "./submits.js";
 import type { Usage } from "./usage.js";
 import type { BlankPolicy } from "./values.js";
 import { CONTROL_KINDS } from "./usage.js";
@@ -541,8 +542,17 @@ export type FormHandle = Readonly<{
   edited: boolean;
   /** An error that belongs to no single field. */
   error: string | undefined;
+  /**
+   * \`${STILL}\` answers whether the form still holds what was sent: it has not been
+   * reset since, and nothing in it is other than it was. Ask it before
+   * emptying the form after a save. The form may be on something else by then,
+   * or somebody may have typed on, and that is not what was saved.
+   *
+   * What the handler answers with is shown only while the form has not been
+   * reset since the submit. After a reset it would be about something else.
+   */
   handleSubmit: (
-    onValid: (data: ${names.dataType}) => ${SUBMIT_OUTCOME_TYPE} | Promise<${SUBMIT_OUTCOME_TYPE}>,
+    onValid: (data: ${names.dataType}, ${STILL}: ${STILL_TYPE}) => ${SUBMIT_OUTCOME_TYPE} | Promise<${SUBMIT_OUTCOME_TYPE}>,
   ) => (event: Readonly<{ preventDefault: () => void }>) => void;
   /**
    * Back to a blank form, or to the values given: \`reset(${names.valuesFrom}(record))\`
