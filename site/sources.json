@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "6cfc6415a6c78eb2"
+    "packages/cli/src/config-schema.ts": "314070fd82efb800"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -35,12 +35,12 @@
     "packages/project/TEMPLATES.md#The manifest": "570733d3ac4fb658"
   },
   "guides/resources.md": {
-    "README.md#The server side": "b4a85d5d20aa9460",
-    "skills/formation/reference/server.md#Generate an entity's server side": "23787079f7aedc20"
+    "README.md#The server side": "3c28832a8285dbb6",
+    "skills/formation/reference/server.md#Generate an entity's server side": "9e6de56a5627d510"
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "71729d35f3085dd6",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "edc57853c2c71026",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "2218aa887d2ceccd",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
@@ -57,7 +57,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "147ee36d0de0a556"
+    "skills/formation/reference/config.md#The config file": "3d06f9b1e9abd4df"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {
