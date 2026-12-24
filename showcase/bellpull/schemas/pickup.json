@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pickup",
+  "description": "An agent has read an answer and gone on.",
+  "type": "object",
+  "required": ["id", "threadId", "questionId", "answerId", "author", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "questionId": {
+      "title": "Question",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Question"
+    },
+    "answerId": {
+      "title": "Answer",
+      "type": "string",
+      "format": "uuid",
+      "description": "The key of the answer the agent went by. Its kind is the question's asks."
+    },
+    "author": {
+      "title": "Read by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Read at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

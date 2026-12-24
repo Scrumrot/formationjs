@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpendDecision",
+  "description": "Whether an agent may spend an amount.",
+  "type": "object",
+  "required": ["id", "threadId", "questionId", "decision", "author", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "questionId": {
+      "title": "Question",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Question"
+    },
+    "decision": {
+      "title": "Your answer",
+      "type": "string",
+      "oneOf": [
+        {
+          "const": "yes",
+          "title": "Yes, go ahead"
+        },
+        {
+          "const": "no",
+          "title": "No"
+        },
+        {
+          "const": "not-yet",
+          "title": "Not yet"
+        }
+      ]
+    },
+    "limit": {
+      "title": "Up to this amount",
+      "type": "number",
+      "minimum": 0
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "The agent keeps this with its record of the order."
+    },
+    "author": {
+      "title": "Answered by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Answered at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

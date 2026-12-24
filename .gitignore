@@ -10,6 +10,18 @@ coverage/
 
 # Scratch output from running the generator against fixtures locally.
 .formation/
+# But a showcase app keeps its record of what sync wrote. Without it a fresh
+# clone cannot tell a file the generator changed from one a person did, and
+# sync refuses. (A folder that is ignored whole cannot have a file let back
+# in, so the folder is let in and what is in it is not.)
+!/showcase/*/.formation/
+/showcase/*/.formation/*
+!/showcase/*/.formation/manifest.json
+# And the template's own text of each file an upgrade merged, which the next
+# upgrade merges from.
+!/showcase/*/.formation/merged-from.json
+# The copy `pnpm showcase` runs the app in.
+/showcase/*/.demo/
 /tmp/
 
 # Worktrees an agent works in: whole checkouts, which the format check would

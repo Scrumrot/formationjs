@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Question",
+  "description": "Something an agent needs from a person before it can go on.",
+  "type": "object",
+  "required": ["id", "threadId", "asks", "title", "author", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "asks": {
+      "type": "string",
+      "pattern": "^[a-z][a-z-]*$",
+      "maxLength": 64,
+      "description": "The kind of answer needed, by the path it is posted to: spend-decisions."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "details": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "facts": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "required": ["name", "value"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "author": {
+      "title": "Asked by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Asked at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

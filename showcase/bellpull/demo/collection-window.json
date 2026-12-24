@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CollectionWindow",
+  "description": "When a driver may come, and how they get in.",
+  "type": "object",
+  "required": ["id", "threadId", "questionId", "day", "earliest", "latest", "author", "createdAt"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "questionId": {
+      "title": "Question",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Question"
+    },
+    "day": { "type": "string", "format": "date" },
+    "earliest": {
+      "minLength": 1,
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+      "description": "Such as 09:00."
+    },
+    "latest": {
+      "minLength": 1,
+      "type": "string",
+      "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+      "description": "Such as 11:00."
+    },
+    "gateCode": { "type": "string", "maxLength": 20 },
+    "author": {
+      "title": "Answered by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Answered at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

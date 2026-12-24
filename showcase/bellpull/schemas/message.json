@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Message",
+  "description": "Something said in a thread.",
+  "type": "object",
+  "required": ["id", "threadId", "text", "author", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "threadId": {
+      "title": "Thread",
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Thread"
+    },
+    "text": {
+      "title": "Message",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "author": {
+      "title": "From",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Sent at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Thread",
+  "description": "One piece of work, and who may see it.",
+  "type": "object",
+  "required": ["id", "subject", "members", "owner", "createdAt"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "readOnly": true
+    },
+    "subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "members": {
+      "title": "Who is in it",
+      "description": "Sign-in names. Whoever opens the thread is added.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 20
+    },
+    "owner": {
+      "title": "Started by",
+      "type": "string",
+      "readOnly": true,
+      "x-formation-caller": "creator"
+    },
+    "createdAt": {
+      "title": "Started at",
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

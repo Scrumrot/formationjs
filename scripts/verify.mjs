@@ -53,6 +53,7 @@ const STEPS = [
   "golden:forms",
   "golden:server",
   "golden:app",
+  "showcase:check",
 ];
 
 /** The steps that compile Rust, which `--no-rust` leaves out for a machine with no cargo. */
@@ -60,7 +61,8 @@ const RUST_STEPS = ["golden:app:rust", "golden:rust"];
 
 // What each step writes that is committed: the paths CI's "are up to date"
 // checks name, by the step that regenerates them. A step that is not here
-// writes nothing that is kept.
+// writes nothing that is kept: `showcase:check` looks at what a sync would
+// write and does not write it, so there it is a failure and not a listing.
 const GENERATED = {
   "golden:forms": ["examples/golden/src/generated"],
   "golden:server": [
