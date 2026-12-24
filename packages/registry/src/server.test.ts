@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveServer } from "./server.js";
+import { graphIds, graphs, resolveServer } from "./server.js";
 
 const messages = (selection: Parameters<typeof resolveServer>[0]): readonly string[] => {
   const resolution = resolveServer(selection);
@@ -118,6 +118,47 @@ describe("resolving the server half of a stack", () => {
     });
     expect(messages({ api: "hono", auth: "saml" })).toEqual([
       'Unknown auth "saml". Known: none, oidc, client-certificate.',
+    ]);
+  });
+
+  it("names a second surface, and takes only the word that means there is none", () => {
+    // No graph asked for and no graph by saying nothing are one stack, as
+    // open routes are: nothing downstream asks the question two ways, and a
+    // project that says "none" is generated as one that says nothing.
+    expect(resolveServer({ api: "hono", graphql: "none" })).toEqual(resolveServer({ api: "hono" }));
+    expect(resolveServer({ api: "axum", database: "postgres", graphql: "none" })).toEqual(
+      resolveServer({ api: "axum", database: "postgres" }),
+    );
+    // The two words that would serve one are listed and not built. Each is
+    // refused in the words every planned option is refused in, whatever the
+    // framework beside it.
+    expect(
+      (["hono", "express", "fastify", "axum"] as const).map((api) =>
+        messages({ api, graphql: "graph" }),
+      ),
+    ).toEqual(
+      Array.from({ length: 4 }, () => [
+        'graphql "graph" is on the roadmap but not implemented yet.',
+      ]),
+    );
+    expect(messages({ api: "hono", graphql: "subgraph" })).toEqual([
+      'graphql "subgraph" is on the roadmap but not implemented yet.',
+    ]);
+    expect(messages({ api: "hono", graphql: "/graphql" })).toEqual([
+      'Unknown graphql "/graphql". Known: none, graph, subgraph.',
+    ]);
+    // "none" is no reason to generate anything, so alone it is nothing asked.
+    expect(messages({ graphql: "none" })).toEqual([
+      "Nothing to generate: pass --api (hono, express, fastify, axum), --db (postgres, sqlite, mysql), or both.",
+    ]);
+  });
+
+  it("lists every graph with the frameworks it is built for, and none is built for any yet", () => {
+    expect(graphIds).toEqual(["none", "graph", "subgraph"]);
+    expect(graphIds.map((id) => [id, graphs[id].status, graphs[id].frameworks])).toEqual([
+      ["none", "available", []],
+      ["graph", "planned", []],
+      ["subgraph", "planned", []],
     ]);
   });
 });

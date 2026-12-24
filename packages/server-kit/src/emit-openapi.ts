@@ -449,9 +449,15 @@ const rowIssueSchema: Json = {
  * Named, and not left to be found out: a client that follows `next` to read a
  * whole list would stop after one page of such an order and take it for all.
  */
-const offsetOnlyNames = (resource: Resource): string | undefined => {
+const offsetOnlyNames = (
+  resource: Resource,
+  offered: (name: string) => boolean,
+): string | undefined => {
   const orders = cursorOrders(resource);
-  const names = orders.kind === "some" ? orders.byOffset.map(({ name }) => `\`${name}\``) : [];
+  const names =
+    orders.kind === "some"
+      ? orders.byOffset.filter(({ name }) => offered(name)).map(({ name }) => `\`${name}\``)
+      : [];
 
   return names.length === 0
     ? undefined
@@ -463,11 +469,18 @@ const offsetOnlyNames = (resource: Resource): string | undefined => {
 /**
  * What the description of `next`, of `after` and of `sort` each say of the
  * orders that have no cursor, where there are any: the same fields, named.
+ *
+ * `offered` is for a second surface over the same list, which says the same
+ * of it in the same words (the GraphQL schema). Such a surface may not offer
+ * every sort the routes do, and a description that named a sort nobody can
+ * ask for there would send a reader looking for it. Left out, every sort is
+ * named, which is what the routes offer.
  */
-const offsetOnlyNotes = (
+export const offsetOnlyNotes = (
   resource: Resource,
+  offered: (name: string) => boolean = () => true,
 ): Readonly<{ next: string; after: string; sort: string }> => {
-  const names = offsetOnlyNames(resource);
+  const names = offsetOnlyNames(resource, offered);
 
   return names === undefined
     ? { next: "", after: "", sort: "" }

@@ -162,7 +162,7 @@ describe("reading the config", () => {
     expect(problems({ server: { databse: "postgres" }, resources: [] })).toEqual([
       [
         "server.databse",
-        'Unknown key "databse". Known here: api, db, client, auth, out, app, migrations, openapi, logs, audit, imports.',
+        'Unknown key "databse". Known here: api, db, client, auth, out, app, migrations, openapi, logs, audit, imports, graphql.',
       ],
     ]);
   });
@@ -408,6 +408,33 @@ describe("writing the config", () => {
       "imports",
     ]);
     expect(serializeConfig(config({ server: { api: "hono" } }))).not.toContain("imports");
+  });
+
+  it('keeps "graphql" where a project has it, last, and gives none to a project that does not', () => {
+    const written = serializeConfig(
+      config({ server: { graphql: "none", imports: "js", api: "hono" }, resources: [] }),
+    );
+
+    expect(Object.keys((JSON.parse(written) as { server: object }).server)).toEqual([
+      "api",
+      "out",
+      "imports",
+      "graphql",
+    ]);
+    // A word, kept as it was written. Which words there are is the
+    // registry's to say, where the project is generated: a word it does not
+    // know is read here like any other.
+    expect(config(written).server.graphql).toBe("none");
+    expect(config({ server: { api: "hono", graphql: "graph" } }).server.graphql).toBe("graph");
+    // Never written for a project that did not say it: a default written
+    // back would be a line in every config there is.
+    expect(serializeConfig(config({ server: { api: "hono" } }))).not.toContain("graphql");
+    expect(problems({ server: { graphql: true } })).toEqual([
+      ["server.graphql", expect.stringContaining('"graphql"')],
+    ]);
+    expect(problems({ server: { graphql: "" } })).toEqual([
+      ["server.graphql", expect.stringContaining('"graphql"')],
+    ]);
   });
 });
 

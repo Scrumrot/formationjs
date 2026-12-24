@@ -120,6 +120,19 @@ export type DiagnosticCode =
   // A note, beside a form that was written: the fields its layout names in no
   // section, which are drawn after the sections and never dropped.
   | "project/layout-unplaced"
+  // GraphQL: a project's resources as one schema, beside the routes. The
+  // first two stop it: two things of one name, and a schema with nothing to
+  // ask for. The rest are said beside a schema that was written, and are
+  // what it does not say that the routes do: a field, a whole resource, a
+  // choice held as plain text or a number, something a list is narrowed or
+  // sorted by, and the record a field points at.
+  | "graphql/name-taken"
+  | "graphql/nothing-to-ask"
+  | "graphql/field-left-out"
+  | "graphql/resource-left-out"
+  | "graphql/enum-as-text"
+  | "graphql/argument-left-out"
+  | "graphql/reference-unnamed"
   // Migration: from the tables a database has to the ones the schemas describe
   | "migration/destructive"
   | "migration/not-attempted"

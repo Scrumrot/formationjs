@@ -26,6 +26,8 @@ import {
   auths,
   databaseIds,
   databases,
+  graphIds,
+  graphs,
   schemaLibraries,
   schemaLibraryIds,
   stateLibraries,
@@ -138,6 +140,9 @@ const stateChoices: readonly string[] = available(stateLibraryIds, stateLibrarie
   stateLibraries[id].frameworks.includes("react"),
 );
 
+/** What "graphql" says when the routes are the one surface: the same as saying nothing. */
+const NO_GRAPH = "none";
+
 // A `default` is stated only where writing it down is the same as leaving the
 // key out, in every project. "logs" and "audit" each mean something when left
 // out and state none: "logs" is refused in a TypeScript project and "audit"
@@ -183,6 +188,14 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
   imports: oneOf(
     'What a relative import in a generated TypeScript file ends in: "js" for a project TypeScript checks with "module": "NodeNext", "ts" for one Node runs unbuilt. Left out, nothing, as a bundler\'s project writes them.',
     IMPORT_ENDINGS,
+  ),
+  // The words the registry lists as available, like every choice above. So
+  // "graph" and "subgraph" are not offered while they are planned: an editor
+  // that completed one would complete a config `sync` refuses.
+  graphql: oneOf(
+    'A second surface over the same resources, beside the routes: GraphQL. Left out, it is "none", and nothing is written for it. A surface that serves a schema is planned and not built yet, so "none" is the one word taken today.',
+    available(graphIds, graphs),
+    { default: NO_GRAPH },
   ),
 };
 

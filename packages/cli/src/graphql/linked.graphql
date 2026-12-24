@@ -1,0 +1,283 @@
+"A team, which members belong to. It has no key of its own, so the server gives it one."
+type Team {
+  id: ID!
+  name: String!
+}
+
+"A page of teams."
+type TeamPage {
+  items: [Team!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `name`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input TeamNameFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of teams is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input TeamFilter {
+  name: TeamNameFilter
+}
+
+enum TeamSortField {
+  id
+  name
+}
+
+"What a list of teams is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input TeamSort {
+  by: TeamSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+"A door badge, known by the code printed on it: a key that is text, and the client's to choose."
+type Badge {
+  code: ID!
+  colour: String
+}
+
+"A page of badges."
+type BadgePage {
+  items: [Badge!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+}
+
+input BadgeCodeFilter {
+  "Exactly this value."
+  is: ID
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+input BadgeColourFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+"What a list of badges is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input BadgeFilter {
+  code: BadgeCodeFilter
+  colour: BadgeColourFilter
+}
+
+enum BadgeSortField {
+  code
+  colour
+}
+
+"What a list of badges is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input BadgeSort {
+  by: BadgeSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+"A desk, known by its number: a key that is a whole number."
+type Desk {
+  "A whole number."
+  number: Float!
+  "A whole number."
+  floor: Float
+}
+
+"A page of desks."
+type DeskPage {
+  items: [Desk!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in."
+  next: String
+}
+
+input DeskNumberFilter {
+  "Exactly this value."
+  is: Float
+  "This, or anything after it."
+  from: Float
+  "This, or anything before it."
+  to: Float
+}
+
+input DeskFloorFilter {
+  "Exactly this value."
+  is: Float
+  "This, or anything after it."
+  from: Float
+  "This, or anything before it."
+  to: Float
+}
+
+"What a list of desks is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input DeskFilter {
+  number: DeskNumberFilter
+  floor: DeskFloorFilter
+}
+
+enum DeskSortField {
+  number
+  floor
+}
+
+"What a list of desks is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input DeskSort {
+  by: DeskSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Member {
+  id: ID!
+  name: String!
+  teamId: ID!
+  "The team that \"teamId\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
+  team: Team
+  "The member who shows this one around."
+  mentorId: ID
+  "The member that \"mentorId\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
+  mentor: Member
+  badgeCode: ID
+  "The badge that \"badgeCode\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
+  badgeCodeRecord: Badge
+  "A whole number."
+  deskNumber: Float
+  "The desk that \"deskNumber\" points at. Null where it points at none, and where the one it points at is not the caller's to read."
+  deskNumberRecord: Desk
+}
+
+"A page of members."
+type MemberPage {
+  items: [Member!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `name` or `badgeCode`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input MemberNameFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+input MemberTeamIdFilter {
+  "Exactly this value."
+  is: ID
+}
+
+input MemberMentorIdFilter {
+  "Exactly this value."
+  is: ID
+}
+
+input MemberBadgeCodeFilter {
+  "Exactly this value."
+  is: ID
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+input MemberDeskNumberFilter {
+  "Exactly this value."
+  is: Float
+  "This, or anything after it."
+  from: Float
+  "This, or anything before it."
+  to: Float
+}
+
+"What a list of members is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input MemberFilter {
+  name: MemberNameFilter
+  teamId: MemberTeamIdFilter
+  mentorId: MemberMentorIdFilter
+  badgeCode: MemberBadgeCodeFilter
+  deskNumber: MemberDeskNumberFilter
+}
+
+enum MemberSortField {
+  id
+  name
+  teamId
+  mentorId
+  badgeCode
+  deskNumber
+}
+
+"What a list of members is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input MemberSort {
+  by: MemberSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Query {
+  "One team, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  team(id: ID!): Team
+  "A page of the teams the caller may list."
+  teams(
+    "Which teams. Left out, all the caller may list."
+    filter: TeamFilter
+    "What to put them in order of. Left out, the list is in its own order. By `name` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: TeamSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `name`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): TeamPage
+  "One badge, by its code. Null where there is none of that key, and where there is one that is not the caller's to read."
+  badge(id: ID!): Badge
+  "A page of the badges the caller may list."
+  badges(
+    "Which badges. Left out, all the caller may list."
+    filter: BadgeFilter
+    "What to put them in order of. Left out, the list is in its own order."
+    sort: BadgeSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip, which is the one way to say where a page starts: this list has no cursor."
+    offset: Int
+  ): BadgePage
+  "One desk, by its number. Null where there is none of that key, and where there is one that is not the caller's to read."
+  desk(id: ID!): Desk
+  "A page of the desks the caller may list."
+  desks(
+    "Which desks. Left out, all the caller may list."
+    filter: DeskFilter
+    "What to put them in order of. Left out, the list is in its own order."
+    sort: DeskSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came."
+    after: String
+  ): DeskPage
+  "One member, by its id. Null where there is none of that key, and where there is one that is not the caller's to read."
+  member(id: ID!): Member
+  "A page of the members the caller may list."
+  members(
+    "Which members. Left out, all the caller may list."
+    filter: MemberFilter
+    "What to put them in order of. Left out, the list is in its own order. By `name` or `badgeCode` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: MemberSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `name` or `badgeCode`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): MemberPage
+}

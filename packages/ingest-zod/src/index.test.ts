@@ -208,29 +208,83 @@ describe("the record a field of a Zod schema points at", () => {
   });
 });
 
+// A schema written for the length of a test into a directory git ignores,
+// inside the golden project because that is where `zod` resolves from: the
+// fixtures there are that project's own resources, and what is read here is
+// not in one of them. Each caller names its own directory, since two tests of
+// one file may be in it at once.
+const inScratch = async <T>(
+  name: string,
+  source: string,
+  body: (file: string) => Promise<T>,
+): Promise<T> => {
+  const scratch = fileURLToPath(
+    new URL(`../../../examples/golden-api/.formation/${name}-test-${process.pid}`, import.meta.url),
+  );
+
+  await mkdir(scratch, { recursive: true });
+  await writeFile(join(scratch, "message.ts"), source, "utf8");
+
+  try {
+    return await body(join(scratch, "message.ts"));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+};
+
+describe("a list of a Zod schema whose items may be null", () => {
+  const source = [
+    'import { z } from "zod";',
+    "",
+    "export const Message = z.object({",
+    "  tags: z.array(z.string().nullable()),",
+    "  names: z.array(z.string()),",
+    "  inner: z.object({ marks: z.array(z.number().nullable()) }),",
+    // The list may be null, and no item of it.
+    "  kept: z.array(z.string()).nullable(),",
+    "});",
+    "",
+  ].join("\n");
+
+  it("is carried, so that what reads stored records knows one may hold a null", () =>
+    inScratch("items", source, async (file) => {
+      const read = await fromZodModule(file);
+
+      if (read.kind === "failed") {
+        throw new Error(read.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+      }
+
+      const { form, askValidator } = read.value;
+      const inner = fieldOf(form, "inner").shape;
+
+      expect(fieldOf(form, "tags").shape).toEqual({
+        kind: "array",
+        of: { kind: "string" },
+        nullableItems: true,
+      });
+      expect(fieldOf(form, "names").shape).toEqual({ kind: "array", of: { kind: "string" } });
+      expect(inner.kind === "object" && inner.fields[0]?.shape).toEqual({
+        kind: "array",
+        of: { kind: "number", integer: false },
+        nullableItems: true,
+      });
+      expect(fieldOf(form, "kept")).toMatchObject({
+        nullable: true,
+        shape: { kind: "array", of: { kind: "string" } },
+      });
+      expect("nullableItems" in fieldOf(form, "kept").shape).toBe(false);
+      // Why it has to be carried: the schema a project keeps is the validator
+      // its handlers run, and it takes such a record.
+      expect(
+        askValidator({ tags: ["x", null], names: ["a"], inner: { marks: [null] }, kept: null }),
+      ).toEqual([]);
+      expect(
+        askValidator({ tags: [], names: [null], inner: { marks: [] }, kept: [] }),
+      ).toHaveLength(1);
+    }));
+});
+
 describe("which caller the server writes into a field of a Zod schema", () => {
-  // Written for the length of a test into a directory git ignores, inside the
-  // golden project because that is where `zod` resolves from: the fixtures
-  // there are that project's own resources, and a schema with this keyword is
-  // not one any project can generate from yet.
-  const inScratch = async <T>(source: string, body: (file: string) => Promise<T>): Promise<T> => {
-    const scratch = fileURLToPath(
-      new URL(
-        `../../../examples/golden-api/.formation/caller-test-${process.pid}`,
-        import.meta.url,
-      ),
-    );
-
-    await mkdir(scratch, { recursive: true });
-    await writeFile(join(scratch, "message.ts"), source, "utf8");
-
-    try {
-      return await body(join(scratch, "message.ts"));
-    } finally {
-      await rm(scratch, { recursive: true, force: true });
-    }
-  };
-
   const message = (word: string): string =>
     [
       'import { z } from "zod";',
@@ -247,7 +301,7 @@ describe("which caller the server writes into a field of a Zod schema", () => {
     ].join("\n");
 
   it("is read from its metadata, beside the record another field points at", () =>
-    inScratch(message('"creator"'), async (file) => {
+    inScratch("caller", message('"creator"'), async (file) => {
       const read = await fromZodModule(file);
 
       if (read.kind === "failed") {
@@ -274,7 +328,7 @@ describe("which caller the server writes into a field of a Zod schema", () => {
     }));
 
   it("is refused where it is a word nothing reads, as it is in a document", () =>
-    inScratch(message('"owner"'), async (file) => {
+    inScratch("caller", message('"owner"'), async (file) => {
       const read = await fromZodModule(file);
 
       expect(read.kind).toBe("failed");

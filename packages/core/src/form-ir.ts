@@ -93,6 +93,20 @@ export type FieldShape =
       of: FieldShape;
       min?: Constraint<number>;
       max?: Constraint<number>;
+      /**
+       * The schema says an item may be null: `z.array(z.string().nullable())`,
+       * `items: { type: ["string", "null"] }`. Only `true` is carried.
+       *
+       * Whether a field may be null is said of the field (`FieldNode.nullable`),
+       * and an item is no field, so it is said here. Nothing drawn or
+       * generated from a list changes for it: rows are non-null, and a
+       * validator written from the IR refuses a null item. It is for what
+       * reads records somebody else's validator let in. A project that keeps
+       * its own Zod schema stores such an item, and a reader that promised
+       * there was none (a GraphQL `[String!]`) would fail the whole answer
+       * for one record that holds one.
+       */
+      nullableItems?: boolean;
     }>
   | Readonly<{ kind: "object"; fields: readonly FieldNode[] }>
   | Readonly<{

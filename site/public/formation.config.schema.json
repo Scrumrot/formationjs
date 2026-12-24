@@ -96,6 +96,14 @@
             "js",
             "ts"
           ]
+        },
+        "graphql": {
+          "description": "A second surface over the same resources, beside the routes: GraphQL. Left out, it is \"none\", and nothing is written for it. A surface that serves a schema is planned and not built yet, so \"none\" is the one word taken today.",
+          "type": "string",
+          "enum": [
+            "none"
+          ],
+          "default": "none"
         }
       }
     },

@@ -1,0 +1,148 @@
+"A point in time, as the text the routes send: 2026-12-24T09:30:00.000Z."
+scalar DateTime
+
+type Notice {
+  id: ID!
+  text: String!
+  createdAt: DateTime!
+  insertedAt: DateTime
+}
+
+"A page of notices."
+type NoticePage {
+  items: [Notice!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in. Never under a `sort` by `text`, which has no cursor: there a page says nothing of what follows it, and `total` says how far the list goes."
+  next: String
+}
+
+input NoticeTextFilter {
+  "Exactly this value."
+  is: String
+  "Text that holds this, anywhere in it. The letters A to Z match in either case."
+  contains: String
+}
+
+input NoticeCreatedAtFilter {
+  "This, or anything after it."
+  from: DateTime
+  "This, or anything before it."
+  to: DateTime
+}
+
+input NoticeInsertedAtFilter {
+  "This, or anything after it."
+  from: DateTime
+  "This, or anything before it."
+  to: DateTime
+}
+
+"What a list of notices is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input NoticeFilter {
+  text: NoticeTextFilter
+  createdAt: NoticeCreatedAtFilter
+  insertedAt: NoticeInsertedAtFilter
+}
+
+enum NoticeSortField {
+  id
+  text
+  createdAt
+  insertedAt
+}
+
+"What a list of notices is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input NoticeSort {
+  by: NoticeSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Reading {
+  "A whole number."
+  number: Float!
+  createdAt: DateTime!
+  celsius: Float
+}
+
+"A page of readings."
+type ReadingPage {
+  items: [Reading!]!
+  "How many there are in all, so a caller can page."
+  total: Int!
+  "A cursor for the page after this one, to be sent back as `after`. There exactly when at least one more follows this page in the order the list is in."
+  next: String
+}
+
+input ReadingNumberFilter {
+  "Exactly this value."
+  is: Float
+  "This, or anything after it."
+  from: Float
+  "This, or anything before it."
+  to: Float
+}
+
+input ReadingCreatedAtFilter {
+  "This, or anything after it."
+  from: DateTime
+  "This, or anything before it."
+  to: DateTime
+}
+
+input ReadingCelsiusFilter {
+  "This, or anything after it."
+  from: Float
+  "This, or anything before it."
+  to: Float
+}
+
+"What a list of readings is narrowed to: the ones that hold all of what is given. A field given with nothing in it is refused, since it would narrow nothing."
+input ReadingFilter {
+  number: ReadingNumberFilter
+  createdAt: ReadingCreatedAtFilter
+  celsius: ReadingCelsiusFilter
+}
+
+enum ReadingSortField {
+  number
+  createdAt
+  celsius
+}
+
+"What a list of readings is put in order of. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way."
+input ReadingSort {
+  by: ReadingSortField!
+  "The largest first. Left out, the smallest first."
+  descending: Boolean = false
+}
+
+type Query {
+  "A page of the notices the caller may list."
+  notices(
+    "Which notices. Left out, all the caller may list."
+    filter: NoticeFilter
+    "What to put them in order of. Left out, the list is in its own order. By `text` the list has no cursor, since a cursor holds the value and text with no maximum length, or one over 256 characters, would make it too long to send back: such a list is read on by `offset`."
+    sort: NoticeSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came. Refused under a `sort` by `text`: no page in that order gives a cursor, and it is read on by `offset`."
+    after: String
+  ): NoticePage
+  "A page of the readings the caller may list."
+  readings(
+    "Which readings. Left out, all the caller may list."
+    filter: ReadingFilter
+    "What to put them in order of. Left out, the list is in its own order."
+    sort: ReadingSort
+    "How many to return: 50 where left out, and 200 at most."
+    limit: Int
+    "How many to skip. Not with `after`, which is another way to say where a page starts."
+    offset: Int
+    "Where to read on from: the `next` a page of this list answered, handed back as it came."
+    after: String
+  ): ReadingPage
+}

@@ -1276,17 +1276,64 @@ question the registry already asks, and is listed there as `planned` before it i
   from the Resource IR, a query for one record and for a list with the filters, the sort
   and the cursor a list has, a mutation for each write, and a field that follows a
   reference to the record it points at, which the routes have no way to ask for. The
-  resolvers call the repositories the handlers call, so `access` and `records` are asked
-  in one place and answer the same on both surfaces. Federated is the step after: the
-  schema says which types a service owns and by what key (the resource's own), and
-  resolves one of its records from that key, so that a gateway can join the services of
-  several projects into one graph. It is not another answer to a question the registry
-  asks today: the registry has no seam for a second surface, and gains one with this.
-  The first step is reading, as with Spacetime: which server library (a dependency,
-  named to the owner before it is added), what a 422 with its issues by path and a
-  record that is not the caller's become among GraphQL's errors, how a query's depth and
-  cost are bounded where a request body's size is today, and whether the Rust service
-  gets it with the TypeScript one or after. Not begun.
+  resolvers call the generated handlers, the ones the routes call, and not the
+  repositories. Who may ask (`access`), what a request has to be, what may be written and
+  the entry put on record (`audit`) are all decided in the handlers, and only which
+  records a caller is given (`records`) is in a repository's statements. So a resolver
+  that went to a repository would answer without most of the rules, and one that calls a
+  handler has the access rules, the record rules and the audit of the routes, decided in
+  one place for both surfaces. Federated is the step after: the schema says which types
+  a service owns and by what key (the resource's own), and resolves one of its records
+  from that key, so that a gateway can join the services of several projects into one
+  graph.
+
+  The reading is done, and what it settled: no server library, since each reads a
+  request's body and headers itself, which is where this repository's own rules live. One
+  dependency, `graphql` (the reference implementation, `^16.15.0`), in the projects that
+  turn the surface on: the owner handed the yes for dependencies to the lead on
+  2026-12-23, and the lead has said yes to this one on one condition, that
+  `pnpm check:advisories` passes on that floor on the day it is added, which is with the
+  slice that serves and not before. This slice installs nothing. A problem is an error
+  with the routes' own words under `extensions`, and a record that is not the caller's is
+  `null`, as it is a 404 on the routes. A query's depth and cost have fixed limits, and
+  introspection is off. The pages stay on the routes. Rust comes after TypeScript.
+
+  Built, the first slice: the schema as text, and the key that names the surface.
+  `graphSchemaOf` and `graphSchemaText` in `server-kit` make a project's resources into a
+  GraphQL schema document with nothing that runs and no dependency. Reads only: one
+  record, a list with the filters, the sort and the cursor the routes give it, and the
+  record a reference points at. Where a list has a cursor under some sorts and none under
+  others, `next`, `after` and `sort` say which, in the routes' own words. What GraphQL
+  cannot say is left out and reported, never approximated: a field whose name is no
+  GraphQL name, a value that may be one of several shapes, a file. A field added to a
+  schema later breaks no client, and a field whose type was a guess would break them the
+  day the guess was put right. A choice is an `enum` only where every option is a GraphQL
+  name, and its plain type with the options in its description otherwise. A whole number
+  is `Int` only where its bounds fit 32 bits, which is where its column is `integer`. An
+  item of a list is never null but where its schema says one may be (`nullableItems` on a
+  list in the FormIR, set where a schema is read): a project that keeps its own Zod schema
+  stores such an item, and one null in a list typed `[String!]` would fail the whole page
+  it is in. Two names that meet stop the run where both are a resource's own: its type,
+  its page, its filter, its sort, a field it is asked by where it has that handler, or a
+  name GraphQL keeps. A nested value, a choice or one field's filter whose name is taken
+  is left out, or held as text, and reported; where two of those would have had one name
+  neither has it, and each is told of the other. The registry has the seam it lacked:
+  `graphs`, with `none`, and with `graph` and `subgraph` listed as `planned`. `"graphql"`
+  under `server` in `formation.config.json` takes `"none"` today and is refused with
+  either of the others in the registry's words, so no project is written a schema yet.
+  `laws/surfaces.test.ts` holds the schema for projects made at random: the text is
+  GraphQL, each name is defined once and each type named is one there is, every field of
+  every resource is in it or reported, each handler that reads has exactly one field to
+  ask by, a list is narrowed and ordered by what `filterFields`, `rangeFields`,
+  `containsFields` and `sortFields` give and by nothing else, the sorts a list has no
+  cursor under are named where a cursor is described, what a schema says of itself stays a
+  string of the document, and a config that says `"none"` is written the files of one that
+  says nothing.
+
+  Not built: anything that serves it. Next is reads and references on Hono with every
+  limit, errors and the audit entry; then Express and Fastify, mutations,
+  `create --graphql`, typed unions, the subgraph, and Rust.
+
 - **An edit to a generated file, kept across runs** (asked for 2026-12-23). Today a
   generated file is exactly what the generator writes: `sync` stops at one that was
   edited, and the answer is a file of the project's own beside it, or the same thing said

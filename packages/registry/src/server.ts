@@ -127,8 +127,51 @@ export const auths: Readonly<Record<AuthId, Auth>> = {
   },
 };
 
+/**
+ * A second surface over the same resources, beside the routes: GraphQL.
+ * `none` is a choice like the others, as it is for `auth`. `graph` is one
+ * schema for one service. `subgraph` is the same with what a gateway needs to
+ * join it to other services.
+ *
+ * The id is a word and not a path. The surface is served at one fixed place
+ * (`/graphql`), so the one thing a project chooses is which kind it is, and
+ * going from `graph` to `subgraph` is one key changed.
+ */
+export type GraphId = "none" | "graph" | "subgraph";
+
+/** A surface that serves something: every one but `none`. */
+export type ServedGraphId = Exclude<GraphId, "none">;
+
+export type Graph = Readonly<{
+  label: string;
+  status: Status;
+  /**
+   * The frameworks a binding for it is written for. A graph is not a
+   * framework's own routes: its handlers are the kit's, and what is written
+   * for each framework is how a request reaches them. So a graph is available
+   * for a framework by name, and this is where that is said.
+   *
+   * Empty today, for all three. Nothing reads it yet: both words are refused
+   * as planned before a framework is asked about. The first binding adds its
+   * framework here, and `resolveServer` then refuses the others by name, as
+   * it does a database a language has no repository for.
+   */
+  frameworks: readonly ApiFrameworkId[];
+}>;
+
+export const graphs: Readonly<Record<GraphId, Graph>> = {
+  none: { label: "None: the routes are the one surface", status: "available", frameworks: [] },
+  graph: { label: "GraphQL: one schema for the service", status: "planned", frameworks: [] },
+  subgraph: {
+    label: "GraphQL, as a subgraph a gateway joins to others",
+    status: "planned",
+    frameworks: [],
+  },
+};
+
 export const apiFrameworkIds = Object.keys(apiFrameworks) as readonly ApiFrameworkId[];
 export const authIds = Object.keys(auths) as readonly AuthId[];
+export const graphIds = Object.keys(graphs) as readonly GraphId[];
 export const apiClientIds = Object.keys(apiClients) as readonly ApiClientId[];
 export const databaseIds = Object.keys(databases) as readonly DatabaseId[];
 
@@ -137,19 +180,22 @@ export type ServerSelection = Readonly<{
   database?: string;
   client?: string;
   auth?: string;
+  graphql?: string;
 }>;
 
 /**
  * What to generate for a resource's server side. At least one of `api` and
  * `database` is set, and a `client` is only ever set beside an `api`. So is
  * `auth`, which is set only when callers are identified: asking for `none`
- * and asking for nothing resolve to the same stack.
+ * and asking for nothing resolve to the same stack. `graphql` is set only
+ * when a graph is served, for the same reason.
  */
 export type ServerStack = Readonly<{
   api?: ApiFrameworkId;
   database?: DatabaseId;
   client?: ApiClientId;
   auth?: CallerAuthId;
+  graphql?: ServedGraphId;
 }>;
 
 export type ServerResolution =
@@ -206,7 +252,9 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   const database = pick("database", selection.database, databaseIds, (id) => databases[id].status);
   const client = pick("client", selection.client, apiClientIds, (id) => apiClients[id].status);
   const auth = pick("auth", selection.auth, authIds, (id) => auths[id].status);
-  const problems = [api, database, client, auth].flatMap((lookup) =>
+  // Named as the key is, like `auth`: "graphql" is the word a config holds.
+  const graphql = pick("graphql", selection.graphql, graphIds, (id) => graphs[id].status);
+  const problems = [api, database, client, auth, graphql].flatMap((lookup) =>
     lookup.kind === "problem" ? [lookup.problem] : [],
   );
 
@@ -297,6 +345,7 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
       ...(database.kind === "found" ? { database: database.id } : {}),
       ...(client.kind === "found" ? { client: client.id } : {}),
       ...(auth.kind === "found" && auth.id !== "none" ? { auth: auth.id } : {}),
+      ...(graphql.kind === "found" && graphql.id !== "none" ? { graphql: graphql.id } : {}),
     },
   };
 };
