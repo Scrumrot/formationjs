@@ -16,6 +16,7 @@ import {
   apiFrameworkIds,
   authIds,
   databaseIds,
+  graphIds,
   resolveServer,
   resolveStack,
   resolveUi,
@@ -214,6 +215,16 @@ describe("the config's schema: its choices are the ones formation takes", () => 
     );
   });
 
+  it("graphql", () => {
+    // The seam is there and nothing is built on it yet: the one word taken
+    // is the one that means no graph. A word made available in the registry
+    // is offered here the same day, and this still holds.
+    expect(serverChoices("graphql")).toEqual(
+      graphIds.filter((id) => takes(resolveServer({ api: "hono", graphql: id }))),
+    );
+    expect(serverChoices("graphql")).toEqual(["none"]);
+  });
+
   it("ui, alone and with each major it is generated for", () => {
     // Majors up to twenty: further than any library here has got, and a
     // number the registry does not list is refused whatever it is.
@@ -339,6 +350,7 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
       migrations: "migrations",
       openapi: "/openapi.json",
       audit: "writes",
+      graphql: "none",
     },
     web: {
       state: "zustand",

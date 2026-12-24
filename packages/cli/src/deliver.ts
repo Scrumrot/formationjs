@@ -7,6 +7,7 @@ import { attempt, codeOf, messageOf } from "./cause.js";
 import type { Disk } from "./commit.js";
 import { commit } from "./commit.js";
 import { leadsInto, staysInside } from "./contain.js";
+import { unified } from "./diff.js";
 import { formatFiles } from "./format.js";
 import type { Survey } from "./reach.js";
 import {
@@ -22,6 +23,7 @@ import {
   emptiedBy,
   fingerprintOf,
   foldersAbove,
+  isUntouched,
   keyKind,
   namedTop,
   orphansOf,
@@ -126,6 +128,51 @@ export type DeliveredFile = Readonly<{
 }>;
 
 /**
+ * Where a change somebody made to a file formation writes belongs, since it
+ * cannot stay in the file:
+ *
+ * - `drawn`       the file only draws a screen (`draws` on `GeneratedFile`).
+ *                 How a screen is laid out and coloured is said in the config,
+ *                 and a part of the project's own is a component beside it.
+ * - `derived`     the file follows from the schema and the config: a handler,
+ *                 a repository, a client, a validator, a hook. Its lines are
+ *                 changed by changing those.
+ * - `unrecorded`  formation has no record of writing the file at all. It was
+ *                 there before, or the manifest was not committed with it.
+ *
+ * Which of the first two a file is comes from what generated it at this run,
+ * and never from its name or from anything the project holds.
+ */
+export type Belongs = "drawn" | "derived" | "unrecorded";
+
+/**
+ * One file that stands in the way of a run, with what stands: the lines, and
+ * where a change like them belongs.
+ *
+ * A refusal used to name the file and stop there. Whoever met it had a path
+ * and one way on that the message offered, `--force`, which discards lines
+ * it had not shown.
+ */
+export type Standing = Readonly<{
+  /** Relative to `cwd`, forward slashes: the path as `edited` has it. */
+  path: string;
+  /**
+   * What the file holds set against what this run would write, as a unified
+   * diff without its two file lines: a line that begins "-" is formation's,
+   * and one that begins "+" is the project's.
+   */
+  diff: string;
+  belongs: Belongs;
+  /**
+   * formation's own text for the file is not what the manifest records, so
+   * some of the lines may be formation's: a schema, the config or the version
+   * changed since the file was written. False where there is no record to
+   * hold the text against.
+   */
+  moved: boolean;
+}>;
+
+/**
  * What happened, as data. Nothing here prints: a person's terminal and an
  * agent's JSON document are two renderings of the same outcome, and the
  * caller picks which (see `run.ts`).
@@ -150,8 +197,12 @@ export type Delivery =
   | Readonly<{ kind: "unformattable"; diagnostics: readonly Diagnostic[] }>
   /** The project's own Prettier configuration or plugins could not be used. Nothing was written. */
   | Readonly<{ kind: "misconfigured"; diagnostics: readonly Diagnostic[] }>
-  /** Files edited since formation wrote them stand in the way. Nothing was written. */
-  | Readonly<{ kind: "blocked"; edited: readonly string[] }>
+  /**
+   * Files edited since formation wrote them stand in the way. Nothing was
+   * written. `standing` says of each file in `edited`, in that order, what
+   * stands.
+   */
+  | Readonly<{ kind: "blocked"; edited: readonly string[]; standing: readonly Standing[] }>
   /**
    * A confined run (`DeliverRequest.within`) had a file to write that leads
    * out of the directory it is confined to. Nothing was read or written.
@@ -278,6 +329,26 @@ const leftInPlace = (message: string): Diagnostic => ({
   message,
 });
 
+/**
+ * What stands in the way in one file. Read off what the run already holds:
+ * the text it would write, the text that is there, and the record. Nothing
+ * is decided here. That the file blocks the run is `planWrites`'s to say.
+ */
+const standingIn = (file: PendingFile, draws: boolean, manifest: Manifest): Standing => {
+  const recorded = manifest.files[file.key] !== undefined;
+
+  return {
+    path: file.key,
+    diff: unified(file.content, file.existing ?? "").join("\n"),
+    // No record comes first. A file formation never wrote is not a drawing
+    // of formation's that somebody changed, whatever would be written there.
+    belongs: !recorded ? "unrecorded" : draws ? "drawn" : "derived",
+    // Asked as an edit is asked, so that a JSON file recorded by an older
+    // version, by a hash of its text, is not said to have moved.
+    moved: recorded && !isUntouched(file.key, file.content, manifest),
+  };
+};
+
 /** "it is" or "they are", and the like: a sentence about one file or about several. */
 const told = (count: number, one: string, several: string): string => (count === 1 ? one : several);
 
@@ -402,7 +473,24 @@ export const deliver = async (request: DeliverRequest, disk: Disk = fs): Promise
   const manifest = parseManifest(recorded.text);
   const plan = planWrites(pending, manifest, request.force);
 
-  if (plan.kind === "blocked") return { kind: "blocked", edited: plan.edited };
+  if (plan.kind === "blocked") {
+    // The mark is on the file as it was handed over, which formatting keeps
+    // beside the text it made of it.
+    const drawing = new Set(
+      formatted.files
+        .filter((entry) => entry.file.draws === true)
+        .map((entry) => keyOf(entry.destination)),
+    );
+
+    return {
+      kind: "blocked",
+      edited: plan.edited,
+      // In the order of `edited`, which is the order the files were planned in.
+      standing: pending
+        .filter((file) => plan.edited.includes(file.key))
+        .map((file) => standingIn(file, drawing.has(file.key), manifest)),
+    };
+  }
 
   // ---- What this run no longer generates --------------------------------------
   //

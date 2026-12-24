@@ -159,6 +159,20 @@ export type ServerConfig = Readonly<{
    * that is where a project says what it is, and `web` is what is drawn.
    */
   imports?: string;
+  /**
+   * A second surface over the same resources, beside the routes: `graph` for
+   * a GraphQL schema of the service, `subgraph` for the same with what a
+   * gateway needs to join it to others, or `none`. Left out, it is `none`,
+   * and nothing is written that was not written before there was a key.
+   *
+   * A word and not a path, unlike `openapi`: the surface is served at one
+   * fixed place, so what a project chooses is which kind it is. It has no
+   * key on a resource. A graph opens what each resource's `access` opens and
+   * nothing else, since it asks the handlers the routes ask. Like every name
+   * under `server` it is not judged here: the registry says which words there
+   * are and which of them is built.
+   */
+  graphql?: string;
 }>;
 
 /**
@@ -289,9 +303,9 @@ const WEB_STRINGS = ["state", "ui", "list", "out", "app"] as const;
 // `theme` last, for the reason the keys under `server` are in the order
 // they came.
 export const WEB_KEYS = [...WEB_STRINGS, "theme"] as const;
-// `logs`, then `audit`, then `imports` last, in the order they came: a key added at the
-// end is one line added to a config written back, where anywhere else it
-// would move others.
+// `logs`, then `audit`, then `imports`, then `graphql` last, in the order they
+// came: a key added at the end is one line added to a config written back,
+// where anywhere else it would move others.
 export const SERVER_KEYS = [
   "api",
   "db",
@@ -304,6 +318,7 @@ export const SERVER_KEYS = [
   "logs",
   "audit",
   "imports",
+  "graphql",
 ] as const;
 const RESOURCE_STRINGS = ["library", "select", "export", "name", "key", "plural", "label"] as const;
 // `records` after `access`: what it says narrows what `access` said just before

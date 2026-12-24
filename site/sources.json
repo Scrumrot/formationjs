@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "0277e1faccb71e67"
+    "packages/cli/src/config-schema.ts": "6cfc6415a6c78eb2"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -9,7 +9,7 @@
   },
   "guides/agents.md": {
     "README.md#For coding agents": "0eef3ff5a2c5201a",
-    "skills/formation/SKILL.md#Read the result": "dc8b56c650067268",
+    "skills/formation/SKILL.md#Read the result": "fb0f9279e201dc40",
     "skills/formation/SKILL.md#MCP tools": "c942febd5b717cc7"
   },
   "guides/deploying.md": {
@@ -25,7 +25,7 @@
   },
   "guides/forms.md": {
     "README.md#Use it": "469cc05e4d292704",
-    "README.md#What you get": "66dd481a91dd24b0"
+    "README.md#What you get": "2e5112ba7eb844f2"
   },
   "guides/projects.md": {
     "packages/project/templates/fullstack/base/README.md#What is here": "03f9cf56aa87bd15",
@@ -40,7 +40,7 @@
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "71729d35f3085dd6",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "1bb63b564cc176dd",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "edc57853c2c71026",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {

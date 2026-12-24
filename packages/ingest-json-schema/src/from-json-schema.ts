@@ -2351,6 +2351,12 @@ const arrayShape = (record: JsonRecord, context: Context): Shaped => {
       of: item.shape,
       ...optional("min", constraint(min.value)),
       ...optional("max", constraint(max.value)),
+      // Carried as well as said below. What is generated from the IR keeps
+      // null out of a list, so the note is all a form or a table needs. A
+      // Zod module is read through here too, and the validator its project
+      // runs is the module itself, which lets such an item in: what reads
+      // stored records has to know one may be there.
+      ...(item.nullable ? { nullableItems: true } : {}),
     },
     diagnostics: [
       ...min.diagnostics,

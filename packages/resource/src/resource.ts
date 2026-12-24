@@ -1443,6 +1443,35 @@ export const FOLLOWED_NAMES: readonly string[] = [
   "ReadableStreamDefaultReader",
 ];
 
+/**
+ * The names a GraphQL schema uses for itself: its three roots, the five
+ * scalars the language has, and the two a generated schema declares for a day
+ * and for a point in time.
+ *
+ * Apart from `RESERVED_NAMES`, as `FOLLOWED_NAMES` is, and for the same
+ * reason: a resource called `Query` or `Date` was generated correctly before
+ * there was a graph and still is, for as long as its project serves none.
+ * Refused only where one is served, by what writes the schema
+ * (`graphSchemaOf` in `@formationjs/server-kit`), since that is where every
+ * resource of a project is known together.
+ *
+ * All ten whatever the project holds. A schema with no date in it declares
+ * no `Date` today, and would the day a field was added: a name is better
+ * refused when it is chosen than when a field arrives.
+ */
+export const GRAPH_NAMES: readonly string[] = [
+  "Query",
+  "Mutation",
+  "Subscription",
+  "ID",
+  "String",
+  "Boolean",
+  "Int",
+  "Float",
+  "Date",
+  "DateTime",
+];
+
 const unfollowed = (message: string): Diagnostic => ({
   severity: "error",
   code: "resource/follow-unusable",

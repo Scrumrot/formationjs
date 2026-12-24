@@ -452,6 +452,66 @@ describe("structure", () => {
     expect(fieldAt(form, "tags").shape).toEqual({ kind: "array", of: { kind: "string" } });
   });
 
+  it("carries that a list's items may be null, in each spelling, and nothing where they may not", () => {
+    const outcome = fromJsonSchema(
+      object({
+        typed: { type: "array", items: { type: ["string", "null"] } },
+        flagged: { type: "array", items: { type: "number", nullable: true } },
+        either: { type: "array", items: { anyOf: [{ type: "boolean" }, { type: "null" }] } },
+        // A list that may itself be null is another thing: said of the field.
+        plain: { type: ["array", "null"], items: { type: "string" } },
+        // A row that may be null, in a list none of whose rows hold one.
+        grid: {
+          type: "array",
+          items: { type: ["array", "null"], items: { type: "string" } },
+        },
+        inner: {
+          type: "object",
+          properties: { marks: { type: "array", items: { type: ["integer", "null"] } } },
+        },
+      }),
+    );
+
+    if (outcome.kind === "failed") throw new Error("the schema was not read");
+
+    const form = outcome.value;
+
+    // The rows a form draws and the validator generated from this are as they
+    // were, with no null among the items. What reads stored records is told,
+    // since a project that keeps its own validator stores such an item.
+    expect(fieldAt(form, "typed").shape).toEqual({
+      kind: "array",
+      of: { kind: "string" },
+      nullableItems: true,
+    });
+    expect(fieldAt(form, "flagged").shape).toEqual({
+      kind: "array",
+      of: { kind: "number", integer: false },
+      nullableItems: true,
+    });
+    expect(fieldAt(form, "either").shape).toEqual({
+      kind: "array",
+      of: { kind: "boolean" },
+      nullableItems: true,
+    });
+    expect(fieldAt(form, "plain")).toMatchObject({ nullable: true });
+    expect(fieldAt(form, "plain").shape).toEqual({ kind: "array", of: { kind: "string" } });
+    expect(fieldAt(form, "grid").shape).toEqual({
+      kind: "array",
+      of: { kind: "array", of: { kind: "string" } },
+      nullableItems: true,
+    });
+    expect(fieldAt(form, "inner").shape).toMatchObject({
+      fields: [{ shape: { kind: "array", nullableItems: true } }],
+    });
+    // Said once for each such list, as it was.
+    expect(
+      outcome.diagnostics
+        .filter((one) => one.message.startsWith("The array's items may be null"))
+        .map((one) => (one.path ?? []).join(".")),
+    ).toEqual(["typed", "flagged", "either", "grid", "inner.marks"]);
+  });
+
   it("cuts a recursive reference off with a stub rather than recursing forever", () => {
     const tree = fieldAt(form, "tree");
     const left =

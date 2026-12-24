@@ -50,6 +50,9 @@ export type {
   CallerAuthId,
   Database,
   DatabaseId,
+  Graph,
+  GraphId,
+  ServedGraphId,
   ServerLanguage,
   ServerResolution,
   ServerSelection,
@@ -64,5 +67,7 @@ export {
   auths,
   databaseIds,
   databases,
+  graphIds,
+  graphs,
   resolveServer,
 } from "./server.js";

@@ -13,10 +13,12 @@ export type { Manifest, PendingFile, PruneScope, WritePlan } from "./write.js";
 export { emptyManifest, hashOf, parseManifest, planWrites } from "./write.js";
 export type { Disk } from "./commit.js";
 export type {
+  Belongs,
   DeliverRequest,
   DeliveredFile,
   Delivery,
   FileStatus,
+  Standing,
   TemplateOutcome,
 } from "./deliver.js";
 export { deliver } from "./deliver.js";

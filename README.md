@@ -213,6 +213,17 @@ one, and each says so at its top. A migration is the one file written once: it i
 edit, and no run writes it again. Commit the manifest so the rule holds for your teammates
 too.
 
+A refused run shows what stands in the way (from 0.7.0). Under each file are the lines
+that differ: a line that begins `-` is formation's, one that begins `+` is yours, and
+`--force` discards yours. Then it says where a change like that belongs. A file that only
+draws a screen (a form and its controls, a table, a record, a page) is changed by `layout`
+in a project's config, by `theme` there for a colour with Material UI (with shadcn that is
+the app's own stylesheet), or by a component of your own beside it. Every other
+file follows from the schema and the config, and is changed there. Which of the two a file
+is comes from the generator, and nothing in a project can call a handler a drawing. A
+terminal shows the first forty lines of each file. `--json` has all of them, as
+`standing`. `formation generate` on a terminal still names the files and no more.
+
 Three details keep that rule from misfiring. Generated files are formatted with your
 project's own Prettier configuration, `.editorconfig` included, so your formatter leaves
 them as they were written. A JSON file counts as edited only when the value it holds has

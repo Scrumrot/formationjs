@@ -145,3 +145,24 @@ export {
   replaces,
   ruleInWords,
 } from "./records.js";
+export type {
+  EnumAsTextWhy,
+  FieldLeftOutWhy,
+  GraphArgument,
+  GraphDefinition,
+  GraphField,
+  GraphInputField,
+  GraphOmission,
+  GraphOperation,
+  GraphRootField,
+  GraphSchema,
+  GraphType,
+  GraphWant,
+} from "./emit-graphql-schema.js";
+export {
+  graphDiagnostic,
+  graphSchemaOf,
+  graphSchemaText,
+  graphString,
+  isGraphName,
+} from "./emit-graphql-schema.js";

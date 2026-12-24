@@ -432,6 +432,27 @@ const indexFile = (
   ].join("\n"),
 });
 
+/**
+ * A file that only draws a screen: a component printed from its module, and
+ * marked as one (`draws` on `GeneratedFile`).
+ *
+ * The one place the mark is set, and not exported. Whether a file may be
+ * said to be only a drawing is decided here, by what makes it, and never by
+ * its name or by anything a project holds. A hook, a store, a client and a
+ * validator are made elsewhere and so are not marked, whatever folder they
+ * are written in. Opening another kind of file takes a call to this and a
+ * line in the list `laws/drawing.test.ts` holds the marked files to.
+ */
+const drawnFile = (
+  name: string,
+  module: Parameters<typeof printModule>[0],
+  imports: Parameters<typeof printModule>[1],
+): GeneratedFile => ({
+  path: `${name}.${TSX}`,
+  content: printModule(module, imports),
+  draws: true,
+});
+
 const missingAdapter = (kind: string, id: string): Diagnostic => ({
   severity: "error",
   code: "emit/capability-unsupported",
@@ -459,10 +480,7 @@ export const listTableFrom = (
   if (ui === undefined) return failed([missingAdapter("UI library", target.stack.uiLibrary)]);
 
   const assembled = assembleListTable(input, ui);
-  const file: GeneratedFile = {
-    path: `${assembled.componentName}.${TSX}`,
-    content: printModule(assembled.module, assembled.imports),
-  };
+  const file = drawnFile(assembled.componentName, assembled.module, assembled.imports);
   const copyIn = copyInOf(target, [file]);
 
   return ok(
@@ -528,13 +546,7 @@ const detailsPageOf = (
   return {
     componentName: assembled.componentName,
     related: related.map(({ field }) => field),
-    files: [
-      {
-        path: `${assembled.componentName}.${TSX}`,
-        content: printModule(assembled.module, assembled.imports),
-      },
-      state.file,
-    ],
+    files: [drawnFile(assembled.componentName, assembled.module, assembled.imports), state.file],
   };
 };
 
@@ -661,19 +673,11 @@ export const listPageFrom = (
       ? undefined
       : detailsPageOf(source, source.record, detailed.componentName, detailed.related, ui);
   const files: readonly GeneratedFile[] = [
-    {
-      path: `${assembled.componentName}.${TSX}`,
-      content: printModule(assembled.module, assembled.imports),
-    },
+    drawnFile(assembled.componentName, assembled.module, assembled.imports),
     state.file,
     ...(detailed === undefined
       ? []
-      : [
-          {
-            path: `${detailed.componentName}.${TSX}`,
-            content: printModule(detailed.module, detailed.imports),
-          },
-        ]),
+      : [drawnFile(detailed.componentName, detailed.module, detailed.imports)]),
     ...(recorded?.files ?? []),
   ];
   const copyIn = copyInOf(target, files);
@@ -814,10 +818,9 @@ export const formFrom = (
 
   if (hasErrors(diagnostics)) return failed(diagnostics);
 
-  const components: readonly GeneratedFile[] = assembled.modules.map((module) => ({
-    path: `${module.name}.${TSX}`,
-    content: printModule(module, assembled.imports),
-  }));
+  const components: readonly GeneratedFile[] = assembled.modules.map((module) =>
+    drawnFile(module.name, module, assembled.imports),
+  );
 
   const files = [
     schemaFile,

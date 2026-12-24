@@ -317,6 +317,8 @@ describe("what a run writes", () => {
       "diagnostics",
       "problem",
       "blocked",
+      // What a refused run says beside the paths: the lines, and where they belong.
+      "standing",
       "reproduce",
       // A run of `check-template` carries it, and nothing else says what its
       // four numbers are.
@@ -326,6 +328,22 @@ describe("what a run writes", () => {
       // A run of `create` carries it, so the description of a run has to.
       "next",
     ]);
+  });
+
+  it("says what each part of a refusal means, and each answer to where a change belongs", () => {
+    const standing = description.result["standing"] ?? "";
+
+    // An agent is handed `belongs` as a word and no sentence. A word the
+    // description does not explain is a refusal it cannot act on.
+    expect(
+      ['"drawn"', '"derived"', '"unrecorded"', "path", "diff", "belongs", "moved"].filter(
+        (word) => !standing.includes(word),
+      ),
+    ).toEqual([]);
+    // Which side of the diff is whose, or `--force` is passed blind.
+    expect(standing).toContain('a line that begins "-" is formation\'s');
+    expect(standing).toContain('--force discards the "+" lines');
+    expect(description.result["problem"]).toContain("see blocked and standing");
   });
 
   it("says every way a run can fail, and every status a file can have", () => {

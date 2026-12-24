@@ -1582,6 +1582,10 @@ const settleProject = async (
     ...(config.server.db === undefined ? {} : { database: config.server.db }),
     ...(config.server.client === undefined ? {} : { client: config.server.client }),
     ...(config.server.auth === undefined ? {} : { auth: config.server.auth }),
+    // Held to the registry's words like the four above, and to nothing else
+    // yet: both words that would serve a graph are planned there, so a config
+    // that says one is refused here, and "none" resolves as saying nothing.
+    ...(config.server.graphql === undefined ? {} : { graphql: config.server.graphql }),
   });
 
   if (resolution.kind === "invalid") {
