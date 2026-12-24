@@ -151,7 +151,8 @@ about all of them, and writes a migration when a table changed.
 - **The server never migrates a database that has tables.** Starting it sets up an empty
   database. With migrations pending it stops and says to run `npm run migrate`.
 
-Commit `.formation/manifest.json` and `migrations/snapshot.json` with the rest.
+Commit `.formation/manifest.json` and `migrations/snapshot.json` with the rest, and
+`.formation/merged-from.json` once an upgrade has merged a file: the next upgrade merges from it.
 
 One kind of field needs your code: a read-only field every record must have, that is not
 the key, not a timestamp and has no default. The run warns `resource/managed-unfilled`, and
