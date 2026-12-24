@@ -1,0 +1,41 @@
+{
+  "server": {
+    "api": "axum",
+    "db": "postgres",
+    "auth": "oidc",
+    "out": "src/followed/resources",
+    "app": "src/followed/app.rs",
+    "migrations": "migrations",
+    "openapi": "/openapi.json",
+    "audit": "reads-and-writes"
+  },
+  "resources": [
+    {
+      "schema": "schemas/note.json",
+      "operations": ["list", "create"],
+      "access": {
+        "read": ["reader"],
+        "write": "signed-in"
+      },
+      "follow": true
+    },
+    {
+      "schema": "../../golden-api/followed/schemas/reading.json",
+      "key": "number",
+      "operations": ["list"],
+      "access": {
+        "read": "anyone"
+      },
+      "follow": true,
+      "wake": "never"
+    },
+    {
+      "schema": "schemas/sighting.json",
+      "operations": ["list"],
+      "access": {
+        "read": "anyone"
+      },
+      "follow": true
+    }
+  ]
+}

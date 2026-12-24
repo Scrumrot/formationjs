@@ -52,7 +52,8 @@ export const DecisionListPage = ({
       <Stack
         direction="row"
         spacing={2}
-        sx={{ alignItems: "center", justifyContent: "space-between" }}
+        useFlexGap
+        sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}
       >
         <Typography variant="h5" component="h1">
           Decisions
@@ -60,7 +61,8 @@ export const DecisionListPage = ({
         <Stack
           direction="row"
           spacing={2}
-          sx={{ alignItems: "center", justifyContent: "flex-end" }}
+          useFlexGap
+          sx={{ alignItems: "center", justifyContent: "flex-start", flexWrap: "wrap" }}
         >
           <Button variant="outlined" onClick={page.exportList}>
             Export

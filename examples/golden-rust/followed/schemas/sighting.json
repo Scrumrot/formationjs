@@ -1,0 +1,16 @@
+{
+  "title": "Sighting",
+  "description": "The record the stories of a followed list are told about (laws/stories.ts): a key the server mints, a number, and when it was made.",
+  "type": "object",
+  "required": ["celsius", "createdAt"],
+  "properties": {
+    "celsius": {
+      "type": "number"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "readOnly": true
+    }
+  }
+}

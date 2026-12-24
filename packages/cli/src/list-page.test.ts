@@ -1062,3 +1062,74 @@ describe("a page whose client can send a file of records", () => {
     });
   });
 });
+
+describe("a page's heading, with its buttons beside it", () => {
+  // Seen in a browser 390 pixels wide: a heading with Export, Import and New
+  // beside it is wider than a phone, and the row could not wrap. The last
+  // button was cut off and the whole page moved sideways.
+  const exported = {
+    call: { name: "listCsv", done: "ok", others: FAILURES },
+    filename: "visits.csv",
+    plural: "visits",
+  };
+  const imported = {
+    call: {
+      name: "createFromCsv",
+      done: "ok",
+      others: ["invalid", "malformed", "too_large", ...FAILURES],
+    },
+    plural: "visits",
+    limit: 5 * 1024 * 1024,
+  };
+  const withBoth = { ...source(), exported, imported };
+
+  it("lets the row wrap under MUI, and the group of buttons in it, with the row's own gap", () => {
+    const { markup } = written(withBoth, mui);
+    // The heading and the group: the group goes under the heading.
+    const row =
+      '<Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>';
+    // The buttons: one goes under another where the group is wider than the page.
+    const group =
+      '<Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: "center", justifyContent: "flex-start", flexWrap: "wrap" }}>';
+
+    expect(markup.split(row)).toHaveLength(2);
+    expect(markup.split(group)).toHaveLength(2);
+    // The heading is the first thing in the row, and the group comes after it.
+    expect(markup.indexOf(row)).toBeLessThan(markup.indexOf('component="h1"'));
+    expect(markup.indexOf('component="h1"')).toBeLessThan(markup.indexOf(group));
+    // Every button of the three is in the group, so none is left to be cut off.
+    ["page.exportList", "page.importFile", "New visit"].forEach((button) =>
+      expect(markup.indexOf(group)).toBeLessThan(markup.indexOf(button)),
+    );
+  });
+
+  it("lets the row wrap under MUI where New is the only button, with no group round it", () => {
+    const { markup } = written(source(), mui);
+
+    expect(markup).toContain(
+      '<Stack direction="row" spacing={2} useFlexGap sx={{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>',
+    );
+    expect(markup).not.toContain('justifyContent: "flex-start"');
+  });
+
+  it("lets both wrap under shadcn, whose buttons neither shrink nor break their words", () => {
+    const { markup } = written(withBoth, shadcn);
+
+    expect(
+      markup.split('className="flex flex-wrap items-center justify-between gap-4"'),
+    ).toHaveLength(2);
+    expect(markup.split('className="flex flex-wrap items-center gap-2"')).toHaveLength(2);
+    // No row of the heading is left that cannot wrap.
+    expect(markup).not.toContain('className="flex items-center justify-between gap-4"');
+    expect(markup).not.toContain('className="flex items-center gap-2"');
+  });
+
+  it("leaves the pager's row as it was, in either kit", () => {
+    expect(written(withBoth, mui).markup).toContain(
+      '<Stack direction="row" spacing={2} sx={{ alignItems: "center", justifyContent: "flex-end" }}>',
+    );
+    expect(written(withBoth, shadcn).markup).toContain(
+      'className="flex items-center justify-end gap-2"',
+    );
+  });
+});

@@ -259,6 +259,16 @@ describe("what a change reaches", () => {
     expect(jobsFor(["scripts/golden-app-rust.mjs"])).toEqual(["rust"]);
   });
 
+  // The stories of a followed list are a law's, and the Rust golden project's
+  // spec tells them to the Rust handlers. A change to them that only `check`
+  // ran would never be told to Rust.
+  it("is the Rust examples, for the stories a law and the Rust spec both tell", () => {
+    expect(jobsFor(["laws/stories.ts"])).toEqual(["rust"]);
+    expect(jobsFor(["laws/kit.ts"])).toEqual(["rust"]);
+    // The law that tells them to TypeScript is still `check` alone.
+    expect(jobsFor(["laws/following.test.ts"])).toEqual([]);
+  });
+
   // The Rust golden project's spec imports the generated TypeScript server
   // and is held to it, and writes its forms into the forms' example.
   it("is the Rust examples too, for the generated server they are held to", () => {

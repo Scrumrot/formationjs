@@ -20,6 +20,12 @@ const options = (tokens: Parameters<typeof emitMuiTheme>[0]): string => {
   return source.slice(from + start.length, -");\n".length);
 };
 
+/**
+ * What every dark palette holds beside the tokens' colours: the red of an
+ * error, as it is written. Why it is that red is held further down.
+ */
+const DARK_ERROR = 'error: { main: "#f8857c", dark: "#f44336" }';
+
 describe("a theme for Material UI", () => {
   it("is one module that imports createTheme and exports the theme by one name", () => {
     const source = emitMuiTheme({ mode: "light" });
@@ -42,7 +48,7 @@ describe("a theme for Material UI", () => {
     expect(options({ mode: "light" })).toBe('{ palette: { mode: "light" } }');
     // A colour that already reads on a dark page is written as it was asked for.
     expect(options({ mode: "dark", primary: "#90CAF9" })).toBe(
-      '{ palette: { mode: "dark", primary: { main: "#90CAF9" } } }',
+      `{ palette: { mode: "dark", primary: { main: "#90CAF9" }, ${DARK_ERROR} } }`,
     );
     expect(options({ primary: "#0b5fff", secondary: "#7a2e8e" })).toBe(
       '{ palette: { primary: { main: "#0b5fff" }, secondary: { main: "#7a2e8e" } } }',
@@ -50,9 +56,13 @@ describe("a theme for Material UI", () => {
   });
 
   it("writes system as both schemes, for the provider to choose between by what the system asks", () => {
-    expect(options({ mode: "system" })).toBe("{ colorSchemes: { light: true, dark: true } }");
+    // The light scheme is MUI's own where no token says otherwise. The dark
+    // one is never only that: it has the red of an error.
+    expect(options({ mode: "system" })).toBe(
+      `{ colorSchemes: { light: true, dark: { palette: { ${DARK_ERROR} } } } }`,
+    );
     expect(options({ mode: "system", primary: "#0b5fff" })).toBe(
-      '{ colorSchemes: { light: { palette: { primary: { main: "#0b5fff" } } }, dark: { palette: { primary: { main: "#79a7ff" } } } } }',
+      `{ colorSchemes: { light: { palette: { primary: { main: "#0b5fff" } } }, dark: { palette: { primary: { main: "#79a7ff" }, ${DARK_ERROR} } } } }`,
     );
     // And no mode of its own, which would pin the one the system is to pick.
     expect(options({ mode: "system", primary: "#0b5fff" })).not.toContain("mode:");
@@ -118,9 +128,11 @@ describe("a theme for Material UI", () => {
     );
 
     it("leaves the light scheme the colour that was asked for", () => {
+      // The light scheme's, the dark scheme's, and the dark scheme's red.
       expect(mains(emitMuiTheme({ mode: "system", primary: "#0b6e4f" }))).toEqual([
         "#0b6e4f",
         "#79af9e",
+        "#f8857c",
       ]);
       expect(emitMuiTheme({ mode: "light", primary: "#0b6e4f" })).toContain('main: "#0b6e4f"');
       expect(emitMuiTheme({ primary: "#0b6e4f" })).toContain('main: "#0b6e4f"');
@@ -131,6 +143,81 @@ describe("a theme for Material UI", () => {
       expect(emitMuiTheme({ mode: "dark" })).toContain("On a dark page");
       expect(emitMuiTheme({ mode: "light" })).not.toContain("On a dark page");
       expect(emitMuiTheme({})).not.toContain("On a dark page");
+    });
+
+    // Seen in a browser, in an app with no colour of its own: the line under
+    // a field that says what is wrong with it, in a dialog, at 3.13 to 1, and
+    // the word on "Remove" at 3.68. Both are MUI's own red for a dark page.
+    describe("the red of an error", () => {
+      const STOCK = "#f44336";
+      /** Black as MUI lays it over a filled button (87%), as the colour it is seen as there. */
+      const blackOn = (hex: string): number => {
+        const seen = `#${[1, 3, 5]
+          .map((at) =>
+            Math.round(parseInt(hex.slice(at, at + 2), 16) * 0.13)
+              .toString(16)
+              .padStart(2, "0"),
+          )
+          .join("")}`;
+
+        return (luminance(hex) + 0.05) / (luminance(seen) + 0.05);
+      };
+      const whiteOn = (hex: string): number => 1.05 / (luminance(hex) + 0.05);
+      const red = (source: string): Readonly<{ main: string; dark: string }> => {
+        const [, main = "", dark = ""] =
+          /error: \{ main: "(#[0-9a-f]{6})", dark: "(#[0-9a-f]{6})" \}/.exec(source) ?? [];
+
+        return { main, dark };
+      };
+
+      it.each([
+        [{ mode: "dark" }],
+        [{ mode: "system" }],
+        [{ mode: "dark", primary: "#0b6e4f", secondary: "#7a2e8e" }],
+        [{ mode: "system", primary: "#0b6e4f" }],
+      ] as const)("is written for a dark page as one text can be read in: %o", (tokens) => {
+        const { main } = red(emitMuiTheme(tokens));
+
+        expect(main).not.toBe(STOCK);
+        expect(onDialog(main)).toBeGreaterThanOrEqual(4.5);
+        // And it was changed because it had to be: MUI's own did not read.
+        expect(onDialog(STOCK)).toBeLessThan(4.5);
+      });
+
+      it("is held to what a colour of the project's own is held to, so the two cannot differ", () => {
+        const [asked] = mains(emitMuiTheme({ mode: "dark", primary: STOCK }));
+
+        expect(red(emitMuiTheme({ mode: "dark" })).main).toBe(asked);
+      });
+
+      it("carries the word on a button filled with it, at rest and under a pointer", () => {
+        const { main, dark } = red(emitMuiTheme({ mode: "dark" }));
+
+        // MUI writes on a colour in white where white is at 3 to 1 on it, and
+        // otherwise in black. On this red it is black, and black can be read.
+        expect(whiteOn(main)).toBeLessThan(3);
+        expect(blackOn(main)).toBeGreaterThanOrEqual(4.5);
+        // Under a pointer the button is filled with `dark`, which MUI would
+        // work out from `main` as a red black is under 4.5 on. It is given.
+        expect(dark).toBe(STOCK);
+        expect(blackOn(dark)).toBeGreaterThanOrEqual(4.5);
+        // What it was: white on MUI's own red, which could not be read.
+        expect(whiteOn(STOCK)).toBeGreaterThanOrEqual(3);
+        expect(whiteOn(STOCK)).toBeLessThan(4.5);
+      });
+
+      it("is left to MUI on a light page, where its own can be read", () => {
+        expect(emitMuiTheme({ mode: "light" })).not.toContain("error");
+        expect(emitMuiTheme({})).not.toContain("error");
+        expect(emitMuiTheme({ primary: "#0b6e4f" })).not.toContain("error");
+        // The light scheme of the two has none either.
+        expect(options({ mode: "system" })).toContain("light: true");
+      });
+
+      it("is said in the module, with what it measured", () => {
+        expect(emitMuiTheme({ mode: "dark" })).toContain("3.13 to 1");
+        expect(emitMuiTheme({ mode: "light" })).not.toContain("3.13 to 1");
+      });
     });
 
     it("reads a colour written in three digits", () => {
@@ -151,7 +238,7 @@ describe("a theme for Material UI", () => {
         font: "Georgia, serif",
       }),
     ).toBe(
-      '{ palette: { mode: "dark", primary: { main: "#79a7ff" }, secondary: { main: "#bd97c7" } }, shape: { borderRadius: 10 }, typography: { fontFamily: "Georgia, serif" } }',
+      `{ palette: { mode: "dark", primary: { main: "#79a7ff" }, secondary: { main: "#bd97c7" }, ${DARK_ERROR} }, shape: { borderRadius: 10 }, typography: { fontFamily: "Georgia, serif" } }`,
     );
   });
 });

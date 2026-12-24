@@ -1,11 +1,16 @@
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import type { Access, Operation, ResourceOptions } from "@formationjs/resource";
-import { isReservedName, operations, resourceFromForm } from "@formationjs/resource";
+import {
+  FOLLOWED_NAMES,
+  isReservedName,
+  operations,
+  resourceFromForm,
+} from "@formationjs/resource";
 import { describe, expect, it } from "vitest";
 
 import { HELPER_FUNCTIONS, HELPER_STATICS, HELPER_TYPES } from "./helpers.js";
 import type { AxumInput, AxumOutput } from "./index.js";
-import { emitAxumResource } from "./index.js";
+import { FOLLOWED_TYPE_NAMES, emitAxumResource } from "./index.js";
 import { TAKEN_TYPE_NAMES, isTakenTypeName } from "./names.js";
 
 // The names a generated module means something by, read off what is
@@ -152,7 +157,7 @@ const SETTINGS: readonly Pick<AxumInput, "audit" | "access" | "library">[] = [
 const emitted = (
   fields: readonly FieldNode[],
   resourceOptions: ResourceOptions = {},
-  setting: Pick<AxumInput, "audit" | "access" | "library"> = {},
+  setting: Pick<AxumInput, "audit" | "access" | "library" | "audited"> = {},
   name = NAME,
 ): AxumOutput => {
   const outcome = resourceFromForm({ name, fields, diagnostics: [] }, resourceOptions);
@@ -167,6 +172,33 @@ const emitted = (
     ...setting,
   });
 };
+
+/**
+ * The keys a list that can be followed may have: a cursor has to hold one, and
+ * text with no maximum length does not fit.
+ */
+const FOLLOWABLE = KEYS.filter(
+  (key) =>
+    resourceFromForm(
+      { name: NAME, fields: key.fields, diagnostics: [] },
+      { ...key.options, follow: true },
+    ).kind !== "failed",
+);
+
+/** The ways a project stands over a followed list: as over any resource, and where its list asks who is calling and is put on record. */
+const FOLLOWED_SETTINGS: readonly Pick<AxumInput, "audit" | "access" | "library" | "audited">[] = [
+  ...SETTINGS,
+  ...(["writes", "reads-and-writes"] as const).map((audited) => ({
+    audit: { from: "crate::app" },
+    access: {
+      from: "crate::app",
+      challenge: "ClientCertificate",
+      access: { ...guarded, list: { kind: "signed-in" as const } },
+    },
+    library: true as const,
+    audited,
+  })),
+];
 
 /** Every Rust file of every way the sample resource can be generated, each once. */
 const SAMPLES: readonly string[] = [
@@ -433,6 +465,42 @@ describe("the names a module uses, which no resource is called", () => {
     // module means anything by is a resource somebody is told they cannot
     // have for no reason.
     expect(TAKEN_TYPE_NAMES.filter((name) => !taken.includes(name))).toEqual([]);
+  });
+
+  // The same question of a list that can be followed, which is written with
+  // more: what its modules use besides is refused of a followed resource and of
+  // no other (`FOLLOWED_TYPE_NAMES`, and `FOLLOWED_NAMES` for what every
+  // language's output uses). The sample is generated twice, followed and not,
+  // and the names are the ones only the first has.
+  it("refuses a followed resource every name its modules take besides, and no other", () => {
+    const sampled = (follow: boolean): readonly string[] =>
+      sorted(
+        FOLLOWABLE.flatMap((key) =>
+          FOLLOWED_SETTINGS.flatMap((setting) =>
+            emitted(key.fields, { ...key.options, operations: ["list", "create"], follow }, setting)
+              .files.filter((file) => file.path.endsWith(".rs"))
+              .flatMap((file) => collisionsIn(file.content)),
+          ),
+        ),
+      );
+    const plain = sampled(false);
+    const besides = sampled(true).filter((name) => !plain.includes(name));
+
+    // What the scan is worth is what it scans: every way a followed list is written.
+    expect(FOLLOWABLE.length).toBe(3);
+    expect(besides).toEqual(expect.arrayContaining(["Allowed", "Followed", "Following"]));
+    expect(
+      besides.filter(
+        (name) =>
+          !FOLLOWED_TYPE_NAMES.includes(name) &&
+          !FOLLOWED_NAMES.includes(name) &&
+          !isTakenTypeName(name) &&
+          !isReservedName(name),
+      ),
+    ).toEqual([]);
+    expect(FOLLOWED_TYPE_NAMES.filter((name) => !besides.includes(name))).toEqual([]);
+    // And none of them is refused of a resource nobody follows.
+    expect(FOLLOWED_TYPE_NAMES.filter(isTakenTypeName)).toEqual([]);
   });
 
   it.each(["Query", "Uri", "Debug", "Default", "T", "R", "Grant", "StatusCode", "Some"])(

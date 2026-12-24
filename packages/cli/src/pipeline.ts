@@ -48,7 +48,7 @@ import {
 } from "@formationjs/framework-react";
 import { fromJsonSchema } from "@formationjs/ingest-json-schema";
 import { fromZodModule } from "@formationjs/ingest-zod";
-import type { Stack, StateLibraryId, UiLibraryId } from "@formationjs/registry";
+import type { DataLibraryId, Stack, StateLibraryId, UiLibraryId } from "@formationjs/registry";
 import { emitZodSchema } from "@formationjs/schema-zod";
 import { formstandAdapter } from "@formationjs/state-formstand";
 import { reactHookFormAdapter } from "@formationjs/state-react-hook-form";
@@ -57,6 +57,7 @@ import { zustandAdapter } from "@formationjs/state-zustand";
 import { muiAdapter, muiMajors } from "@formationjs/ui-mui";
 import { componentsUsed, DEFAULT_UI_ALIAS, shadcnAdapter } from "@formationjs/ui-shadcn";
 
+import { queriesFor } from "./data.js";
 import { withHeader } from "./header.js";
 import { importSpecifier } from "./import-specifier.js";
 
@@ -222,8 +223,9 @@ export type GeneratedListPage = Readonly<{
   /**
    * The component's file and its state's, then the file of the component it
    * opens one record in where it has one, then the two files of the page for
-   * one record where that was written. Their paths are relative to wherever
-   * the caller puts them; not yet formatted.
+   * one record where that was written, then the module of hooks the pages
+   * read through where the project keeps a cache. Their paths are relative
+   * to wherever the caller puts them; not yet formatted.
    */
   files: readonly GeneratedFile[];
   /** The component one record is read in, where one was written beside the page. */
@@ -332,6 +334,16 @@ export type ListPageSource = Pick<ListPageInput, "name" | "title" | "noun" | "ta
      * the resource cannot be read one at a time.
      */
     record?: Readonly<{ key: DetailsPageStateInput["key"]; read: ListPageCall }>;
+    /**
+     * What the pages keep answers in, where the project keeps them in one
+     * cache: the library, the resource's URL segment, which its answers are
+     * kept under, and every method of its client that writes, each of which
+     * tells the cache. Given, a module of hooks is written beside the pages
+     * (the last of `files`), and both pages read through it. Absent, each
+     * page asks the client itself, as every page did before there was a
+     * choice.
+     */
+    data?: Readonly<{ library: DataLibraryId; slug: string; writes: readonly ListPageCall[] }>;
   }>;
 
 type Ingested = FormSource;
@@ -515,6 +527,8 @@ const detailsPageOf = (
   // were chosen may show fewer than the list's page knows of.
   pointing: readonly string[],
   ui: UiAdapter,
+  // The module the page reads through, where there is a cache.
+  data: DetailsPageStateInput["data"],
 ): NonNullable<GeneratedListPage["record"]> & Readonly<{ files: readonly GeneratedFile[] }> => {
   const related = (source.related?.fields ?? []).filter(({ field }) => pointing.includes(field));
   const state = emitDetailsPageState({
@@ -528,6 +542,7 @@ const detailsPageOf = (
       read: record.read,
     },
     ...(related.length === 0 ? {} : { related }),
+    ...(data === undefined ? {} : { data }),
   });
   const assembled = assembleDetailsPage(
     {
@@ -582,11 +597,47 @@ export const listPageFrom = (
           },
           ui,
         );
+  // Before the pages, which are told what its hooks are called. With every
+  // method the client reads and writes by, from the one source the pages are
+  // written from, so that the three cannot be told of different clients.
+  const queries =
+    source.data === undefined
+      ? undefined
+      : queriesFor(source.data.library, {
+          name: source.name,
+          noun: source.noun,
+          slug: source.data.slug,
+          client: {
+            from: source.client.from,
+            type: source.client.type,
+            list: source.client.calls.list,
+            // Wherever the client reads one, and not only where a page for
+            // one record is written: a screen of the project's own may read
+            // one through the cache too.
+            ...(source.client.calls.read === undefined ? {} : { read: source.client.calls.read }),
+            writes: source.data.writes,
+          },
+        });
+
+  if (source.data !== undefined && queries === undefined) {
+    return failed([missingAdapter("data library", source.data.library)]);
+  }
+
+  const queriesFrom = queries === undefined ? undefined : `./${queries.binding.module}`;
   const state = emitListPageState({
     name: source.name,
     noun: source.noun,
     key: source.key,
     client: source.client,
+    ...(queries === undefined || queriesFrom === undefined
+      ? {}
+      : {
+          data: {
+            from: queriesFrom,
+            list: queries.binding.list,
+            ...(queries.binding.writes === undefined ? {} : { writes: queries.binding.writes }),
+          },
+        }),
     ...(source.form === undefined ? {} : { form: source.form }),
     ...(source.filter === undefined
       ? {}
@@ -671,7 +722,16 @@ export const listPageFrom = (
   const recorded =
     detailed === undefined || source.record === undefined
       ? undefined
-      : detailsPageOf(source, source.record, detailed.componentName, detailed.related, ui);
+      : detailsPageOf(
+          source,
+          source.record,
+          detailed.componentName,
+          detailed.related,
+          ui,
+          queries?.binding.record === undefined || queriesFrom === undefined
+            ? undefined
+            : { from: queriesFrom, record: queries.binding.record },
+        );
   const files: readonly GeneratedFile[] = [
     drawnFile(assembled.componentName, assembled.module, assembled.imports),
     state.file,
@@ -679,6 +739,8 @@ export const listPageFrom = (
       ? []
       : [drawnFile(detailed.componentName, detailed.module, detailed.imports)]),
     ...(recorded?.files ?? []),
+    // Last, so that where each of the others is among these is where it was.
+    ...(queries === undefined ? [] : [queries.file]),
   ];
   const copyIn = copyInOf(target, files);
 

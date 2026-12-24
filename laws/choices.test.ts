@@ -1,4 +1,5 @@
 import type { StateLibraryId } from "@formationjs/registry";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { GeneratedResource, ResourceRequest } from "../packages/cli/src/resource.js";
@@ -27,11 +28,105 @@ const STATES: readonly StateLibraryId[] = ["formstand", "react-hook-form", "tans
 const bothWays = async (
   schema: JsonSchema,
   other: Partial<ResourceRequest>,
+  // What the first way is, where it is not everything on the first stack.
+  one: Partial<ResourceRequest> = EVERYTHING,
 ): Promise<readonly [GeneratedResource, GeneratedResource] | undefined> => {
-  const [one, two] = await Promise.all([made(schema), made(schema, other)]);
+  const [first, second] = await Promise.all([made(schema, one), made(schema, other)]);
 
-  return one.kind === "ok" && two.kind === "ok" ? [one.value, two.value] : undefined;
+  return first.kind === "ok" && second.kind === "ok" ? [first.value, second.value] : undefined;
 };
+
+/**
+ * Everything, with the pages reading through one cache. The library is one
+ * the registry does not yet let a project name: these laws ask the generator
+ * itself, which writes with what it is handed, so that what a project gets on
+ * the day the name is let through has been held to them since before it.
+ */
+const CACHED: Partial<ResourceRequest> = { ...EVERYTHING, data: { library: "tanstack-query" } };
+
+/** The module a resource's pages read through, where the project keeps a cache. */
+const QUERIES = "queries.ts";
+
+/** The two hooks that say what a page does: the list's and one record's. */
+const PAGE_HOOK = /^use\w+(List|Details)Page\.ts$/;
+
+/** A plain resource every law here can be asked of: one that is always generated from. */
+const TASK: JsonSchema = {
+  title: "Task",
+  type: "object",
+  required: ["id", "title"],
+  properties: {
+    id: { type: "string", format: "uuid", readOnly: true },
+    title: { type: "string", minLength: 1 },
+    done: { type: "boolean" },
+  },
+};
+
+/** Every module a text imports, each once. */
+const importedBy = (source: string): readonly string[] => [
+  ...new Set([...source.matchAll(/^import [^;]*? from "([^"]+)";$/gm)].map(([, from]) => from)),
+];
+
+const WRITING = ["POST", "PUT", "PATCH", "DELETE"];
+
+/**
+ * The methods of a generated client that write, read off the client's own
+ * text and not off anything the generator said of it: a method writes when a
+ * request it makes is not a GET. The request's method is a string in the
+ * method's own body, or in the body of a function declared in the client
+ * that it calls (a file of records is sent by one).
+ */
+const writingMethods = (client: string): readonly string[] => {
+  const source = ts.createSourceFile("client.ts", client, ts.ScriptTarget.ES2022, true);
+  const within = (node: ts.Node): readonly ts.Node[] => [
+    node,
+    ...node.getChildren(source).flatMap(within),
+  ];
+  const all = within(source);
+  // Every function the module declares by name, with what it holds.
+  const declared = new Map(
+    all.flatMap((node) =>
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      ts.isArrowFunction(node.initializer)
+        ? [[node.name.text, node.initializer] as const]
+        : [],
+    ),
+  );
+  const sends = (body: ts.Node, followed: boolean): boolean =>
+    within(body).some(
+      (node) =>
+        (ts.isStringLiteral(node) && WRITING.includes(node.text)) ||
+        (followed &&
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          sends(declared.get(node.expression.text) ?? source.endOfFileToken, false)),
+    );
+  // The client is the last object the module's factory hands back whose
+  // members are functions.
+  const clients = all.filter(
+    (node): node is ts.ObjectLiteralExpression =>
+      ts.isObjectLiteralExpression(node) &&
+      ts.isReturnStatement(node.parent) &&
+      node.properties.length > 0 &&
+      node.properties.every(
+        (member) => ts.isPropertyAssignment(member) && ts.isArrowFunction(member.initializer),
+      ),
+  );
+
+  return (clients.at(-1)?.properties ?? []).flatMap((member) =>
+    ts.isPropertyAssignment(member) && sends(member.initializer, true)
+      ? [member.name.getText(source)]
+      : [],
+  );
+};
+
+/** The methods a module of queries hands back telling the cache. */
+const toldMethods = (queries: string): readonly string[] =>
+  [...queries.matchAll(/^\s+(\w+): telling\(cache, client\.(\w+)\),$/gm)].flatMap(
+    ([, as, method]) => (as === method && method !== undefined ? [method] : ["mismatched"]),
+  );
 
 describe("a choice changes what it is about, and nothing else", () => {
   it("the UI kit changes what is drawn, and no file that is not markup", async () => {
@@ -86,6 +181,133 @@ describe("a choice changes what it is about, and nothing else", () => {
         pairs
           .flatMap((pair) => (pair === undefined ? [] : [differing(...pair)]))
           .filter((changed) => changed.join() !== "routes.ts"),
+      ).toEqual([]);
+    });
+  });
+
+  it("what the pages keep answers in adds one module, and changes what the two pages do and nothing else", async () => {
+    // That it is about anything: a plain resource is generated both ways,
+    // and these three are what came out different.
+    const plain = await bothWays(TASK, CACHED);
+
+    expect(plain === undefined ? undefined : [...differing(...plain)].sort()).toEqual([
+      QUERIES,
+      "useTaskDetailsPage.ts",
+      "useTaskListPage.ts",
+    ]);
+
+    await holds(anySchema, async (schema) => {
+      const pair = await bothWays(schema, CACHED);
+
+      if (pair === undefined) return;
+
+      const [without, cached] = pair;
+
+      // The routes, the client, the form, the markup of both pages and the
+      // folder's index are one text with a cache or without.
+      expect(
+        differing(without, cached).filter((path) => path !== QUERIES && !PAGE_HOOK.test(path)),
+      ).toEqual([]);
+      expect(filesOf(without).has(QUERIES)).toBe(false);
+      // Where there is a page, there is the module it reads through.
+      expect(filesOf(cached).has(QUERIES)).toBe(cached.listPage !== undefined);
+    });
+  });
+
+  it("with a cache, the UI kit still changes what is drawn, and no file that is not markup", async () => {
+    await holds(anySchema, async (schema) => {
+      const pair = await bothWays(
+        schema,
+        {
+          ...CACHED,
+          form: { stack: { stateLibrary: "zustand", uiLibrary: "shadcn" } },
+          listPage: { stack: { uiLibrary: "shadcn" } },
+        },
+        CACHED,
+      );
+
+      // The module of queries among them: it is one text under either kit.
+      expect(
+        pair === undefined ? [] : differing(...pair).filter((path) => !path.endsWith(".tsx")),
+      ).toEqual([]);
+    });
+  });
+
+  it("with a cache, the state library still changes the form's own folder, and nothing outside it", async () => {
+    await holds(anySchema, async (schema) => {
+      const pairs = await Promise.all(
+        STATES.map((stateLibrary) =>
+          bothWays(
+            schema,
+            { ...CACHED, form: { stack: { ...FORMED.stack, stateLibrary } } },
+            CACHED,
+          ),
+        ),
+      );
+
+      expect(
+        pairs.flatMap((pair) =>
+          pair === undefined
+            ? []
+            : differing(...pair).filter(
+                (path) => !path.startsWith(`${pair[0].form?.folder ?? ""}/`),
+              ),
+        ),
+      ).toEqual([]);
+    });
+  });
+
+  it("with a cache, every method of the client that writes tells it, and no method that reads does", async () => {
+    // What the reading of a client below finds in one that does everything,
+    // so that the law is not held by a reading that finds nothing.
+    const everything = await made(TASK, CACHED);
+    const files = everything.kind === "ok" ? filesOf(everything.value) : undefined;
+
+    expect(writingMethods(files?.get("client.ts") ?? "")).toEqual([
+      "create",
+      "createFromCsv",
+      "update",
+      "revise",
+      "remove",
+    ]);
+
+    // With every operation, and with fewer: a resource that takes no writes
+    // has nothing to tell, and one that only creates tells of that.
+    const asked: readonly Partial<ResourceRequest>[] = [
+      CACHED,
+      { ...CACHED, operations: ["list", "read"] },
+      { ...CACHED, operations: ["list", "create"] },
+      { ...CACHED, operations: ["list", "read", "update", "delete"] },
+    ];
+
+    await holds(anySchema, async (schema) => {
+      const written = await Promise.all(asked.map((request) => made(schema, request)));
+
+      written.forEach((outcome) => {
+        if (outcome.kind !== "ok") return;
+
+        const queries = filesOf(outcome.value).get(QUERIES);
+        const client = filesOf(outcome.value).get("client.ts");
+
+        // No page, and so no module for it to read through.
+        if (queries === undefined || client === undefined) return;
+
+        expect(toldMethods(queries)).toEqual(writingMethods(client));
+      });
+    });
+  });
+
+  it("with a cache, the module of queries imports React, the library and its own client, and nothing else", async () => {
+    await holds(anySchema, async (schema) => {
+      const outcome = await made(schema, CACHED);
+      const queries = outcome.kind === "ok" ? filesOf(outcome.value).get(QUERIES) : undefined;
+
+      // Not a state library, not a UI kit, not the form: which of those the
+      // project chose is nothing a cache of what the routes answered knows.
+      expect(
+        importedBy(queries ?? "").filter(
+          (from) => !["react", "@tanstack/react-query", "./client"].includes(from),
+        ),
       ).toEqual([]);
     });
   });

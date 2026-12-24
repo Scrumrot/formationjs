@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { TAKEN_TYPE_NAMES } from "@formationjs/api-axum";
+import { FOLLOWED_TYPE_NAMES, TAKEN_TYPE_NAMES } from "@formationjs/api-axum";
 import { generateProject, generateResource } from "@formationjs/cli";
 import { describe, expect, it } from "vitest";
 
@@ -568,6 +568,132 @@ describe("a project of resources whose names are somebody else's too", () => {
   );
 });
 
+// ---- A list that can be followed ----------------------------------------------
+//
+// A followed list is written with more names: a body, a gate, a clock, a turn.
+// Most are written by their whole paths, or are named after the resource, so
+// that a record may still be called them. These are the ones that look taken
+// and are not: what the routes import (`Method`, `Body`, `Extension`), what
+// the handlers reach by a path (`Semaphore`, `Receiver`, `Drop`, `Pin`), and
+// the words the types of a followed list are made of. Each is a resource whose
+// list is followed, under an app that asks who is calling and puts reads on
+// record, and again on its own, where its handlers declare what an app would.
+// The three a followed resource is refused are held with the others below.
+
+const FOLLOWED_NEAR: readonly string[] = [
+  ...["Method", "Body", "Extension", "Frame", "Semaphore", "Receiver", "Drop", "Default", "Pin"],
+  ...["Poll", "Turn", "Turned", "Turns", "Events", "Followers", "Next", "Place", "Clock"],
+  ...["Follow", "FollowQuery", "FollowProblem", "Allow", "Lapse", "Gate"],
+];
+
+/** A record a list can be followed of: it says when it was made. */
+const STAMPED: Json = object({
+  label: string,
+  createdAt: { type: "string", format: "date-time", readOnly: true },
+});
+
+describe("followed lists of resources named as something a followed module uses elsewhere", () => {
+  it(
+    "compile with warnings denied, under an app and each on its own",
+    async () => {
+      const crate = await scratchCrate("shapes-followed");
+      const schemas = await Promise.all(
+        FOLLOWED_NEAR.map((title, index) =>
+          schemaFile(crate, `followed-${index}`, { title, ...STAMPED }),
+        ),
+      );
+      const project = await generateProject(
+        {
+          server: {
+            api: "axum",
+            db: "postgres",
+            auth: "oidc",
+            out: "src/resources",
+            app: "src/app.rs",
+            openapi: "/openapi.json",
+            audit: "reads-and-writes",
+          },
+          resources: schemas.map((schema) => ({
+            schema,
+            access: { read: ["reader"], write: "signed-in" },
+            follow: true,
+          })),
+        },
+        crate.root,
+      );
+
+      expect(
+        project.diagnostics
+          .filter((diagnostic) => diagnostic.severity === "error")
+          .map((diagnostic) => diagnostic.message),
+      ).toEqual([]);
+
+      const alone = await Promise.all(
+        schemas.map((schemaPath) =>
+          generateResource({
+            schemaPath,
+            schemaLibrary: "json-schema",
+            server: { api: "axum", database: "postgres" },
+            openapi: true,
+            outDir: join(crate.root, "src"),
+            follow: true,
+          }),
+        ),
+      );
+
+      expect(
+        alone.flatMap((outcome) =>
+          outcome.diagnostics
+            .filter((diagnostic) => diagnostic.severity === "error")
+            .map((diagnostic) => diagnostic.message),
+        ),
+      ).toEqual([]);
+
+      const modules = alone.flatMap((outcome, index) =>
+        outcome.kind === "ok" ? [{ module: `alone_${index}`, files: outcome.value.files }] : [],
+      );
+      const projected = project.kind === "ok" ? project.value.files : [];
+
+      // Every one is there to be compiled, both ways.
+      expect(projected.filter((file) => file.path.endsWith("/handlers.rs"))).toHaveLength(
+        FOLLOWED_NEAR.length,
+      );
+      expect(modules).toHaveLength(FOLLOWED_NEAR.length);
+      expect(
+        modules.filter(
+          ({ files }) =>
+            !files.some(
+              (file) =>
+                file.path === "handlers.rs" && file.content.includes("pub struct Following {"),
+            ),
+        ),
+      ).toEqual([]);
+
+      await crate.write([
+        ...projected,
+        ...modules.flatMap(({ module, files }) =>
+          files.map((file) => ({ ...file, path: `src/${module}/${file.path}` })),
+        ),
+        {
+          path: "src/lib.rs",
+          content: [
+            "pub mod app;",
+            "pub mod resources;",
+            ...modules.map(({ module }) => `pub mod ${module};`),
+            "",
+          ].join("\n"),
+        },
+      ]);
+
+      const checked = await crate.cargo(CLIPPY);
+
+      expect(complaintsOf(checked.output).slice(0, 40)).toEqual([]);
+      expect(checked.code).toBe(0);
+    },
+    SLOW,
+  );
+});
+
 // ---- The names a resource is refused ---------------------------------------------
 
 /** A name no emitter has a use for: what the sample record is generated as, and then respelled from. */
@@ -700,6 +826,78 @@ describe("the names a resource is refused in Rust", () => {
           (name) => settled.kind === "built" && settled.modules.includes(moduleOf(name)),
         ),
       ).toEqual([CONTROL]);
+    },
+    SLOW,
+  );
+
+  // The names a followed resource is refused besides (`FOLLOWED_TYPE_NAMES`),
+  // which a resource nobody follows may have. Held to the compiler the same
+  // way, for the ones a resource generated on its own declares in its handlers.
+  // `Allowed` is declared only where callers are asked who they are, which is a
+  // project, and a project cannot be respelled a module at a time: that the
+  // modules of one use the name is read out of them (`names.test.ts`).
+  it(
+    "each fail to build as the name of a followed record, the ones a resource on its own declares",
+    async () => {
+      const crate = await scratchCrate("shapes-followed-taken");
+      const outcome = await generateResource({
+        schemaPath: await schemaFile(crate, "followed-sample", { title: STAND_IN, ...STAMPED }),
+        schemaLibrary: "json-schema",
+        server: { api: "axum", database: "postgres" },
+        openapi: true,
+        outDir: join(crate.root, "src"),
+        follow: true,
+      });
+      const files = outcome.kind === "ok" ? outcome.value.files : [];
+
+      expect(outcome.kind).toBe("ok");
+
+      const declared = FOLLOWED_TYPE_NAMES.filter((name) => name !== "Allowed");
+      const names = [...declared, CONTROL];
+      const moduleOf = (name: string): string => `named_${names.indexOf(name)}`;
+
+      expect(declared).toEqual(["Elapsed", "FollowClock"]);
+
+      await crate.write(
+        names.flatMap((name) =>
+          files.map((file) => ({
+            path: `src/${moduleOf(name)}/${file.path}`,
+            content: file.content.replaceAll(STAND_IN, name),
+          })),
+        ),
+      );
+
+      const settled = await building(crate, names.map(moduleOf));
+
+      expect(settled.kind === "stuck" ? settled.output.slice(0, 4000) : "").toBe("");
+      expect(
+        names.filter(
+          (name) => settled.kind === "built" && settled.modules.includes(moduleOf(name)),
+        ),
+      ).toEqual([CONTROL]);
+
+      // And refused by the generator, of a followed resource alone.
+      const refused = (follow: boolean): Promise<readonly string[]> =>
+        schemaFile(crate, "followed-refused", { title: "Elapsed", ...STAMPED })
+          .then((schemaPath) =>
+            generateResource({
+              schemaPath,
+              schemaLibrary: "json-schema",
+              server: { api: "axum", database: "postgres" },
+              outDir: join(crate.root, "src"),
+              ...(follow ? { follow: true } : {}),
+            }),
+          )
+          .then((made) =>
+            made.diagnostics
+              .filter((diagnostic) => diagnostic.severity === "error")
+              .map((diagnostic) => diagnostic.message),
+          );
+
+      expect(await refused(true)).toEqual([
+        '"follow" cannot be set for a resource called "Elapsed" in a Rust project: the modules generated for a followed list already use that name for something else. Choose another "name" in the project\'s config, or leave "follow" out.',
+      ]);
+      expect(await refused(false)).toEqual([]);
     },
     SLOW,
   );

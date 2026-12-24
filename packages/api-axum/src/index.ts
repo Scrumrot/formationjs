@@ -9,7 +9,7 @@ import {
   suppliedFields,
   supports,
 } from "@formationjs/resource";
-import { describeResource, serverNames } from "@formationjs/server-kit";
+import { FOLLOW, describeResource, serverNames } from "@formationjs/server-kit";
 
 import type { AccessSource } from "./emit-access.js";
 import { grantsOf, guards } from "./emit-access.js";
@@ -17,6 +17,7 @@ import type { AxumMounted } from "./emit-app.js";
 import type { AuditSource } from "./emit-audit.js";
 import { writes } from "./emit-audit.js";
 import { emitExample } from "./emit-example.js";
+import { followed, isFollowedTypeName } from "./emit-follow.js";
 import { emitHandlers } from "./emit-handlers.js";
 import { MAX_JSON_DEPTH, emitOpenApi, jsonDepth } from "./emit-openapi.js";
 import {
@@ -43,6 +44,7 @@ export { AXUM_LOGS, DEFAULT_AXUM_LOGS, isAxumLogs } from "./logs.js";
 export type { AuditSource } from "./emit-audit.js";
 export { composeAxumApp, composeResourcesModule } from "./emit-app.js";
 export { ZOD_DATE, ZOD_DATE_TIME, ZOD_EMAIL, ZOD_UUID } from "./helpers.js";
+export { FOLLOWED_TYPE_NAMES } from "./emit-follow.js";
 export { TAKEN_TYPE_NAMES } from "./names.js";
 export { isRustWord, rustString } from "./rust.js";
 
@@ -317,14 +319,27 @@ export const emitAxumResource = ({
             )}. Which records a caller is given is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.`,
           ),
         ]),
-    // Refused for the same reason: a config that says a list can be followed,
-    // beside a service that answers the request with an ordinary page, is a
-    // client that waits for records nobody will send it.
-    ...(resource.followed === true
+    // A followed list on this target keeps to its turns: a record is sent at the
+    // next one, and a write in the same process makes nobody look sooner. So the
+    // one thing a config can ask of a wake that is not that is refused, in so
+    // many words, and not generated as a list that is never woken: whoever wrote
+    // it was told what a wake shows and asked for it.
+    ...(followed(resource) && resource.wake === "shows-writes"
       ? [
           unsupported(
-            `The axum target cannot yet generate a list that can be followed: "${resource.name}" states "follow" in the project's config. It is generated for a TypeScript API (hono, express, fastify) and not yet for a Rust one: take it out, or generate this project with a TypeScript API.`,
+            `The axum target cannot yet wake a followed list: "${resource.name}" states "wake": "shows-writes" in the project's config, and the Rust server has no wake yet. A list followed there keeps to its turns, and a new record is sent within about ${FOLLOW.turn / 1000} seconds. Take "wake" out or set it to "never", or generate this project with a TypeScript API (hono, express, fastify).`,
           ),
+        ]
+      : []),
+    // Refused of a followed resource alone, as the names every followed list uses
+    // are (`FOLLOWED_NAMES`): the modules written for one declare these besides.
+    ...(followed(resource) && isFollowedTypeName(resource.name)
+      ? [
+          {
+            severity: "error" as const,
+            code: "resource/follow-unusable" as const,
+            message: `"follow" cannot be set for a resource called "${resource.name}" in a Rust project: the modules generated for a followed list already use that name for something else. Choose another "name" in the project's config, or leave "follow" out.`,
+          },
         ]
       : []),
     ...modelDiagnostics(plan),
@@ -391,7 +406,10 @@ export const emitAxumResource = ({
       { path: "model.rs", content: emitModel(resource, names, plan) },
       { path: "repository.rs", content: emitRepository(resource, names, plan) },
       { path: "handlers.rs", content: emitHandlers(resource, names, plan, audit, access, audited) },
-      { path: "routes.rs", content: emitRoutes(resource, names, access, logs, audited) },
+      {
+        path: "routes.rs",
+        content: emitRoutes(resource, names, access, logs, audited, audit?.from),
+      },
       ...(example?.kind === "made"
         ? [
             {
@@ -415,6 +433,7 @@ export const emitAxumResource = ({
       memoryRepository: names.memoryRepository,
       writes: writes(resource),
       reads: readsRecords(resource),
+      ...(followed(resource) ? { followed: true as const } : {}),
       ...(access === undefined ? {} : { access: grantsOf(resource, access) }),
       ...(table === undefined ? {} : { postgresRepository: names.postgresRepository }),
       ...(part === undefined ? {} : { openapi: names.openApi }),

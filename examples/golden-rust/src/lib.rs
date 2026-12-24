@@ -25,3 +25,13 @@ pub mod resources;
 
 #[path = "../linked/src/app.rs"]
 pub mod app;
+
+// And a project whose lists can be followed, as `formation sync` wrote it in
+// followed/ (see `generate.mjs`). Its config puts its modules a folder down
+// (`src/followed`), so that they are `crate::followed::...` here and stand
+// beside the linked project's and not in their place.
+//
+// In a file of its own (`followed.rs`) and not between braces here. A path
+// given inside braces is read from a folder named for the module, which this
+// crate does not have: Windows finds the file all the same, and Linux does not.
+pub mod followed;

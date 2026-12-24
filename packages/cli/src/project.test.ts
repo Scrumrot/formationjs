@@ -5974,23 +5974,91 @@ describe("a list that is followed", () => {
     expect((await synced(schema, entry)).ok).toBe(true);
   });
 
-  // A wake is said of a followed list, so a Rust API refuses it as it refuses the list.
-  it.each([{}, { wake: "never" }, { wake: "shows-writes" }])(
-    "is refused of a Rust API, whatever is said of a wake: %o",
+  // What waking a follower at a write is made of, in generated text of either
+  // language: the tenth of a second it goes by (`FOLLOW_WAKE`), what a write calls
+  // (`hearers`, `tell()`), what a connection keeps of having heard (`hint`, `hear`,
+  // `heard`), and the word itself in any name or sentence.
+  //
+  // Not a task's `Waker`, nor `waker.wake()`. The body of a Rust stream holds one:
+  // the end of a connection's life wakes whoever waits for its next chunk, and no
+  // write comes near it. Read as waking at a write, it failed this for a list that
+  // keeps to its turns.
+  const WAKES_AT_A_WRITE =
+    /(?<!waker\.)wake(?!rs?\b)|Wake(?!r\b)|WAKE|\bhear(?:ers?)?\b|\bhint\b|\bheard\b|\btell\(/;
+
+  // A Rust API follows a list by turns. Nothing said of a wake, and "never", are
+  // the same there: no write ends a wait.
+  it.each([{}, { wake: "never" }])(
+    "is generated for a Rust API, which keeps to its turns: %o",
     async (wake) => {
       const rust = await synced(
         stamped,
         { follow: true, ...wake },
         { api: "axum", client: undefined, app: "src/app.rs" },
       );
+      const files = filesOf(rust);
+      const routes = files["src/resources/notices/routes.rs"] ?? "";
+      const handlers = files["src/resources/notices/handlers.rs"] ?? "";
 
-      expect(rust.ok).toBe(false);
-      expect(refusal(rust).map(([, message]) => message)).toContainEqual(
-        expect.stringContaining("cannot yet generate a list that can be followed"),
+      expect(refusal(rust)).toEqual([]);
+      expect(rust.ok).toBe(true);
+      expect(files["src/resources/notices/routes.rs"]).toContain("handlers::asks_for_events(");
+      expect(files["src/resources/notices/handlers.rs"]).toContain("repository.follow(query)");
+      // The resource beside it is not followed, and nothing of this is in it.
+      expect(files["src/resources/tags/handlers.rs"]).not.toMatch(/Follow|follow\(/);
+      // What following is given is declared once, by the app that mounts them.
+      expect(files["src/app.rs"]).toContain("pub struct Following {");
+      expect(files["src/resources/notices/handlers.rs"]).not.toContain("pub struct Following {");
+      // And no write wakes anybody: there is nothing yet for one to wake. Nothing
+      // that a wake is made of is written, and who follows is handed to the one
+      // route that lists and to the one handler that follows, so no write has it.
+      expect(Object.values(files).join("\n")).not.toMatch(WAKES_AT_A_WRITE);
+      expect(routes.split("Extension<NoticeFollowers>")).toHaveLength(2);
+      expect(routes).toMatch(
+        /async fn list<[^{]*Extension\(followers\): Extension<NoticeFollowers>/,
       );
-      expect(filesOf(rust)).toEqual({});
+      expect(handlers.split("followers: &NoticeFollowers")).toHaveLength(2);
+      // The Waker that is there is a task's, in the body of the stream.
+      expect(routes).toContain("std::task::Waker");
+      // And the pattern finds a wake where there is one. The same list from a
+      // TypeScript API is woken where it says nothing: each thing its wake is made
+      // of is there, and is found by itself.
+      const woken = Object.values(filesOf(await synced(stamped, { follow: true }))).join("\n");
+
+      [
+        "const FOLLOW_WAKE = 100;",
+        "hearers.add(heard);",
+        "hint.told = true;",
+        "hint.hear();",
+        "tell();",
+      ].forEach((piece) => {
+        expect(woken).toContain(piece);
+        expect(piece).toMatch(WAKES_AT_A_WRITE);
+      });
+      // So are the names a Rust wake would be likely to have, and a sentence of one.
+      ["FOLLOW_WAKE: f64", "fn wake_all(", "struct Wake {", "wakes the list"].forEach((piece) =>
+        expect(piece).toMatch(WAKES_AT_A_WRITE),
+      );
     },
   );
+
+  // A wake asked for by name is one the Rust server does not have, and a list
+  // that was said to be woken and never was would be a quiet fault.
+  it("is refused of a Rust API where a wake is asked for, in a sentence", async () => {
+    const rust = await synced(
+      stamped,
+      { follow: true, wake: "shows-writes" },
+      { api: "axum", client: undefined, app: "src/app.rs" },
+    );
+
+    expect(rust.ok).toBe(false);
+    expect(refusal(rust).map(([, message]) => message)).toEqual([
+      expect.stringContaining(
+        'The axum target cannot yet wake a followed list: "Notice" states "wake": "shows-writes" in the project\'s config, and the Rust server has no wake yet.',
+      ) as string,
+    ]);
+    expect(filesOf(rust)).toEqual({});
+  });
 
   it("is refused of a value that is neither yes nor no", async () => {
     const asked = await synced(stamped, { follow: "yes" });

@@ -1450,3 +1450,164 @@ describe("a Rust project's web side and its module of pages, compiled together",
     180_000,
   );
 });
+
+describe('a project whose config names what its pages keep answers in ("data")', () => {
+  /** A TypeScript project asked to draw everything, with this under `web` as well, synced. */
+  const syncedWith = async (
+    more: Readonly<Record<string, unknown>>,
+  ): Promise<Readonly<{ result: RunResult; written: readonly string[] }>> => {
+    const found: Readonly<{ result: RunResult; written: readonly string[] }>[] = [];
+
+    await inDirectory(async (directory) => {
+      const twin = await projectOf(directory, "twin", "service", "none", (config) => ({
+        ...config,
+        server: { ...config.server, client: "fetch" },
+        web: { ...TWIN_WEB, ...more },
+      }));
+      const result = await executeSync(run, twin.root);
+
+      found.push({
+        result,
+        written: (await filesIn(join(twin.root, "src"))).filter((path) =>
+          /queries\.ts$|data\.tsx$|pages\.tsx$/.test(path),
+        ),
+      });
+    });
+
+    const [only] = found;
+
+    if (only === undefined) throw new Error("Nothing was synced.");
+
+    return only;
+  };
+
+  const refusals = (result: RunResult): readonly (readonly [string, string, string])[] =>
+    result.diagnostics
+      .filter((diagnostic) => diagnostic.severity === "error")
+      .map((diagnostic) => [
+        diagnostic.code,
+        (diagnostic.path ?? []).join("."),
+        diagnostic.message,
+      ]);
+
+  it.each(["tanstack-query", "redux-toolkit"])(
+    "refuses %s as on the roadmap and not built, at its own key, and writes nothing",
+    async (library) => {
+      const { result, written } = await syncedWith({ data: library });
+
+      expect(result.ok).toBe(false);
+      expect(result.problem).toBe("usage");
+      // The registry's own sentence for a choice it has and nothing writes.
+      expect(refusals(result)).toEqual([
+        [
+          "project/config-invalid",
+          "web.data",
+          `data library "${library}" is on the roadmap but not implemented yet.`,
+        ],
+      ]);
+      expect(result.files).toEqual([]);
+      // Not the pages either: a config that is refused is refused whole.
+      expect(written).toEqual([]);
+    },
+  );
+
+  it("refuses a name the registry does not have, and says which it does", async () => {
+    const { result, written } = await syncedWith({ data: "swr" });
+
+    expect(refusals(result)).toEqual([
+      [
+        "project/config-invalid",
+        "web.data",
+        'Unknown data library "swr". Known: tanstack-query, redux-toolkit.',
+      ],
+    ]);
+    expect(written).toEqual([]);
+  });
+
+  it("says only that the library cannot be had, where the project lacks what one needs as well", async () => {
+    // No module for a cache to be beside. Said of a library that could be
+    // had, that is advice; of one that cannot, it is noise. Left out of the
+    // config by being `undefined`, which is not written down.
+    const { result } = await syncedWith({ data: "tanstack-query", app: undefined });
+
+    expect(refusals(result).map(([, path]) => path)).toEqual(["web.data"]);
+  });
+
+  it("writes no cache module and says the same stack with no such key", async () => {
+    const { result, written } = await syncedWith({});
+
+    expect(result.ok).toBe(true);
+    expect(result.stack).toBe("1 resource, hono + postgres, zustand + mui + page");
+    expect(written).toEqual(["web/pages.tsx"]);
+  });
+
+  // That a project which names no `data` is written as it always was is a
+  // promise about text, and the test above reads none. This one does, of the
+  // three files the key reaches: the module of pages and each page's hook.
+  // `examples/golden` holds an app of three resources that was synced before
+  // there was such a key, committed, and the same config synced now has to
+  // come to those files. They are one text under every kit and form library
+  // that example is written for, so one of its targets says it of all six.
+  //
+  // What it does not hold: a module of pages for a project of another shape
+  // (no sign-in, a Rust service). Recreating the app examples holds those.
+  it("writes the module of pages and each page's hook as examples/golden holds them, byte for byte, with no such key", async () => {
+    const repository = fileURLToPath(new URL("../../../", import.meta.url));
+    const golden = join(repository, "examples/golden");
+    // Where that example keeps the app, so that its config finds its schemas
+    // by the path it names them by.
+    const app = "src/generated/zustand-mui9/app";
+    const schemas = ["topic", "decision", "estimate"];
+    const reached = [
+      "web/pages.tsx",
+      ...[
+        ["topics", "Topic"],
+        ["decisions", "Decision"],
+        ["estimates", "Estimate"],
+      ].flatMap(([folder, name]) => [
+        `resources/${folder}/use${name}ListPage.ts`,
+        `resources/${folder}/use${name}DetailsPage.ts`,
+      ]),
+    ];
+
+    await inDirectory(async (directory) => {
+      const root = join(directory, app);
+
+      await mkdir(root, { recursive: true });
+      await mkdir(join(directory, "schemas"));
+      // How the repository formats, above the project as it is above the
+      // example.
+      await copyFile(join(repository, ".prettierrc.json"), join(directory, ".prettierrc.json"));
+      await Promise.all(
+        schemas.map((name) =>
+          copyFile(
+            join(golden, "schemas", `${name}.json`),
+            join(directory, "schemas", `${name}.json`),
+          ),
+        ),
+      );
+      await copyFile(
+        join(golden, app, "formation.config.json"),
+        join(root, "formation.config.json"),
+      );
+
+      const result = sound(await executeSync({ ...run, force: true }, root));
+
+      // Nothing a cache would be: the files compared are all of what the
+      // key could have changed.
+      expect(paths(result).filter((path) => /queries\.ts$|data\.tsx$/.test(path))).toEqual([]);
+
+      const pairs = await Promise.all(
+        reached.map(async (file) => ({
+          file,
+          now: await readFile(join(root, file), "utf8"),
+          held: await readFile(join(golden, app, file), "utf8"),
+        })),
+      );
+
+      pairs.forEach(({ file, now, held }) =>
+        expect({ file, text: now }).toEqual({ file, text: held }),
+      );
+    });
+  });
+});

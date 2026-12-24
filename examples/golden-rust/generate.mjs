@@ -115,6 +115,27 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
   cwd: fileURLToPath(new URL("./linked", import.meta.url)),
 });
 
+// And a project whose lists can be followed (followed/): one that asks who is
+// calling and puts what it sends on record, one anybody may follow that is
+// keyed by a number, and the record the stories of a followed list are told
+// about (laws/stories.ts). Its modules are a folder down (src/followed), so
+// that the crate has them beside the linked project and not in its place
+// (src/lib.rs). The crate asks it what a story does not reach
+// (tests/following.rs) and runs its handlers for the stories
+// (src/bin/stories.rs).
+//
+// The same project again with its routes in TypeScript (typescript/followed),
+// from the same schemas and the same rules, so that the spec has a Hono
+// service to hold the Rust one to (spec/following.test.ts). It says "wake":
+// "never" where the Rust one says nothing, because that is what a list
+// followed in Rust is: the Rust server has no wake yet.
+["./followed", "./typescript/followed"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(project, import.meta.url)),
+  }),
+);
+
 // With everything a run can be asked for, though the spec only asks the
 // routes: this schema was written to be awkward, and it is as awkward for the
 // TypeScript emitters, whose output for it is typechecked here.

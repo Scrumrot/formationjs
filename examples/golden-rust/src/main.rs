@@ -16,6 +16,10 @@
 // Told `GOLDEN_APP=linked`, it serves the project in linked/ in their place:
 // its app module as generated, with its repositories wired to each other in
 // memory, or its migration applied in the schema it was given.
+//
+// Told `GOLDEN_APP=followed`, it serves the project in followed/, whose lists
+// can be followed. That one asks who is calling, and here a caller is whoever
+// two headers say: see `ByHeader`.
 
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -23,6 +27,7 @@ use std::str::FromStr;
 use axum::routing::get;
 use axum::{Json, Router};
 use golden_rust::app::{Unidentified, Unrecorded};
+use golden_rust::followed::app as followed;
 use golden_rust::{
     app as linked, books, devices, oddities, orders, products, seats, tags, tokens, visits,
 };
@@ -111,6 +116,58 @@ async fn linked_app() -> Result<Router, Box<dyn std::error::Error>> {
     )
 }
 
+/// The followed project's tables, as its one migration makes them.
+const FOLLOWED: [&str; 1] = [include_str!(
+    "../followed/migrations/0001_create_tables.sql"
+)];
+
+/// Who is calling the followed project, for the spec: whoever `x-golden-caller`
+/// names, holding the roles `x-golden-roles` lists between commas. Nobody, where
+/// the first is not sent. It is no way to identify anybody, and is here because
+/// the spec has to be several people and a generated app does not say how.
+#[derive(Debug, Clone, Copy)]
+struct ByHeader;
+
+impl followed::Identify for ByHeader {
+    async fn identify(
+        &self,
+        header: &(dyn Fn(&str) -> Option<String> + Sync),
+    ) -> Result<followed::Caller, followed::IdentifyError> {
+        Ok(match header("x-golden-caller") {
+            None => followed::Caller::Anonymous,
+            Some(subject) => followed::Caller::Identified {
+                subject,
+                roles: header("x-golden-roles")
+                    .unwrap_or_default()
+                    .split(',')
+                    .filter(|role| !role.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+                issuer: None,
+            },
+        })
+    }
+}
+
+/// The app the followed project generated, over the storage this process was
+/// told of. What it puts on record goes to this process's output, a line each,
+/// where the spec reads it.
+async fn followed_app() -> Result<Router, Box<dyn std::error::Error>> {
+    Ok(
+        match (
+            std::env::var("GOLDEN_DATABASE_URL"),
+            std::env::var("GOLDEN_SCHEMA"),
+        ) {
+            (Ok(url), Ok(schema)) => followed::postgres_app_with(
+                database(&url, &schema, &FOLLOWED).await?,
+                followed::ToOutput,
+                ByHeader,
+            ),
+            _ => followed::memory_app_with(followed::ToOutput, ByHeader),
+        },
+    )
+}
+
 /// Serves an app on a port the system picks, and prints the port.
 async fn serve(app: Router) -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
@@ -133,6 +190,10 @@ async fn serve(app: Router) -> Result<(), Box<dyn std::error::Error>> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("GOLDEN_APP").as_deref() == Ok("linked") {
         return serve(linked_app().await?).await;
+    }
+
+    if std::env::var("GOLDEN_APP").as_deref() == Ok("followed") {
+        return serve(followed_app().await?).await;
     }
 
     // Where the products are mounted, when the spec wants them somewhere other

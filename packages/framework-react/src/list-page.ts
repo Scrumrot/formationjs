@@ -282,6 +282,23 @@ export type ListPageStateInput = Readonly<{
    * or a question to ask of each, and the hook hands the table the question.
    */
   byRecord?: ByRecord;
+  /**
+   * The module the page reads and writes through, where the project keeps
+   * what its routes answered in one cache for every page: where it is, as
+   * the page's file imports it (`./queries`), the hook that holds a page of
+   * the list, and the one that hands back the client with its writes told to
+   * the cache (absent where the client writes nothing). The names are the
+   * module's own and whatever wrote it says them, so nothing here knows
+   * which library the cache is.
+   *
+   * Given, the page asks for its list through the first and writes through
+   * the second. Everything else it does is as it was: the rules for stepping
+   * back and for a load that failed, the edit's own read for its version,
+   * what it asks other resources, and the file it exports. Absent, the page
+   * asks the client itself and keeps what came back, and its file is the one
+   * written before there was a choice, to the letter.
+   */
+  data?: Readonly<{ from: string; list: string; writes?: string }>;
 }>;
 
 export type ListPageState = Readonly<{
@@ -688,6 +705,11 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
       : `SAID[${reply}.kind]`;
   const saved = saves.map((call) => `reply.kind === ${quoted(call.done)}`).join(" || ");
   const id = at("record", input.key);
+  const { data } = input;
+  // What a write is made through: the client itself, or where there is a
+  // cache, the client whose writes tell it. One name for every write the
+  // page makes, so that none of them can be left going round the cache.
+  const writer = data?.writes === undefined ? "client" : "writes";
   const rangedBy = input.filter?.ranges ?? [];
   const filter =
     input.filter !== undefined && (input.filter.fields.length > 0 || rangedBy.length > 0)
@@ -757,7 +779,7 @@ export const emitListPageState = (input: ListPageStateInput): ListPageState => {
     }
 
     `;
-  const sent = (call: string): string => `client.${call}(${id}, data${when(kept, ", version")})`;
+  const sent = (call: string): string => `${writer}.${call}(${id}, data${when(kept, ", version")})`;
   // A save is noted before its answer, in the page's own state and not read
   // off the form's "submitting": it is beside the record's own answer there,
   // so the two are read together, it is one thing under every state library,
@@ -777,11 +799,11 @@ ${when(
     ${unsent}${noted}`,
 )}${when(!kept, "    ")}const reply =
       record === undefined
-        ? await client.${create.name}(data)
+        ? await ${writer}.${create.name}(data)
         : await ${sent(update.name)};`
       : create !== undefined
         ? `const { opening } = view.editing;
-    const reply = await client.${create.name}(data);`
+    const reply = await ${writer}.${create.name}(data);`
         : `const { record, opening${version} } = view.editing;
 
     // Opened by \`edit\` and by nothing else, so there is one. Said for the
@@ -1185,11 +1207,153 @@ const importedFrom = (reply: ImportReply): Imported => {
 };
 
 `;
+  // What a page of the list is asked for, as the client's list takes it.
+  const question = `{ limit: pageSize, offset: asked.offset${when(narrows, ", filter: filterOf(asked.narrowed)")}${when(
+    sorts,
+    // Left out, and not sent as `undefined`: under
+    // `exactOptionalPropertyTypes` the client takes a sort or no `sort`.
+    ", ...(asked.sorted === undefined ? {} : { sort: asked.sorted })",
+  )} }`;
+  // What an answer comes to, once the routes have given one. One text for a
+  // page that asks the client itself and for one that reads through a cache:
+  // the rules for stepping back and for a load that failed are the page's
+  // own, and are the same rules whoever held the answer.
+  //
+  // Where there is a cache, what a load failed with is kept in a field of its
+  // own (`failed`) and not in `problem`. A page that asks the client itself
+  // loads only when something on it asked, and whatever asks clears `problem`
+  // first, so a sentence there never outlives the load it was about. A cache
+  // also asks when another page wrote, and nothing on this page clears
+  // anything then: left in `problem`, "could not be reached" stayed over rows
+  // that had since arrived, until somebody pressed something. Setting
+  // `problem` to nothing when a load succeeds is not the answer: a removal
+  // that was refused says so in `problem` and then loads the list again, and
+  // that sentence has to be there when the list is. Nor is comparing
+  // sentences: a refused removal and a failed load can say the same one.
+  const folded = `setView((held) =>
+            reply.kind !== ${quoted(calls.list.done)}
+              ? ${
+                data === undefined
+                  ? "{ ...held, loading: false, problem: SAID[reply.kind] }"
+                  : `// In place of whatever was said before, as a load that failed
+                // always was, and apart from it: the next load to succeed
+                // takes this back, whoever began it.
+                { ...held, loading: false, problem: undefined, failed: SAID[reply.kind] }`
+              }
+              : // Past the end, which is where removing a page's last record
+                // leaves it: ask for the page that is last now. Only ever
+                // backwards, so it cannot go round.
+                reply.page.items.length === 0 &&
+                  lastOffset(reply.page.total, pageSize) < asked.offset
+                ? {
+                    ...held,
+                    asked: { ...held.asked, offset: lastOffset(reply.page.total, pageSize) },${when(
+                      data !== undefined,
+                      `
+                    // Said, since it may not be already: a page that asks the
+                    // client itself is here only at the end of a load it
+                    // began, and this one also when somebody else's write
+                    // emptied the page it was showing.
+                    loading: true,`,
+                    )}
+                  }
+                : {
+                    ...held,
+                    loading: false,
+                    rows: reply.page.items,
+                    offset: asked.offset,
+                    total: reply.page.total,
+                    answered: asked,${when(
+                      data !== undefined,
+                      `
+                    // Whatever the load before this one failed with is no
+                    // longer so. Not \`problem\`: that is not a load's to take
+                    // back.
+                    failed: undefined,`,
+                    )}
+                  },
+          )`;
+  // The page asking the client itself, and keeping what came back.
+  const asksItself = `  useEffect(() => {
+${calledOff}
+    const question = new AbortController();
+
+    void client.${calls.list.name}(${question}).then((reply) =>
+      question.signal.aborted
+        ? undefined
+        : ${folded},
+    );
+
+    return () => question.abort();
+  }, [client, pageSize, asked]);
+`;
+  // The page reading through the app's cache. What it is asked for and what
+  // an answer comes to are the two texts above. What differs is who asks, and
+  // that there may be an answer already when the question is put.
+  const asksCache = `${when(
+    data?.writes !== undefined,
+    `  // The client, with every write made through it told to the app's cache:
+  // each answer a page is showing is then asked for again.
+  const writes = ${data?.writes ?? ""}(client);
+`,
+  )}  // What the cache holds for the page asked for: what the routes last
+  // answered that question with, where they have, and whether they are being
+  // asked again.
+  const listed = ${data?.list ?? ""}(client, ${question});
+
+  // Each request the page makes is made of the routes, also where the cache
+  // holds an answer to the same question: a new \`asked\` is a new request
+  // even when it asks the same, as it is without a cache, and so is a new
+  // client. Where the question is a new one, the cache is asking it already
+  // and this joins that request.
+  useEffect(() => {
+    listed.again();
+    // Not \`listed\`: it is made again on every render, and asks the same way
+    // every time.
+  }, [client, asked]);
+
+  useEffect(() => {
+    const { reply, asking } = listed;
+
+    // Nothing is held for what was asked, and the answer is on its way.
+    if (reply === undefined) return;
+
+    if (asking) {
+      // What was answered before, while the routes are asked again. Its rows
+      // are put in view meanwhile, and whether the page says it is loading
+      // is left as it is: it says so where it asked, and not where another
+      // page's write is why. Nothing else is taken from it: a refusal that is
+      // being asked about again is not said again, and a page that was empty
+      // does not step the list back before the routes have said it still is.
+      if (reply.kind === ${quoted(calls.list.done)} && reply.page.items.length > 0) {
+        setView((held) => ({
+          ...held,
+          rows: reply.page.items,
+          offset: asked.offset,
+          total: reply.page.total,
+          answered: asked,
+        }));
+      }
+
+      return;
+    }
+
+    ${folded};
+    // Only what the cache holds: it is acted on as it changes, with the
+    // question as it is then. A question put again in the same words changes
+    // nothing here until the routes have answered it, so that what was held
+    // for it is not taken for the answer.
+  }, [listed.reply, listed.asking]);
+`;
   // React's own types, where the page has a handler typed by one.
   const reactTypes = [...(can.import ? ["ChangeEvent"] : []), ...(relates ? ["MouseEvent"] : [])];
 
   const content = `import { useEffect, ${when(relates, "useMemo, ")}${when(can.import, "useRef, ")}useState } from "react";
-${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "react";\n`)}${typeImports}
+${when(reactTypes.length > 0, `import type { ${reactTypes.join(", ")} } from "react";\n`)}${typeImports}${
+    data === undefined
+      ? ""
+      : `\nimport { ${[data.list, ...(data.writes === undefined ? [] : [data.writes])].join(", ")} } from ${quoted(data.from)};`
+  }
 ${when(
   form !== undefined && edits,
   `import { type ${form?.dataType ?? ""}, ${given === undefined ? "" : `type ${given.type}, ${given.from}, `}${can.edit ? `${form?.valuesFrom ?? ""}, ` : ""}${form?.hook ?? ""} } from ${quoted(form?.from ?? "")};`,
@@ -1348,10 +1512,31 @@ ${when(
    * Nothing until a first answer arrives.
    */
   answered: Asked | undefined;
-  /**
+${
+  data === undefined
+    ? `  /**
    * What went wrong with the last load${when(can.remove, " or removal")}, said over the list.${when(edits, " A save that\n   * fails says so in the form, which is what is in front of the list then.")}
    */
+  problem: string | undefined;`
+    : `  /**
+   * What went wrong with something the page did other than load its list${when(can.remove, ",\n   * a removal among them")}, said over the list.${when(edits, " A save that fails says so in the\n   * form, which is what is in front of the list then.")}
+   */
   problem: string | undefined;
+  /**
+   * What the last load failed with, and nothing once a load has succeeded.
+   *
+   * Apart from \`problem\`, because the cache has the list loaded when
+   * another page wrote, and nothing on this page is pressed then. A press
+   * clears \`problem\` before it asks. A load nobody here began clears
+   * nothing, so it has to take back what the load before it said, and may
+   * take back only that: what a removal was refused with is still so when
+   * the list comes back.
+   *
+   * It is said where \`problem\` is not, and not while an answer is on its
+   * way (the hook's \`problem\`, at its foot).
+   */
+  failed: string | undefined;`
+}
 ${when(
   narrows,
   `  /**
@@ -1426,7 +1611,7 @@ const saveFile = (text: string, name: string): void => {
   total: 0,
 ${when(counts, "  written: 0,\n")}  answered: undefined,
   problem: undefined,
-${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${given.from}({})`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
+${when(data !== undefined, "  failed: undefined,\n")}${when(narrows, "  narrowing: UNNARROWED,\n")}${when(views, "  viewing: { open: false, record: undefined },\n")}${when(edits, `  editing: { open: false, record: undefined, opening: 0${given === undefined ? "" : `, given: ${given.from}({})`}${when(kept, AFRESH)} },\n`)}${when(can.remove, "  removing: undefined,\n")}${when(can.import, "  importing: false,\n  imported: undefined,\n")}};
 
 /** Where the last page starts. */
 const lastOffset = (total: number, pageSize: number): number =>
@@ -1471,46 +1656,9 @@ ${asking}
       problem: undefined,
     }));
 
-  useEffect(() => {
-${calledOff}
-    const question = new AbortController();
-
-    void client.${calls.list.name}({ limit: pageSize, offset: asked.offset${when(narrows, ", filter: filterOf(asked.narrowed)")}${when(
-      sorts,
-      // Left out, and not sent as `undefined`: under
-      // `exactOptionalPropertyTypes` the client takes a sort or no `sort`.
-      ", ...(asked.sorted === undefined ? {} : { sort: asked.sorted })",
-    )} }).then((reply) =>
-      question.signal.aborted
-        ? undefined
-        : setView((held) =>
-            reply.kind !== ${quoted(calls.list.done)}
-              ? { ...held, loading: false, problem: SAID[reply.kind] }
-              : // Past the end, which is where removing a page's last record
-                // leaves it: ask for the page that is last now. Only ever
-                // backwards, so it cannot go round.
-                reply.page.items.length === 0 &&
-                  lastOffset(reply.page.total, pageSize) < asked.offset
-                ? {
-                    ...held,
-                    asked: { ...held.asked, offset: lastOffset(reply.page.total, pageSize) },
-                  }
-                : {
-                    ...held,
-                    loading: false,
-                    rows: reply.page.items,
-                    offset: asked.offset,
-                    total: reply.page.total,
-                    answered: asked,
-                  },
-          ),
-    );
-
-    return () => question.abort();
-  }, [client, pageSize, asked]);
-${when(
-  kept,
-  `
+${data === undefined ? asksItself : asksCache}${when(
+    kept,
+    `
   // The record an edit is open on. A new one has no version to learn, and a
   // dialog that is shut asks nothing.
   const opened = view.editing.open ? view.editing.record : undefined;
@@ -1585,7 +1733,7 @@ ${when(
     // the record the dialog is open on as they are then.
   }, [answered]);
 `,
-)}${when(
+  )}${when(
     narrows,
     `
   const hold = (name: Narrowed, value: string): void =>
@@ -1743,7 +1891,7 @@ ${
     if (record === undefined) return;
 
     change({ removing: undefined, loading: true });
-    void client.${remove?.name ?? ""}(${id}).then((reply) =>
+    void ${writer}.${remove?.name ?? ""}(${id}).then((reply) =>
       // Fetched again either way. Removed, its row has to go; refused, the
       // list may be what is out of date.
       setView((held) => ({
@@ -1829,7 +1977,7 @@ ${
     }
 
     change({ importing: true, imported: undefined });
-    void client.${imported?.call.name ?? ""}(file).then((reply) =>
+    void ${writer}.${imported?.call.name ?? ""}(file).then((reply) =>
       setView((held) => ({
         ...held,
         importing: false,
@@ -1879,7 +2027,15 @@ ${picks.map((related) => `      ${keyed(related.field)}: ${at("pointed", related
     },`,
     )}
     loading: view.loading,
-    problem: view.problem,
+${
+  data === undefined
+    ? "    problem: view.problem,"
+    : `    // What something pressed here came to, and otherwise what the last load
+    // failed with. Not that while an answer is on its way: whatever asks
+    // clears \`problem\` and leaves \`failed\` to the load it began, which says
+    // what came of it when it ends.
+    problem: view.problem ?? (view.loading ? undefined : view.failed),`
+}
 ${when(
   narrows,
   `    /** One handle for each control over the list: what it holds, and what to call when that changes. */

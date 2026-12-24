@@ -15,8 +15,11 @@ import {
   apiClientIds,
   apiFrameworkIds,
   authIds,
+  dataLibraries,
+  dataLibraryIds,
   databaseIds,
   graphIds,
+  resolveData,
   resolveServer,
   resolveStack,
   resolveUi,
@@ -125,6 +128,12 @@ describe("the config's schema: read by formation itself", () => {
     // no generated form checks. formation checks both when it reads the file.
     // And of a layout's lists of field names, for the first of those reasons:
     // a field is named once, which `parseLayout` holds.
+    // And of `data`, for as long as no data library is built: the key then
+    // takes no value at all, which a schema says with `not`, and no generated
+    // form checks that either. Asked of the registry, so that this stops
+    // passing over the key the day one is built.
+    const unbuilt = dataLibraryIds.every((id) => dataLibraries[id].status !== "available");
+
     expect([...new Set(read.diagnostics.map((diagnostic) => diagnostic.code))]).toEqual([
       "schema/dialect-approximated",
     ]);
@@ -133,7 +142,8 @@ describe("the config's schema: read by formation itself", () => {
         .filter(
           (diagnostic) =>
             !(diagnostic.path ?? []).includes("access") &&
-            !(diagnostic.path ?? []).includes("layout"),
+            !(diagnostic.path ?? []).includes("layout") &&
+            !(unbuilt && (diagnostic.path ?? []).join(".") === "web.data"),
         )
         .map((diagnostic) => diagnostic.message),
     ).toEqual([]);
@@ -334,6 +344,37 @@ describe("the config's schema: a record rule is what readRecords reads", () => {
   it("anything but an object", () => {
     expect(["all", ["members"], 3, null].filter(readBySchema)).toEqual([]);
     expect(["all", ["members"], 3, null].filter(readByFormation)).toEqual([]);
+  });
+});
+
+describe("the config's schema: what the pages keep answers in", () => {
+  // The one choice whose every library may still be planned. The schema is
+  // held to the registry both ways all the same: it takes a name exactly
+  // where a project would be generated with it, and so takes none while none
+  // is built.
+  const built = dataLibraryIds.filter((id) => resolveData(id).kind === "valid");
+  const withData = (data: unknown) => ({ web: { ui: "mui", data } });
+
+  it("offers the libraries that are built, and no other", () => {
+    expect(webChoices("data")).toEqual(built);
+  });
+
+  it("takes each name the registry has exactly where formation would generate with it", () => {
+    expect(dataLibraryIds.filter((id) => takenBySchema(withData(id)))).toEqual(built);
+    // A name nobody has heard of is refused whatever is built.
+    expect(takenBySchema(withData("swr"))).toBe(false);
+    // And the key left out is the same config it always was.
+    expect(faults(schema, { web: { ui: "mui" } })).toEqual([]);
+  });
+
+  it("names the ones on the roadmap where an editor shows it, so that nobody has to guess them", () => {
+    const description = section("web").properties?.["data"]?.description ?? "";
+
+    expect(
+      dataLibraryIds.filter(
+        (id) => dataLibraries[id].status === "planned" && !description.includes(id),
+      ),
+    ).toEqual([]);
   });
 });
 

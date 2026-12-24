@@ -135,6 +135,15 @@ const RULES = [
     jobs: [],
   },
   {
+    // Above the rule for the laws, which would make it `check` alone. The
+    // stories are told to the TypeScript handlers by a law, which `check`
+    // runs, and to the Rust handlers by the Rust golden project's spec, which
+    // only the Rust examples' job runs.
+    why: "the stories of a followed list, which the Rust golden project is told too",
+    under: /^laws\/(stories|kit)\.ts$/,
+    jobs: [RUST_EXAMPLES],
+  },
+  {
     why: "a test of this repository's own, which `check` runs",
     under: /^(packages\/[^/]+\/src\/.*\.test\.ts$|scripts\/[^/]+\.test\.ts$|laws\/)/,
     jobs: [],

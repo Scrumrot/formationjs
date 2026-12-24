@@ -32,6 +32,7 @@ import {
 
 import type { ModelPlan } from "./emit-model.js";
 import { readsBody } from "./emit-model.js";
+import { followNames, followPostgresMethod, followed } from "./emit-follow.js";
 import { addressesOne, conflicts } from "./emit-handlers.js";
 import { refusesImport } from "./emit-import.js";
 import { pageNext } from "./emit-repository.js";
@@ -974,6 +975,7 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     ].join(", ")}};`,
     `use super::repository::{${[
       ...(supports(resource, "create") ? [names.created] : []),
+      ...(followed(resource) ? [followNames(names).query] : []),
       ...(refusesImport(resource) ? [names.importRefusal, names.imported] : []),
       ...(supports(resource, "list") ? [names.listQuery, names.page] : []),
       ...(dangles(resource) ? [names.reference] : []),
@@ -1029,7 +1031,9 @@ export const emitPostgres = (resource: Resource, names: RustNames, plan: ModelPl
     ...resource.operations.flatMap((operation) =>
       operation === "create"
         ? [...methods.create, ...createAllMethod(resource, names)]
-        : methods[operation],
+        : operation === "list" && followed(resource)
+          ? [...methods.list, ...followPostgresMethod(resource, names, narrowing)]
+          : methods[operation],
     ),
     "}",
     "",

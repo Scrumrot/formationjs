@@ -12,6 +12,27 @@ import { generateProject } from "../packages/cli/src/project.js";
 import type { Gen } from "./kit.js";
 import { between, derive, holds, oneOf, sometimes } from "./kit.js";
 import { SERVED, made } from "./made.js";
+import type { Asked, Factory, Handlers, Made, Reading } from "./stories.js";
+import {
+  LATE,
+  NAMED,
+  OFFSETS,
+  SCHEMA,
+  START,
+  WINDOW_FAULTS,
+  anyStory,
+  breaks,
+  eventsIn,
+  foundBy,
+  idOf,
+  inOrder,
+  kept,
+  keptNamed,
+  numbered,
+  quick,
+  runnable,
+  typescriptFactory,
+} from "./stories.js";
 
 // What somebody who follows a list is promised, held for any order of writes.
 //
@@ -46,52 +67,6 @@ import { SERVED, made } from "./made.js";
 //
 // The last part reads the generated text, for the other promise: that nothing but
 // a statement, asked for whoever is calling by then, is a source of records.
-
-const HOUR = 3_600_000;
-const LATE = 30_000;
-/** Some moment, by the database's clock: where every case begins. */
-const START = Date.UTC(2026, 0, 5, 12);
-
-/** A record, when it was stamped, and when a statement first sees it: both by the database's clock. */
-type Made = Readonly<{ id: string; stamp: number; seen: number }>;
-type Reading = Readonly<{ id: string; createdAt: string; celsius: number }>;
-type Place = Readonly<{ id: string; createdAt?: string }>;
-type Asked = Readonly<{ limit: number; after?: Place }>;
-
-/** One connection as a client has it: how far ahead this process's clock is, and how it reads. */
-type Connection = Readonly<{
-  /** This process's clock less the database's. */
-  offset: number;
-  /** How many chunks are read before the client is cut off, and how many events of the last one it keeps. */
-  chunks: number;
-  kept: number;
-  /** How long the client takes over each chunk, by turns. */
-  stalls: readonly number[];
-}>;
-
-type Story = Readonly<{
-  made: readonly Made[];
-  /** The connections that are cut, one after another. One more is read to the end. */
-  cut: readonly Connection[];
-  last: Connection;
-  /** How long a statement takes to reach the database, and its records to come back. */
-  there: number;
-  back: number;
-}>;
-
-type Handlers = Readonly<{
-  follow: (
-    url: string,
-    arrived: Readonly<{ request: string }>,
-  ) => Promise<Readonly<{ status: number; events: ReadableStream<Uint8Array> }>>;
-}>;
-type Factory = (
-  repository: Readonly<{ follow: (asked: Asked) => Promise<readonly Reading[]> }>,
-  following: Readonly<{
-    wait: (milliseconds: number, signal: AbortSignal) => Promise<void>;
-    now: () => number;
-  }>,
-) => Handlers;
 
 /** The handlers of a resource that this process makes records of too. */
 type Telling = Readonly<{
@@ -152,33 +127,13 @@ type KeptFactory = (
 const folder = mkdtempSync(join(tmpdir(), "formation-laws-following-"));
 const loaded = {} as {
   create: Factory;
+  /** The files of the resource that is listed and followed and nothing else, as generated. */
+  listed: readonly Readonly<{ path: string; content: string }>[];
   telling: string;
   /** A list that keeps records from some, as written and as run: with nothing asked, and with a wake asked for. */
   kept: Readonly<{ text: string; runs: string }>;
   asked: Readonly<{ text: string; runs: string }>;
 };
-
-const SCHEMA = {
-  title: "Reading",
-  type: "object",
-  required: ["celsius", "createdAt"],
-  properties: {
-    celsius: { type: "number" },
-    createdAt: { type: "string", format: "date-time", readOnly: true },
-  },
-};
-
-/** A handlers module as JavaScript, with a stand-in for the validators it takes from its model. */
-const runnable = (files: readonly Readonly<{ path: string; content: string }>[]): string =>
-  ts
-    .transpileModule(files.find((file) => file.path.endsWith("handlers.ts"))?.content ?? "", {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-    })
-    .outputText.replace(
-      /import \{([^}]+)\} from "\.\/model";/,
-      (_all, names: string) =>
-        `const [${names}] = Array(9).fill({ safeParseAsync: async (data) => ({ success: true, data }) });`,
-    );
 
 /** The handlers that tell, as they are written or with something in them changed. */
 const tellingFrom = async (name: string, text: string): Promise<TellingFactory> => {
@@ -263,389 +218,49 @@ beforeAll(async () => {
   if (outcome.kind === "failed") throw new Error(JSON.stringify(outcome.diagnostics));
   if (telling.kind === "failed") throw new Error(JSON.stringify(telling.diagnostics));
 
-  const path = join(folder, "handlers.mjs");
-
   loaded.telling = runnable(telling.value.files);
   loaded.kept = handlersIn(kept.files);
   loaded.asked = handlersIn(asked.files);
-  writeFileSync(path, runnable(outcome.value.files));
-  loaded.create = (
-    (await import(pathToFileURL(path).href)) as { createReadingHandlers: Factory }
-  ).createReadingHandlers;
+  loaded.listed = outcome.value.files;
+  loaded.create = await typescriptFactory(outcome.value.files, folder);
 });
 
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
-
-const inOrder = (left: Made, right: Made): number =>
-  left.stamp - right.stamp || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
-
-/** What a chunk says, an event at a time. A comment is none. */
-const eventsIn = (text: string) =>
-  text
-    .split("\n\n")
-    .filter((part) => part !== "" && !part.startsWith(":"))
-    .map((part) => {
-      const line = (name: string): string | undefined =>
-        part
-          .split("\n")
-          .find((one) => one.startsWith(`${name}: `))
-          ?.slice(name.length + 2);
-
-      return { event: line("event"), place: line("id"), data: JSON.parse(line("data") ?? "null") };
-    });
-
-type Heard = Readonly<{
-  ids: readonly string[];
-  /** How many of them came in the first half minute. */
-  early: number;
-  currents: number;
-  /** The database's clock when the last chunk came. */
-  at: number;
-}>;
-
-/** Tells a story from its beginning and says what each connection was sent, in the order it was. */
-const told = async ({ made: all, cut, last, there, back }: Story): Promise<readonly Heard[]> => {
-  // The database's clock. Everything that takes time moves it.
-  const clock = { at: START };
-  const rows = [...all].sort(inOrder);
-  const settledBy = Math.max(START, ...rows.map(({ seen }) => seen)) + 2 * LATE;
-  const repository = {
-    follow: async ({ limit, after }: Asked): Promise<readonly Reading[]> => {
-      clock.at += there;
-
-      const from =
-        after === undefined
-          ? undefined
-          : {
-              id: after.id,
-              stamp: Date.parse(after.createdAt ?? ""),
-              seen: 0,
-            };
-      const shown = rows
-        .filter((row) => row.seen <= clock.at && (from === undefined || inOrder(from, row) < 0))
-        .slice(0, limit);
-
-      clock.at += back;
-
-      return shown.map(({ id, stamp }) => ({
-        id,
-        createdAt: new Date(stamp).toISOString(),
-        celsius: 20,
-      }));
-    },
-  };
-  const heardOn = async (
-    { offset, chunks, kept, stalls }: Connection,
-    after: string | undefined,
-    toTheEnd: boolean,
-  ): Promise<Readonly<{ heard: Heard; after: string | undefined }>> => {
-    const { events } = await loaded
-      .create(repository, {
-        now: () => clock.at + offset,
-        // The life of a connection is not told of here, so that wait never ends.
-        wait: (milliseconds) =>
-          milliseconds > 10 * LATE
-            ? new Promise(() => undefined)
-            : Promise.resolve(void (clock.at += milliseconds)),
-      })
-      .follow(`/readings${after === undefined ? "" : `?after=${after}`}`, { request: "a" });
-    const reader = events.getReader();
-    const decoder = new TextDecoder();
-    const next = async (
-      count: number,
-      quiet: number,
-      heard: Heard,
-      reached: string | undefined,
-    ): Promise<Readonly<{ heard: Heard; after: string | undefined }>> => {
-      const { value } = await reader.read();
-      const said = eventsIn(decoder.decode(value));
-      const ending = !toTheEnd && count + 1 >= chunks;
-      const taken = ending ? said.slice(0, kept) : said;
-      const records = taken.filter(({ event }) => event === undefined);
-      const now: Heard = {
-        ids: [...heard.ids, ...records.map(({ data }) => (data as Reading).id)],
-        early: heard.early + (clock.at < START + LATE ? records.length : 0),
-        currents: heard.currents + taken.filter(({ event }) => event === "current").length,
-        at: clock.at,
-      };
-      const place = records[records.length - 1]?.place ?? reached;
-
-      clock.at += stalls[count % stalls.length] ?? 0;
-
-      // Ended by its client, or once everything has long been there to see and
-      // nothing has come for longer than a connection ever rests. A pass over
-      // what was already sent says nothing for as many chunks as it has pages,
-      // so a long list is waited on for longer: a story that ended inside such a
-      // pass would call a record missing that the next page holds.
-      if (
-        ending ||
-        (toTheEnd && clock.at > settledBy && quiet > 40 + Math.ceil(rows.length / 200))
-      ) {
-        await reader.cancel();
-
-        return { heard: now, after: place };
-      }
-
-      return next(count + 1, said.length === 0 ? quiet + 1 : 0, now, place);
-    };
-
-    return next(0, 0, { ids: [], early: 0, currents: 0, at: clock.at }, after);
-  };
-  const first = await cut.reduce<
-    Promise<Readonly<{ heard: readonly Heard[]; after: string | undefined }>>
-  >(
-    (before, connection) =>
-      before.then(async ({ heard, after }) => {
-        const one = await heardOn(connection, after, false);
-
-        return { heard: [...heard, one.heard], after: one.after };
-      }),
-    Promise.resolve({ heard: [], after: undefined }),
-  );
-
-  return [...first.heard, (await heardOn(last, first.after, true)).heard];
-};
-
-const missing = (story: Story, heard: readonly Heard[]): readonly Made[] => {
-  const sent = new Set(heard.flatMap(({ ids }) => ids));
-
-  return story.made.filter(({ id }) => !sent.has(id));
-};
-
-const twice = ({ ids }: Heard): number => ids.length - new Set(ids).size;
-
-/** The two promises, of one story. */
-const kept = async (story: Story): Promise<readonly Heard[]> => {
-  const heard = await told(story);
-
-  expect(missing(story, heard)).toEqual([]);
-  expect(heard.map(twice)).toEqual(heard.map(() => 0));
-  // Told once that it has caught up, on a connection that was let catch up.
-  expect(heard[heard.length - 1]?.currents).toBe(1);
-
-  return heard;
-};
-
-const idOf = (seed: number): string => {
-  const hex = (part: number): string => derive(seed, part).toString(16).padStart(8, "0");
-  const [a, b, c] = [hex(1), hex(2), hex(3)];
-
-  return `${a}-${b.slice(0, 4)}-4${b.slice(5)}-8${c.slice(0, 3)}-${c.slice(3)}${a.slice(0, 7)}`;
-};
-
-const OFFSETS = [0, 40, -40, 700, -700, 9_000, -9_000, 45_000, -45_000, HOUR, -HOUR] as const;
-
-const anyConnection: Gen<Connection> = (seed, size) => ({
-  offset: oneOf([...OFFSETS])(derive(seed, 1), size),
-  chunks: between(1, 12)(derive(seed, 2), size),
-  kept: between(0, 200)(derive(seed, 3), size),
-  stalls: Array.from({ length: between(1, 5)(derive(seed, 4), size) }, (_, at) =>
-    oneOf([0, 0, 0, 5, 900, 4_000, 31_000, 70_000])(derive(seed, 50 + at), size),
-  ),
-});
-
-/**
- * Records in bursts: some long before the story begins, most while it is told,
- * many at one moment, each seen up to just under thirty seconds after its stamp.
- * And now and then one from the future, as an import can make.
- */
-const anyMade: Gen<readonly Made[]> = (seed, size) =>
-  Array.from({ length: between(1, 1 + size)(derive(seed, 1), size) }, (_, burst) => {
-    const own = derive(seed, 10 + burst);
-    const old = sometimes(25)(derive(own, 1), size);
-    const at = old
-      ? START - between(0, 48)(derive(own, 2), size) * HOUR - between(0, 90_000)(own, size)
-      : START + between(-40_000, 150_000)(derive(own, 2), size);
-    const over = oneOf([1, 1, 50, 3_000, 40_000])(derive(own, 3), size);
-    const many = oneOf([1, 2, 7, 60, 199, 200, 201, 650])(derive(own, 4), size);
-    const late = oneOf([1, 20, 2_500, LATE])(derive(own, 5), size);
-
-    return Array.from({ length: many }, (_unused, one): Made => {
-      const stamp = at + (derive(own, 1_000 + one) % over);
-
-      return {
-        id: idOf(derive(own, 100_000 + one)),
-        stamp,
-        seen: stamp + (derive(own, 200_000 + one) % late),
-      };
-    });
-  })
-    .flat()
-    .concat(
-      sometimes(10)(derive(seed, 2), size)
-        ? [{ id: idOf(derive(seed, 3)), stamp: START + 400 * 24 * HOUR, seen: START + 20_000 }]
-        : [],
-    );
-
-const anyStory: Gen<Story> = (seed, size) => ({
-  made: anyMade(derive(seed, 1), size),
-  cut: Array.from({ length: between(0, 4)(derive(seed, 2), size) }, (_, at) =>
-    anyConnection(derive(seed, 20 + at), size),
-  ),
-  last: anyConnection(derive(seed, 3), size),
-  there: oneOf([0, 1, 30, 1_500])(derive(seed, 4), size),
-  back: oneOf([0, 1, 30, 1_500])(derive(seed, 5), size),
-});
-
-const steady: Connection = { offset: 0, chunks: 1, kept: 200, stalls: [0] };
-const quick = { there: 1, back: 1 } as const;
-/** Records with ids that sort as they are numbered. */
-const numbered = (at: number): string =>
-  `00000000-0000-4000-8000-${at.toString(16).padStart(12, "0")}`;
 
 describe("following a list", () => {
   it("sends every record that is seen within thirty seconds of its stamp, once a connection", async () => {
     await holds(
       anyStory,
       async (story) => {
-        await kept(story);
+        await kept(loaded.create, story);
       },
       200,
     );
   });
 
-  // The first design read the clock when a statement was asked, and took it to say
-  // how far the last one had seen. A reader that stalls for a minute has then moved
-  // past whatever was written meanwhile.
-  it("does not pass over what was written while its reader stood still", async () => {
-    await kept({
-      made: [
-        { id: numbered(1), stamp: START - 1_000, seen: START - 1_000 },
-        // Stamped before the one the next statement sees first, and seen after it.
-        { id: numbered(2), stamp: START + 5_000, seen: START + 34_900 },
-        { id: numbered(3), stamp: START + 34_000, seen: START + 34_000 },
-      ],
-      cut: [],
-      last: { ...steady, stalls: [32_400, 61_000] },
-      ...quick,
-    });
+  // The stories a design was once wrong about, and the ones a fault was found by.
+  // Why each is told is said where it is written (`stories.ts`).
+  it.each(NAMED)("$name", async (named) => {
+    await keptNamed(loaded.create, named);
   });
 
-  // It went back only after a statement that came back short. A long run of full
-  // pages at the live end is then one pass whose beginning it had forgotten.
-  it("goes back to where a long run of full pages began", async () => {
-    await kept({
-      made: [
-        ...Array.from({ length: 4_000 }, (_, at): Made => {
-          const stamp = START - 1_000 + at * 20;
+  // What those stories are worth. Each way the window was once wrong is put back
+  // into the handlers, and the story named for it has to lose a record or send one
+  // twice. A fault whose text is no longer in the handlers fails here, and is not
+  // passed for having changed nothing.
+  it.each(WINDOW_FAULTS.map((fault, index) => ({ ...fault, index })))(
+    "is seen to break where $fault",
+    async ({ typescript: { from, to }, found, index }) => {
+      const faulty = await typescriptFactory(loaded.listed, folder, `faulty-${index}`, (text) => {
+        expect(text).toContain(from);
 
-          return { id: numbered(at + 10), stamp, seen: stamp };
-        }),
-        { id: numbered(1), stamp: START + 1_000, seen: START + 30_900 },
-      ],
-      cut: [],
-      last: { ...steady, stalls: [3_900] },
-      ...quick,
-    });
-  });
+        return text.replace(from, to);
+      });
 
-  // And it took up again from the last record's own stamp. Cut between two records
-  // that turned up late together, a client never saw the second; and after a record
-  // from the future it saw nothing at all.
-  it("takes up again where it was cut, between two records that came late", async () => {
-    const made: readonly Made[] = [
-      { id: numbered(1), stamp: START + 20_000, seen: START + 20_000 },
-      { id: numbered(2), stamp: START + 1_000, seen: START + 21_000 },
-      { id: numbered(3), stamp: START + 1_500, seen: START + 21_000 },
-    ];
-
-    await Array.from({ length: 16 }, (_, chunks) => chunks + 1).reduce(
-      (before, chunks) =>
-        before.then(async () => {
-          await kept({ made, cut: [{ ...steady, chunks, kept: 1 }], last: steady, ...quick });
-        }),
-      Promise.resolve(),
-    );
-  });
-
-  it("goes on after a record that is dated next year", async () => {
-    await kept({
-      made: [
-        { id: numbered(1), stamp: START + 400 * 24 * HOUR, seen: START },
-        { id: numbered(2), stamp: START + 9_000, seen: START + 12_000 },
-        { id: numbered(3), stamp: START + 50_000, seen: START + 79_000 },
-      ],
-      cut: [{ ...steady, chunks: 1 }],
-      last: steady,
-      ...quick,
-    });
-  });
-
-  // Found while this was written. A column added to a table that has records gives
-  // every one of them the moment it was added. None is settled until the clock has
-  // moved on, so a connection that remembered each would remember without end, and
-  // one that closed when it held ten thousand would be opened again at the same place
-  // and never get past it.
-  it("gets through more records of one moment than it will remember", async () => {
-    const heard = await kept({
-      made: Array.from({ length: 10_600 }, (_, at): Made => ({
-        id: numbered(at),
-        stamp: START - 48 * HOUR,
-        seen: START - 48 * HOUR,
-      })),
-      cut: [],
-      last: steady,
-      ...quick,
-    });
-
-    // Stopped when it had sent ten thousand, rested once, and then done.
-    expect(heard[0]?.early).toBeGreaterThanOrEqual(10_000);
-    expect(heard[0]?.early).toBeLessThan(10_400);
-    expect((heard[0]?.at ?? 0) - START).toBeLessThan(5 * 60_000);
-  });
-
-  // The rest ends a pass early and starts it again, which is where a late record
-  // could be passed over. The story above rests with nothing at stake: every record
-  // is seen at its stamp. Here two become visible behind the burst, up to just under
-  // the window late, and a pass that went on from where it had reached, and not from
-  // before the floor, loses them with every other case green.
-  it.each([
-    { name: "on one connection", cut: [], offset: 0 },
-    { name: "with this clock 45 seconds ahead of the database's", cut: [], offset: 45_000 },
-    { name: "with this clock 45 seconds behind it", cut: [], offset: -45_000 },
-    {
-      name: "cut twice on the way",
-      cut: [
-        { ...steady, chunks: 20, kept: 100 },
-        { ...steady, chunks: 60, kept: 7 },
-      ],
-      offset: 0,
+      expect(await breaks(faulty, foundBy(found))).toBe(true);
+      expect(await breaks(loaded.create, foundBy(found))).toBe(false);
     },
-  ])("misses no late record behind a burst it rests in, $name", async ({ cut, offset }) => {
-    await kept({
-      made: [
-        ...Array.from({ length: 10_600 }, (_, at): Made => ({
-          id: numbered(at + 10),
-          stamp: START - 1_000,
-          seen: START - 1_000,
-        })),
-        { id: numbered(1), stamp: START - 5_000, seen: START + 20_000 },
-        { id: numbered(2), stamp: START - 2_000, seen: START + 27_900 },
-      ],
-      cut,
-      last: { ...steady, offset },
-      ...quick,
-    });
-  });
-
-  it("repeats nothing where a record shares the moment the next pass begins at", async () => {
-    // Three records a millisecond for longer than a turn, so that the place some pass
-    // begins at is among them. That place has the key of the last record, which is
-    // the smallest there is, so all three come after it.
-    await kept({
-      made: [
-        ...Array.from({ length: 6_600 }, (_, at): Made => {
-          const stamp = START + Math.floor(at / 3);
-
-          return { id: idOf(at), stamp, seen: stamp };
-        }),
-        { id: numbered(0), stamp: START + 2_300, seen: START + 2_300 },
-      ],
-      cut: [],
-      last: steady,
-      ...quick,
-    });
-  });
+  );
 });
 
 // ---- A write that ends the wait ---------------------------------------------
@@ -952,12 +567,13 @@ const moved = async (
 
 /**
  * What the README says a hidden write can move a record by, either way: a tenth of a
- * second, and what two looks take. A look is finding out who is calling and then the
- * statement. The wait for one of the four places is the third part, and is nothing for
- * the one follower these stories have.
+ * second, and what two looks take. A look is finding out who is calling, then the
+ * statement, and then finding out who is calling once more where the statement found
+ * something to send. The wait for one of the four places is the other part, and is
+ * nothing for the one follower these stories have.
  */
 const mostMoved = ({ there, back, who = 0 }: Lively): number =>
-  FOLLOW.wake + 2 * (who + there + back);
+  FOLLOW.wake + 2 * (2 * who + there + back);
 
 const EVE: Caller = { kind: "identified", subject: "eve", roles: [] };
 
@@ -1934,17 +1550,17 @@ describe("following a list that keeps records from some of its callers", () => {
   });
 
   // Why the bound counts finding out who is calling. That is done before each look's
-  // statement, so a look takes a quarter of a second here though its statement takes
-  // none. The first answer is at 250 and the moments to look are a tenth of a second
-  // apart from there. The look for the hidden one leaves at 350 and reads at 600, by
-  // when the follower's own is stored: it comes at 600, and would have at 900, from a
-  // look that left at 650.
+  // statement, and again after one that found something, so a look takes a quarter of
+  // a second here, or half of one, though its statement takes none. The first answer
+  // is at 500 and the moments to look are a tenth of a second apart from there. The
+  // look for the hidden one leaves at 600 and reads at 850, by when the follower's own
+  // is stored: it comes at 1,100, and would have at 1,400, from a look that left at 900.
   it("lets a hidden write move the next record by what finding out who is calling takes, and says so", async () => {
     const create = await keptFrom("asked", loaded.asked.runs);
     const story: Lively = {
       ...LATER,
-      made: [{ id: numbered(1), stamp: START + 560, seen: START + 560.5 }],
-      hidden: [300.5],
+      made: [{ id: numbered(1), stamp: START + 810, seen: START + 810.5 }],
+      hidden: [550.5],
       back: 0,
       who: 250,
     };
@@ -1992,6 +1608,650 @@ describe("following a list that keeps records from some of its callers", () => {
     expect(unsaid({ ...open, diagnostics: asked.diagnostics }, false)).toEqual([
       "said of a list a write shows nothing of",
     ]);
+  });
+});
+
+// ---- What is asked again, what is remembered, and what a life ends ------------
+//
+// Three things a review of the Rust server found, and that this one had the first
+// two of in the same shape.
+//
+// A turn asks who is calling and then waits for one of the four places a process
+// has, for as long as the process is busy. What its statement then found was sent on
+// the word of an answer that could be minutes old. So who is calling is asked once
+// more when the records have come, before any is sent, and here the process is busy
+// for a minute while a caller stops being who they were.
+//
+// A connection remembers up to ten thousand of the records it sent, and two hundred
+// may follow each list. So a process has one number of them for all who follow, and
+// a connection that finds no room rests, as it does at ten thousand.
+//
+// And a connection that nobody reads asks for no turn, so nothing a turn does ends
+// it. Its life does, by a wait of its own.
+
+/** Somebody, or nobody: what a caller can be by the time they are asked again. */
+type Whoever = Caller | Readonly<{ kind: "anonymous" }>;
+
+/** How long the statements of the others keep the four places of the process. */
+const HELD = 60_000;
+
+/**
+ * Ada following a list that keeps records from some, in a process whose four places
+ * are taken for a minute by the statements of four others. She is herself for four
+ * seconds and `then` after that, and a record of hers is there to be found from the
+ * third second. `opens` is when she asks to follow: before the others, so that it
+ * is a turn of hers that waits for a place, or after them, so that it is her first
+ * statement.
+ *
+ * What she was answered and sent, whether the list was closed on her, and when a
+ * statement found her record.
+ */
+const whileBusy = async (kept: KeptFactory, opens: "before" | "after", then: Whoever) => {
+  const { clock, at, passes, wait, until } = timeline();
+  const found: number[] = [];
+  const handlers = kept(
+    {
+      follow: async (subject) => {
+        if (subject !== ADA) {
+          await passes(HELD);
+
+          return [];
+        }
+
+        if (clock.at < START + 3_000) return [];
+
+        found.push(clock.at - START);
+
+        return [{ id: numbered(1), createdAt: new Date(START + 2_999).toISOString(), celsius: 20 }];
+      },
+      create: async () => {
+        throw new Error("Nothing is made through these handlers");
+      },
+    },
+    undefined,
+    { now: () => clock.at, wait },
+  );
+  const readers = new Set<ReadableStreamDefaultReader<Uint8Array>>();
+  const hers = { status: 0, sent: "", closed: false };
+  const others = (): void =>
+    Array.from({ length: FOLLOW.atOnce }, (_, one) => one).forEach(
+      (one) =>
+        void handlers
+          .follow(
+            async () => ({ kind: "identified", subject: `other-${one}`, roles: [] }),
+            "/readings",
+            { request: "b" },
+          )
+          .then(({ events }) => void readers.add(events.getReader())),
+    );
+  const she = (): void =>
+    void handlers
+      .follow(
+        async () =>
+          (clock.at < START + 4_000
+            ? { kind: "identified", subject: ADA, roles: [] }
+            : then) as Caller,
+        "/readings",
+        { request: "a" },
+      )
+      .then(async ({ status, events }) => {
+        const reader = events.getReader();
+        const decoder = new TextDecoder();
+        const read = async (): Promise<void> => {
+          const { done, value } = await reader.read();
+
+          hers.closed = done;
+
+          if (done) return;
+
+          hers.sent += decoder.decode(value);
+
+          // Sent the record, she is not closed on: nothing more is asked of this.
+          return hers.sent.includes(numbered(1)) ? undefined : read();
+        };
+
+        hers.status = status;
+        readers.add(reader);
+        await read();
+      });
+  const reached = { yet: false };
+
+  at(START + (opens === "before" ? 1_000 : 0), others);
+  at(START + (opens === "before" ? 0 : 1_000), she);
+  at(START + 2 * HELD, () => {
+    reached.yet = true;
+  });
+  await until(() => reached.yet);
+  await Promise.all([...readers].map((reader) => reader.cancel()));
+
+  return { ...hers, found };
+};
+
+describe("following a list as somebody who may no longer by the time the records have come", () => {
+  const EXPIRED: Whoever = { kind: "anonymous" };
+  const SOMEBODY_ELSE: Whoever = { kind: "identified", subject: "mallory", roles: [] };
+  // What the handlers ask a second time, at a turn and at the first statement.
+  const AT_A_TURN = "(await still()) === undefined";
+  const AT_FIRST = "const sure = await still().catch(letGo);";
+
+  it.each([
+    { what: "whose token has expired", then: EXPIRED },
+    { what: "whose credential is somebody else's by now", then: SOMEBODY_ELSE },
+  ])("sends nothing a turn found to a caller $what", async ({ then }) => {
+    const heard = await whileBusy(
+      await keptAs("kept-asked-again", loaded.kept.runs),
+      "before",
+      then,
+    );
+
+    // The statement was asked when there was room, as her, and found her record.
+    expect(heard.found).toEqual([1_000 + HELD]);
+    // Closed without a word: what she had been sent is all she was.
+    expect(heard).toMatchObject({
+      status: 200,
+      sent: ": open\n\nevent: current\ndata: {}\n\n",
+      closed: true,
+    });
+  });
+
+  it.each([
+    { what: "whose token has expired", then: EXPIRED },
+    { what: "whose credential is somebody else's by now", then: SOMEBODY_ELSE },
+  ])(
+    "says only that the list is open to a caller $what by the time its first records have come",
+    async ({ then }) => {
+      const heard = await whileBusy(
+        await keptAs("kept-asked-again", loaded.kept.runs),
+        "after",
+        then,
+      );
+
+      expect(heard.found).toEqual([HELD]);
+      expect(heard).toMatchObject({ status: 200, sent: ": open\n\n", closed: true });
+    },
+  );
+
+  it("is a law that can fail", async () => {
+    expect(loaded.kept.runs.split(AT_A_TURN)).toHaveLength(2);
+    expect(loaded.kept.runs.split(AT_FIRST)).toHaveLength(2);
+
+    // A turn that sends what it found on the word of who was calling before it waited.
+    const turn = await whileBusy(
+      await keptAs(
+        "kept-not-asked-at-a-turn",
+        loaded.kept.runs.replace(AT_A_TURN, () => "false"),
+      ),
+      "before",
+      EXPIRED,
+    );
+    // And a first statement that does.
+    const first = await whileBusy(
+      await keptAs(
+        "kept-not-asked-at-first",
+        loaded.kept.runs.replace(AT_FIRST, () => "const sure = caller;"),
+      ),
+      "after",
+      SOMEBODY_ELSE,
+    );
+
+    expect(turn.sent).toContain(numbered(1));
+    expect(first.sent).toContain(numbered(1));
+  });
+});
+
+/** How many records are made at one moment below, as a file of them is. */
+const MANY = 3_000;
+
+/**
+ * Several who follow one list that `MANY` records are in, all of one moment, so
+ * that none is settled until the clock has moved on and each connection remembers
+ * every one it was sent. They read a chunk each, round after round, until every one
+ * has been told it is current.
+ *
+ * How many each had been sent when a turn of its first came with nothing in it,
+ * which is a connection that rests, and every key each was sent.
+ */
+const bursting = (create: Factory, following: Partial<Parameters<Factory>[1]> = {}) => {
+  const clock = { at: START + 1_000 };
+  const rows = Array.from({ length: MANY }, (_, one) => ({
+    id: numbered(one + 1),
+    stamp: START,
+    seen: START,
+  })).sort(inOrder);
+  const waits = new Set<AbortSignal>();
+  const handlers = create(
+    {
+      follow: async ({ limit, after }) => {
+        const from =
+          after === undefined
+            ? undefined
+            : { id: after.id, stamp: Date.parse(after.createdAt ?? ""), seen: 0 };
+
+        return rows
+          .filter((row) => from === undefined || inOrder(from, row) < 0)
+          .slice(0, limit)
+          .map(({ id, stamp }) => ({ id, celsius: 20, createdAt: new Date(stamp).toISOString() }));
+      },
+    },
+    {
+      now: () => clock.at,
+      // A turn is waited for by moving the clock. The life of a connection is the
+      // one long wait, and is over when `endLives` says.
+      wait: (milliseconds, signal) =>
+        milliseconds > 10 * LATE
+          ? new Promise((resolve) => {
+              waits.add(signal);
+              signal.addEventListener("abort", () => resolve());
+              ended.add(resolve);
+            })
+          : Promise.resolve(void (clock.at += milliseconds)),
+      ...following,
+    },
+  );
+  const ended = new Set<() => void>();
+  type Follower = Readonly<{
+    reader: ReadableStreamDefaultReader<Uint8Array>;
+    ids: string[];
+    seen: { rested?: number; currents: number };
+  }>;
+  const open = async (): Promise<Follower> => ({
+    reader: (await handlers.follow("/readings", { request: "a" })).events.getReader(),
+    ids: [],
+    seen: { currents: 0 },
+  });
+  const decoder = new TextDecoder();
+  /** Reads one chunk. Answers whether the connection is still open. */
+  const read = async ({ reader, ids, seen }: Follower): Promise<boolean> => {
+    const { done, value } = await reader.read();
+
+    if (done) return false;
+
+    const events = eventsIn(decoder.decode(value));
+
+    if (events.length === 0) seen.rested ??= ids.length;
+
+    ids.push(
+      ...events.filter(({ event }) => event === undefined).map(({ data }) => (data as Reading).id),
+    );
+    seen.currents += events.filter(({ event }) => event === "current").length;
+
+    return true;
+  };
+  /** A chunk each, round after round, until `done` says. */
+  const rounds = async (
+    all: readonly Follower[],
+    done: (one: Follower) => boolean,
+    left: number = 400,
+  ): Promise<void> => {
+    if (left === 0) throw new Error("Never done");
+    if (all.every(done)) return;
+
+    await all.reduce<Promise<unknown>>(
+      (before, one) => before.then(() => (done(one) ? undefined : read(one))),
+      Promise.resolve(),
+    );
+
+    return rounds(all, done, left - 1);
+  };
+
+  return {
+    handlers,
+    open,
+    read,
+    rounds,
+    /** Every wait for the end of a life that was begun, by whether it was given up. */
+    lives: (): readonly boolean[] => [...waits].map(({ aborted }) => aborted),
+    endLives: (): void => [...ended].forEach((end) => end()),
+    keys: rows.map(({ id }) => id),
+  };
+};
+
+describe("what all who follow remember between them", () => {
+  const ROOM = 2_000;
+  // Nobody is asked who they are by the list followed here, so every connection to
+  // it has no name, and half of the room is what such connections have between them.
+  const THEIRS = ROOM / 2;
+  const REMEMBERED = "const FOLLOW_REMEMBERED = 200_000;";
+  /** The handlers of a process that has room for `ROOM`, as they are or with something in them changed. */
+  const withRoom = (name: string, changed: (text: string) => string = (text) => text) =>
+    typescriptFactory(loaded.listed, folder, name, (text) => {
+      expect(text.split(REMEMBERED)).toHaveLength(2);
+
+      return changed(text.replace(REMEMBERED, () => `const FOLLOW_REMEMBERED = ${ROOM};`));
+    });
+  /** How many each of four had been sent when it first rested, and what each was sent in all. */
+  const four = async (create: Factory) => {
+    const { open, rounds, keys } = bursting(create);
+    const all = await Promise.all(Array.from({ length: 4 }, open));
+
+    await rounds(all, ({ seen }) => seen.currents === 1);
+    await Promise.all(all.map(({ reader }) => reader.cancel()));
+
+    return {
+      rested: all.map(({ seen }) => seen.rested ?? MANY),
+      sent: all.map(({ ids }) => ids),
+      keys,
+    };
+  };
+  /** How many one follower is sent before it rests, after four others rested and hung up. */
+  const afterFour = async (create: Factory): Promise<number> => {
+    const { open, rounds } = bursting(create);
+    const all = await Promise.all(Array.from({ length: 4 }, open));
+
+    await rounds(all, ({ seen }) => seen.rested !== undefined);
+    await Promise.all(all.map(({ reader }) => reader.cancel()));
+
+    const late = await open();
+
+    await rounds([late], ({ seen }) => seen.rested !== undefined);
+    await late.reader.cancel();
+
+    return late.seen.rested ?? MANY;
+  };
+  const NOT_LOOKED_AT = ", remembers(mine.count));";
+  const COUNTED = "remembers(held.state.sent.size);";
+  const GIVEN_BACK = 'stop.signal.addEventListener("abort", () => void remembers(0));';
+
+  // One connection remembers up to ten thousand, and two hundred may follow a list:
+  // two million keys for one list, which is past what a container is given. Here the
+  // process has room for 2,000, and four follow a list of 3,000 records of one moment.
+  it("is no more than the process has room for, and nobody misses a record for it", async () => {
+    const { rested, sent, keys } = await four(await withRoom("room"));
+
+    // Each rested with the burst unfinished, having had room for a page at the least.
+    expect(rested.filter((count) => count >= FOLLOW.page && count < MANY)).toHaveLength(4);
+    // Between them, what there is room for with no name, and no more than two pages
+    // each past it: the page that found the room gone, and the one before it.
+    expect(rested.reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(
+      THEIRS + 2 * FOLLOW.page * 4,
+    );
+    // Every record once, in the list's order.
+    expect(sent).toEqual([keys, keys, keys, keys]);
+  });
+
+  it("is given back when a connection ends", async () => {
+    // Alone again, with all the room there is for a connection with no name.
+    expect(await afterFour(await withRoom("room"))).toBeGreaterThanOrEqual(THEIRS);
+  });
+
+  it("is a law that can fail", async () => {
+    const total = async (create: Factory): Promise<number> =>
+      (await four(create)).rested.reduce((sum, count) => sum + count, 0);
+    const without = (name: string, what: string, instead: string) =>
+      withRoom(name, (text) => {
+        expect(text.split(what).length).toBeGreaterThan(1);
+
+        return text.replaceAll(what, () => instead);
+      });
+
+    // A connection that does not look at how much room there is.
+    expect(
+      await total(await without("room-not-looked-at", NOT_LOOKED_AT, ", Infinity);")),
+    ).toBeGreaterThan(ROOM + 2 * FOLLOW.page * 4);
+    // One that does not say what it remembers.
+    expect(await total(await without("room-not-counted", COUNTED, ""))).toBeGreaterThan(
+      ROOM + 2 * FOLLOW.page * 4,
+    );
+    // And one that keeps its room when it is gone.
+    expect(await afterFour(await without("room-kept", GIVEN_BACK, ""))).toBeLessThanOrEqual(
+      2 * FOLLOW.page,
+    );
+  });
+});
+
+// ---- What those with no name leave for whoever has one -----------------------
+//
+// A review of the number above filled it. It was one count for every list of a
+// process, and went to whoever came first. A connection nobody reads keeps what it
+// holds until its life ends. So some thirty connections to a list anybody may
+// follow, each read a little way and then left alone, held all of it for a quarter
+// of an hour, and whoever followed a list that asks for a sign-in was sent a page or
+// two each half minute. Connections with no name now have half the room between
+// them, and what they hold counts against the others only up to that half.
+//
+// Here a process has room for 4,000 and two lists: one anybody may follow, of 9,000
+// records of one moment, and one that asks who is calling, of 1,500. The numbers
+// are the ones examples/golden-rust/tests/following.rs asks the Rust handlers
+// for, and it is answered the same, which holds the two to one arithmetic.
+
+describe("what followers with no name leave for whoever has one", () => {
+  const ROOM = 4_000;
+  const NAMELESS = 20;
+  const HERS = 1_500;
+  type Change = (text: string) => string;
+  /** What makes the room a process shares out, as generated handlers hold it. */
+  type RoomFor = (most: number) => NonNullable<Parameters<Factory>[1]["room"]>;
+  /**
+   * The handlers of a list anybody may follow and of one that asks who is calling,
+   * as they are or with something in them changed. And what makes the room a
+   * process hands to both: the `roomFor` of the first, which is written into an
+   * app from the same lines.
+   */
+  const both = async (name: string, open: Change = (text) => text, guarded: Change = open) => {
+    const path = join(folder, `${name}-open.mjs`);
+
+    writeFileSync(path, `${open(runnable(loaded.listed))}\nexport { roomFor };\n`);
+
+    const made = (await import(pathToFileURL(path).href)) as Readonly<{
+      createReadingHandlers: Factory;
+      roomFor: RoomFor;
+    }>;
+
+    return {
+      open: made.createReadingHandlers,
+      roomFor: made.roomFor,
+      guarded: await keptAs(`${name}-guarded`, guarded(loaded.kept.runs)),
+    };
+  };
+  /** A list of so many records of one moment, as a statement of either list finds them. */
+  const burst = (count: number) => {
+    const rows = Array.from({ length: count }, (_, one) => ({
+      id: numbered(one + 1),
+      stamp: START,
+      seen: START,
+    })).sort(inOrder);
+
+    return async ({ limit, after }: Asked): Promise<readonly Reading[]> => {
+      const from =
+        after === undefined
+          ? undefined
+          : { id: after.id, stamp: Date.parse(after.createdAt ?? ""), seen: 0 };
+
+      return rows
+        .filter((row) => from === undefined || inOrder(from, row) < 0)
+        .slice(0, limit)
+        .map(({ id, stamp }) => ({ id, celsius: 20, createdAt: new Date(stamp).toISOString() }));
+    };
+  };
+  /**
+   * Twenty with no name follow the open list, one after another. Each is read until
+   * a turn comes with nothing in it, which is a connection that rests, and no
+   * further: nobody reads it again, so it keeps what it holds. Then Ada follows the
+   * list that asks who she is.
+   *
+   * How many each of the twenty had been sent by then, and how many she was before
+   * a turn of hers came with nothing in it.
+   */
+  const crowded = async ({ open, guarded, roomFor }: Awaited<ReturnType<typeof both>>) => {
+    const clock = { at: START + 1_000 };
+    const following = {
+      now: () => clock.at,
+      // A turn is waited for by moving the clock. No life ends here.
+      wait: (milliseconds: number): Promise<void> =>
+        milliseconds > 10 * LATE
+          ? new Promise(() => undefined)
+          : Promise.resolve(void (clock.at += milliseconds)),
+      // One room for both lists, as an app hands every resource the same one.
+      room: roomFor(ROOM),
+    };
+    const anybodys = open({ follow: burst(9_000) }, following);
+    const hers = guarded(
+      {
+        follow: (_subject, asked) => burst(HERS)(asked),
+        create: async () => {
+          throw new Error("Nothing is made through these handlers");
+        },
+      },
+      undefined,
+      following,
+    );
+    const decoder = new TextDecoder();
+    /** How many records a connection is sent before a chunk has none, or says it has caught up. */
+    const toARest = async (
+      reader: ReadableStreamDefaultReader<Uint8Array>,
+      sent: number = 0,
+    ): Promise<number> => {
+      const { done, value } = await reader.read();
+
+      if (done) throw new Error("Closed before it rested");
+
+      const events = eventsIn(decoder.decode(value));
+      const records = events.filter(({ event }) => event === undefined).length;
+
+      return records === 0 || events.some(({ event }) => event === "current")
+        ? sent + records
+        : toARest(reader, sent + records);
+    };
+    const nameless = await Array.from({ length: NAMELESS }).reduce<
+      Promise<
+        readonly Readonly<{ reader: ReadableStreamDefaultReader<Uint8Array>; rested: number }>[]
+      >
+    >(async (before) => {
+      const all = await before;
+      const reader = (await anybodys.follow("/readings", { request: "a" })).events.getReader();
+
+      return [...all, { reader, rested: await toARest(reader) }];
+    }, Promise.resolve([]));
+    const ada = (
+      await hers.follow(
+        async () => ({ kind: "identified", subject: ADA, roles: [] }),
+        "/readings",
+        { request: "b" },
+      )
+    ).events.getReader();
+    const sent = await toARest(ada);
+
+    await Promise.all([ada, ...nameless.map(({ reader }) => reader)].map((one) => one.cancel()));
+
+    return { rested: nameless.map(({ rested }) => rested), sent };
+  };
+  // What holds it, in the text of the handlers: a list that asks who is calling says
+  // whether somebody is, those with no name have half at the most, and what they
+  // hold is counted against the others up to that half.
+  const SAID = "room(mine.count, count, whose !== undefined)";
+  const HALF_AT_MOST = "Math.min(most - remembered.named, half)";
+  const UP_TO_HALF = "Math.min(remembered.nameless, half)";
+  /** Handlers with one of those taken out: what is put in its place, in the text that has it. */
+  const without =
+    (what: string, instead: string): Change =>
+    (text) => {
+      expect(text.split(what)).toHaveLength(2);
+
+      return text.replace(what, () => instead);
+    };
+
+  it("is half the room, whatever they hold past their own half", async () => {
+    const { rested, sent } = await crowded(await both("shared"));
+
+    // The first had half the room and the page that took it past that. Each of the
+    // others had a page, and the one that found the room gone: 9,800 between them,
+    // which is more than twice what the process has room for in all.
+    expect(rested).toEqual([
+      ROOM / 2 + FOLLOW.page,
+      ...Array.from({ length: NAMELESS - 1 }, () => 2 * FOLLOW.page),
+    ]);
+    // The half that is Ada's to share with others who have a name is all there: she
+    // is sent every record before a turn of hers comes with nothing in it.
+    expect(sent).toBe(HERS);
+  });
+
+  it("is a law that can fail", async () => {
+    const same: Change = (text) => text;
+    // A list that asks who is calling and does not say that somebody is: `named` is
+    // left out, and she is counted with those who have no name.
+    const unsaid = await crowded(
+      await both("named-unsaid", same, without(SAID, "room(mine.count, count)")),
+    );
+    // Followers with no name who may hold all the room that is free.
+    const all = await crowded(
+      await both("no-half", without(HALF_AT_MOST, "(most - remembered.named)"), same),
+    );
+    // And what they hold counted in full against the others, so that the two pages
+    // each of them may go past its room come out of the other half.
+    const eaten = await crowded(
+      await both("past-the-half", without(UP_TO_HALF, "remembered.nameless"), same),
+    );
+
+    // A page, and the one that found the room gone, and then she rests.
+    expect(unsaid.sent).toBe(2 * FOLLOW.page);
+    expect(all.rested[0]).toBe(ROOM + FOLLOW.page);
+    expect(eaten.sent).toBe(2 * FOLLOW.page);
+  });
+});
+
+describe("following a list and reading nothing", () => {
+  const LIFE = /stop\.signal\)\.then\(\(\) =>\s*close\(controller\),?\s*\);/;
+  /**
+   * As many as may follow a list, each read as far as what it was answered with and
+   * no further, as a server reads that is not being read from. Then their lives end.
+   */
+  const unread = async (create: Factory) => {
+    const counted = { now: 0 };
+    const { handlers, open, read, lives, endLives } = bursting(create, {
+      // What the process is told they remember between them.
+      room: (was, is) => {
+        counted.now += is - was;
+
+        return Infinity;
+      },
+    });
+    const all = await Promise.all(Array.from({ length: FOLLOW.open }, open));
+
+    await Promise.all(all.map(read));
+
+    const before = {
+      remembered: counted.now,
+      another: (await handlers.follow("/readings", { request: "b" })).status,
+    };
+
+    endLives();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const another = await handlers.follow("/readings", { request: "c" });
+
+    return {
+      before,
+      after: {
+        remembered: counted.now,
+        another: another.status,
+        // Every wait that was begun for a life is given up: there is one a connection.
+        lives: lives().filter((over) => !over).length,
+        // And whoever reads on finds the list closed in order.
+        open: (await Promise.all(all.map(read))).filter((still) => still).length,
+      },
+    };
+  };
+
+  // Nothing is asked for a reader that has stopped reading, so no turn comes round
+  // to end the connection. Its life is a wait of its own, begun when it is opened.
+  it("gives up its place, and what it remembers, when its life is over", async () => {
+    const { before, after } = await unread(loaded.create);
+
+    expect(before).toEqual({ remembered: FOLLOW.open * FOLLOW.page, another: 503 });
+    // The one that was opened after them is all that is left, and all that is counted.
+    expect(after).toEqual({ remembered: FOLLOW.page, another: 200, lives: 1, open: 0 });
+  });
+
+  it("is a law that can fail", async () => {
+    const endless = await typescriptFactory(loaded.listed, folder, "endless", (text) => {
+      expect(text).toMatch(LIFE);
+
+      return text.replace(LIFE, () => "stop.signal);");
+    });
+    const { after } = await unread(endless);
+
+    expect(after).toMatchObject({ another: 503, open: FOLLOW.open });
+    expect(after.remembered).toBe(FOLLOW.open * FOLLOW.page);
   });
 });
 
@@ -2095,6 +2355,8 @@ const functionAround = (node: ts.Node): ts.Node =>
  * somebody who follows: the repository is asked in one place, the function `turn`,
  * and in each function that takes a turn, what has to be asked first is asked
  * first, in that function and not in the one around it, whose answers are old.
+ * And it is asked once more after the turn, in that function (`still`), since the
+ * turn waited for room and what was asked before it is old by then too.
  */
 const unfounded = (content: string, first: readonly string[]): readonly string[] => {
   const nodes = nodesOf(ts.createSourceFile("handlers.ts", content, ts.ScriptTarget.ES2022, true));
@@ -2112,6 +2374,12 @@ const unfounded = (content: string, first: readonly string[]): readonly string[]
     .filter(ts.isVariableDeclaration)
     .filter((declaration) => declaration.name.getText() === "turn")
     .flatMap(nodesOf);
+  const inStill = following
+    .filter(ts.isVariableDeclaration)
+    .filter((declaration) => declaration.name.getText() === "still")
+    .flatMap(nodesOf)
+    .filter(ts.isCallExpression)
+    .map((call) => call.getText());
 
   return [
     ...(asked.length === 1 && asked.every((node) => inTurn.includes(node))
@@ -2128,6 +2396,20 @@ const unfounded = (content: string, first: readonly string[]): readonly string[]
         .filter((text) => !before.some((one) => one.startsWith(text)))
         .map((text) => `a turn without ${text}`);
     }),
+    ...first
+      .filter((text) => !inStill.some((one) => one.startsWith(text)))
+      .map((text) => `asked again without ${text}`),
+    ...turns
+      .filter(
+        (call) =>
+          !calls.some(
+            (one) =>
+              functionAround(one) === functionAround(call) &&
+              one.pos >= call.end &&
+              one.expression.getText() === "still",
+          ),
+      )
+      .map(() => "a turn that nothing is asked again after"),
   ];
 };
 
@@ -2229,6 +2511,29 @@ describe("where the records of a followed list come from", () => {
     expect(unfounded(without("refusal(caller, MAY.list)", "undefined"), first)).toHaveLength(1);
     expect(unfounded(without("subjectOf(caller)", "subject"), first)).toHaveLength(1);
     expect(unfounded(without("repository.follow(", "repository.list("), first)).toHaveLength(1);
+    // The same three as they are asked again when the records have come, and that they are.
+    expect(unfounded(without("await still()", "caller"), first)).toEqual([
+      "a turn that nothing is asked again after",
+    ]);
+    expect(
+      [
+        ["const caller = await who();", "const caller = opened;"],
+        ["refusal(caller, MAY.list) !== undefined ||", ""],
+        ["subjectOf(caller) === undefined ||", ""],
+      ].map(([what = "", instead = ""]) => {
+        const from = text.indexOf("const still = ");
+        const at = text.indexOf(what, from);
+
+        expect(from).toBeGreaterThan(0);
+        expect(at).toBeGreaterThan(from);
+
+        return unfounded(`${text.slice(0, at)}${instead}${text.slice(at + what.length)}`, first);
+      }),
+    ).toEqual([
+      ["asked again without who("],
+      ["asked again without refusal(caller, MAY.list)"],
+      ["asked again without subjectOf(caller)"],
+    ]);
 
     const instead = (what: string, other: string): readonly string[] => {
       expect(text.split(what)).toHaveLength(2);

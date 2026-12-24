@@ -99,6 +99,17 @@ export type DetailsPageStateInput = Readonly<{
    * the one record the shown record points at, to show it by what it is called.
    */
   related?: readonly RelatedField[];
+  /**
+   * The module the page reads through, where the project keeps what its
+   * routes answered in one cache for every page: where it is, as the page's
+   * file imports it (`./queries`), and the hook that holds one record by
+   * its key. As for the list's page (`ListPageStateInput.data`): the names
+   * are the module's own, and nothing here knows which library the cache is.
+   *
+   * Given, the page asks through that hook and holds nothing itself. Absent,
+   * its file is the one written before there was a choice, to the letter.
+   */
+  data?: Readonly<{ from: string; record: string }>;
 }>;
 
 export type DetailsPageState = Readonly<{
@@ -149,52 +160,10 @@ export const emitDetailsPageState = (input: DetailsPageStateInput): DetailsPageS
   const numbered = input.key === "integer";
   const said = (kind: string): string =>
     kind === NOT_FOUND ? missing(noun) : sayingFor(kind, noun);
-
-  const content = `import { useEffect, useState } from "react";
-${when(relates, 'import type { MouseEvent } from "react";\n')}import type { ${clientType}, ${record} } from ${quoted(input.client.from)};
-
-// What the page for one ${noun} does: asks the routes for the ${noun} whose key
-// is in the page's address, and says what came of it. What it looks like is
-// ${input.name}DetailsPage's, which calls the hook at the foot of this file and draws
-// what it returns. Nothing here knows which UI kit that is.
-
-export type ${optionsType} = Readonly<{
-  /**
-   * The routes, called. Make it once, outside the component or in a
-   * \`useMemo\`: a new client is a reason to ask again, so one made on every
-   * render asks on every render.
-   */
-  client: ${clientType};
-  /** The key of the ${noun} to show, as an address holds it: text. */
-  id: string;
-${when(
-  relates,
-  `  /**
-   * The other resources the ${noun}'s fields point at, to show each record by
-   * what it is called. Left out, each key is shown as it is.
-   */
-  related?: ${relatedType} | undefined;
-`,
-)}}>;
-${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${USE_RELATED}`)}
-/** Every way the call made here can end other than with the ${noun}. */
-type Refused = ${refused.map(quoted).join(" | ")};
-
-/**
- * What is said for each. The type is what keeps it whole: a kind of reply the
- * client gains later is not a key of this, and the line that looks it up
- * stops compiling until it is given something to say.
- */
-const SAID: Readonly<Record<Refused, string>> = {
-${refused.map((kind) => `  ${kind}: ${quoted(said(kind))},`).join("\n")}
-};
-${numbered ? INTEGER_KEY : ""}
-/** What came of asking: the ${noun}, or what is said in place of it. */
-type Answer =
-  | Readonly<{ kind: "found"; record: ${record} }>
-  | Readonly<{ kind: "refused"; problem: string }>;
-
-type View = Readonly<{
+  const { data } = input;
+  // What the page holds of its own where it asks the client itself: the
+  // request it made, and the answer beside the key it is an answer about.
+  const view = `type View = Readonly<{
   /**
    * One request. A new one is a new request even for the same key, which is
    * how the ${noun} is fetched again.
@@ -210,8 +179,9 @@ type View = Readonly<{
 
 const START: View = { asked: { again: 0 }, answered: undefined };
 
-export const ${hook} = ({ client, id${when(relates, ", related = {}")} }: ${optionsType}) => {
-  const [view, setView] = useState<View>(START);
+`;
+  // The page asking the client itself, and keeping what came back.
+  const asksItself = `  const [view, setView] = useState<View>(START);
   const { asked } = view;
 ${numbered ? "  const key = keyOf(id);\n" : ""}
   useEffect(() => {
@@ -258,9 +228,94 @@ ${
 }view.answered?.id === id
         ? view.answered.answer
         : undefined;
+`;
+  // The page reading through the app's cache, which holds what the page
+  // would otherwise have held: nothing of its own is kept. The cache keeps
+  // an answer by its key, so one about another ${noun} is never this one's.
+  const asksCache = `${numbered ? "  const key = keyOf(id);\n" : ""}  // What the cache holds for this ${noun}: what the routes last answered,
+  // where they have, and whether they are being asked again.${when(
+    numbered,
+    `
+  // Text that is not a key is no question: nothing is asked for it, and what
+  // is said of it is decided below.`,
+  )}
+  const held = ${data?.record ?? ""}(client, ${numbered ? "key" : "id"});
+
+  // The ${noun} stays drawn while it is asked for again. A refusal does not:
+  // while the routes are being asked again, what they said before is not
+  // said again, and the page waits as it does for a first answer.
+  const answer: Answer | undefined =
+${
+  numbered
+    ? `    key === undefined
+      ? { kind: "refused", problem: ${quoted(missing(noun))} }
+      : `
+    : "    "
+}held.reply === undefined
+        ? undefined
+        : held.reply.kind === ${quoted(read.done)}
+          ? { kind: "found", record: held.reply.record }
+          : held.asking
+            ? undefined
+            : { kind: "refused", problem: SAID[held.reply.kind] };
+`;
+  // React's own, where the hook still holds something: its own answer where
+  // it asks the client itself, and what it knows of the records its record
+  // points at either way.
+  const react = when(
+    data === undefined || relates,
+    'import { useEffect, useState } from "react";\n',
+  );
+
+  const content = `${react}${when(relates, 'import type { MouseEvent } from "react";\n')}import type { ${clientType}, ${record} } from ${quoted(input.client.from)};${
+    data === undefined ? "" : `\nimport { ${data.record} } from ${quoted(data.from)};`
+  }
+
+// What the page for one ${noun} does: asks the routes for the ${noun} whose key
+// is in the page's address, and says what came of it. What it looks like is
+// ${input.name}DetailsPage's, which calls the hook at the foot of this file and draws
+// what it returns. Nothing here knows which UI kit that is.
+
+export type ${optionsType} = Readonly<{
+  /**
+   * The routes, called. Make it once, outside the component or in a
+   * \`useMemo\`: a new client is a reason to ask again, so one made on every
+   * render asks on every render.
+   */
+  client: ${clientType};
+  /** The key of the ${noun} to show, as an address holds it: text. */
+  id: string;
 ${when(
   relates,
-  `  const shown = answer?.kind === "found" ? answer.record : undefined;
+  `  /**
+   * The other resources the ${noun}'s fields point at, to show each record by
+   * what it is called. Left out, each key is shown as it is.
+   */
+  related?: ${relatedType} | undefined;
+`,
+)}}>;
+${when(relates, `${RELATED_TYPES}\n${relatedOptionsType(relatedType, noun, pointing)}${USE_RELATED}`)}
+/** Every way the call made here can end other than with the ${noun}. */
+type Refused = ${refused.map(quoted).join(" | ")};
+
+/**
+ * What is said for each. The type is what keeps it whole: a kind of reply the
+ * client gains later is not a key of this, and the line that looks it up
+ * stops compiling until it is given something to say.
+ */
+const SAID: Readonly<Record<Refused, string>> = {
+${refused.map((kind) => `  ${kind}: ${quoted(said(kind))},`).join("\n")}
+};
+${numbered ? INTEGER_KEY : ""}
+/** What came of asking: the ${noun}, or what is said in place of it. */
+type Answer =
+  | Readonly<{ kind: "found"; record: ${record} }>
+  | Readonly<{ kind: "refused"; problem: string }>;
+
+${when(data === undefined, view)}export const ${hook} = ({ client, id${when(relates, ", related = {}")} }: ${optionsType}) => {
+${data === undefined ? asksItself : asksCache}${when(
+    relates,
+    `  const shown = answer?.kind === "found" ? answer.record : undefined;
   // What is known of the records it points at, one field at a time.
   const pointed = {
 ${pointing
@@ -274,7 +329,7 @@ ${pointing
   .join("\n")}
   };
 `,
-)}
+  )}
   return {
     /** Whether the answer is still on its way. */
     loading: answer === undefined,
@@ -284,7 +339,11 @@ ${pointing
     problem: answer?.kind === "refused" ? answer.problem : undefined,
     /** Asks again. What there is to do about a problem. */
     reload: (): void =>
-      setView((held) => ({ asked: { again: held.asked.again + 1 }, answered: undefined })),${when(
+      ${
+        data === undefined
+          ? "setView((held) => ({ asked: { again: held.asked.again + 1 }, answered: undefined }))"
+          : "held.again()"
+      },${when(
         relates,
         `
     /**

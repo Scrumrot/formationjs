@@ -1433,8 +1433,9 @@ decision that has not been made.
   through, a body judged before whose the record is was asked, a write asked by the
   other write's rule, a list stored one longer than it may be, a row of a file not made
   for its sender) to see each caught. The messages there are also a list that is
-  followed, with sixteen faults of its own, so that a stream that kept its first caller, or
-  forgot the rule, or looked back too little, is caught as well.
+  followed, with eighteen faults of its own, so that a stream that kept its first caller, or
+  forgot the rule, or looked back too little, or sent what a statement found on the word
+  of who was calling before it waited, is caught as well.
   `laws/keeping.test.ts` holds every statement of projects made at random to having the
   clause, and the rule inside every question a write asks of what it names. `sync`
   refuses `"access"` that would answer, about a hidden record, a caller its own
@@ -1566,19 +1567,23 @@ decision that has not been made.
   percent-encoded in its address at three characters a byte, and written in a cursor at
   up to twelve a character. What would give such a list a cursor is a `maxLength` on its
   key, which is the schema author's to add.
-- **A list that is followed sends new records and nothing else, and only from
-  TypeScript.** `"follow": true` on a resource whose records are stamped with the moment
+- **A list that is followed sends new records and nothing else.** `"follow": true` on a resource whose records are stamped with the moment
   they were made offers its list as server-sent events: what it has, then each new record.
   No record is ever handed to a stream. The service asks the repository again every
   two seconds, as the caller, who is identified and asked for `"access"` afresh each time,
   so a stream keeps `"records"` by the clause every list has, and works over any repository
-  and any number of processes. Where the list keeps no record from anybody, or asks by name
+  and any number of processes. They are asked once more when the records have come and
+  before any is put on record or sent (from a review of 2026-12-24): the statement waits
+  for one of the four places a process has for as long as it is busy, and a token can run
+  out in that time. A caller who may no longer by then is closed on with nothing sent, at
+  the first statement too, where the answer says the list is open and ends. Where the list keeps no record from anybody, or asks by name
   (`"wake": "shows-writes"`), a create in the same process ends that wait early, at
   most ten times a second for a stream. What it says is that something was written and
   nothing else, and a stream that then finds nothing for its caller sends nothing and
   changes nothing, so the records a caller is sent are the same ones whatever was written
   that is kept from them. When they come can differ, by a tenth of a second and what two
-  looks take: finding out who is calling, the wait for a place, and the statement. The law
+  looks take: finding out who is calling, the wait for a place, the statement, and finding
+  out who is calling once more where the statement found something to send. The law
   runs each story twice, with the hidden writes and without, and holds the two to the byte
   and the moment where statements are quick and to that bound where they are not. A list
   that keeps records from some and does not ask has no wake, so none of that is about it:
@@ -1594,7 +1599,40 @@ decision that has not been made.
   What is not promised: edits, deletions and lost access; an older record a caller is newly
   given; a write that takes longer than thirty seconds, which would need the number of
   arrival above; and promptness after a burst of more than 10,000 records, when a connection
-  rests for about half a minute and does not remember them without end. Limits are per
+  rests for about half a minute and does not remember them without end. What all the
+  connections of a process remember between them is bounded as well (from a review of
+  2026-12-24): 200,000 sent records for all its followed lists, and up to 400 more for each
+  connection, since one that finds no room is still given a page before it rests and the
+  page that found the room gone is remembered with it. Where there is no room, a connection
+  is sent a few hundred closely stamped records and then rests half a minute, again and
+  again until it has read what there is. The recheck of that review measured it on the
+  TypeScript server, with nobody attacking: 150 signed-in readers who opened a list of 8,000
+  notes stamped ten a second together took up to a minute and a half (19 were current after
+  about 10 seconds, 77 by 45, 93 by 75 and all by 90), where one alone took 0.63 seconds.
+  New records come after those. Followers with no name share at most half of the room, so
+  they cannot take what signed-in followers are given. The recheck found that they could:
+  35 connections that need no sign-in, each of which read 1.3 MB of an open list and
+  stopped, held the room, and a note made five seconds after a burst of 500 then reached a
+  caught-up follower of a guarded list after 29.1 seconds in TypeScript and 27.2 in Rust,
+  against 1.1 and 1.2 with nobody attacking. With the half kept from them it came after 1.6
+  and 1.1 seconds. Signed-in followers can still fill the room between them: a caller may
+  have six connections to a list that remember 10,000 each. That was not run. A share for
+  each caller would be the next step where a deployment needs one, and is not built. One
+  connection may remember 10,000 and 200 may follow a list, so before this 200 followers who
+  need no sign-in and one file of 10,000 records made a process remember two million.
+  Measured as heap in use after a
+  forced collection, on Node 22, with 200 followers of a list and 10,000 records of one
+  moment: 241 MiB for one list and 482 MiB for two without the bound, where Node 26 stops
+  at a heap of 268 MiB in the 512 MiB a created project's container is given; 45 MiB for
+  one list (272,000 remembered) and 70 MiB for two (352,000) with it. Those were taken
+  before followers with no name were held to half the room: followers with a name can
+  still reach them, and those with none now remember 100,000 between them and up to 400
+  more each. Each further list
+  with 200 followers adds up to 80,000 records, about 24 MiB, so a service whose every
+  one of ten followed lists is full of followers is at that heap again: such a deployment
+  gives its container more, or hands `createApp` a `room` that shares out fewer. A
+  connection that nobody reads holds none of it past its life: the wait for that is begun
+  when the connection is opened and asks nothing of a reader. Limits are per
   process and not per service: 200 streams of a resource, 6 of a caller, four statements in
   flight. `createApp` takes the signal that closes streams in order only where a list is
   followed, and `src/server.ts` is written before one is, so `sync` gives the lines to add
@@ -1602,7 +1640,31 @@ decision that has not been made.
   connection, since a proxy may never say that the service is gone. Something is written
   every two seconds while the process keeps up: with many streams and slow statements a turn
   comes round every streams times statement time over four, which has to stay well under
-  those 20 seconds. Under Rust, `sync` refuses the key. No page formation writes uses it.
+  those 20 seconds. No page formation writes uses it.
+- **A Rust API follows a list by turns, and has no wake yet.** `"follow": true` under
+  `"api": "axum"` is the same stream: the bytes, the limits, the thirty seconds, and every
+  turn asked as the caller, who is identified and asked for `"access"` afresh. What a
+  follower is sent comes from the repository's `follow`, which is the list's own statement
+  from a place, asked in one place, and a turn is handed the answer to "may they list" as a
+  value that cannot be copied or kept. `examples/golden-rust` tells the Rust handlers the
+  stories the law tells the TypeScript ones (`laws/stories.ts`) and holds the two chunk for
+  chunk, asks the running service what Hono answers, and plants twenty-eight faults in a copy of
+  the generated Rust, each found by the compiler, a named test or a named story. A review
+  of 2026-12-24 found four things in the first of it, all closed: who is calling is asked
+  once more when a statement's records have come, as in TypeScript; the process has the
+  same one number of remembered records (`Following::default().remembering(..)`, 200,000);
+  what a connection holds ends with its life whether or not it is read, by a task that
+  waits for that, since a body nobody polls ends nothing itself; and the line that says a
+  stream was cut names its request, where reads are put on record. Measured in a container
+  given 256 MiB and no swap, a release build over Postgres, with 200 followers who need no
+  sign-in on each of two lists and 10,000 rows made at once in each: killed for its memory
+  after 51 seconds without the bound (after 48 with one list), and a peak of 77 MiB with
+  it, read twice a second. Not built:
+  the wake (`"wake": "shows-writes"` is refused there, and nothing said or `"never"` is
+  the turn); a followed list beside `"records"`, refused as every Rust resource with them
+  is; the lines of `main.rs` that close streams in order, so a stop cuts them; and the
+  warning for a crate that lacks `http-body` or tokio's `rt`, `sync` and `time`, which then
+  does not compile and is told so only by the compiler.
 - **Rust takes less than TypeScript does.** `--api axum` takes a schema document and not
   an authored Zod schema, writes a client, a form, a table or a page only where it is told
   to put them (`--web-out`: they are TypeScript, and have no place in a Rust module's

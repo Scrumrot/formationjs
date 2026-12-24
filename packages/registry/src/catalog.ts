@@ -33,6 +33,14 @@ export type StateLibraryId =
 
 export type UiLibraryId = "mui" | "shadcn" | "mantine" | "vuetify";
 
+/**
+ * What the generated pages keep answers in, where a project wants one cache
+ * for all of them. A second choice beside the state library and not a value
+ * of it: that one holds what a form is typed into, and this one holds what
+ * the routes answered.
+ */
+export type DataLibraryId = "tanstack-query" | "redux-toolkit";
+
 export type SchemaLibraryId =
   "zod" | "json-schema" | "openapi" | "typebox" | "valibot" | "arktype" | "yup";
 
@@ -74,6 +82,13 @@ export type UiLibrary = Readonly<{
    * no installed version to target).
    */
   majors?: Readonly<{ supported: readonly number[]; current: number }>;
+}>;
+
+export type DataLibrary = Readonly<{
+  label: string;
+  status: Status;
+  /** The package a generated module imports it from, which the project installs. */
+  package: string;
 }>;
 
 export type SchemaLibrary = Readonly<{
@@ -216,6 +231,22 @@ export const uiLibraries: Readonly<Record<UiLibraryId, UiLibrary>> = {
   vuetify: { label: "Vuetify", status: "planned", frameworks: ["vue"], distribution: "dependency" },
 };
 
+// Both are planned. The key is read and the choice is named, and neither is
+// written for a project until its package has the owner's yes and the pages
+// that read through it have been run against it.
+export const dataLibraries: Readonly<Record<DataLibraryId, DataLibrary>> = {
+  "tanstack-query": {
+    label: "TanStack Query",
+    status: "planned",
+    package: "@tanstack/react-query",
+  },
+  "redux-toolkit": {
+    label: "Redux Toolkit",
+    status: "planned",
+    package: "@reduxjs/toolkit",
+  },
+};
+
 export const schemaLibraries: Readonly<Record<SchemaLibraryId, SchemaLibrary>> = {
   zod: { label: "Zod", status: "available", package: "zod", route: "to-json-schema" },
   "json-schema": {
@@ -261,5 +292,6 @@ export const testRunners: Readonly<Record<TestRunnerId, TestRunner>> = {
 export const frameworkIds = Object.keys(frameworks) as readonly FrameworkId[];
 export const stateLibraryIds = Object.keys(stateLibraries) as readonly StateLibraryId[];
 export const uiLibraryIds = Object.keys(uiLibraries) as readonly UiLibraryId[];
+export const dataLibraryIds = Object.keys(dataLibraries) as readonly DataLibraryId[];
 export const schemaLibraryIds = Object.keys(schemaLibraries) as readonly SchemaLibraryId[];
 export const testRunnerIds = Object.keys(testRunners) as readonly TestRunnerId[];

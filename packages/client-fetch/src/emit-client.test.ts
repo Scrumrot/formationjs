@@ -711,6 +711,33 @@ describe("what the adapter reports", () => {
     // Nothing to send one to where there is no create.
     expect(adapt([field("total", text)], { operations: ["list"] }).calls?.imported).toBeUndefined();
   });
+
+  it("names the update's second method, for whatever has to know every method that writes", () => {
+    const output = adapt([field("total", text)]);
+
+    // Not an operation, so not among `methods`: said beside them, as the
+    // other two methods with no operation of their own are.
+    expect(Object.keys(output.calls?.methods ?? {})).not.toContain("revise");
+    expect(output.calls?.revised).toEqual({
+      name: "revise",
+      done: "revised",
+      others: [
+        "invalid",
+        "too_large",
+        "not_found",
+        "conflict",
+        "changed",
+        "unreachable",
+        "unexpected",
+      ],
+    });
+    // The method it names is the one the client has.
+    expect(client([field("total", text)])).toContain("revise: async (id, changes, version) => {");
+    // No update, no second method of it.
+    expect(
+      adapt([field("total", text)], { operations: ["list", "create"] }).calls?.revised,
+    ).toBeUndefined();
+  });
 });
 
 describe("what the adapter says its list is narrowed by", () => {

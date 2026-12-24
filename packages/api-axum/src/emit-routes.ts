@@ -9,6 +9,13 @@ import {
 import type { AccessSource } from "./emit-access.js";
 import { guards, sentOnce } from "./emit-access.js";
 import { keepsReads, putsOnRecord } from "./emit-audit.js";
+import {
+  followNames,
+  followRouteNote,
+  followRoutes,
+  followed,
+  followedList,
+} from "./emit-follow.js";
 import { addressesOne, conditional, conflicts, refuses } from "./emit-handlers.js";
 import { readsBody } from "./emit-model.js";
 import type { AxumLogs } from "./logs.js";
@@ -799,6 +806,9 @@ export const emitRoutes = (
   // out, its writes, and the module is the one written before there was a
   // choice, to the character.
   audited?: Audited,
+  // Where `Following` is declared, for a resource with something over it that
+  // declares it: a project's app module. Left out, the resource's handlers do.
+  following?: string,
 ): string => {
   const reads = readsBody(resource);
   const creates = supports(resource, "create");
@@ -808,8 +818,26 @@ export const emitRoutes = (
   const records = putsOnRecord(resource, audited);
   const guarded = guards(access);
   const holding: Holding = { records, guarded, reads: records && keepsReads(audited) };
-  const emitted = handlersFor(names, holding);
-  const handed = ["repository", ...(records ? ["audit"] : []), ...(guarded ? ["identify"] : [])];
+  const follows = followed(resource);
+  // What the routes of a followed list are written by. `Following` is named by
+  // its whole path where an app declares it, and taken from the handlers where
+  // they do.
+  const followedBy = {
+    guarded,
+    reads: holding.reads,
+    logs,
+    given: following === undefined ? "handlers::Following" : `${following}::Following`,
+  };
+  const plain = handlersFor(names, holding);
+  const emitted = follows ? { ...plain, list: followedList(plain.list, names, followedBy) } : plain;
+  const handed = [
+    "repository",
+    ...(records ? ["audit"] : []),
+    ...(guarded ? ["identify"] : []),
+    ...(follows ? ["following"] : []),
+  ];
+  // What the routes hold as their state: all of that but what following is given.
+  const held = handed.filter((name) => name !== "following");
   // The first method on a path is a function of `axum::routing`; the rest
   // are methods of what it returns.
   const routing = [
@@ -844,19 +872,19 @@ export const emitRoutes = (
     ...(records ? ["use std::net::SocketAddr;"] : []),
     "use std::sync::Arc;",
     "",
-    ...(reads ? ["use axum::body::Bytes;"] : []),
+    ...(follows ? ["use axum::body::{Body, Bytes};"] : reads ? ["use axum::body::Bytes;"] : []),
     ...(rejections.length === 0
       ? []
       : [
           `use axum::extract::rejection::${rejections.length === 1 ? (rejections[0] ?? "") : `{${rejections.join(", ")}}`};`,
         ]),
     `use axum::extract::{${extract.join(", ")}};`,
-    `use axum::http::{${[...(guarded || records || lists ? ["HeaderMap"] : []), ...(records || lists ? ["HeaderName"] : []), ...(creates || records || lists ? ["HeaderValue"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded || addressesOne(resource) || lists ? ["header"] : [])].join(", ")}};`,
+    `use axum::http::{${[...(guarded || records || lists ? ["HeaderMap"] : []), ...(records || lists ? ["HeaderName"] : []), ...(creates || records || lists ? ["HeaderValue"] : []), ...(follows ? ["Method"] : []), "StatusCode", ...(addressesOne(resource) ? ["Uri"] : []), ...(creates || guarded || addressesOne(resource) || lists ? ["header"] : [])].join(", ")}};`,
     "use axum::response::{IntoResponse, Response};",
     `use axum::routing::${routing.length === 1 ? (routing[0] ?? "") : `{${routing.join(", ")}}`};`,
-    `use axum::{${[...(records ? ["Extension"] : []), "Json", "Router"].join(", ")}};`,
+    `use axum::{${[...(records || follows ? ["Extension"] : []), "Json", "Router"].join(", ")}};`,
     "",
-    `use super::handlers::{${["self", ...(records ? ["Arrived", "Audit", "AuditOperation"] : []), ...(guarded ? ["Caller", "Identify"] : []), ...(reads ? ["MAX_BODY_BYTES"] : []), ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), names.answer, ...(reads ? [names.body] : []), ...(supports(resource, "create") ? [names.file] : []), ...(guarded ? [names.problem] : [])].join(", ")}};`,
+    `use super::handlers::{${["self", ...(records ? ["Arrived", "Audit", "AuditOperation"] : []), ...(guarded ? ["Caller", "Identify"] : []), ...(reads ? ["MAX_BODY_BYTES"] : []), ...(supports(resource, "create") ? ["MAX_CSV_BYTES"] : []), names.answer, ...(reads ? [names.body] : []), ...(supports(resource, "create") ? [names.file] : []), ...(guarded ? [names.problem] : []), ...(follows ? [followNames(names).answer, followNames(names).followers, followNames(names).next] : [])].join(", ")}};`,
     `use super::repository::{${names.repository}, ${names.storageError}};`,
     "",
     ...send(resource, names, guarded, logs),
@@ -871,6 +899,7 @@ export const emitRoutes = (
     ...(lists ? listing : []),
     ...(addressesOne(resource) ? keyIn : []),
     ...(conditional(resource) ? ifMatchOf : []),
+    ...(follows ? followRoutes(resource, names, followedBy) : []),
     ...resource.operations.flatMap((operation) => emitted[operation]),
     `/// The ${names.noun} routes, to nest under the resource's own path:`,
     "///",
@@ -911,13 +940,17 @@ export const emitRoutes = (
           "/// who holds none of the roles the operation asks for.",
         ]
       : []),
-    `pub fn ${names.routes}<${[`R: ${names.repository}`, ...(records ? ["A: Audit"] : []), ...(guarded ? ["I: Identify"] : [])].join(", ")}>(${["repository: R", ...(records ? ["audit: A"] : []), ...(guarded ? ["identify: I"] : [])].join(", ")}) -> Router {`,
+    ...(follows ? followRouteNote : []),
+    `pub fn ${names.routes}<${[`R: ${names.repository}`, ...(records ? ["A: Audit"] : []), ...(guarded ? ["I: Identify"] : [])].join(", ")}>(${["repository: R", ...(records ? ["audit: A"] : []), ...(guarded ? ["identify: I"] : []), ...(follows ? [`following: ${followedBy.given}`] : [])].join(", ")}) -> Router {`,
     "Router::new()",
     ...route(resource, "/", ["list", "create"], holding),
     ...route(resource, `/{${key}}`, ["read", "update", "delete"], holding),
-    handed.length === 1
+    // Who follows the list is handed to its route beside the state, and not in it:
+    // every other route takes the state as it always did.
+    ...(follows ? [`.layer(Extension(${followNames(names).followers}::new(following)))`] : []),
+    held.length === 1
       ? ".with_state(Arc::new(repository))"
-      : `.with_state((Arc::new(repository), ${handed.slice(1).join(", ")}))`,
+      : `.with_state((Arc::new(repository), ${held.slice(1).join(", ")}))`,
     "}",
     "",
   ].join("\n");

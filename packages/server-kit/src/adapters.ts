@@ -300,6 +300,16 @@ export type ClientAdapterOutput = Readonly<{
      * nothing of CSV, or where there is no create.
      */
     imported?: ClientCall;
+    /**
+     * The method that changes some of a record's fields and keeps the rest,
+     * where the client has one beside `update`: it takes the key, the changes
+     * and the version to go over, and its `done` reply carries the `record`.
+     * It is not an operation of its own, so it is not among `methods`, and it
+     * is here for whoever has to know every method that writes: a cache that
+     * is told when one did. Absent where the routes are not formation's own,
+     * which have no such method, or where there is no update.
+     */
+    revised?: ClientCall;
   }>;
 }>;
 

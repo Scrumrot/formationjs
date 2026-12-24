@@ -228,6 +228,17 @@ export type WebConfig = Readonly<{
    * library is one a theme is written for is judged with the rest of `web`.
    */
   theme?: ThemeConfig;
+  /**
+   * What the generated pages keep answers in, such as `tanstack-query`: one
+   * cache for a caller, which every page reads through, so that two pages
+   * that show one record are told one thing and a write on one is seen on
+   * the other. Left out, each page keeps what it was answered for itself, as
+   * every page did before there was a choice. Like `ui`, the name is not
+   * judged here: whether it is a library, and one a project can be written
+   * with, is the registry's to say when the project is generated, with what
+   * else it needs (`list` as `page`, and `app`).
+   */
+  data?: string;
 }>;
 
 export type ProjectConfig = Readonly<{
@@ -300,9 +311,11 @@ export const ROOT_KEYS = ["$schema", "server", "web", "resources"] as const;
 // `out` before `app`, as under `server`: where each resource goes, then the
 // one module that is about all of them.
 const WEB_STRINGS = ["state", "ui", "list", "out", "app"] as const;
-// `theme` last, for the reason the keys under `server` are in the order
-// they came.
-export const WEB_KEYS = [...WEB_STRINGS, "theme"] as const;
+// `theme` and then `data` last, for the reason the keys under `server` are
+// in the order they came. `data` is text and is not among the strings above
+// for that reason alone: they are read in one pass, in their order, and it
+// comes after a key that is not one of them.
+export const WEB_KEYS = [...WEB_STRINGS, "theme", "data"] as const;
 // `logs`, then `audit`, then `imports`, then `graphql` last, in the order they
 // came: a key added at the end is one line added to a config written back,
 // where anywhere else it would move others.
@@ -407,10 +420,12 @@ const parseWeb = (value: unknown, source: string): Checked<WebConfig> => {
   );
   const theme =
     value["theme"] === undefined ? undefined : parseTheme(value["theme"], ["web", "theme"], source);
+  const data = optionalString(value, "data", ["web"], source);
   const problems = [
     ...unknownKeys(value, WEB_KEYS, ["web"], source),
     ...fields.flatMap(([, checked]) => checked.problems),
     ...(theme?.problems ?? []),
+    ...data.problems,
     // The one key every component needs. Which of the other two is there says
     // what to write, and a section with neither is judged where the project is
     // generated, beside everything else that is about what it asks for.
@@ -432,6 +447,7 @@ const parseWeb = (value: unknown, source: string): Checked<WebConfig> => {
         : (defined({
             ...Object.fromEntries(fields.map(([key, checked]) => [key, checked.value])),
             theme: theme?.value,
+            data: data.value,
           }) as WebConfig),
     problems,
   };

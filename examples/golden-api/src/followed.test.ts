@@ -500,6 +500,90 @@ describe.each(FRAMEWORKS)("a list that is followed, $name", ({ name, memory, ser
     },
   );
 
+  /**
+   * Repositories whose statement for the messages does something first, once a case
+   * says what: the moment a caller changes while their statement is under way.
+   */
+  const interrupted = () => {
+    const repositories = memory();
+    const asking = { then: (): void => undefined };
+
+    return {
+      asking,
+      repositories: {
+        ...repositories,
+        messages: {
+          ...repositories.messages,
+          follow: async (...query: Parameters<Repositories["messages"]["follow"]>) => {
+            asking.then();
+
+            return repositories.messages.follow(...query);
+          },
+        },
+      },
+    };
+  };
+  const NO_LONGER = [
+    { what: "whose token has expired", then: { kind: "anonymous" } },
+    { what: "who has lost the role", then: { ...ADA, roles: [] } },
+    { what: "who has become somebody else", then: EVE },
+  ] satisfies readonly Readonly<{ what: string; then: Caller }>[];
+
+  // A statement waits for room for as long as the process is busy, and then for the
+  // database. What was asked before it is old by the time its records have come, so
+  // it is asked again then, before any of them is put on record or sent.
+  it.each(NO_LONGER)(
+    "sends nothing a turn found to a caller $what by the time it has come, and puts none on record",
+    async ({ then }) => {
+      const entries: AuditEntry[] = [];
+      const { asking, repositories } = interrupted();
+      const { ask, say, known, asked, turn } = await started({
+        repositories,
+        audit: (entry) => {
+          if (entry.operation === "list") entries.push(entry);
+        },
+      });
+      const stream = await followed(ask, "ada");
+
+      await stream.next();
+      await say("ada", "Found, and not sent");
+      asking.then = () => void known.set("ada", then);
+      turn();
+      expect(await stream.next()).toBeUndefined();
+      // The statement was asked, as her, and what it found is on record nowhere.
+      expect(asked).toHaveBeenCalledTimes(2);
+      expect(entries.map(({ returned }) => returned)).toEqual([0]);
+    },
+  );
+
+  it.each(NO_LONGER)(
+    "says only that the list is open to a caller $what by the time its first records have come",
+    async ({ then }) => {
+      const entries: AuditEntry[] = [];
+      const { asking, repositories } = interrupted();
+      const { ask, say, known } = await started({
+        repositories,
+        audit: (entry) => {
+          if (entry.operation === "list") entries.push(entry);
+        },
+      });
+
+      await say("ada", "There from the start");
+      asking.then = () => void known.set("ada", then);
+
+      const stream = await followed(ask, "ada");
+
+      expect(stream.status).toBe(200);
+      expect(await stream.next()).toBe(": open\n\n");
+      expect(await stream.next()).toBeUndefined();
+      // On record as a list that gave nothing, for whoever asked.
+      expect(entries).toMatchObject([
+        { resource: "messages", operation: "list", caller: ADA, status: 200, returned: 0 },
+      ]);
+      expect(entries).toHaveLength(1);
+    },
+  );
+
   it("says nothing to a caller who may no longer until their turn, however much is written", async () => {
     const { ask, say, known, sought: asked, turn, wake } = await started();
     const stream = await followed(ask, "ada", "", "/alerts");
@@ -1298,6 +1382,136 @@ describe("a process that holds followed lists", () => {
     // Node warns of a listener that is never taken away, on its next turn.
     await new Promise((resolve) => setImmediate(resolve));
     expect(warned).not.toHaveBeenCalled();
+  });
+
+  const PAGE = 200;
+  /** So many messages of one moment, as a statement of a followed list finds them. */
+  const burstOf = (count: number) => {
+    const MADE = new Date().toISOString();
+    const all = Array.from({ length: count }, (_, at) => ({
+      id: `00000000-0000-4000-8000-${String(at + 1).padStart(12, "0")}`,
+      threadId: THREAD,
+      body: "One of many",
+      author: "ada",
+      createdAt: MADE,
+    }));
+
+    // The list's own order: by the moment, which they share, and then by the key.
+    return async (
+      _subject: string,
+      { limit, after }: Parameters<Repositories["messages"]["follow"]>[1],
+    ) => {
+      const from =
+        after === undefined || String(after.createdAt) < MADE ? 0 : Number(after.id.slice(-12));
+
+      return all.slice(from, from + limit);
+    };
+  };
+  /** How many records a connection is sent before a turn comes with nothing in it: it rests. */
+  const toARest = async (stream: Stream, sent: number = 0): Promise<number> => {
+    const text = await stream.next();
+
+    if (text === undefined) throw new Error("Closed before it rested");
+
+    return text === NOTHING
+      ? sent
+      : toARest(stream, sent + (text.match(/^data: \{"id"/gm) ?? []).length);
+  };
+
+  // One connection remembers up to 10,000 of the records it sent, and 200 may follow
+  // each list. With nothing counted for the process, followers and one large import
+  // hold more than a container is given. So the app has one number for all its lists.
+  // Eleven follow each of two here, and each list holds 12,000 records of one moment:
+  // 224,400 remembered where each connection has what it would alone, which is under
+  // what either list could have with a room of its own. Every one of them has a name,
+  // so all of the room is theirs: those with none would have half of it between them
+  // (`laws/following.test.ts`).
+  it("remembers no more between the followers of all its lists than a process has room for", async () => {
+    const ROOM = 200_000;
+    const { identify } = people();
+    const { following, turn } = time();
+    const repositories = memoryRepositories();
+    const burst = burstOf(12_000);
+    const app = createApp(
+      {
+        ...repositories,
+        messages: { ...repositories.messages, follow: burst },
+        alerts: { ...repositories.alerts, follow: burst },
+      },
+      INFO,
+      identify,
+      quiet,
+      following,
+    );
+    const ask: Ask = async (path, init) => app.request(path, init);
+    const eleven = ["ada", "ada", "ada", "ada", "ada", "ada", "eve", "eve", "eve", "eve", "eve"];
+    /** Eleven follow each list until they rest, and then hang up: how many each was sent by then. */
+    const round = async (): Promise<readonly number[]> => {
+      const streams = await Promise.all(
+        (["/messages", "/alerts"] as const).flatMap((list) =>
+          eleven.map((caller) => followed(ask, caller, "", list)),
+        ),
+      );
+
+      // A turn each, for when it rests.
+      streams.forEach(turn);
+
+      const remembered = await Promise.all(streams.map((stream) => toARest(stream)));
+
+      await Promise.all(streams.map(({ hangUp }) => hangUp()));
+      await new Promise((resolve) => setImmediate(resolve));
+
+      return remembered;
+    };
+    const remembered = await round();
+    const total = remembered.reduce((sum, count) => sum + count, 0);
+
+    // All the room there is was used, and no more than two pages a connection past it:
+    // the page that found the room gone, and the one before it.
+    expect(total).toBeGreaterThanOrEqual(ROOM);
+    expect(total).toBeLessThanOrEqual(ROOM + 2 * PAGE * remembered.length);
+    // Nobody is left with nothing: a page at the least.
+    expect(Math.min(...remembered)).toBeGreaterThanOrEqual(PAGE);
+    // They have gone, and all of the room is there again for as many more.
+    expect((await round()).reduce((sum, count) => sum + count, 0)).toBeGreaterThanOrEqual(ROOM);
+  });
+
+  // A deployment may hand the app a room of its own (`following.room`). A connection
+  // says whether it is somebody's as a third thing, which the app's own room goes by.
+  // One written to take two is still what an app is handed, and the typecheck of this
+  // file is what holds that. It is told what each connection held and holds, and what
+  // it answers is what that connection may remember.
+  it("takes a room of a deployment's own that is told nothing of who has a name", async () => {
+    const counted = { now: 0 };
+    const room = (was: number, is: number): number => {
+      counted.now += is - was;
+
+      return PAGE;
+    };
+    const { identify } = people();
+    const { following, turn } = time();
+    const repositories = memoryRepositories();
+    const app = createApp(
+      { ...repositories, messages: { ...repositories.messages, follow: burstOf(1_000) } },
+      INFO,
+      identify,
+      quiet,
+      { ...following, room },
+    );
+    const stream = await followed(async (path, init) => app.request(path, init), "ada");
+
+    // A turn, for when it rests.
+    turn();
+
+    // Room for a page: it rests at the page that took it past that.
+    expect(await toARest(stream)).toBe(2 * PAGE);
+    expect(counted.now).toBe(2 * PAGE);
+
+    await stream.hangUp();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    // Gone, and what it held is given back to the deployment's count.
+    expect(counted.now).toBe(0);
   });
 
   /** An app whose statements for either list go on until they are let end, in the order they were asked. */

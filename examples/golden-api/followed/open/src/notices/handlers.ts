@@ -205,6 +205,19 @@ export type NoticeFollowAnswer =
  * cannot take every connection the database has. The app makes one and hands it
  * to every resource; a resource handed none makes its own.
  *
+ * `room` says how many of the records it sent a connection may remember. It is
+ * told how many the connection remembered and how many it does now, and answers
+ * how many it may: what the others leave of the 200,000 a process remembers
+ * between all who follow. A connection with no room left rests until what it
+ * holds has grown old, so that many followers and one large import cannot take
+ * the memory the process has. `named` is whether the connection is somebody's:
+ * a list that asks who is calling says so of a caller it knows, and nothing is
+ * said for anybody else. The one made here keeps half of the room from those
+ * with no name, so that followers who need no sign-in cannot take what a
+ * signed-in follower is given. One of a deployment's own may leave `named`
+ * unread, and then shares its room first come, first served. The app makes one
+ * and hands it to every resource; a resource handed none makes its own.
+ *
  * `over` is given with a look made before a turn, for a write this process
  * answered, and says whether nobody needs the look any more. One that waits goes
  * after every turn that waits, so that what is written to one list does not put
@@ -215,6 +228,7 @@ export type Following = Readonly<{
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
   gate?: <T>(ask: () => Promise<T>, over?: () => boolean) => Promise<T>;
+  room?: (was: number, is: number, named?: boolean) => number;
 }>;
 
 /**
@@ -1695,6 +1709,11 @@ const followedFrom = (after: NoticePlace | undefined): Followed => {
  * a connection that has sent `FOLLOW_SENT` of those rests until it has. Reading on
  * would remember records without end, and closing would begin the same again.
  *
+ * `room` is how many this connection may remember by what the process has room
+ * for, between all who follow. Where that is fewer it rests sooner, in the same
+ * way, and misses nothing for it. Never fewer than a page, or a connection with
+ * no room would send nothing at all.
+ *
  * The place sent with a record is one `followedFrom` can go on from: `FOLLOW_LATE`
  * after the record's own where that is settled, and after the floor where it is not.
  */
@@ -1702,6 +1721,7 @@ const turnOf = (
   state: Followed,
   records: readonly Notice[],
   clock: Readonly<{ asked: number; answered: number }>,
+  room: number,
 ): FollowedTurn => {
   const full = records.length >= FOLLOW_PAGE;
   const began = state.began ?? clock.asked;
@@ -1725,7 +1745,8 @@ const turnOf = (
     ...[...state.sent].filter(([key, stamp]) => stamp >= floor || (full && !here.has(key))),
     ...fresh.filter(({ stamp }) => stamp >= floor).map(({ key, stamp }) => [key, stamp] as const),
   ]);
-  const laden = sent.size > (full ? Math.max(FOLLOW_SENT, state.sent.size) : FOLLOW_SENT);
+  const most = Math.min(Math.max(room, FOLLOW_PAGE), FOLLOW_SENT);
+  const laden = sent.size > (full ? Math.max(most, state.sent.size) : most);
   const last = records[records.length - 1];
   const reached = last === undefined ? state.from : placeOf(last);
   // Where the next pass starts: just before the floor, or where this one did when the
@@ -1772,6 +1793,9 @@ export const EVENT_HEADERS = {
 
 // How many may follow this list in one process.
 const FOLLOW_OPEN = 200;
+// How many sent records the connections of a process remember between them, where
+// these handlers are handed nothing that shares them out (`roomFor`).
+const FOLLOW_REMEMBERED = 200_000;
 
 const BUSY: NoticeFollowAnswer = { status: 503, body: { error: "busy" }, retryAfter: 5 };
 
@@ -1835,6 +1859,35 @@ const atMost = (most: number): NonNullable<Following["gate"]> => {
 };
 
 /**
+ * Shares out the `most` sent records a process remembers among its connections. A
+ * connection says how many it remembered and how many it does now, and is told
+ * how many it may: what the others leave. How many are remembered changes as
+ * connections come, read and go: the one thing here that does.
+ *
+ * Connections with no name hold half of it between them at the most, whatever
+ * is free, so that a list anybody may follow cannot take the room of a
+ * signed-in follower. And what they hold counts against the others only up to
+ * that half: a connection may go two pages past its room, and counted in full
+ * those pages would come out of the half that is kept from them. Those with a
+ * name share the rest first come, first served.
+ */
+const roomFor = (most: number): NonNullable<Following["room"]> => {
+  const remembered = { named: 0, nameless: 0 };
+  const half = Math.floor(most / 2);
+
+  return (was, is, named = false) => {
+    remembered[named ? "named" : "nameless"] += is - was;
+
+    return Math.max(
+      named
+        ? most - Math.min(remembered.nameless, half) - (remembered.named - is)
+        : Math.min(most - remembered.named, half) - (remembered.nameless - is),
+      0,
+    );
+  };
+};
+
+/**
  * Follows the list: the records it holds, and then each new one, until whoever
  * asked hangs up or this closes it.
  *
@@ -1855,6 +1908,7 @@ const followed = (
 ): NoticeHandlers["follow"] => {
   const { leaving, wait = pause, now = elapsed } = given;
   const gate = given.gate ?? atMost(4);
+  const room = given.room ?? roomFor(FOLLOW_REMEMBERED);
   // The connections open, each by what closes it. They come and go, so this changes.
   const open = new Set<AbortController>();
 
@@ -1885,6 +1939,20 @@ const followed = (
 
     open.add(stop);
     stop.signal.addEventListener("abort", () => open.delete(stop));
+
+    // How many of the records it sent this connection remembers, which the process
+    // counts between all its connections. Said whenever it changes, and answered with
+    // how many it may remember. All of them are given back when the connection ends.
+    const mine = { count: 0 };
+    const remembers = (count: number): number => {
+      const most = room(mine.count, count);
+
+      mine.count = count;
+
+      return most;
+    };
+
+    stop.signal.addEventListener("abort", () => void remembers(0));
 
     // Where this connection has got to, moved on by what is sent and by nothing else;
     // and the wait for its next turn, which goes on whatever is sent before it.
@@ -1926,7 +1994,7 @@ const followed = (
         over && (() => stop.signal.aborted || over()),
       );
 
-      return turnOf(state, records, { asked, answered: now() });
+      return turnOf(state, records, { asked, answered: now() }, remembers(mine.count));
     };
     const letGo = (failure: unknown): never => {
       stop.abort();
@@ -1936,6 +2004,7 @@ const followed = (
     const first = await turn().catch(letGo);
 
     held.state = first.state;
+    remembers(held.state.sent.size);
 
     /**
      * Looks once for what is new. It changes nothing: what it found is yet to be sent.
@@ -2031,6 +2100,7 @@ const followed = (
               if (stop.signal.aborted) return;
 
               held.state = seen.state;
+              remembers(held.state.sent.size);
 
               // Something every turn, so that whatever is between the two can tell a list
               // with nothing new from a connection that is gone.

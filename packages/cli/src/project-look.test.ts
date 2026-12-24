@@ -885,7 +885,8 @@ describe("a project's theme", () => {
     inProject(async ({ synced, read }) => {
       sound(await synced(themed({ mode: "dark" }, { app: "src/front/routes.tsx" })));
 
-      expect(await read("src/front/theme.ts")).toContain('palette: { mode: "dark" }');
+      // The palette's opening and no more: a dark one goes on to say other things.
+      expect(await read("src/front/theme.ts")).toContain('palette: { mode: "dark"');
       expect(await read(THEME)).toBeUndefined();
     }));
 
@@ -1182,6 +1183,10 @@ describe.each([
     "useOrderListPage.ts",
     "OrderDetails.tsx",
     "OrderDetailsPage.tsx",
+    // Not drawn by the kit, and here all the same: what the page asks is
+    // written by an emitter that later gained a second way to ask (`data`),
+    // and a project that names none is promised the file it had.
+    "useOrderDetailsPage.ts",
   ];
 
   it("is byte for byte what examples/golden holds", async () => {

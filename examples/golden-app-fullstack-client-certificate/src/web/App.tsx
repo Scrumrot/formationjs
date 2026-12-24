@@ -240,15 +240,15 @@ export const Frame = ({ session, url = API_URL, unanswered }: FrameProps) => {
   const path = usePath();
 
   return (
-    // A shade off white under the bars, and under a dark theme the theme's own
-    // background: a grey named outright stays light when everything drawn on
-    // it has turned light too, and the page cannot be read.
-    <Box
-      sx={(theme) => ({
-        minHeight: "100vh",
-        bgcolor: theme.palette.mode === "dark" ? "background.default" : "grey.50",
-      })}
-    >
+    // The theme's own background, light or dark, and no grey of this file's.
+    // Two things were seen in a browser. A grey named outright stays light
+    // when everything drawn on it has turned light too, and the page cannot
+    // be read. And a shade off white under a light theme (`grey.50`) is
+    // enough to put MUI's own blue, which every outlined and text button here
+    // is written in, under what text is read at: 4.41 to 1 there, and 4.6 on
+    // the white the theme has. A colour for the page belongs in the theme
+    // (`background.default`), where what is drawn on it can be held to it.
+    <Box sx={{ minHeight: "100vh", bgcolor: "background.default" }}>
       <AppBar position="static">
         <Container>
           <Toolbar disableGutters>

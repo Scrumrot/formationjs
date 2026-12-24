@@ -198,3 +198,169 @@ describe("a page for a record that points at others", () => {
     expect(emitDetailsPageState(input()).file.content).not.toContain("related");
   });
 });
+
+// ---- Read through the app's cache -----------------------------------------------
+
+const data = { from: "./queries", record: "usePurchaseOrderRecord" } as const;
+
+type Held = Readonly<{ reply: unknown; asking: boolean; again: () => void }>;
+
+type Shown = Readonly<{
+  loading: boolean;
+  record: unknown;
+  problem: string | undefined;
+  reload: () => void;
+}>;
+
+/**
+ * The hook of a page that reads through a cache, run with this in place of
+ * the cache's hook. It keeps nothing of its own, so it is a function of what
+ * the cache holds, and can be asked what it says of each thing a cache can
+ * hold. `asked` is what it handed the cache's hook for a key.
+ */
+const shownWith = (
+  held: Partial<Held>,
+  key: DetailsPageStateInput["key"] = "uuid",
+  id = "7",
+): Readonly<{ shown: Shown; asked: readonly unknown[] }> => {
+  const source = emitDetailsPageState(input({ key, data })).file.content;
+  const script = ts.transpileModule(source, {
+    fileName: "hook.ts",
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const asked: unknown[] = [];
+  const exported: Record<string, unknown> = {};
+
+  new Function("require", "exports", script)((name: string) => {
+    // No React: a hook that kept state of its own would ask for it here.
+    if (name !== "./queries") throw new Error(`Nothing stands in for "${name}".`);
+
+    return {
+      usePurchaseOrderRecord: (_client: unknown, key: unknown): Held => {
+        asked.push(key);
+
+        return { reply: undefined, asking: false, again: () => undefined, ...held };
+      },
+    };
+  }, exported);
+
+  const hook = exported["usePurchaseOrderDetailsPage"] as (options: unknown) => Shown;
+
+  return { shown: hook({ client: {}, id }), asked };
+};
+
+describe("the hook behind a page for one record, read through the app's cache", () => {
+  it("parses for every kind of key, and imports the cache's hook and nothing of React's", () => {
+    (["string", "uuid", "integer"] as const).forEach((key) => {
+      const source = emitDetailsPageState(input({ key, data })).file.content;
+
+      expect(syntaxErrors(source)).toEqual([]);
+      expect(source).toContain('import { usePurchaseOrderRecord } from "./queries";');
+      // It holds nothing: an import it has no use for does not compile in a
+      // project that is strict about them.
+      expect(source).not.toMatch(/from "react"|useState|useEffect|setView|type View\b/);
+      expect(source).not.toContain("client.read(");
+    });
+  });
+
+  // A few of its lines, and not the file to the letter: that is held where a
+  // resource is generated and compared with what `examples/golden` has
+  // committed (`project-look.test.ts` and `project-web.test.ts` in the CLI).
+  it("names no cache, and keeps its own answer in state, where there is none", () => {
+    const source = emitDetailsPageState(input()).file.content;
+
+    expect(source).not.toMatch(/queries|\.again\(\)/);
+    expect(source).toContain('import { useEffect, useState } from "react";');
+    expect(source).toContain("const START: View = { asked: { again: 0 }, answered: undefined };");
+  });
+
+  it("still keeps what its record points at, which is asked of other clients and not of the cache", () => {
+    const source = emitDetailsPageState(
+      input({
+        data,
+        related: [
+          {
+            field: "supplierId",
+            key: "string",
+            to: { noun: "supplier", key: "id", label: "name" },
+            picked: true,
+          },
+        ],
+      }),
+    ).file.content;
+
+    expect(source).toContain('import { useEffect, useState } from "react";');
+    expect(source).toContain("void read(key).then(({ record }) => {");
+    expect(syntaxErrors(source)).toEqual([]);
+  });
+
+  it("asks the cache for the record by the address's own text, and by its number where a key is one", () => {
+    expect(shownWith({}).asked).toEqual(["7"]);
+    expect(shownWith({}, "integer").asked).toEqual([7]);
+  });
+
+  it("waits while nothing is held, and shows the record once it is", () => {
+    expect(shownWith({ asking: true }).shown).toMatchObject({
+      loading: true,
+      record: undefined,
+      problem: undefined,
+    });
+    expect(shownWith({ reply: { kind: "found", record: { id: "7" } } }).shown).toMatchObject({
+      loading: false,
+      record: { id: "7" },
+      problem: undefined,
+    });
+  });
+
+  it("keeps the record drawn while the routes are asked for it again", () => {
+    expect(
+      shownWith({ reply: { kind: "found", record: { id: "7" } }, asking: true }).shown,
+    ).toMatchObject({ loading: false, record: { id: "7" } });
+  });
+
+  it("says a refusal, and waits in place of saying it again while it is asked about again", () => {
+    const refused = { kind: "not_found" };
+
+    expect(shownWith({ reply: refused }).shown).toMatchObject({
+      loading: false,
+      record: undefined,
+      problem:
+        "There is no purchase order here. It may have been removed, or the address may be wrong.",
+    });
+    expect(shownWith({ reply: refused, asking: true }).shown).toMatchObject({
+      loading: true,
+      problem: undefined,
+    });
+  });
+
+  it("asks the cache nothing for text that is no key, and says there is no such record", () => {
+    const { shown, asked } = shownWith(
+      // Whatever the cache holds where no key is asked for is not this record's.
+      { reply: { kind: "found", record: { id: 1 } } },
+      "integer",
+      "seven",
+    );
+
+    expect(asked).toEqual([undefined]);
+    expect(shown).toMatchObject({
+      loading: false,
+      record: undefined,
+      problem:
+        "There is no purchase order here. It may have been removed, or the address may be wrong.",
+    });
+  });
+
+  it("asks the routes again when it is told to load again", () => {
+    const again = { times: 0 };
+    const { shown } = shownWith({
+      reply: { kind: "unreachable" },
+      again: () => {
+        again.times += 1;
+      },
+    });
+
+    shown.reload();
+
+    expect(again.times).toBe(1);
+  });
+});

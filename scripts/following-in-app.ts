@@ -334,6 +334,66 @@ describe("a list that is followed", () => {
     },
   );
 
+  // A statement waits for room for as long as the process is busy, and then for the
+  // database. Who was calling when it was asked may be nobody by the time its
+  // messages have come, and here they change while it is with the database.
+  it.each([
+    { who: "a caller whose token has expired", then: { kind: "anonymous" } },
+    { who: "a caller who has lost the role", then: { ...READER, roles: [] } },
+    { who: "somebody else", then: { ...READER, subject: "a stranger" } },
+  ] satisfies readonly Readonly<{ who: string; then: Caller }>[])(
+    "sends $who nothing of what a turn found for who they were when it was asked",
+    async ({ then }) => {
+      const AT = Date.UTC(2026, 0, 5, 12);
+      const all: { now: readonly Message[] } = { now: [] };
+      const asking = { then: (): void => undefined };
+      const { open, turn, caller, asked } = started({
+        now: () => AT,
+        messages: () => {
+          asking.then();
+
+          return all.now;
+        },
+      });
+      const stream = await open();
+
+      await stream.next();
+      all.now = [message(1, AT)];
+      asking.then = () => {
+        caller.now = then as typeof READER;
+      };
+      turn();
+      // Closed, with the message found and not sent.
+      expect(await stream.next()).toBeUndefined();
+      expect(asked).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("says only that the list is open to a caller who may no longer by the time its first messages have come", async () => {
+    const AT = Date.UTC(2026, 0, 5, 12);
+    const asking = { then: (): void => undefined };
+    const { open, caller } = started({
+      now: () => AT,
+      messages: () => {
+        asking.then();
+
+        return [message(1, AT)];
+      },
+    });
+
+    asking.then = () => {
+      caller.now = { ...READER, roles: [] };
+    };
+
+    const stream = await open();
+
+    expect(stream.status).toBe(200);
+    expect(await stream.next()).toBe(": open\n\n");
+    expect(await stream.next()).toBeUndefined();
+    // And told why when they ask again.
+    expect((await open()).status).toBe(403);
+  });
+
   // An hour ahead of the database's clock, as a service's can be: how far back to
   // look is by the stamps that were read, and not by this process's own clock.
   it.each([0, 3_600_000])(

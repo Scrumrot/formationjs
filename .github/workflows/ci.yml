@@ -371,7 +371,7 @@ jobs:
           GOLDEN_DATABASE_URL: postgres://postgres:golden@localhost:5432/postgres
 
       - name: Rust goldens are up to date
-        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock examples/golden-app-axum examples/golden-app-axum-client-certificate examples/golden-app-axum-oidc examples/golden-app-axum-fullstack examples/golden-app-axum-fullstack-oidc examples/golden-app-axum-fullstack-client-certificate examples/golden-app-axum-single examples/golden-app-axum-single-oidc examples/golden-app-axum-single-client-certificate
+        run: git diff --exit-code -- examples/golden-rust/src examples/golden-rust/followed examples/golden-rust/typescript examples/golden-rust/web examples/golden/src/generated/zustand-mui9-axum examples/golden-rust/Cargo.lock examples/golden-app-axum examples/golden-app-axum-client-certificate examples/golden-app-axum-oidc examples/golden-app-axum-fullstack examples/golden-app-axum-fullstack-oidc examples/golden-app-axum-fullstack-client-certificate examples/golden-app-axum-single examples/golden-app-axum-single-oidc examples/golden-app-axum-single-client-certificate
 
   # Everything above runs inside the workspace, where a created project finds
   # its dependencies and its CLI without installing either. This is the same
