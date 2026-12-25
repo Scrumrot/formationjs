@@ -77,20 +77,22 @@ in every brief.
 - Build: `node node_modules/typescript/bin/tsc --build`
 - Format: `node node_modules/prettier/bin/prettier.cjs --check <paths>`
 - Tests, one path: `node node_modules/vitest/vitest.mjs run <path>`
+- Tests' types: `node node_modules/typescript/bin/tsc -p tsconfig.tests.json` (about 15
+  seconds, needs no build). The build leaves tests out and vitest does not read types
 - Docs: `node scripts/check-docs.mjs` and `node scripts/shown-commands.mjs`, which need
   `site/node_modules`. A site page is written from a section of the README, a skill file
   or a template's README (`site/sources.json`) and describes the release, not `main`.
   After changing such a section, read the page against it and `--accept "<page>"`, or
   the Site workflow goes red
 - Everything CI runs, and whether the base images are current: `pnpm verify`
-  (twelve steps, about an hour; one run at a time on a machine). Before a
+  (thirteen steps, about an hour; one run at a time on a machine). Before a
   push, run the fast ones, recreate the examples a template change touches
   (and typecheck the TypeScript ones: a full-stack example is also checked
   against the browser's types), run `pnpm golden:server` and
   `pnpm golden:rust` where an emitter changed (nothing else runs those
   examples' own tests), `node scripts/golden-app.mjs <example>` where a fault
   it plants changed, and walk the one journey it touches:
-  `pnpm verify --only build --only format:check --only test --only check:packages`.
+  `pnpm verify --only build --only format:check --only typecheck:tests --only test --only check:packages`.
   CI carries the rest, on pull requests only
 - A pull request runs the jobs its paths reach (`scripts/ci-jobs.mjs`, and
   the run's summary says which were left out and why): `check` alone for
