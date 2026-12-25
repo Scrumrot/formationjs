@@ -4,7 +4,7 @@ description: Every command of the formation command-line tool, as the tool itsel
 ---
 
 What follows is what `npx formation --help` and each command's own `--help` print, for
-version 0.6.2. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
+version 0.7.0. Nobody wrote this page: `scripts/check-docs.mjs --write` did, from the
 tool, and the site's checks fail when the two differ.
 
 ## `formation`
@@ -383,7 +383,7 @@ Options:
                       one, to merge from where an edited file's first text is
                       not in the project's git history
   --cli <range>       the version range of @formationjs/cli the project is to
-                      depend on
+                      depend on; default the one it has
   --force             overwrite generated files that were edited, as sync does.
                       Never a file of the template's (default: false)
   --dry-run           run the whole pipeline and report, but write nothing
@@ -426,6 +426,18 @@ Options:
                              over (default: false)
   --except <list>            with --all: comma-separated names of schemas to
                              leave out (default: [])
+  --like <resource>          copy from a resource already in the config, by its
+                             name, what a schema does not say: its label,
+                             operations, access, records, follow and layout.
+                             Never its schema, name, plural or key, and never a
+                             wake it asked for. A flag given here wins over what
+                             is copied, and a copied part that names a field
+                             this schema does not have is refused, not dropped
+  --without <list>           with --like: comma-separated parts not to copy
+                             (label, operations, access, records, follow,
+                             layout, or one part of it: layout.form,
+                             layout.given, layout.list, layout.details)
+                             (default: [])
   --force                    overwrite files that were edited after formation
                              wrote them (default: false)
   --dry-run                  run the whole pipeline and report, but write

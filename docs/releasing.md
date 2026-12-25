@@ -289,6 +289,31 @@ What was different from the seventh:
 6. The 13 tags were made at the commit published from, after the registry had all 13.
 7. The docs site moved with the first pull request after the publish, as before.
 
+## The ninth release
+
+Published on 25 December 2026 (UTC): all 26 packages, 22 of them by a minor.
+`@formationjs/cli` is 0.7.0, and `create-formation` is 0.1.8. It is a write from another
+site refused, lists that can be followed as they change, pages drawn by record, a layout
+for a resource's fields, which records a caller is given, and `add --like`.
+
+What was different from the eighth:
+
+1. The base images and the advisories were both asked about before the versions were
+   written, which is the rule the eighth left. `rust:1-slim` had moved on, and its pin moved
+   with a changeset of its own. The advisories were clean.
+2. The versions' pull request merged at 19:54 UTC on the 24th with the owner away, and the
+   publish was seven hours later. The next work was finished in between and waited as a
+   draft pull request, green and not merged, so `main` was still the release when it was
+   published from.
+3. The registry had the first of the 26 at 03:07 UTC and the last at 03:11.
+4. The 26 tags were made at the commit published from, after the registry had all 26.
+5. The docs site moved with the first pull request after the publish, which was also that
+   waiting work. Its check found one thing only the new CLI could show it: `--without`
+   takes a list of values and no reference page had a table of them. A flag that takes a
+   list is given its table when the site moves.
+6. Two of the root tests timed out on the machine the release was prepared on, with other
+   suites running beside them, and passed alone.
+
 ## What a release is
 
 - Versions and changelogs are managed with [Changesets](https://github.com/changesets/changesets).
