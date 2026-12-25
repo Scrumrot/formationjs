@@ -19,25 +19,125 @@ formation is a command-line tool. It reads a schema (Zod, JSON Schema or an Open
 document) and writes the code that follows from it. What it writes is ordinary source in
 your repository. Nothing of formation's runs in your app.
 
-Change the schema and run it again: what follows from it is rewritten, with a migration
-for the difference. A file you have edited since is not written over.
+## A schema, one command, and what came out
+
+Here is a small schema, in JSON Schema. It describes a contact:
+
+```json title="schemas/contact.json"
+{
+  "title": "Contact",
+  "type": "object",
+  "required": ["name", "email"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "email": { "type": "string", "format": "email" },
+    "tier": { "type": "string", "enum": ["free", "team", "enterprise"], "default": "free" }
+  }
+}
+```
+
+One command turns it into a React form. It runs in an app that has formation installed
+(`npm install --save-dev @formationjs/cli`). `--state` names what holds the form's values,
+and `--ui` names what draws it:
+
+```bash
+npx formation generate schemas/contact.json --state zustand --ui mui
+```
+
+```text
+Generated ContactForm (Zustand + MUI 9)
+  wrote  src/components/forms/ContactForm/schema.ts
+  wrote  src/components/forms/ContactForm/store.ts
+  wrote  src/components/forms/ContactForm/controls.tsx
+  wrote  src/components/forms/ContactForm/ContactForm.tsx
+  wrote  src/components/forms/ContactForm/index.ts
+```
+
+Those five files are the form. The rules in the schema became the checks the form makes,
+each with a message for the person filling it in. This is the validator it wrote in
+`schema.ts`:
+
+```ts
+export const contactSchema = z.object({
+  name: z.string().min(1, "Required").max(200, "Must be at most 200 characters"),
+  email: z.email("Enter a valid email address"),
+  tier: z.enum(["free", "team", "enterprise"], "Select an option").optional(),
+});
+```
+
+A page of yours draws the form and is handed the values. Here `save` stands for a function
+of your own:
+
+```tsx
+import { ContactForm } from "./components/forms/ContactForm";
+
+<ContactForm
+  onSubmit={async (data) => {
+    await save(data);
+  }}
+/>;
+```
+
+`onSubmit` is called only with values that passed those checks, and `data` is typed from
+the schema: `name` and `email` are text, and `tier` is one of the three words or left out.
+The files import `zod`, `zustand` and `@mui/material`, which your app supplies along with
+React. They import nothing from formation.
+
+[See it work](/formationjs/see-it-work/) has a form made this way running in the page, with
+all of its code beside it.
+
+## When the schema changes
+
+Change the schema and run the command again. formation writes again the files it wrote
+from that schema. In a project, if the database table has to change, it also writes a
+[migration](/formationjs/reference/glossary/#migration): a SQL file that changes the table
+you already have.
+
+If you have edited a file since formation wrote it, the run stops, names that file and
+writes nothing. So code of your own goes in a file beside a generated one, and not in it.
+[When you have edited a generated file](/formationjs/guides/projects/#when-you-have-edited-a-generated-file)
+says how to keep a change.
 
 ## What it writes
 
+The form above is the smallest size. The same schema can go further.
+
 - **A form.** `formation generate` writes a typed React form: its validation, its state
-  and its controls, for zustand, formstand, react-hook-form or TanStack Form, drawn with
-  MUI or shadcn/ui.
-- **A resource's server side.** `formation resource` writes the routes, the validation, a
-  repository with an in-memory and a Postgres implementation, the database table, and a typed
-  client, for Hono, Express, Fastify, or Rust with axum.
+  and its controls. You pick one thing to hold the values (a plain zustand store, or one of
+  three form libraries: [formstand](https://github.com/Scrumrot/formstand), react-hook-form
+  or TanStack Form) and one to draw the controls (MUI or shadcn/ui).
+  [Forms](/formationjs/guides/forms/) is the guide.
+- **The server side of a resource.** A
+  [resource](/formationjs/reference/glossary/#resource) is one kind of record, such as a
+  customer, and everything that serves it. `formation resource` writes the routes, the
+  validation, the code that reads and writes the records (one version keeps them in memory,
+  one in Postgres), the database table, and a typed
+  [client](/formationjs/reference/glossary/#client): functions that call the routes. It
+  writes them for Hono, Express or Fastify, or in Rust for axum.
+  [Resources](/formationjs/guides/resources/) is the guide.
 - **A whole project.** `npx create-formation` writes a project that runs: the service or
   the app, its tests, a Dockerfile, compose, CI, Kubernetes manifests and Terraform for
-  AWS.
-- **Sign-in, and who may do what.** A project can be created to check tokens from an OpenID Connect
-  provider, or to go by a certificate a load balancer checked, with rules for who may
-  read, write and delete.
+  AWS. In it, `formation add` takes a schema and writes the routes and the table for that
+  resource and, where the project has an app, the form and a list page. [Getting started](/formationjs/getting-started/) walks
+  through it.
+- **Sign-in, and who may do what.** A project can be created with sign-in. It either checks
+  tokens from an OpenID Connect provider (a sign-in service that speaks that standard), or
+  trusts a client certificate that a proxy in front of the service has already checked.
+  Rules on each resource then say who may read, write and delete.
+  [Signing in](/formationjs/guides/signing-in/) is the guide.
+
+formation does not have to create an app to be used in it. `formation generate` writes a
+form into any React and TypeScript app, as above. `formation adopt` brings resources into
+an app that is already there, and changes no file that was there.
+[In an app you already have](/formationjs/guides/existing-app/) is the guide.
 
 ## Where it stands
 
 formation is pre-alpha. Version 0.7.0 is on npm, the ninth release. Each page says what
 was actually run, and what was not.
+
+Between releases, what a command writes can change: 0.7.0 changed the first lines of every
+generated file. Code that is already written does not depend on formation, so it goes on
+working as it is.
+
+The source is on [GitHub](https://github.com/Scrumrot/formationjs), under the MIT licence.

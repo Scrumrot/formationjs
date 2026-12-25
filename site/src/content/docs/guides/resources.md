@@ -5,9 +5,33 @@ sidebar:
   order: 3
 ---
 
-A resource is a kind of record and everything that serves it. After this page you can
-generate one with `formation resource`, mount it, call it from a typed client, and narrow,
-sort and page its list.
+A [resource](/formationjs/reference/glossary/#resource) is one kind of record, such as a
+customer, and everything that serves it. This page is its server side: the routes, the
+table, the typed client that calls the routes, and what a save does when somebody else
+saved first. After it you can generate a resource with `formation resource`, mount it in a
+Node app you already have, call it, and narrow, sort and page its list.
+
+What a browser draws for a resource (its form, its table and its list page) is on
+[Resources in the browser](/formationjs/guides/resources-in-the-browser/).
+
+The [schema](/formationjs/reference/glossary/#schema) is the description everything is
+generated from. This page uses `schemas/customer.json` from
+[Getting started](/formationjs/getting-started/):
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Customer",
+  "type": "object",
+  "required": ["id", "name", "email"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "email": { "type": "string", "format": "email" },
+    "tier": { "type": "string", "enum": ["free", "team", "enterprise"], "default": "free" }
+  }
+}
+```
 
 ```bash
 npx formation resource schemas/customer.json --api hono --db postgres --client fetch --openapi
@@ -28,14 +52,30 @@ Generated Customer (Hono + Postgres + fetch client)
   wrote  src/server/customers/index.ts
 ```
 
+Most of this page needs only that command and an app of your own. Four things need a
+project, and each says so where it starts: migrations, a record that points at another, a
+list that is followed, and the refusal of a write from another site.
+
 :::tip[In a project]
-Inside a project made by `formation create`, use `npx formation add` and
-`npx formation sync` instead, so the module that mounts every resource stays in step.
-[Projects](/formationjs/guides/projects/) shows how. A project that asks who is calling
-refuses `formation resource`, because the command reads no access rules.
+A project is an app made by `create-formation`. It has a
+[`formation.config.json`](/formationjs/reference/glossary/#formation-config-json), the file
+that lists its resources and choices. There, use `npx formation add` and
+`npx formation sync` and not `formation resource`, so that the module that mounts every
+resource stays in step. [Projects](/formationjs/guides/projects/) shows how.
+
+If the project signs people in, `formation resource` refuses to run there. The command
+does not read the project's rules about who may do what
+([access](/formationjs/reference/glossary/#access)), so the routes it wrote would be open
+to anyone.
 :::
 
 ## The files
+
+Three words first. A [repository](/formationjs/reference/glossary/#repository) is the code
+that reads and writes the records.
+[Handlers](/formationjs/reference/glossary/#handlers) are the functions that decide what
+each route answers. The key is the field that identifies a record: `id`, unless `--key`
+names another.
 
 | File                     | What it is                                                                       | Written with |
 | ------------------------ | -------------------------------------------------------------------------------- | ------------ |
@@ -51,17 +91,41 @@ refuses `formation resource`, because the command reads no access rules.
 | `openapi.ts`             | the routes described, as part of an OpenAPI 3.1 document                         | `--openapi`  |
 | `index.ts`               | what the folder exports                                                          | `--api`      |
 
-`--api` is `hono`, `express`, `fastify`, or `axum` for Rust. `--db` is `postgres`. Pass
-`--api`, `--db` or both: with `--db` alone the run writes the table and nothing else. The
-folder goes under `--out` (default `./src/server`) and is named for the plural (`--plural`
-when adding an s is wrong). `--operations list,read` writes only those of the five
-operations.
+The files import `zod`, your web framework and Node's own modules. Nothing of formation's
+runs in your app.
+
+- **`--api`** is `hono`, `express`, `fastify`, or `axum` for Rust. **`--db`** is
+  `postgres`. Pass one or both. With `--db` alone the run writes `table.sql` and nothing
+  else.
+- **`--out`** is where the folder goes: `./src/server` unless you say. The folder is named
+  for the plural, `customers`. Where adding an s is wrong, say the plural: for a `Person`,
+  `--plural People`.
+- **`--operations`** takes any of `list`, `read`, `create`, `update` and `delete`, with
+  commas between. Left out, the resource has all five. `update` is both `PUT` and `PATCH`.
+  So `--operations list,read` writes a resource nobody can change through its routes.
 
 ## Mounting the routes
 
+The table has to be there before the first request. `table.sql` creates it:
+
+```text
+psql -f src/server/customers/table.sql
+```
+
+Run it once. It is the table for the schema as it is now, and it fails where a table of
+that name is already there. `psql` and the `new Pool()` below read the same settings
+(`PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`). In a project you do not run this file:
+[migrations](#the-table-and-migrations) make the tables.
+
+Then one line mounts the routes. On Hono:
+
 ```ts
+import { Hono } from "hono";
 import { Pool } from "pg";
+
 import { createCustomerRoutes, createPostgresCustomerRepository } from "./server/customers";
+
+const app = new Hono();
 
 app.route("/customers", createCustomerRoutes(createPostgresCustomerRepository(new Pool())));
 ```
@@ -71,39 +135,168 @@ Fastify, where the routes are a plugin,
 `app.register(createCustomerRoutes(repository), { prefix: "/customers" })`.
 
 The generated code imports no database driver. The Postgres repository asks for one
-method, `query(text, values)` resolving `{ rows }`, which a node-postgres `Pool` or `Client`
-and a PGlite instance already have. For tests, hand the routes
-`createMemoryCustomerRepository()` and no database is needed. The two repositories answer
-alike, and one set of tests holds them to it.
+method, `query(text, values)` resolving `{ rows }`. A node-postgres `Pool` or `Client`
+already has it, and so has an instance of
+[PGlite](/formationjs/reference/glossary/#pglite-or-embedded-postgres), which is Postgres
+running inside a Node process. For tests, hand the routes `createMemoryCustomerRepository()` and no database is
+needed. The two repositories answer alike, and one set of tests holds them to it.
 
-To change what the API does, edit `handlers.ts`, not `routes.ts`. The handlers are plain
-functions that take a request's parts and resolve `{ status, body }`, so they also run where
-there is no router, such as a serverless function.
+## Where your own code goes
+
+Not in a generated file. Each one says so in its first lines:
+
+```ts
+// Generated by @formationjs/cli. The next run writes this file again, and stops if it was
+// edited: code of your own goes in a file beside it.
+```
+
+When the schema changes you run the command again, and it writes every file again. If you
+have edited one, the run stops, shows the lines that are yours, and writes nothing.
+`--force` writes the files all the same and throws those lines away.
+
+So your code goes in a file of your own, under a name formation does not use. No run
+writes such a file or deletes it.
+[When you have edited a generated file](/formationjs/guides/projects/#when-you-have-edited-a-generated-file)
+says what to do if you already have.
+
+There are three places for code of your own.
+
+**Before a route**: your framework's middleware, mounted in front of the generated routes.
+Outside a project, this is where sign-in goes, and any check that can refuse a request.
+`signedIn` here is a function you write:
+
+```ts
+app.use("/customers/*", async (c, next) => {
+  if (!(await signedIn(c))) return c.json({ error: "unauthenticated" }, 401);
+
+  await next();
+});
+app.route("/customers", createCustomerRoutes(repository));
+```
+
+The client `formation resource` writes has no reply for a 401 or a 403, because its routes
+ask nobody who they are. It reports either as `unexpected`, with the `status`.
+
+**When a record is stored**: a repository of your own around the generated one. This file
+sits beside the generated ones, and sends a welcome to each new customer:
+
+```ts
+// src/server/customers/welcoming.ts
+import type { Customer } from "./model";
+import type { CustomerRepository } from "./repository";
+
+export const welcoming = (
+  repository: CustomerRepository,
+  welcome: (customer: Customer) => Promise<void>,
+): CustomerRepository => ({
+  ...repository,
+  create: async (input) => {
+    const result = await repository.create(input);
+
+    if (result.kind === "created") await welcome(result.record);
+
+    return result;
+  },
+});
+```
+
+Mount `createCustomerRoutes(welcoming(repository, sendWelcome))` and nothing generated has
+changed. A [file of records](#a-file-of-records-taken-in) is stored through `createAll`
+and not through `create`, so wrap that as well if it matters.
+
+**Another answer, or no router at all**: call the handlers yourself.
+`createCustomerHandlers(repository)` returns plain functions. Each takes a request's parts
+and resolves an answer with its `status` and its `body`, so they also run where there is
+no router, such as a serverless function:
+
+```ts
+const handlers = createCustomerHandlers(repository);
+const answer = await handlers.read(id); // { status: 200, body, etag } or { status: 404, body }
+```
+
+One kind of field needs your code whatever you do: a field that is read-only and required,
+and is not the key, not a date the server stamps (`createdAt` or `updatedAt`), and has no
+default. A required, read-only date called `placedAt` is not stamped, and is such a field.
+Say every document has an `owner`. formation cannot know who that is, so the run warns
+`resource/managed-unfilled`, and both repositories take a `managed` function that returns
+it:
+
+```ts
+createPostgresDocumentRepository(new Pool(), { managed: (input) => ({ owner: ownerOf(input) }) });
+```
 
 ## What the routes answer
 
-| Request        | Answers                                                                               |
-| -------------- | ------------------------------------------------------------------------------------- |
-| `GET /`        | 200 with `{ items, total }`; `?limit` (1 to 200, default 50), `?offset`, filters; 422 |
-| `GET /:key`    | 200 with the record and its version as `ETag`, or 404                                 |
-| `POST /`       | 201 with the record and a `Location`, 400, 413, 422, or 409 for a client's key in use |
-| `PUT /:key`    | replaces the whole record: 200, 400, 404, 409, 412, 413 or 422                        |
-| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 412, 413 or 422               |
-| `DELETE /:key` | 204, 404, 409 or 412                                                                  |
+One request first, with the app listening on port 3000:
+
+```text
+curl -i localhost:3000/customers -H "Content-Type: application/json" \
+  -d '{ "name": "Ada Lovelace", "email": "ada@example.com" }'
+```
+
+The answer is a 201. Among its headers, and then its body:
+
+```text
+Location: /customers/bafd85c3-9e7f-4415-9cd2-b114867a564f
+ETag: "2f72b1643c48a917"
+
+{"name":"Ada Lovelace","email":"ada@example.com","tier":"free","id":"bafd85c3-9e7f-4415-9cd2-b114867a564f"}
+```
+
+The server made the `id`, and filled `tier` from the schema's default. `Location` is where
+the record now is. `ETag` is its version, which
+[the next section](#a-save-that-does-not-undo-somebody-elses) uses.
+
+| Request        | Answers                                                                        |
+| -------------- | ------------------------------------------------------------------------------ |
+| `GET /`        | 200 with a page of the list, `{ items, total, next? }`, or 422                 |
+| `GET /:key`    | 200 with the record and its version as `ETag`, or 404                          |
+| `POST /`       | 201 with the record, its `ETag` and a `Location`; or 400, 409, 413, 415 or 422 |
+| `PUT /:key`    | replaces the whole record: 200, 400, 404, 409, 412, 413, 415 or 422            |
+| `PATCH /:key`  | replaces the fields the body names: 200, 400, 404, 409, 412, 413, 415 or 422   |
+| `DELETE /:key` | 204, 404, 409 or 412                                                           |
+
+A list answers 50 records unless `?limit` says how many, which is 1 to 200.
+[Narrowing, sorting and paging a list](#narrowing-sorting-and-paging-a-list) has the
+filters, the order and the two ways to ask for the next page.
 
 - **422** `{ "error": "invalid", "issues": [{ "path", "message" }] }`: the body broke the
   schema's rules. Each `path` is dotted (`lines.0.sku`), the same path a generated form
-  binds that field by. Nothing is stored.
-- **400** `{ "error": "malformed" }`: the body was not JSON.
+  binds that field by. Nothing is stored. A list answers 422 too, for a parameter it does
+  not have.
+- **415** `{ "error": "unsupported_media_type", "message" }`: the request did not say its
+  body is JSON. The body is not read. From 0.7.0 a record is read only under
+  `Content-Type: application/json`, with or without a `charset`. The one other type is
+  `text/csv`, which sends a [file of records](#a-file-of-records-taken-in) where a create
+  is sent. A request with no `Content-Type` is refused, and so is a type that ends in
+  `+json`. This can stop a script that worked before: `curl -d` alone sends a form's type,
+  so add `-H "Content-Type: application/json"`. The typed client already sends it.
+- **400** `{ "error": "malformed" }`: the request said its body is JSON, and it is not.
 - **413** `{ "error": "too_large" }`: the body was over 100 kB.
 - **412** `{ "error": "changed" }`: the write named a version of the record, and the record
   has been written to since. Nothing is stored.
-- **409** `{ "error": "referenced", "by": { "resource", "field" } }`: a `DELETE` of a record
-  another record still points at. Nothing is deleted.
+- **409** has three causes, and nothing is stored or deleted in any of them:
+  - `{ "error": "conflict" }` on a `POST`: the client makes the key (a SKU, say), and a
+    record already has that key.
+  - `{ "error": "conflict" }` on a `PATCH`, or on a `PUT` or a `DELETE` sent with
+    `If-Match`: other writes to the record kept getting in first. Send the same request
+    again. A write that named a version the record no longer has is answered 412 and not
+    this. The next section says more.
+  - `{ "error": "referenced", "by": { "resource", "field" } }` on a `DELETE`: another
+    record still [points at this one](#one-record-that-points-at-another).
+
+**In a project** there is one more, from 0.7.0. A write that a page on another site had a
+browser send is answered 403 `{ "error": "cross_site", "message" }`. That is every
+request but a `GET`, a `HEAD` or an `OPTIONS` that the browser says comes from elsewhere.
+`curl`, a script and another service are not browsers, and go on as before.
+[Signing in](/formationjs/guides/signing-in/#a-write-from-another-site) has the rule. It
+is in files a project is created with, so a project created before 0.7.0 gets it with
+`formation upgrade`.
 
 The validator, the routes and the table are read off the same fields, so the API does not
 accept what the table refuses. A field the schema marks `readOnly` is never taken from a
-client: the key is made, `createdAt` and `updatedAt` are stamped.
+client: the server makes the key, and it sets `createdAt` and `updatedAt` itself. This page
+calls those two the server's stamps.
 
 `PATCH` keeps the fields its body does not name, and blanks a field sent as `null`. Two
 `PATCH` requests to one record at the same moment are applied one after the other.
@@ -118,164 +311,24 @@ the answer is 412 and nothing is stored: read the record again, show what is the
 and let the person decide.
 
 A write with no `If-Match` goes over whatever is there, so sending one is the caller's
-choice. `If-Match: *` matches any record there is, and anything that is neither `*` nor a
-list of quoted tags matches none. A 409 on such a write means the
-record was written to every time the write was tried, and the same request can be made
-again; a Rust service makes the write wait its turn and never answers it.
+choice. `If-Match: *` matches any record that exists. A header that is neither `*` nor a
+list of quoted tags matches no record, so that write is answered 412.
 
-## One record that points at another
+Two writes can reach one record at the same moment. When another write gets in first, the
+server tries again by itself, up to five tries in all. This goes for a `PATCH`, and for a
+`PUT` or a `DELETE` sent with `If-Match`.
 
-A field can hold the key of another resource's record, which the schema says with
-`"x-formation-references"` ([Writing a schema](/formationjs/guides/schemas/#a-field-that-points-at-another-record)).
-In a project that has both resources:
-
-- The column has a foreign key and an index.
-- A create or a write whose field names no record is answered 422, at that field:
-  `{ "path": "customerId", "message": "There is no customer with this key" }`. Nothing is
-  stored.
-- A `DELETE` of a record something still points at is answered 409, with what points:
-  `{ "error": "referenced", "by": { "resource": "Order", "field": "customerId" } }`.
-  Delete what points at it, or point it somewhere else, and the delete goes through.
-
-Refusing is the only rule: no record is deleted along with another, and no field is set
-to null for you.
-
-The in-memory repositories a project's tests use keep the same two rules, so a test needs
-no database to be refused as Postgres would refuse it, and a Rust service answers as a
-TypeScript one does.
-
-In a project's web app, from 0.5.0, the record pointed at is shown by what it is called
-and not by its key:
-
-- **What a record is called** is its resource's `label` in `formation.config.json`: a
-  top-level field of text or a number. Left out, it is the first of `name`, `title`,
-  `label` and `displayName` that is required text. With none of those the key is shown.
-- **A list and a record's page** show the label, linked to that record's own page.
-  `src/web/pages.tsx` hands each page the clients of the resources its records point at.
-- **The form picks the record** with a combobox, from 0.6.0: a box that shows the record
-  held by its label, and drops a list that narrows as somebody types. Up to 200 records
-  it narrows all of them in the browser, by the rule `.contains` has on the server. Past
-  200, where the label is text, it asks the server (`<label>.contains`) once typing has
-  stood for 250 ms, 20 records at a time, and says "Showing 20 of 134. Type to narrow
-  it." where it shows only some. Either way the records come in the order of their
-  labels. It is the ARIA combobox pattern: Down and Up move,
-  Enter picks, Escape goes back to what was held, and what is said of the list is said
-  in a polite live region. Past 200 records whose label is a number, a choice or none,
-  the key is typed as before.
-- **A page that is refused the other resource's list**, or handed no client for it, shows
-  keys and takes a typed key. Nothing is said about it to the person looking.
-
-An example record that has to point at another cannot be sent as it stands, since the key
-written in it is the key of no record. A project's app module publishes those examples
-apart from the rest, as `linked`, each saying in `needs` which records to make first. The
-tests a created project comes with do that.
-
-## Narrowing, sorting and paging a list
-
-```text
-GET /orders?currency=GBP&express=true          exactly these values
-GET /orders?total.from=10&total.to=20          a range, both ends included
-GET /orders?createdAt.from=2030-01-21T00:00:00Z everything since then
-GET /orders?notes.contains=gift                notes with "gift" anywhere in them
-GET /orders?sort=-placedAt                     largest first; sort=placedAt for smallest
-GET /orders?limit=25&offset=50                 a page
-```
-
-- **A filter** is a parameter named for a field, and matches the records that hold exactly
-  that value. Filters are the top-level fields a client sends that are text (an enum
-  included), true or false, or a whole number.
-- **A range** is `<field>.from` and `<field>.to`, either without the other, for a top-level
-  whole number, fraction, day or point in time, the key and the server's stamps among them.
-  A day is written `2030-01-21`, and a point in time as ISO text in UTC ending in `Z`.
-- **What text contains** is `<field>.contains`, for a top-level field of text a client
-  sends: not a choice, a date or a uuid. See below.
-- **`sort`** takes one field, any top-level field that holds one value. A `-` in front
-  sorts from the largest. With no `sort`, a list is oldest first where records are stamped,
-  then by key.
-
-A parameter that is none of these is answered 422 with its name, so a misspelled filter is
-never answered with every record. `/openapi.json` lists each resource's filters, ranges
-and sorts.
-
-From 0.6.0, a list is also narrowed to the records whose text contains some.
-`?notes.contains=gift` finds every order with `gift` anywhere in its notes:
-
-- **Which letters match.** A to Z in either case, and nothing else is folded: `é` does not
-  match `É`, the Kelvin sign is not `k`, and no text is normalised. That is the part of
-  lowercasing that JavaScript, Rust and Postgres agree on with no setting, so the same
-  records are found in memory and on Postgres, from TypeScript and from Rust.
-- **Nothing is a pattern.** `%`, `_`, `\` and a quote are looked for as themselves.
-- **Blanks and empty text.** A record that holds nothing in the field is never found.
-  Empty text finds every record that holds some.
-- **With the rest.** It narrows with every filter and range beside it, and a field may be
-  asked by its exact value at once. Text past 200 characters is answered 422, and so is
-  one given twice.
-- **On the page.** The list page's box for such a field asks this, and not for the exact
-  value: `milk` typed into Title finds the titles with milk in them.
-- **What it costs.** On Postgres it reads every row the other filters leave. No index is
-  made for it.
-
-## A list as a file
-
-From 0.5.0, a list is also a CSV file. Ask for it with `Accept: text/csv` and the answer is
-the same records, narrowed, sorted and refused as the JSON list is:
-
-```text
-curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -o orders.csv
-```
-
-- **When.** Where `Accept` names `text/csv` and does not weigh JSON more. A header of
-  `application/json, text/csv;q=0.1` is answered JSON, and so is `*/*`.
-- **How much.** Up to 10,000 records, which is also how many when no `limit` is given.
-  `X-Total-Count` says how many the list has, so a file cut short shows it, and `offset`
-  has the rest.
-- **The file.** A UTF-8 byte order mark, a row of the record's top-level fields, and CR LF
-  after every row, which is what a spreadsheet opens cleanly. An empty cell is null or
-  nothing, `""` is empty text, and a group or a list is its JSON text. Text in a field
-  that may hold text or something else is written as JSON too, in quotes, which is how
-  such a field is read when a file is taken back in.
-- **Formulas.** Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is
-  one a spreadsheet would run. It is written with a `'` before it, so the file is safe to
-  open. A number is left as it is.
-- **Everything else is JSON, as before.** `*/*` and no `Accept` at all are answered JSON,
-  byte for byte what they were.
-
-The typed client has `listCsv`, which takes what `list` takes, and the generated list
-page has an Export button that saves the list as it is narrowed and sorted. A TypeScript
-service and a Rust one write the same bytes.
-
-## A file of records taken in
-
-From 0.5.0, a resource with a create also takes a CSV file of records. Send it where a
-create is sent, with `Content-Type: text/csv`:
-
-```text
-curl -H "Content-Type: text/csv" --data-binary @orders.csv localhost:3000/orders
-```
-
-- **The file.** UTF-8, with or without a byte order mark, rows ended by CR LF or LF. The
-  first row names the columns, each a field a record is created with.
-- **All or none.** Each row is checked as a create's body is, by the same validator, and
-  every record is stored or none is. The answer is a 201 with `{ "created": 3 }`.
-- **What is wrong, by row.** A 422 lists issues that each say the `row` they are on (the
-  first row is 1), the first 100 of them, with how many there are in `total`. A file
-  that is not CSV at all is a 400 with the row it stopped on.
-- **How much.** Up to 5 MiB and 10,000 records, and no row larger than a create's body
-  may be.
-- **A file the list wrote.** It also has the columns the server writes itself, such as a
-  key it mints and its stamps. Take those out first: the file is refused with their names
-  until then, so that it is not stored a second time. The `'` before a formula is taken
-  off again.
-- **Records that point at others.** A record has to point at one that is stored already,
-  and not at one in the same file.
-
-The typed client has `createFromCsv`, which takes the file's text or the `File` itself.
-The generated list page has an Import button beside Export, where the page can create:
-it sends the file picked as it is, a file past 5 MiB not at all, and says how many
-records were stored, or that none was, with each issue by its row and column. Stored,
-the list is read again from its start.
+Each try checks `If-Match` again, against the record as it is then. So a write that named
+a version is answered 412, as above, once another write has changed the record. The 409
+is for a write that could still go through: a `PATCH` with no `If-Match`, say, or a write
+sent with `If-Match: *`. If another write got in first on every try, the answer is 409
+`{ "error": "conflict" }` and nothing is stored: send the same request again. A Rust
+service makes each write wait its turn, so it never gives this 409.
 
 ## The typed client
+
+A [client](/formationjs/reference/glossary/#client) is a set of typed functions that call
+the routes. `--client fetch` writes it:
 
 ```ts
 const customers = createCustomerClient({ url: "/customers" });
@@ -296,69 +349,52 @@ switch (reply.kind) {
 
 Every method resolves to a reply and none throws, so you `switch` on `kind`:
 
-| Method                        | Reply kinds, besides `unreachable` and `unexpected`                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `list(query?)`                | `ok` (with `page`); `invalid` where the list has filters                                                |
-| `read(id)`                    | `found` (with `record`, `version`), `not_found`                                                         |
-| `create(body)`                | `created` (with `record`), `invalid`, `too_large`, `conflict`                                           |
-| `update(id, body, version?)`  | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`       |
-| `revise(id, patch, version?)` | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`        |
-| `remove(id, version?)`        | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it |
+| Method                            | Reply kinds, besides `unreachable` and `unexpected`                                                       |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `list(query?)`                    | `ok` (with `page`); `invalid` where the list has filters                                                  |
+| `read(id)`                        | `found` (with `record`, `version`), `not_found`                                                           |
+| `create(body)`                    | `created` (with `record`, `version`), `invalid`, `too_large`, `conflict`                                  |
+| `update(id, body, version?)`      | `replaced` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`         |
+| `revise(id, patch, version?)`     | `revised` (with `record`, `version`), `invalid`, `too_large`, `not_found`, `conflict`, `changed`          |
+| `remove(id, version?)`            | `removed`, `not_found`, `conflict`, `changed`; `referenced` (with `by`) where something can point at it   |
+| `listCsv(query?)`                 | `ok` (with `csv`, `rows`, `total`); `invalid` where the list has filters                                  |
+| `createFromCsv(csv)`              | `ok` (with `created`), `invalid` (with `issues`, `total`), `malformed` (with `row`), `too_large`          |
+| `follow(query, onEvent, signal?)` | `ended`, `cut`, `stopped`, `busy`, `invalid`; only where the [list is followed](#a-list-that-is-followed) |
+
+`update` sends a `PUT` and `revise` sends a `PATCH`. `unreachable` means the request never
+arrived. `unexpected` means the answer is not one these routes give, such as a proxy's 502.
 
 `version` is the record's `ETag`. Hand it back as the last argument of `update`, `revise`
-or `remove` and the write goes through only if the record is still that version; the
-reply is `changed` where it is not, and nothing was written. A call without one writes
-over whatever is there.
+or `remove` and the write goes through only if the record is still that version. The reply
+is `changed` where it is not, and nothing was written. A call without one writes over
+whatever is there.
 
-`conflict` is a reply of `create` only where the client makes the key, and of `update`,
-`revise` and `remove` where the record was written to every time the write was tried:
-the same call can be made again. `list` takes
-`{ limit?, offset?, filter?, sort? }`, and `filter` is typed with only the fields the list
-can be narrowed by, so a filter the routes would refuse does not compile. A record in a
-reply is typed `<Name>Wire`: the record with every date as the text JSON carries it as. In
-a project that asks who is calling, a method can also reply `unauthenticated` and
-`forbidden`, where its rule can give them.
+`conflict` has two meanings. From `create` it means the key is taken, and only a resource
+whose client makes the key has that reply. From `update`, `revise` and `remove` it means
+other writes got in first every time the server tried: make the same call again. A call
+that handed back a `version` the record no longer has is answered `changed` and not
+`conflict`.
+
+`list` takes `{ limit?, offset?, after?, filter?, sort? }`. `filter` is typed with only the
+fields the list can be narrowed by, so a filter the routes would refuse does not compile.
+The `page` of an `ok` reply is `{ items, total, next? }`. Hand `next` back as `after`, with
+the same `filter` and `sort`, for the page after it:
+
+```ts
+const first = await customers.list({ limit: 25, sort: { by: "name" } });
+
+if (first.kind === "ok" && first.page.next !== undefined) {
+  const second = await customers.list({ limit: 25, sort: { by: "name" }, after: first.page.next });
+}
+```
+
+A record in a reply is typed `<Name>Wire`. It is the same record with each date as ISO
+text, because JSON has no type for a date. In a project that signs people in, a method can
+also reply `unauthenticated` and `forbidden`, where its access rule can give them.
 
 `client.ts` imports only types from the server's files. Import the client from `client.ts`
 and not from the folder's `index.ts`, which also exports the handlers and the repository.
-
-## The form, the table and the page
-
-Three more flags write what a browser draws, into the same folder:
-
-```bash
-npx formation resource schemas/customer.json --api hono --client fetch \
-  --state zustand --ui mui --list page
-```
-
-- **`--state` and `--ui`** write `<Name>Form/`, the same files as
-  [`formation generate`](/formationjs/guides/forms/), with no control for a field the
-  server owns and with the routes' own validator.
-- **`--list table`** writes `<Name>ListTable.tsx`, a table of the rows it is handed. It
-  fetches nothing, and draws Edit and Remove buttons only where it is handed `onEdit` and
-  `onRemove`.
-- **`--list page`** writes that table and the page around it (`<Name>ListPage.tsx`,
-  `use<Name>ListPage.ts`), `<Name>Details.tsx` for one record, and a page for one record by
-  its key (`<Name>DetailsPage.tsx`).
-
-```tsx
-// Once, outside the component: a new client is a reason to load the list again.
-const customers = createCustomerClient({ url: "/customers" });
-
-<CustomerListPage client={customers} may={{ remove: user.isAdmin }} />;
-```
-
-The page loads its rows 25 at a time, with Previous and Next. It has a control over the
-table for each field the routes filter by that a person would type or pick, a "from" and a "to" for each field they take a
-range of (a day is picked from the browser's own date input), and a heading that sorts
-for each column the routes sort by. New and Edit open the form in a dialog, Remove asks
-first, and every reply the client can give has a sentence. Edit asks for the record as
-its form opens and sends that version with the save, so a save made after somebody
-else's says so in the form and writes nothing. A delete is not held to a version. `may` hides buttons from
-somebody who may not use them. It is not access control: the routes' rules are.
-
-Not written yet: a range of a time of day (the page draws days), a filter or an order that
-is remembered between visits, and a sort by two fields at once.
+A browser should not be sent those.
 
 ## The table and migrations
 
@@ -366,19 +402,44 @@ is remembered between visits, and a sort by two fields at once.
 become `check` constraints, and a rule the table cannot check (a pattern) is named in a
 comment above its column. [Writing a schema](/formationjs/guides/schemas/) shows one.
 
-In a project, when a schema change changes a table, `npx formation sync` writes the
-difference as the next numbered file in `migrations/`, and `npm run migrate` applies it.
-Read a migration before it runs. It is written once and never regenerated, and what it is
-unsure of is a comment above the statement:
+The rest of this section needs a project. There you do not run `table.sql`. A
+[migration](/formationjs/reference/glossary/#migration) is a SQL file that changes the
+database's tables. When a schema change changes a table,
+[`npx formation sync`](/formationjs/reference/glossary/#sync) writes the difference as the
+next numbered file in `migrations/`.
+
+A migration can delete data, so read it before it runs. When it runs depends on how the
+project is running:
+
+- **`npm run dev` with no `DATABASE_URL`** applies it by itself, as soon as `sync` has
+  written it. That includes a migration that deletes data. It is the database in `.data/`
+  that changes, which is the one for development. To read the migration first, run
+  `npx formation sync --diff`: it prints the migration whole and writes nothing. This is
+  how a project with a TypeScript API runs when it was created with 0.7.0. One created
+  earlier applies nothing by itself until it has had `formation upgrade`.
+- **With `DATABASE_URL` set, and under `npm start`**, starting the server sets up a
+  database that has no tables at all: it applies every migration by itself, since there is
+  nothing in it to lose. A database that has tables is left alone. There, nothing is
+  applied until you run `npm run migrate`. The server will not start while a migration is
+  waiting, and says so.
+
+A migration is the one generated file that is yours. It is written once, no run writes it
+again, and you correct it by editing it. What formation is unsure of is a comment above
+the statement:
 
 - A migration that deletes data says so at the top, under `DESTROYS DATA`, and the run
   warns `migration/destructive`.
-- A renamed field is written as a drop and an add. The statements that keep the data are
-  in the file, commented out, under `If it was "<old name>":`.
+- A renamed field is written as a drop and an add, and the old data goes with the drop.
+  The statements that keep the data are in the file, commented out, under
+  `If it was "<old name>":`. Put them in place of the drop and the add.
 - A new required column fails on a table that has rows, on purpose. Give it a default, or
   add it nullable, fill it, then set it `not null`.
 - A change of type Postgres cannot convert safely, and any change of key, is a
   `TODO(formation)` block with its statements commented out (`migration/not-attempted`).
+
+A migration you correct after `npm run dev` applied it is not applied a second time.
+Delete `.data/`, which also deletes the development records in it, and the next start
+makes the database afresh.
 
 A field that points at another record has a foreign key (`on delete restrict`) and an
 index. A migration drops foreign keys before anything else and adds them after everything
@@ -387,8 +448,367 @@ Added to a table that has rows, a foreign key stops where a row holds the key of
 record, on purpose. The migration says so above the statement, with the query that finds
 those rows.
 
-Commit `migrations/snapshot.json` with the migrations. It is formation's record of the
-tables the last migration left, and the next one is worked out from it.
+Commit `migrations/snapshot.json` with the migrations. The
+[snapshot](/formationjs/reference/glossary/#snapshot) is formation's record of the tables
+the last migration left, and the next migration is worked out from it.
+
+## One record that points at another
+
+A field can hold the key of another resource's record: an order's `customerId` holds the
+key of a customer. The schema says so with `"x-formation-references"`
+([Writing a schema](/formationjs/guides/schemas/#a-field-that-points-at-another-record)).
+
+This needs a project, because `formation.config.json` is where both resources are listed.
+`formation resource` reads one schema alone, and stops at such a field
+(`resource/reference-unusable`). In a project that has both resources:
+
+- The column has a foreign key and an index.
+- A create or a write whose field names no record is answered 422, at that field:
+  `{ "path": "customerId", "message": "There is no customer with this key" }`. Nothing is
+  stored.
+- A `DELETE` of a record something still points at is answered 409, with what points:
+  `{ "error": "referenced", "by": { "resource": "Order", "field": "customerId" } }`.
+  Delete what points at it, or point it somewhere else, and the delete goes through.
+
+Refusing is the only rule: no record is deleted along with another, and no field is set
+to null for you.
+
+The in-memory repositories a project's tests use keep the same two rules. So a test needs
+no database to be refused as Postgres would refuse it. A Rust service answers as a
+TypeScript one does.
+
+`example.ts` holds sample bodies. Where an order has to name a customer, its sample holds
+a made-up customer key, so the API refuses the sample until a customer is created and its
+key is put in. A project's app module (`src/app.ts`, the generated file that mounts every
+resource) lists those samples apart from the rest, as `linked`. Each says in `needs` which
+records to create first, and the tests a created project comes with create them.
+
+In a project's web app the record pointed at is shown by its name and picked from a list,
+so nobody has to know a key.
+[Resources in the browser](/formationjs/guides/resources-in-the-browser/#a-record-that-points-at-another)
+has that.
+
+## Narrowing, sorting and paging a list
+
+```text
+GET /orders?currency=GBP&express=true            exactly these values
+GET /orders?customerId=0f285604-1739-4711-a2a2-fbaad5e66e80   the orders of one customer
+GET /orders?total.from=10&total.to=20            a range, both ends included
+GET /orders?createdAt.from=2030-01-21T00:00:00Z  everything since then
+GET /orders?notes.contains=gift                  notes with "gift" anywhere in them
+GET /orders?sort=-placedAt                       newest first; sort=placedAt for oldest first
+GET /orders?limit=25&offset=50                   the third page of 25
+GET /orders?limit=25&after=<next>                the page after the one that gave this next
+```
+
+- **A filter** is a parameter named for a field, and matches the records that hold exactly
+  that value. A list can be filtered by each top-level field a client sends that is text
+  (an enum included), true or false, or a whole number.
+- **A uuid is a filter too**, from 0.7.0: any top-level uuid field a client sends, except
+  the record's own key. That is how to ask for the records that point at one record.
+  Capitals and small letters match alike. A value that is no uuid is answered 422
+  (`Must be a uuid`).
+- **A range** is `<field>.from` and `<field>.to`, either without the other. It is for a
+  top-level whole number, fraction, day or point in time, and the key and the server's
+  stamps are among those. A day is written `2030-01-21`, and a point in time as ISO text
+  in UTC ending in `Z`.
+- **What text contains** is `<field>.contains`, for a top-level field of text a client
+  sends. A choice, a date and a uuid have none. [Text that contains](#text-that-contains)
+  has the rules.
+- **`sort`** takes one field, any top-level field that holds one value. A `-` in front
+  sorts from the largest, which for a date is the newest. With no `sort`, a list is oldest
+  first where the server stamps each record with a `createdAt`, and otherwise in the order
+  of the keys.
+
+A parameter that is none of these is answered 422 with its name, so a misspelled filter is
+never answered with every record. `openapi.ts` describes its resource's filters, ranges
+and sorts, and a project serves the description of every resource at `/openapi.json`.
+
+The typed client takes the same names in `filter`, and checks them as you type:
+`{ currency: "GBP", "total.from": 10, "notes.contains": "gift" }`.
+
+### The next page
+
+There are two ways to say where a page starts.
+
+**`offset`** counts from the start of the list: `?limit=25&offset=50`. It has one fault. If
+a record is created or deleted between two pages, another record shows twice or not at
+all.
+
+**`after`** reads on from a place, from 0.7.0. A page that is not the last carries `next`,
+a cursor:
+
+```text
+{ "items": [...], "total": 2, "next": "5b6e756c6c2c2236313065653036392d6631..." }
+```
+
+Send `next` back as `after`, with the same filters and the same `sort`, and no `offset`:
+
+```text
+GET /customers?limit=1&after=5b6e756c6c2c2236313065653036392d6631...
+```
+
+The cursor is cut short in both.
+
+A list read from `next` to `next` shows once every record that was there when the reading
+began and is still there. There is one exception: a record whose sort field a write
+changes while you read. Under `?sort=updatedAt` that is every record written to. It takes
+its new place, and is shown again or not at all.
+
+A page with no `next` is the last. `total` still counts every record the filters leave.
+Treat the cursor as text to hand back, and do not take it apart: its layout is the routes'
+own.
+
+- **`after` is answered 422** beside an `offset`, beside a `sort` other than the one the
+  cursor was made under, and where it is not a cursor these routes made.
+- **Some orders have no cursor.** A cursor holds the last record's key and what that
+  record holds in the sort field, and it comes back in a URL, so both have to be short: a
+  uuid, a number, a date, a choice, true or false, or text the schema holds to a
+  `maxLength` of 256 or fewer. In the customer schema `email` has no `maxLength`. So no
+  page of `?sort=email` has a `next`, and `after` beside it is a 422. Read such a list on
+  by `offset`, as far as `total`, or give the field a `maxLength`. Where the key itself is
+  such text, the list has no cursor in any order.
+- **A cursor is for reading a list through, not for watching it.** A record written while
+  you read may be shown or not. A new record can also land before the place you kept: now
+  and then where records have a `createdAt`, and anywhere where they have none. To be sent
+  new records as they are made, [follow the list](#a-list-that-is-followed). Without
+  that, where records have a `createdAt`, read on from an earlier `next` and drop the
+  records you have already seen. Where they have none, read the list again from its
+  start: a new record can sort before every `next` you have kept.
+
+A list asked for as CSV reads `after` the same way, and a file has nowhere to say `next`.
+
+### Text that contains
+
+From 0.6.0, `?<field>.contains=` finds the records whose text has what you sent anywhere
+in it. `?notes.contains=gift` finds every order with `gift` in its notes:
+
+- **Which letters match.** A to Z match in either case. Every other character has to match
+  exactly, and no text is normalised: `é` does not match `É`. That is the part of
+  lowercasing that JavaScript, Rust and Postgres agree on with no setting, so the same
+  records are found in memory and on Postgres, from TypeScript and from Rust.
+- **Nothing is a pattern.** `%`, `_`, `\` and a quote are looked for as themselves.
+- **Blanks and empty text.** A record that holds nothing in the field is never found.
+  Empty text finds every record that holds some.
+- **With the rest.** It narrows with every filter and range beside it, and the same field
+  may be asked for its exact value in the same request. Text past 200 characters is
+  answered 422, and so is a `.contains` given twice.
+- **What it costs.** On Postgres it reads every row the other filters leave. No index is
+  made for it.
+
+## A list as a file
+
+From 0.5.0, a list is also a CSV file. Ask for it with `Accept: text/csv` and the answer is
+the same records, narrowed, sorted and refused as the JSON list is:
+
+```text
+curl -H "Accept: text/csv" "localhost:3000/orders?currency=GBP&sort=-placedAt" -o orders.csv
+```
+
+- **When.** Where `Accept` names `text/csv` and does not weigh JSON more. A header of
+  `application/json, text/csv;q=0.1` is answered JSON, and so is `*/*`.
+- **How much.** Up to 10,000 records, which is also how many when no `limit` is given.
+  `X-Total-Count` says how many the list has, so a file cut short shows it, and `offset`
+  has the rest.
+- **The file.** A UTF-8 byte order mark, a row of the record's top-level fields, and CR LF
+  after every row, which is what a spreadsheet opens cleanly. An empty cell is null or
+  nothing, `""` is empty text, and a group or a list is its JSON text.
+- **A field of more than one type.** Where a field may hold text or something else (text
+  or a number, say), its text is written as JSON, in quotes. That is how such a field is
+  read when a file is taken back in.
+- **Formulas.** Text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is
+  one a spreadsheet would run. It is written with a `'` before it, so the file is safe to
+  open. A number is left as it is.
+- **Everything else is JSON, as before.** `*/*` and no `Accept` at all are answered JSON,
+  byte for byte what they were.
+
+The typed client has `listCsv`, which takes what `list` takes. A TypeScript service and a
+Rust one write the same bytes. The generated list page has an Export button for it.
+
+## A file of records taken in
+
+From 0.5.0, a resource with a create also takes a CSV file of records. Send it where a
+create is sent, with `Content-Type: text/csv`:
+
+```text
+curl -H "Content-Type: text/csv" --data-binary @orders.csv localhost:3000/orders
+```
+
+- **A file the list wrote cannot be sent back as it is.** It has the columns the server
+  fills itself, such as the key and `createdAt`. Delete those columns first. Until you do,
+  the file is refused and the answer names them, so that no record is stored a second
+  time. The `'` that the way out put before a formula is taken off again.
+- **The file.** UTF-8, with or without a byte order mark, rows ended by CR LF or LF. The
+  first row names the columns, each a field a record is created with.
+- **All or none.** Each row is checked as a create's body is, by the same validator, and
+  every record is stored or none is. The answer is a 201 with `{ "created": 3 }`.
+- **What is wrong, by row.** A 422 lists issues that each say the `row` they are on (the
+  first row is 1), the first 100 of them, with how many there are in `total`. A file
+  that is not CSV at all is a 400 with the row it stopped on.
+- **How much.** Up to 5 MiB and 10,000 records, and no row larger than a create's body
+  may be.
+- **Records that point at others.** A record has to point at one that is stored already,
+  and not at one in the same file.
+
+The typed client has `createFromCsv`, which takes the file's text or the `File` itself.
+The generated list page has an Import button beside Export.
+
+## A list that is followed
+
+This needs a project, and 0.7.0. To [follow](/formationjs/reference/glossary/#follow) a
+list is to be sent its records on one connection, and then each new record as it is made.
+It is for a screen that shows what arrives, such as the messages in a thread, without
+asking again and again. The answer is server-sent events (`text/event-stream`).
+
+What it does not do: it sends new records only. It does not say that a record was changed
+or deleted. Read the list again for those.
+
+### Turning it on
+
+The schema needs a required, read-only date and time called `createdAt`, so that a new
+record comes last in the list. The Task a project starts with has one. Without it `sync`
+stops (`resource/follow-unusable`). Then say `"follow": true` on the resource's entry in
+`formation.config.json`. `formation resource` has no flag for it:
+
+```json
+{
+  "resources": [{ "schema": "schemas/task.json", "follow": true }]
+}
+```
+
+Run `npx formation sync`. Until the lines are there, each run warns
+`project/follow-unclosed` and gives three lines for `src/server.ts`. That file is yours,
+written once, so `sync` cannot add them. They close every stream in order when the service
+stops:
+
+```ts
+// Above the call of createApp.
+const leaving = new AbortController();
+
+// The last argument of createApp, with undefined for audit where you pass none.
+createApp(postgresRepositories(database.client), INFO, identify, undefined, {
+  leaving: leaving.signal,
+});
+
+// First in what stops the server.
+const stop = (): void => {
+  leaving.abort();
+  // The rest of stop, as it was.
+};
+```
+
+Without them everything still works. A stop then waits for the streams and cuts them, and
+each client goes on from its place.
+
+### What is sent
+
+Ask the list's own address with `Accept: text/event-stream`. The list's filters work here
+too:
+
+```text
+curl -N -H "Accept: text/event-stream" localhost:3000/tasks
+```
+
+```text
+: open
+
+id: 5b6e756c6c2c2262386138363666362d31333431...
+data: {"title":"Buy milk","done":false,"priority":"normal","id":"b8a866f6-1341-4588-bc86-dfa4134d58a0","createdAt":"2026-12-25T03:45:03.889Z","updatedAt":"2026-12-25T03:45:03.889Z"}
+
+event: current
+data: {}
+
+id: 5b6e756c6c2c2265333065653335302d32386630...
+data: {"title":"Post the letter","done":false,"priority":"normal","id":"e30ee350-28f0-4a9b-a091-a4ed596a6757","createdAt":"2026-12-25T03:45:04.227Z","updatedAt":"2026-12-25T03:45:04.227Z"}
+
+:
+```
+
+First the records the list has, oldest first. Then `current`, which says the stream has
+caught up. Then each new record, for as long as the connection is open. Each `id` is a
+cursor, the place to go on from, and is cut short here. A line that is only `:` is a
+comment, written every two seconds so that nothing in between takes a quiet stream for a
+dead one.
+
+### Reading it
+
+The typed client reads the stream with `fetch`, so the same call works in a browser and in
+Node. It has `follow` only where the list is followed. One call is one connection. It
+resolves when the connection is over, with the place to go on from, so whoever wants the
+list for longer calls again.
+[Resources in the browser](/formationjs/guides/resources-in-the-browser/#a-list-that-is-followed)
+has the loop that does that. The generated list page does not follow.
+
+### When a new record arrives
+
+The service asks the database again every two seconds for each stream. That is the
+stream's turn, so a new record is sent within about two seconds.
+
+A write can also [wake](/formationjs/reference/glossary/#wake) the list: the record is
+then sent within about a tenth of a second and not at the next turn. Most projects leave
+`"wake"` out, and what happens then depends on whether the list hides records from some
+callers. [`records`](/formationjs/reference/glossary/#records) on a resource says which
+records a caller is given ([Signing in](/formationjs/guides/signing-in/#whose-record-it-is)).
+
+- **A list that hides nothing** (no `"records"`, or a `"read"` of `"all"`) is woken by a
+  create that the same process answered. With several processes, a record that another
+  process stored waits for the turn.
+- **A list that hides some** (a `"read"` under `"records"` that names a field) is not
+  woken. It keeps to its turn, so that one write, or a few, show nothing to a caller who is
+  not given the record. A large import is not hidden as well: 200 records or more in about
+  half a minute can make everybody's turns come later, and so show that a lot was written,
+  and about when. Never what it was, by whom or for whom.
+
+`"wake"` beside `"follow": true` changes that, and takes one of two words:
+
+- **`"shows-writes"`** wakes a list that hides some as well. The price is in the word. A
+  follower who is not given a record is sent nothing for it, and can still tell from when
+  their own next record arrives that something was written, and about when. Never what it
+  was, by whom or for whom. Every `sync` says so (`resource/follow-shows-writes`).
+- **`"never"`** wakes nothing, whatever the list hides.
+
+`"wake"` with no `"follow": true` beside it is refused. A wake is within one process, and
+nothing passes between processes.
+
+### What it costs
+
+- **Statements.** Each open stream costs one statement every two seconds. Where a write
+  wakes the list, it costs one more for each tenth of a second in which its own process
+  stored a record. All the followed lists of a process share four statements at a time.
+- **No index serves the list's order.** So follow a list narrowed by a field that points
+  at another record, which has an index: the messages of one thread, and not every
+  message.
+- **Streams.** A process holds 200 streams of a resource, and answers 503 past that. In a
+  project that signs people in, it also holds 6 for one signed-in caller, and answers 429
+  past that. Both come with `Retry-After`, which the client hands you as `busy`. Each
+  stream is a connection, and a browser gives a site six of those where nothing in front
+  speaks HTTP/2.
+- **A quarter of an hour.** A stream ends after 15 minutes whether or not anybody is
+  reading it. The reply is `ended`, and your code calls again.
+- **Memory.** A connection remembers each record it sent until that record is 30 seconds
+  old, up to 10,000 of them, and a process remembers at most 200,000 between all its
+  connections. A connection that finds no room rests for half a minute, and nobody
+  misses a record for it.
+- **Who is calling is asked again every turn.** The stream of a caller who may no longer
+  list is closed, within a few seconds of their token running out.
+- **What can be missed.** A record whose write took more than 30 seconds to become
+  visible, and one stamped by something other than the database's clock. After a burst of
+  more than 10,000 new records, the next can be half a minute late.
+
+A Rust service follows a list as well, with the same bytes and the same limits. It keeps
+to its turns: no write wakes a list there yet, and `"wake": "shows-writes"` is refused.
+The crate needs two more lines in its `Cargo.toml`, which the Rust templates already have:
+
+```toml
+http-body = "1"
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+```
+
+## The form, the table and the page
+
+Three more flags, `--state`, `--ui` and `--list`, write what a browser draws into the same
+folder: the form, a table of the records, the list page and a page for one record.
+[Resources in the browser](/formationjs/guides/resources-in-the-browser/) has them.
 
 ## The same resource in Rust
 
@@ -398,18 +818,23 @@ npx formation resource schemas/order.json --api axum --db postgres --out src
 
 `--api axum` writes the resource as a Rust module for axum 0.8 (`mod.rs`, `model.rs`,
 `repository.rs`, `handlers.rs`, `routes.rs`, `example.rs`, and with `--db postgres`
-`table.sql` and `postgres.rs` on sqlx 0.9, which needs Rust 1.94 or newer). It answers
-exactly as the TypeScript routes do, down to the wording of each issue in a 422. It takes
-a JSON Schema or OpenAPI document, not a Zod module, and refuses unions. `rustfmt` has to
-be installed, since the files are formatted with it.
+`table.sql` and `postgres.rs` on sqlx 0.9, a Rust database library that needs Rust 1.94 or
+newer). It answers exactly as the TypeScript routes do, down to the wording of each issue
+in a 422. It takes a JSON Schema or OpenAPI document, not a Zod module. It refuses
+unions, and a field that only your code can fill. `rustfmt` has to be installed, since the
+files are formatted with it.
 
-For a React front end in front of it, add `--web-out <dir>` with `--client fetch` (and
-`--state`, `--ui` and `--list` as above): the same run writes the TypeScript that calls the
-Rust routes into a folder of its own.
+For a React front end in front of it, add `--web-out <dir>` with `--client fetch`: the same
+run writes the TypeScript that calls the Rust routes into a folder of its own.
+[Resources in the browser](/formationjs/guides/resources-in-the-browser/#in-front-of-a-rust-service)
+has the rest.
 
 ## Not here yet
 
-A search for a record whose label is not text: past 200 records whose label is a number,
-a choice or none, the key is typed (the picker from 0.6.0 searches a label of text). A
-file that updates the records it names, rules about which records a caller may touch, a filter by any of several values, and a
-search across several fields at once or one with an index behind it.
+- A file that updates the records it names. A file of records only creates.
+- A filter by any of several values.
+- A search across several fields at once, or one with an index behind it.
+- Rules about which records a caller is given, in Rust. A project with a TypeScript API
+  that signs people in has them from 0.7.0, as `records`
+  ([Signing in](/formationjs/guides/signing-in/#whose-record-it-is)).
+- A followed list that says a record was changed or deleted.

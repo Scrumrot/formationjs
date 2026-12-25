@@ -31,7 +31,10 @@ npx formation generate schemas/signup.json --state zustand --ui mui
 
 ## What came out
 
-Five files in `SignupForm/`, which are yours from then on: edit them freely.
+Five files in `SignupForm/`: the four below, and an `index.ts` that exports them. They are
+ordinary source in your app. The next run writes them again, and stops without writing
+anything if you have edited one, so code of your own goes in a file beside them
+([When you have edited a generated file](/formationjs/guides/projects/#when-you-have-edited-a-generated-file)).
 
 <Tabs>
   <TabItem label="SignupForm.tsx">
