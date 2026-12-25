@@ -43,9 +43,14 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 // fail in the same way with no change in the checkout: before a push there
 // is somebody to read the answer, and to decide whether the mend belongs to
 // this change or to one of its own.
+//
+// `typecheck:tests` is before the tests it reads, as CI has it: it takes
+// seconds where they take minutes, and neither the build nor vitest reads a
+// test's types (tsconfig.tests.json says what went unseen for that).
 const STEPS = [
   "build",
   "format:check",
+  "typecheck:tests",
   "test",
   "check:packages",
   "check:advisories",

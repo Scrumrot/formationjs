@@ -350,7 +350,7 @@ describe("generateForm", () => {
       [7, 9].map((major) =>
         generateForm({
           schemaPath: fixture("order.json"),
-          stack: stack("json-schema", major),
+          stack: stack("json-schema", "zustand", major),
           outDir,
         }),
       ),

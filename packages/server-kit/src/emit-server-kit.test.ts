@@ -120,7 +120,7 @@ describe("the half of the kit a browser is sent", () => {
   });
 
   it("declares only what the operations give a client to be typed by", () => {
-    const types = (operations: ResourceOptions["operations"]): string =>
+    const types = (operations: NonNullable<ResourceOptions["operations"]>): string =>
       fileOf(web(fields, { operations }), "types.ts");
 
     // A list with nothing to narrow it by would still be in an order.
@@ -496,7 +496,7 @@ describe("what the model warns about", () => {
 
   it("speaks only of the requests the resource takes, and of none when it takes none", () => {
     const fields = [field("due", dateOnly), field("scan", { kind: "file", multiple: false })];
-    const messageFor = (operations: ResourceOptions["operations"]): string =>
+    const messageFor = (operations: NonNullable<ResourceOptions["operations"]>): string =>
       emit(fields, { operations }).diagnostics[0]?.message ?? "";
 
     expect(messageFor(["list", "create"])).toContain("so every create is rejected (422)");

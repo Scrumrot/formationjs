@@ -840,7 +840,7 @@ describe("templates", () => {
     // again, minutes of it, to make the image it already had: the clean-room
     // journey changes two ports before `docker compose up --build`, and built
     // the image three times where two of them differ.
-    it.each(["rust-service", "rust-fullstack"])(
+    it.each<TemplateId>(["rust-service", "rust-fullstack"])(
       "keeps compose.yaml out of what the %s image is built from, since it copies all it is sent",
       async (template) => {
         const of = await reading(template);
@@ -1687,13 +1687,16 @@ describe("what this package's templates are put together from", () => {
   });
 
   it("says where another origin would be let in, and which answer carries no fixed headers", async () => {
-    const said = (template: string, layer: string): Promise<string> =>
+    const said = (template: TemplateId, layer: string): Promise<string> =>
       readFile(join(builtIn(template).root, layer, "README.md"), "utf8");
-    const bases = await Promise.all(
-      ["service", "fullstack", "rust-service", "rust-fullstack", "rust-fullstack-single"].map(
-        (template) => said(template, "base"),
-      ),
-    );
+    const every: readonly TemplateId[] = [
+      "service",
+      "fullstack",
+      "rust-service",
+      "rust-fullstack",
+      "rust-fullstack-single",
+    ];
+    const bases = await Promise.all(every.map((template) => said(template, "base")));
 
     // The function the READMEs used to name is asked only of a request with
     // no `Sec-Fetch-Site`, which no current browser sends. Whoever changed it

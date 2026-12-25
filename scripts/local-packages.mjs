@@ -381,6 +381,9 @@ export const pointedAt = (manifest, packages, folder = FOLDER) => {
  * line. And a line is added only where the one before is not already it, so
  * a second run adds nothing, and nothing is ever taken out: a `COPY` somebody
  * put before an install of their own stays.
+ *
+ * @param {string} dockerfile its text
+ * @param {string} [folder]
  */
 export const bringingIn = (dockerfile, folder = FOLDER) => {
   const ending = dockerfile.includes("\r\n") ? "\r\n" : "\n";

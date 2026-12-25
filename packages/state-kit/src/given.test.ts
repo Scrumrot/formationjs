@@ -29,7 +29,7 @@ const either: Extra = { optional: true, nullable: true };
 
 const text: Shape = { kind: "string" };
 const flag: Shape = { kind: "boolean" };
-const day: Shape = { kind: "date", encoding: "date-object", precision: "datetime" };
+const day: Shape = { kind: "date", time: true, encoding: "date-object" };
 const tag = (value: string): Shape => ({ kind: "enum", options: [{ value, label: value }] });
 
 const FIELDS: readonly FieldNode[] = [

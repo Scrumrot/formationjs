@@ -240,7 +240,7 @@ describe("what a page was written from", () => {
       read,
     );
 
-    expect(ledger["forms.md"]["README.md#Use it"]).toBe(
+    expect(ledger["forms.md"]?.["README.md#Use it"]).toBe(
       fingerprint(sectionOf(readme, "Use it") ?? ""),
     );
     expect(sourceFindings(ledger, ["forms.md", "index.mdx"], read)).toEqual([]);

@@ -3559,6 +3559,7 @@ Planned: `plugin-kit`, more `ingest-*`, `framework-*`, `state-*`, `ui-*`, `tests
 ```bash
 pnpm install
 pnpm build        # tsc --build across the workspace
+pnpm typecheck:tests  # the types of every test, which the build leaves out and vitest does not read
 pnpm test         # unit tests, straight from source, and the laws
 pnpm laws         # the laws alone: claims held against schemas made at random
 pnpm golden       # build, regenerate examples/golden, typecheck and run every target stack

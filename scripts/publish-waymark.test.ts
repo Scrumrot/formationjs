@@ -64,13 +64,15 @@ const entry = (env: Env) => {
 
   expect(built, JSON.stringify(built)).toMatchObject({ kind: "valid" });
 
-  return built.kind === "valid" ? built.release : undefined;
+  return built?.kind === "valid" ? built.release : undefined;
 };
 
 const problems = (env: Env): readonly string[] => {
   const built = releaseFrom(eventFrom(env, NOON));
 
-  return built.kind === "invalid" ? built.problems : [];
+  // The script is JavaScript, and what it answers reads as something that may
+  // have no `problems` whatever its kind. An invalid one always has them.
+  return built?.kind === "invalid" ? (built.problems ?? []) : [];
 };
 
 describe("the channel", () => {
@@ -250,7 +252,7 @@ describe("a release that was published", () => {
       summary: "Forms for TanStack",
     });
 
-    const summary = entry(published({ RELEASE_BODY: "line\n".repeat(900) }))?.notice.summary ?? "";
+    const summary = entry(published({ RELEASE_BODY: "line\n".repeat(900) }))?.notice?.summary ?? "";
 
     expect([...summary]).toHaveLength(2000);
     expect(summary.endsWith("…")).toBe(true);

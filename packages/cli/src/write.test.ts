@@ -216,6 +216,7 @@ describe("files a run stopped producing", () => {
       orphansOf(manifest, ["src/resources/tasks/model.ts", "src/app.ts"], {
         under: ["src/resources"],
         apart: [],
+        yielded: [],
       }),
     ).toEqual(["src/resources/customers/model.ts"]);
   });
@@ -227,6 +228,7 @@ describe("files a run stopped producing", () => {
       orphansOf(manifest, ["src/resources/tasks/model.ts", "src/app.ts"], {
         under: ["src"],
         apart: [],
+        yielded: [],
       }),
     ).toEqual(["src/resources/customers/model.ts"]);
   });
@@ -262,6 +264,7 @@ describe("files a run stopped producing", () => {
       orphansOf(moved, manifest.fromConfig ?? [], {
         under: ["src/resources"],
         apart: ["migrations"],
+        yielded: [],
       }),
     ).toEqual([]);
     // The entry point and the form are recorded, and are nobody's orphans.

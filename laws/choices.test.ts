@@ -72,7 +72,7 @@ const unheld = (markup: string): string =>
     .replace(/disabled=\{held\}/g, "");
 
 /** A plain resource every law here can be asked of: one that is always generated from. */
-const TASK: JsonSchema = {
+const TASK = {
   title: "Task",
   type: "object",
   required: ["id", "title"],
@@ -81,11 +81,17 @@ const TASK: JsonSchema = {
     title: { type: "string", minLength: 1 },
     done: { type: "boolean" },
   },
-};
+  // Held to the type and not given it, so that a law can add a property to
+  // the ones it has: given it, what `properties` holds is not known.
+} satisfies JsonSchema;
 
 /** Every module a text imports, each once. */
 const importedBy = (source: string): readonly string[] => [
-  ...new Set([...source.matchAll(/^import [^;]*? from "([^"]+)";$/gm)].map(([, from]) => from)),
+  ...new Set(
+    [...source.matchAll(/^import [^;]*? from "([^"]+)";$/gm)].flatMap(([, from]) =>
+      from === undefined ? [] : [from],
+    ),
+  ),
 ];
 
 const WRITING = ["POST", "PUT", "PATCH", "DELETE"];

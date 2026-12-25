@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DetailsPageStateInput } from "./details-page.js";
 import { emitDetailsPageState } from "./details-page.js";
+import type { RelatedField } from "./related.js";
 
 /**
  * The hook behind a page for one record, as text. That the page *works* is
@@ -25,6 +26,14 @@ const input = (extra: Partial<DetailsPageStateInput> = {}): DetailsPageStateInpu
   },
   ...extra,
 });
+
+/**
+ * A field that points at another record, with what the list's page is also
+ * told of it: whether its form picks one. The two pages are handed the same
+ * fields, and this one has no use for that. It is said here so that a field
+ * no form picks is seen to be shown like one a form does.
+ */
+type Pointing = RelatedField & Readonly<{ picked: boolean }>;
 
 /** Everything on one line with single spaces, so a pinned phrase does not depend on where a line breaks. */
 const flat = (source: string): string => source.replace(/\s+/g, " ");
@@ -153,7 +162,7 @@ describe("the hook behind a page for one record", () => {
 });
 
 describe("a page for a record that points at others", () => {
-  const related: NonNullable<DetailsPageStateInput["related"]> = [
+  const related: readonly Pointing[] = [
     {
       field: "supplierId",
       key: "string",
@@ -372,19 +381,15 @@ describe("the hook behind a page for one record, read through the app's cache", 
   });
 
   it("still keeps what its record points at, which is asked of other clients and not of the cache", () => {
-    const source = emitDetailsPageState(
-      input({
-        data,
-        related: [
-          {
-            field: "supplierId",
-            key: "string",
-            to: { noun: "supplier", key: "id", label: "name" },
-            picked: true,
-          },
-        ],
-      }),
-    ).file.content;
+    const related: readonly Pointing[] = [
+      {
+        field: "supplierId",
+        key: "string",
+        to: { noun: "supplier", key: "id", label: "name" },
+        picked: true,
+      },
+    ];
+    const source = emitDetailsPageState(input({ data, related })).file.content;
 
     expect(source).toContain('import { useEffect, useState } from "react";');
     expect(source).toContain("void read(key).then(({ record }) => {");

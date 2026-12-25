@@ -365,8 +365,11 @@ describe("the app of resources that point at each other", () => {
   });
 
   it("declares the list of them in an app of resources that point at nothing, empty", () => {
+    // The first of them alone, with what it asks of the others left out and
+    // that its records are shared: left out, which is how a resource that
+    // points at nothing is mounted.
     const plain = composeAxumApp(
-      [{ ...mounted[0], asks: undefined, shared: undefined } as (typeof mounted)[number]],
+      mounted.slice(0, 1).map(({ asks: _asks, shared: _shared, ...alone }) => alone),
       { resources: "crate::resources", database: true },
     );
 

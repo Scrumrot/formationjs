@@ -127,6 +127,13 @@ jobs:
       - name: Build and typecheck
         run: pnpm build
 
+      # The build leaves every test out, so that none is built into a package,
+      # and vitest runs a test without reading its types. This reads them, in
+      # one program with the source they test, and writes nothing. Before the
+      # tests are run: it takes seconds, and they take most of this job.
+      - name: Typecheck the tests
+        run: pnpm typecheck:tests
+
       - name: Unit tests
         run: pnpm test
 

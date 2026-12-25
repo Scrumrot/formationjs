@@ -1,0 +1,50 @@
+{
+  // The tests, typechecked: `pnpm typecheck:tests`.
+  //
+  // `tsc --build` leaves out every `*.test.ts` and `*.test-kit.ts`, so that no
+  // test is built into a package, and vitest runs a test without reading its
+  // types. Between the two no test was typechecked: a helper called with its
+  // arguments in the wrong places compared two failures and passed, and a
+  // fixture that was not the shape it stood for went unread.
+  //
+  // One program, and not a config beside each package's own: a test reaches
+  // across packages the way vitest lets it, and nothing here is emitted, so
+  // there is no build order to keep. It writes no file at all.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // Nothing the base asks of the source is eased for the tests. These four
+    // are the base's settings for building, which a program that writes
+    // nothing has no use for.
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+
+    "types": ["node"],
+
+    // The tests of `scripts/` import the script they hold, which is
+    // JavaScript. With this its exports are typed by what TypeScript makes of
+    // them, and by their JSDoc where they have any. Without it they would
+    // have to be declared by hand, in a second file that nothing holds to
+    // the first. A script is read for its types and is not itself checked:
+    // `checkJs` stays off.
+    "allowJs": true,
+
+    // As vitest.config.ts has it: a package is its source, so a test sees the
+    // edit just made and not the last build of it. Every package and not
+    // vitest's twenty-one, since a type is the same from either. So this
+    // needs no build before it, though CI and `pnpm verify` run it after one.
+    "paths": {
+      "@formationjs/*": ["./packages/*/src/index.ts"]
+    }
+  },
+  // What vitest.config.ts runs, and what several tests of a package share.
+  // All of `laws/`, where the modules the laws share are tests' files too.
+  "include": [
+    "packages/*/src/**/*.test.ts",
+    "packages/*/src/**/*.test-kit.ts",
+    "laws/**/*.ts",
+    "scripts/**/*.test.ts"
+  ]
+}

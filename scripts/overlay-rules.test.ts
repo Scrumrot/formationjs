@@ -35,6 +35,26 @@ import {
 
 type Built = Readonly<Record<string, unknown>>;
 
+/** The settings of a Deployment's pods, as far as a case here reaches into them. */
+type Pods = Built & Readonly<{ containers: readonly Built[] }>;
+
+/**
+ * A Deployment as far as a case here reaches into one it was handed among
+ * other objects: its name, its pod template, and its pods. Every Deployment
+ * below is made in this file with all of these.
+ */
+type Deployed = Built &
+  Readonly<{
+    metadata: Built;
+    spec: Built &
+      Readonly<{
+        template: Built & Readonly<{ metadata: Readonly<{ labels: Built }>; spec: Pods }>;
+      }>;
+  }>;
+
+/** Finds a Deployment among what was built by its kind, which is how the rules find one. */
+const isDeployment = (object: Built): object is Deployed => object.kind === "Deployment";
+
 const SLUG = "depot";
 const labels = { "app.kubernetes.io/name": SLUG };
 const api = { ...labels, "app.kubernetes.io/component": "api" };
@@ -1235,10 +1255,12 @@ describe("what a built overlay is held to", () => {
 
 describe("what the overlay with a way in is held to", () => {
   // `null` is a Service that asks for no mark: left out, it asks for the pods'.
+  // Four of them, each in its place: a case below takes them apart by place,
+  // and of a list any place may hold nothing.
   const marked = (
     checks: string | undefined,
     selects: string | null = checks ?? null,
-  ): readonly Built[] => {
+  ): readonly [namespace: Built, deployment: Built, service: Built, binding: Built] => {
     const mark = checks === undefined ? {} : { [DOOR_CHECKS]: checks };
     const asked = selects === null ? {} : { [DOOR_CHECKS]: selects };
 
@@ -1340,9 +1362,9 @@ describe("what the overlay with a way in is held to", () => {
     describe("however the pods are handed the list", () => {
       const named = { name: `${SLUG}-identity` };
       /** The server's pods, reading nothing through `envFrom`, with this more said of them. */
-      const handed = (more: (pod: Built) => Built): readonly Built[] =>
+      const handed = (more: (pod: Pods) => Built): readonly Built[] =>
         following(LIST, undefined, false).map((object) =>
-          object.kind === "Deployment"
+          isDeployment(object)
             ? {
                 ...object,
                 spec: {
@@ -1356,7 +1378,7 @@ describe("what the overlay with a way in is held to", () => {
       it.each([
         [
           "one key of it, as a variable",
-          (spec: Built): Built => ({
+          (spec: Pods): Built => ({
             ...spec,
             containers: spec.containers.map((each: Built) => ({
               ...each,
@@ -1401,7 +1423,7 @@ describe("what the overlay with a way in is held to", () => {
       it("refuses whatever else keeps pods running that reads it, and not a Job", () => {
         const other = (kind: string): readonly Built[] =>
           following(LIST, LIST).flatMap((object) =>
-            object.kind === "Deployment"
+            isDeployment(object)
               ? [
                   object,
                   {
@@ -1760,6 +1782,7 @@ describe("what the overlay with a way in is held to", () => {
   it("says so where whoever asked did not say whether the project has an app in front", () => {
     // Left out, it would be taken for no, and the overlay held to less.
     expect(
+      // @ts-expect-error `fronted` is left out on purpose: this is the mistake the rules have to name.
       doorFaults(text(marked("certificates")), { slug: SLUG, checks: "certificates" }),
     ).toEqual([
       "it was not said whether the project has an app in front of its server (`fronted`), which is what the way in is held to",

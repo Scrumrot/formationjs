@@ -49,6 +49,12 @@ const root = fileURLToPath(new URL("../", import.meta.url));
  * Images the templates name by a tag alone, on purpose, each with the
  * reason. An entry is a decision somebody made and a later reader has to be
  * able to check. One that goes means its lines get digests.
+ *
+ * Typed as any tags at all, and not as the one it holds today: it is what
+ * `questionsOf` and `faultsOf` take where they are told nothing, and their
+ * test hands them other tags and none.
+ *
+ * @type {Readonly<Record<string, string>>}
  */
 export const BY_TAG = {
   "postgres:18":
@@ -91,6 +97,24 @@ const placeOf = (name) => {
  *
  * The tag is what follows the last colon after the last slash, since a
  * registry's port has a colon too.
+ *
+ * The types below are for the tests, which are typechecked
+ * (`pnpm typecheck:tests`): this file is not, so they are held to what the
+ * code does by whoever changes either.
+ *
+ * @typedef {Readonly<{
+ *   kind: "unread" | "untagged" | "floating" | "pinned",
+ *   text: string,
+ *   name?: string,
+ *   tag?: string,
+ *   digest?: string,
+ *   registry?: string,
+ *   repository?: string,
+ * }>} Reference
+ * @typedef {Reference & Readonly<{ where: string }>} Image an image, with the file that names it
+ *
+ * @param {string} text
+ * @returns {Reference}
  */
 export const referenceOf = (text) => {
   const [named, digest, ...more] = text.split("@");
@@ -234,6 +258,9 @@ const allowed = (image, byTag) => image.kind === "floating" && tagged(image) in 
  * One question for each tag of each repository, however many places name
  * it. An image named by tag alone is asked about too, unless it is one that
  * is meant to be: what is wrong with it is then said with the digest to put.
+ *
+ * @param {readonly Image[]} images
+ * @param {Readonly<Record<string, string>>} [byTag]
  */
 export const questionsOf = (images, byTag = BY_TAG) =>
   images
@@ -317,7 +344,11 @@ export const challengeOf = (header) => {
     : { realm: said.realm, service: said.service, scope: said.scope };
 };
 
-/** The address a challenge says to ask for a token at, for reading and nothing more. */
+/**
+ * The address a challenge says to ask for a token at, for reading and nothing more.
+ *
+ * @param {Readonly<{ realm: string, service?: string | undefined, scope?: string | undefined }>} challenge
+ */
 export const tokenAddress = ({ realm, service, scope }) => {
   const asked = [
     ["service", service],

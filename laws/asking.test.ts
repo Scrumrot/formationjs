@@ -1,7 +1,7 @@
+import type { ServerStack } from "@formationjs/registry";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import type { ServerStack } from "../packages/cli/src/resource.js";
 import { holds } from "./kit.js";
 import { filesOf, made } from "./made.js";
 import { anySchema } from "./schemas.js";

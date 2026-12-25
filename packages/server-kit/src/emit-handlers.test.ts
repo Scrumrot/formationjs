@@ -1490,7 +1490,7 @@ describe("who may", () => {
   const signedIn = { kind: "signed-in" } as const;
   const anyone = { kind: "anyone" } as const;
   const maintainers = { kind: "roles", roles: ["maintainer"] } as const;
-  const everyOperation = (grant: Guard["access"]["list"]): Guard["access"] => ({
+  const everyOperation = (grant: NonNullable<Guard["access"]["list"]>): Guard["access"] => ({
     list: grant,
     read: grant,
     create: grant,

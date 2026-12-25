@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { FormIR, Outcome } from "@formationjs/core";
+import type { FieldShape, FormIR, Outcome } from "@formationjs/core";
 import { ZOD_DATE } from "@formationjs/core";
 import type { ServerStack } from "@formationjs/registry";
 import {
@@ -1814,7 +1814,7 @@ describe("a resource's page", () => {
         wardId: { type: "string", format: "uuid", "x-formation-references": "Ward" },
       },
     };
-    const target = (name: string, label: Readonly<Record<string, unknown>>) =>
+    const target = (name: string, label: FieldShape) =>
       targetFromForm(
         {
           name,
@@ -1822,7 +1822,7 @@ describe("a resource's page", () => {
             { path: ["label"], label: "Label", optional: false, nullable: false, shape: label },
           ],
           diagnostics: [],
-        } as FormIR,
+        } satisfies FormIR,
         { label: "label" },
       );
     const visit = await generateFrom(pointing, {

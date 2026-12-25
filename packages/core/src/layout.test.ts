@@ -95,7 +95,7 @@ describe("a form's fields, as a layout places them", () => {
         kind: "object",
         fields: [{ ...field("city"), path: ["address", "city"] }],
       }),
-      field("contacts", { kind: "array", element: field("item") }),
+      field("contacts", { kind: "array", of: { kind: "string" } }),
     ];
 
     expect(
@@ -129,7 +129,7 @@ describe("the fields a table can have a column for", () => {
         fields: [{ ...field("city"), path: ["address", "city"] }],
       }),
       { ...field("billing", { kind: "object", fields: [field("city")] }), optional: true },
-      field("contacts", { kind: "array", element: field("item") }),
+      field("contacts", { kind: "array", of: { kind: "string" } }),
       field("done", { kind: "boolean" }),
     ];
     const names = columnFields(fields, true);
