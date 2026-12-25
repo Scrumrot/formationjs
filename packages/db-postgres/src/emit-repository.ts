@@ -1096,7 +1096,7 @@ const statements = (resource: Resource, sortName: string, kept?: Kept): Statemen
         : [
             // No replace that is told a key and a body and shown nothing, where
             // anything is asked of the record or of who writes it (`replaces`).
-            ...(replaces(kept)
+            ...(replaces(kept, resource)
               ? [
                   `const UPDATE = ${template(
                     `update ${table}\nset ${assignments.join(", ")}\nwhere ${keyColumn} = $1\nreturning \${COLUMNS}`,
@@ -1744,7 +1744,7 @@ const methods = (
     update: built.updates
       ? [
           // The same, for a replace that sets a stamp and nothing a client sent.
-          ...(replaces(kept)
+          ...(replaces(kept, resource)
             ? guarded(
                 `update: async (${["id", ...(built.updateValues.length > 0 ? ["input"] : [])].join(", ")})`,
                 [
@@ -1830,7 +1830,7 @@ const methods = (
       : [
           // Nothing in this resource is a client's to change, so replacing a
           // record changes nothing and answers with the record as it stands.
-          ...(replaces(kept)
+          ...(replaces(kept, resource)
             ? [
                 "update: async (id) => {",
                 "const [row] = await rows(READ, [id]);",
@@ -2020,7 +2020,7 @@ export const emitPostgresRepository = (resource: Resource, server: ServerBinding
       : []),
     // The revision is named only where a revise tries again, and has to say
     // what each try comes to.
-    `import type { ${[...(revises ? [server.names.changeType] : []), ...(refusesImport(resource) ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates && replaces(kept) ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
+    `import type { ${[...(revises ? [server.names.changeType] : []), ...(refusesImport(resource) ? [server.names.importResultType] : []), ...(managed ? [server.names.managedType] : []), ...(removes ? [server.names.partingType, server.names.removalType] : []), server.names.repositoryType, ...(dangles(resource) && supports(resource, "create") ? [server.names.createResultType] : []), ...(dangles(resource) && revises && built.updates && replaces(kept, resource) ? [server.names.updateResultType] : []), ...(dangles(resource) ? [server.names.referenceType] : []), ...(pinned(resource) ? [server.names.referrerType] : []), ...(revises && built.updates ? [server.names.revisionType] : []), ...(supports(resource, "list") ? [server.names.sortType] : [])].join(", ")} } from "./${server.repositoryModule}";`,
     "",
     "/**",
     " * All this module asks of a Postgres client: run one statement with its",

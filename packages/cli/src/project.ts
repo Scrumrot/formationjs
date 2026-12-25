@@ -78,6 +78,7 @@ import type {
   Access,
   AccessRules,
   Audited,
+  MoveRules,
   Operation,
   RecordRules,
   RecordsStated,
@@ -147,6 +148,7 @@ import { LOCK_FILE, exclusively } from "./lock.js";
 import type { Copied, Known as KnownEntry } from "./like.js";
 import { copiedRefused, copiedSaid, copyFrom, entryLike, lacking } from "./like.js";
 import type { ViewTarget } from "./pipeline.js";
+import { settleMoves, statedMoves } from "./moves.js";
 import { grantsOf, settleRecords, statedRecords } from "./records.js";
 import type { ImportEnding } from "./relative-imports.js";
 import { IMPORT_ENDINGS, isImportEnding, withImportsEnded } from "./relative-imports.js";
@@ -1664,6 +1666,11 @@ type Asked = Readonly<{
    * held against any schema: that takes every resource of the project, read.
    */
   records?: RecordRules;
+  /**
+   * Who may move a record to a word of its state, as the entry states it and
+   * before it is held against the schema, whose words they are.
+   */
+  moves?: MoveRules;
   /** Where the entry is in the config, for what is said of it once the others are known. */
   path: readonly string[];
 }>;
@@ -1835,14 +1842,16 @@ const settleProject = async (
     const path = ["resources", String(index)];
     const request = await requested(entry, index);
     const records = statedRecords(entry, auth, path);
+    const moves = statedMoves(entry, auth, path);
 
-    // Both said where both are wrong: they are two keys of one entry, and
-    // neither is fixed by fixing the other.
-    if (records.kind === "refused") {
+    // All said where more than one is wrong: they are keys of one entry, and
+    // none is fixed by fixing another.
+    if (records.kind === "refused" || moves.kind === "refused") {
       return {
         request: failed<never>([
           ...(request.kind === "failed" ? request.diagnostics : []),
-          ...records.diagnostics,
+          ...(records.kind === "refused" ? records.diagnostics : []),
+          ...(moves.kind === "refused" ? moves.diagnostics : []),
         ]),
         path,
       };
@@ -1854,6 +1863,7 @@ const settleProject = async (
           request,
           ingested: await ingestSchema(request.value),
           ...(records.rules === undefined ? {} : { records: records.rules }),
+          ...(moves.rules === undefined ? {} : { moves: moves.rules }),
           path,
         };
   };
@@ -1908,19 +1918,35 @@ const settleProject = async (
         ? undefined
         : settleRecords(own, request.guard?.rules, others.records, read.path);
 
-    if (records?.kind === "refused") return failed<never>(records.diagnostics);
+    // The grants on moves, held against the schema that lists the moves, for
+    // the same reason: a resource written without them lets whoever may
+    // update a record approve it.
+    const moves =
+      own === undefined || read.moves === undefined
+        ? undefined
+        : settleMoves(own.resource, read.moves, request.guard?.rules, read.path);
+
+    if (records?.kind === "refused" || moves?.kind === "refused") {
+      return failed<never>([
+        ...(records?.kind === "refused" ? records.diagnostics : []),
+        ...(moves?.kind === "refused" ? moves.diagnostics : []),
+      ]);
+    }
 
     const outcome = await generateResource({
       ...request,
       ...(read.ingested === undefined ? {} : { ingested: read.ingested }),
-      ...(request.guard === undefined || records?.records === undefined
+      ...(request.guard === undefined || (records?.records === undefined && moves === undefined)
         ? {}
         : {
             guard: {
               ...request.guard,
-              records: records.records,
+              ...(records?.records === undefined ? {} : { records: records.records }),
               // Settled means stated: `records` is there exactly where the entry has the key.
-              ...(read.records === undefined ? {} : { stated: read.records }),
+              ...(records?.records === undefined || read.records === undefined
+                ? {}
+                : { stated: read.records }),
+              ...(moves === undefined ? {} : { moves: moves.moves }),
             },
           }),
       others: others.targets,
@@ -2726,15 +2752,17 @@ export const missingConfig = (command: RunResult["command"]): RunResult =>
  * config that parses can still be wrong (a framework that does not exist, two
  * resources in one folder), and that is the config's to fix, as much as when
  * it does not parse at all. So is what it says of which records a caller is
- * given: the rule is a line of the config, whichever of the two files is
- * changed to make it one that can be kept. Anything else is about a schema.
+ * given, and of who may move one: the rule is a line of the config, whichever
+ * of the two files is changed to make it one that can be kept. Anything else
+ * is about a schema.
  */
 const generationProblem = (diagnostics: readonly Diagnostic[]): RunProblem =>
   diagnostics.some(
     (diagnostic) =>
       diagnostic.severity === "error" &&
       (diagnostic.code === "project/config-invalid" ||
-        diagnostic.code === "project/records-unusable"),
+        diagnostic.code === "project/records-unusable" ||
+        diagnostic.code === "project/moves-unusable"),
   )
     ? "usage"
     : "input";

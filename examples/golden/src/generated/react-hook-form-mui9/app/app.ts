@@ -27,12 +27,21 @@ import {
   estimateRefused,
   estimateInputSchema,
 } from "./resources/estimates";
+import type { ProposalRepository } from "./resources/proposals";
+import {
+  createMemoryProposalRepository,
+  createProposalRoutes,
+  proposalExample,
+  proposalRefused,
+  proposalInputSchema,
+} from "./resources/proposals";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
   topics: TopicRepository;
   decisions: DecisionRepository;
   estimates: EstimateRepository;
+  proposals: ProposalRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
@@ -45,6 +54,7 @@ export const memoryRepositories = (): Repositories => {
     topics: ReturnType<typeof createMemoryTopicRepository>;
     decisions: ReturnType<typeof createMemoryDecisionRepository>;
     estimates: ReturnType<typeof createMemoryEstimateRepository>;
+    proposals: ReturnType<typeof createMemoryProposalRepository>;
   }> = {
     topics: createMemoryTopicRepository({
       pointedAt: (key) =>
@@ -64,13 +74,14 @@ export const memoryRepositories = (): Repositories => {
         topicId: (key) => held.topics.has(key),
       },
     }),
+    proposals: createMemoryProposalRepository(),
   };
 
   return held;
 };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["topics", "decisions", "estimates"] as const;
+export const resources = ["topics", "decisions", "estimates", "proposals"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -78,7 +89,12 @@ export const resources = ["topics", "decisions", "estimates"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["topics", "decisions", "estimates"];
+export const listable: readonly (typeof resources)[number][] = [
+  "topics",
+  "decisions",
+  "estimates",
+  "proposals",
+];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -124,6 +140,14 @@ export const examples: readonly ResourceExample[] = [
     bodies: topicExample,
     refused: topicRefused,
     accepted: (body) => topicInputSchema.parseAsync(body),
+  },
+  {
+    resource: "proposals",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: proposalExample,
+    refused: proposalRefused,
+    accepted: (body) => proposalInputSchema.parseAsync(body),
   },
 ];
 
@@ -244,6 +268,13 @@ export const grants: Readonly<
     update: "signed-in",
     delete: "signed-in",
   },
+  proposals: {
+    list: "signed-in",
+    read: "signed-in",
+    create: "signed-in",
+    update: "signed-in",
+    delete: "signed-in",
+  },
 };
 
 /**
@@ -275,6 +306,39 @@ export const records: Readonly<
     delete: "owner",
   },
 };
+
+/**
+ * The resources with a field that is a record's state, each with the moves its
+ * schema lists under `x-formation-moves`: the field, the word a record starts
+ * as, every word of it, and the words that may follow each. A word that is
+ * not under `follows` has no move out of it. A create stores `start` and no
+ * other word, and a write changes the word only by a move that is here.
+ *
+ * `may` is who may make a move besides whoever may update the record, as
+ * formation.config.json says under `moves`, by the word moved to. A word
+ * that is not there asks nothing more.
+ */
+export const moves: readonly Readonly<{
+  resource: (typeof resources)[number];
+  field: string;
+  start: string;
+  words: readonly string[];
+  follows: readonly Readonly<{ from: string; to: readonly string[] }>[];
+  may: readonly Readonly<{ to: string; grant: AccessGrant }>[];
+}>[] = [
+  {
+    resource: "proposals",
+    field: "status",
+    start: "draft",
+    words: ["draft", "proposed", "accepted", "withdrawn"],
+    follows: [
+      { from: "draft", to: ["proposed"] },
+      { from: "proposed", to: ["accepted", "withdrawn"] },
+      { from: "withdrawn", to: ["draft"] },
+    ],
+    may: [{ to: "accepted", grant: ["moderator"] }],
+  },
+];
 
 /**
  * Every caller is nobody: what the app goes by when it is not told how to find
@@ -546,6 +610,7 @@ export const createApp = (
   app.route("/topics", createTopicRoutes(repositories.topics, identify, audit));
   app.route("/decisions", createDecisionRoutes(repositories.decisions, identify, audit));
   app.route("/estimates", createEstimateRoutes(repositories.estimates, identify, audit));
+  app.route("/proposals", createProposalRoutes(repositories.proposals, identify, audit));
 
   return app;
 };

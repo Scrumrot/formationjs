@@ -2,6 +2,7 @@ import { withArticle, startingWithArticle } from "@formationjs/core";
 import type { Operation, Resource } from "./resource.js";
 import {
   CALLER_SUBJECT_MAX,
+  movedTo,
   fieldName,
   holdsNull,
   kindNamed,
@@ -91,8 +92,19 @@ const WORDS: readonly string[] = ["anyone", "signed-in"];
 
 const isRule = (name: string): name is AccessRule => accessRules.some((rule) => rule === name);
 
-/** What is wrong with one rule's grant, in the words a config file's author is told. */
-const grantProblems = (rule: string, value: unknown): readonly AccessProblem[] => {
+/** What an author is told to do about a rule nobody could pass, where the rule is for an operation. */
+const LEAVE_OPERATION_OUT = 'leave the operation out of "operations"';
+
+/**
+ * What is wrong with one rule's grant, in the words a config file's author is
+ * told. `otherwise` is the way out of a rule that names no role, which is not
+ * the same for an operation and for a move.
+ */
+const grantProblems = (
+  rule: string,
+  value: unknown,
+  otherwise: string = LEAVE_OPERATION_OUT,
+): readonly AccessProblem[] => {
   if (typeof value === "string") {
     return WORDS.includes(value)
       ? []
@@ -115,7 +127,7 @@ const grantProblems = (rule: string, value: unknown): readonly AccessProblem[] =
       ? [
           {
             rule,
-            message: `"${rule}" lists no roles, so nobody could do it. Name a role, or leave the operation out of "operations".`,
+            message: `"${rule}" lists no roles, so nobody could do it. Name a role, or ${otherwise}.`,
           },
         ]
       : []),
@@ -248,13 +260,187 @@ export const NO_ONE: Grant = { kind: "roles", roles: [] };
 export const closedWhereUnstated = (access: Access, operations: readonly Operation[]): Access =>
   Object.fromEntries(operations.map((operation) => [operation, access[operation] ?? NO_ONE]));
 
-/** Every role the rules name, each once, in alphabetical order. */
-export const rolesNamed = (access: Access): readonly string[] =>
+/**
+ * Every role the rules name, each once, in alphabetical order: the roles an
+ * operation is open to, and the roles a move of a record's state is
+ * (`MoveGrants`). One list, because whatever reads it asks one question:
+ * which roles does somebody need to be let through everywhere.
+ */
+export const rolesNamed = (access: Access, moves: MoveGrants = []): readonly string[] =>
   [
     ...new Set(
-      Object.values(access).flatMap((grant) => (grant.kind === "roles" ? grant.roles : [])),
+      [...Object.values(access), ...moves.map((move) => move.grant)].flatMap((grant) =>
+        grant.kind === "roles" ? grant.roles : [],
+      ),
     ),
   ].sort();
+
+// ---- Who may make a move ------------------------------------------------------------
+
+/**
+ * Who may move a record to a word of its state, where the schema gives a
+ * field moves (`Resource.moves`).
+ *
+ * Which moves there are is the schema's to say: it is what a record is. Who
+ * may make one is said here, beside `access` and for its reason: a schema
+ * says nothing about who may touch a record. So the config has a third key
+ * per resource, `moves`, with a grant for a word, written as `access` writes
+ * one: `{ "approved": ["approver"], "rejected": ["approver"] }`.
+ *
+ * By the word a record is moved to, and not by the pair of words. "Who may
+ * approve" is the question people ask, and it has one answer however a record
+ * came to be where it is. A project that needs the pair has no way to say it.
+ *
+ * It narrows and opens nothing, as `records` does. A move is an update: its
+ * caller needs the grant for `update` and has to pass the rule for whose the
+ * record is, as for any update, and where a word is named here its grant as
+ * well. A word with no entry asks nothing more. And nothing here makes a move
+ * there is not: one the schema does not list is refused whoever asks.
+ *
+ * A list of pairs and never an object keyed by the words, in both types
+ * below, for the reason `Moves` gives: the words are the schema author's.
+ */
+
+/** The grants as a config states them: for each word it names, who may move a record to it. */
+export type MoveRules = readonly Readonly<{ to: string; grant: GrantText }>[];
+
+/** The same, resolved: what a resource is generated with. Empty where the config states none. */
+export type MoveGrants = readonly Readonly<{ to: string; grant: Grant }>[];
+
+export type MovesReading =
+  | Readonly<{ kind: "read"; rules: MoveRules }>
+  | Readonly<{ kind: "unreadable"; problems: readonly AccessProblem[] }>;
+
+/**
+ * The grants out of whatever a config file held under `moves`, or everything
+ * wrong with how it is written. Only how it is written: whether a word is one
+ * a move leads to is known where the schema is (`resolveMoves`).
+ *
+ * The keys are read with `Object.entries`, an object's own keys, so a config
+ * that names `__proto__` or `constructor` names a word.
+ */
+export const readMoves = (value: unknown): MovesReading => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {
+      kind: "unreadable",
+      problems: [
+        {
+          message: `"moves" must be an object of grants by the word a record is moved to, such as { "approved": ["approver"] }: each "anyone", "signed-in" or a list of role names.`,
+        },
+      ],
+    };
+  }
+
+  const entries = Object.entries(value);
+  const problems = entries.flatMap(([word, grant]) =>
+    grantProblems(
+      word,
+      grant,
+      'take the move out of "x-formation-moves" in the schema, where nobody is to make it',
+    ),
+  );
+
+  return problems.length > 0
+    ? { kind: "unreadable", problems }
+    : // Every entry was just checked: a word or a list of names.
+      {
+        kind: "read",
+        rules: entries.map(([to, grant]) => ({ to, grant: grant as GrantText })),
+      };
+};
+
+export type ResolvedMoves =
+  | Readonly<{ kind: "resolved"; moves: MoveGrants }>
+  | Readonly<{ kind: "refused"; problems: readonly AccessProblem[] }>;
+
+/**
+ * The grants on moves held against the resource they are written for, and
+ * against who may ask it anything: what it is generated with, or everything
+ * that keeps a grant from meaning what it says.
+ *
+ * Each is refused and not passed over, for the reason a record rule is: a
+ * grant that does nothing is one its author believes is asked.
+ *
+ * - The resource has no field with moves, or cannot be updated: nothing moves
+ *   a record, so nothing would ask.
+ * - A word no move leads to: it is not a word of the field, or no word lists
+ *   it. Nobody is ever moved there, so nobody would ever be asked.
+ * - An update is open to anyone, and a move asks for more. A move is an
+ *   update first, and one that anyone may send is described, sent and read
+ *   as a request that need not say who is calling: the description leaves
+ *   the 401 out and the client sends no credentials. Which operations ask is
+ *   read by operation in each of those, so this is refused here once and
+ *   not taught to each.
+ */
+export const resolveMoves = (
+  rules: MoveRules,
+  resource: Pick<Resource, "name" | "moves" | "operations">,
+  access: Access,
+): ResolvedMoves => {
+  const moves = resource.moves;
+
+  if (moves === undefined) {
+    return {
+      kind: "refused",
+      problems: [
+        {
+          message: `"moves" says who may move ${withArticle(resource.name)} to a word of its state, and its schema gives no field moves: none has "x-formation-moves". Add the keyword to the field that is the state, or take "moves" out.`,
+        },
+      ],
+    };
+  }
+
+  if (!resource.operations.includes("update")) {
+    return {
+      kind: "refused",
+      problems: [
+        {
+          message: `"moves" says who may move ${withArticle(resource.name)} to a word of "${moves.field}", and ${resource.name} has no "update" operation, so no route moves one. Add "update" to its "operations", or take "moves" out.`,
+        },
+      ],
+    };
+  }
+
+  const reached = movedTo(moves);
+  // An empty object is a rule too (no word follows any other), and then
+  // there is no word to list: "Known: ." would say nothing.
+  const known =
+    reached.length === 0
+      ? `The schema lists no move of "${moves.field}" at all, so there is no word to write a grant for: take "moves" out.`
+      : `Known: ${quoted(reached)}.`;
+  const asks = rules.filter((rule) => rule.grant !== "anyone");
+  const problems: readonly AccessProblem[] = [
+    ...rules
+      .filter((rule) => !reached.includes(rule.to))
+      .map((rule) => ({
+        rule: rule.to,
+        message: moves.words.includes(rule.to)
+          ? `"moves" names "${rule.to}", and no move of "${moves.field}" leads to it: no word lists it under "x-formation-moves" in the schema. Nobody would ever be asked. ${known}`
+          : `"moves" names "${rule.to}", which is not a word of "${moves.field}". A grant is written for the word a record is moved to. ${known}`,
+      })),
+    // A move is an update first. Where anyone may update, the routes, their
+    // description and the client all take an update to be a request that need
+    // not say who sent it, and a grant here would be asked of nobody.
+    ...(asks.length > 0 && access.update?.kind === "anyone"
+      ? [
+          {
+            message: `"moves" asks who is calling (${quoted(asks.map((rule) => rule.to))}), and "access" opens "update" of ${resource.name} to "anyone": a move is an update, and one that anyone may send is sent with nothing to say who is calling. Open "update" to "signed-in" or to roles, or take the grant off the move.`,
+          },
+        ]
+      : []),
+  ];
+
+  return problems.length > 0
+    ? { kind: "refused", problems }
+    : {
+        kind: "resolved",
+        moves: rules.map((rule) => ({ to: rule.to, grant: grantOf(rule.grant) })),
+      };
+};
+
+/** The grant a move to a word asks for besides the one for an update, or nothing where none is stated. */
+export const moveGrant = (moves: MoveGrants, to: string): Grant | undefined =>
+  moves.find((move) => move.to === to)?.grant;
 
 // ---- Which records -----------------------------------------------------------------
 

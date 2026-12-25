@@ -47,6 +47,16 @@
         "given": ["topicId"],
         "detailsBlank": "hide"
       }
+    },
+    {
+      "schema": "../../../../schemas/proposal.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "moves": {
+        "accepted": ["moderator"]
+      }
     }
   ]
 }

@@ -2274,3 +2274,218 @@ describe("whether If-Match names the record as it is held", () => {
     expect(matches('\t"held" ', {})).toBe(true);
   });
 });
+
+describe("a resource whose state has moves", () => {
+  // That the handlers *answer* as the moves say is asserted where they run:
+  // `examples/golden-api/src/moved.test.ts`, through every framework's routes,
+  // and `laws/moving.test.ts`, for resources made at random. Here it is what
+  // is emitted, where, in which order, and that nothing is where no schema
+  // lists a move.
+
+  const words = (...values: readonly string[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: value })),
+  });
+  const FLOW = [
+    { from: "draft", to: "submitted" },
+    { from: "submitted", to: "approved" },
+    { from: "submitted", to: "rejected" },
+    { from: "rejected", to: "draft" },
+  ];
+  const stateOf = (name: string, values: readonly string[], moves: typeof FLOW): FieldNode => ({
+    ...field(name, words(...values)),
+    defaultValue: values[0] ?? "",
+    moves,
+  });
+  const status = stateOf("status", ["draft", "submitted", "approved", "rejected"], FLOW);
+  const moved = (
+    fields: readonly FieldNode[],
+    guard?: Guard,
+    options: ResourceOptions = {},
+  ): string => {
+    const outcome = resourceFromForm({ name: "Claim", fields, diagnostics: [] }, options);
+
+    if (outcome.kind === "failed") throw new Error(JSON.stringify(outcome.diagnostics));
+
+    return (
+      emitServerKit({
+        resource: outcome.value,
+        schemaModule: "schema",
+        schemaExport: "claimSchema",
+        schemaOrigin: "generated",
+        ...(guard === undefined ? {} : { guard }),
+      }).files.find((file) => file.path === "handlers.ts")?.content ?? ""
+    );
+  };
+  const plain = [field("title", text), status];
+  const signedIn = { kind: "signed-in" } as const;
+  const guarded = (moves: NonNullable<Guard["moves"]>): Guard => ({
+    access: {
+      list: signedIn,
+      read: signedIn,
+      create: signedIn,
+      update: signedIn,
+      delete: signedIn,
+    },
+    challenge: "Bearer",
+    moves,
+  });
+  const approvers = [{ to: "approved", grant: { kind: "roles", roles: ["approver"] } }] as const;
+  /** How many times a module holds some text. */
+  const count = (module: string, part: string): number => module.split(part).length - 1;
+  /** One handler's text: from where it opens to where the next one does. */
+  const handler = (module: string, name: string, next: string): string =>
+    module.slice(module.indexOf(`\n${name}: async (`), module.indexOf(`\n${next}: async (`));
+
+  it("writes the moves as a map of the schema's words, and where a record starts", () => {
+    const emitted = moved(plain);
+
+    expect(emitted).toContain('const STARTS_AS = "draft";');
+    expect(emitted).toContain(
+      '["draft", ["submitted"]],\n["submitted", ["approved", "rejected"]],\n["rejected", ["draft"]],\n]);',
+    );
+    // A word nothing follows is not there: asked of the map, it has no moves.
+    expect(emitted).not.toContain('["approved", [');
+    expect(emitted).toContain("const moves = MOVES_FROM.get(from) ?? [];");
+  });
+
+  it("looks a word up as text, so that a name every object has is a word like any other", () => {
+    const emitted = moved([
+      field("title", text),
+      stateOf(
+        "state",
+        ["__proto__", "constructor", "toString"],
+        [
+          { from: "__proto__", to: "constructor" },
+          { from: "constructor", to: "toString" },
+        ],
+      ),
+    ]);
+
+    expect(emitted).toContain("[]> = new Map<string, readonly (");
+    expect(emitted).toContain(
+      '["__proto__", ["constructor"]],\n["constructor", ["toString"]],\n]);',
+    );
+    // And never as a key of an object, where `__proto__` is no key at all
+    // and `toString` is found on every object.
+    expect(emitted).not.toMatch(/\{\s*(?:"__proto__"|__proto__|constructor|"constructor"):\s*\[/);
+    expect(emitted).toContain('const STARTS_AS = "__proto__";');
+  });
+
+  it("asks a create and each row of a file where a record starts", () => {
+    const emitted = moved(plain);
+
+    expect(count(emitted, "[...unstorable(parsed.data), ...unstarted(parsed.data)]")).toBe(2);
+    expect(emitted).toContain(
+      '[{ path: "status", message: "A new record starts as \\"draft\\"" }]',
+    );
+    // Only where a record is made.
+    expect(moved(plain, undefined, { operations: ["list", "read", "update"] })).not.toContain(
+      "unstarted",
+    );
+  });
+
+  it("asks a replace and a revise whether the change is a move, of the record as it is held", () => {
+    const emitted = moved(plain);
+
+    expect(count(emitted, "const stopped = unmoved(current, parsed.data);")).toBe(2);
+    expect(handler(emitted, "update", "revise")).toContain("unmoved(current, parsed.data)");
+    expect(handler(emitted, "revise", "remove")).toContain("unmoved(current, parsed.data)");
+    // Only where a record is changed.
+    expect(moved(plain, undefined, { operations: ["list", "read", "create"] })).not.toContain(
+      "unmoved",
+    );
+  });
+
+  it("has no replace that is shown nothing, with a version named or without", () => {
+    // What a resource with no moves does with a PUT that names no version.
+    expect(handlers([field("title", text)])).toContain("await repository.update(id, parsed.data)");
+    expect(moved(plain)).not.toContain("repository.update(");
+    expect(handler(moved(plain), "update", "revise")).toContain(
+      "await repository.revise(id, async (current) => {",
+    );
+  });
+
+  it("asks the move after the version and the body, and before what storage cannot hold", () => {
+    const revise = handler(moved(plain), "revise", "remove");
+    const at = (part: string): number => revise.indexOf(part);
+
+    expect(at("if (ifMatch !== undefined && !matches(ifMatch, current))")).toBeGreaterThan(-1);
+    expect(at("if (ifMatch !== undefined && !matches(ifMatch, current))")).toBeLessThan(
+      at("claimInputSchema.safeParseAsync("),
+    );
+    expect(at("claimInputSchema.safeParseAsync(")).toBeLessThan(
+      at("unmoved(current, parsed.data)"),
+    );
+    expect(at("unmoved(current, parsed.data)")).toBeLessThan(
+      at("const refused = unstorable(parsed.data);"),
+    );
+  });
+
+  it("asks a listed move who may make it, by the word moved to, and only after it was found to be listed", () => {
+    const emitted = moved(plain, guarded(approvers));
+    const unmoved = emitted.slice(emitted.indexOf("const unmoved = ("));
+
+    expect(emitted).toContain('["approved", ["approver"]],\n]);');
+    expect(count(emitted, "const stopped = unmoved(current, parsed.data, caller);")).toBe(2);
+    expect(unmoved.indexOf("if (!moves.includes(to))")).toBeGreaterThan(-1);
+    expect(unmoved.indexOf("if (!moves.includes(to))")).toBeLessThan(
+      unmoved.indexOf("const grant = MOVE_MAY.get(to);"),
+    );
+    expect(unmoved).toContain("return grant === undefined ? undefined : refusal(caller, grant);");
+  });
+
+  it("declares no table of grants where the config names none, and hands the question no caller", () => {
+    const emitted = moved(plain, guarded([]));
+
+    expect(emitted).not.toContain("MOVE_MAY");
+    expect(count(emitted, "const stopped = unmoved(current, parsed.data);")).toBe(2);
+  });
+
+  it("can answer 403 where only a move asks a role", () => {
+    // Every operation is open to whoever is signed in, so without the move
+    // nothing here would ever answer that somebody may not.
+    expect(moved(plain, guarded([]))).not.toContain("status: 403");
+    expect(moved(plain, guarded(approvers))).toContain(
+      'const FORBIDDEN: ClaimAnswer = { status: 403, body: { error: "forbidden" } };',
+    );
+  });
+
+  it("says the 409 in the type of what a route may answer, with the field and its words", () => {
+    expect(moved(plain)).toContain(
+      '| Readonly<{ error: "not_a_move"; field: "status"; from: string; moves: readonly ("draft" | "submitted" | "approved" | "rejected")[] }>',
+    );
+  });
+
+  it("writes nothing of moves for a resource whose schema lists none", () => {
+    const { moves: _moves, ...unmoving } = status;
+    const emitted = moved([field("title", text), unmoving]);
+
+    expect(
+      [
+        "unmoved",
+        "unstarted",
+        "STARTS_AS",
+        "MOVES_FROM",
+        "MOVE_MAY",
+        "not_a_move",
+        "stateOf",
+      ].filter((name) => emitted.includes(name)),
+    ).toEqual([]);
+    // And is the module it was: the keyword is the only thing that asks.
+    expect(emitted).toContain("await repository.update(id, parsed.data)");
+  });
+
+  it("is TypeScript a compiler reads, with a guard and without", () => {
+    const unread = [moved(plain), moved(plain, guarded(approvers))].flatMap((module) => {
+      const source = ts.createSourceFile("handlers.ts", module, ts.ScriptTarget.ES2022, true);
+
+      return (
+        (source as unknown as Readonly<{ parseDiagnostics: readonly ts.Diagnostic[] }>)
+          .parseDiagnostics ?? []
+      ).map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
+    });
+
+    expect(unread).toEqual([]);
+  });
+});

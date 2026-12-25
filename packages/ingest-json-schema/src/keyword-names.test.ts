@@ -335,7 +335,7 @@ describe("the keywords of formation's own", () => {
         agentId: { ...key, "x-formation-references": "Agent", "x-formation-on-delete": "cascade" },
       }),
       [
-        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references", "x-formation-caller". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
+        'schema/keyword-unknown: "x-formation-refrences" of "customerId" is not a keyword formation has. It has "x-formation-references", "x-formation-caller", "x-formation-moves". One it does not know is refused and not passed over, because a hint that is misspelt would otherwise do nothing and say nothing.',
         'schema/keyword-unknown: "x-formation-on-delete" of "agentId" is not a keyword formation has.',
       ],
     );
@@ -475,9 +475,9 @@ describe("the keywords of formation's own", () => {
       ]);
     });
 
-    it("refuses a misspelling of the keyword, and names both there are", () => {
+    it("refuses a misspelling of the keyword, and names the ones there are", () => {
       refusedAs(object({ author: { type: "string", "x-formation-callers": "creator" } }), [
-        'schema/keyword-unknown: "x-formation-callers" of "author" is not a keyword formation has. It has "x-formation-references", "x-formation-caller".',
+        'schema/keyword-unknown: "x-formation-callers" of "author" is not a keyword formation has. It has "x-formation-references", "x-formation-caller", "x-formation-moves".',
       ]);
     });
 
@@ -494,6 +494,164 @@ describe("the keywords of formation's own", () => {
       refusedAs(object({ author: { type: "string", "x-formation-caller": `creator${HIDDEN}` } }), [
         'schema/hidden-character: The value "creator<U+200B>" of "x-formation-caller" of "author" holds a character',
       ]);
+    });
+  });
+
+  describe("the moves of a field that is a record's state", () => {
+    const words = { enum: ["draft", "submitted", "approved", "rejected"], default: "draft" };
+    const stated = {
+      ...words,
+      "x-formation-moves": {
+        draft: ["submitted"],
+        submitted: ["approved", "rejected"],
+        rejected: ["draft"],
+      },
+    };
+    const movesIn = (document: unknown) => {
+      const read = fromJsonSchema(document);
+
+      return read.kind === "ok"
+        ? read.value.fields.map((field) => [field.path.join("."), field.moves])
+        : read.diagnostics.map((entry) => entry.code);
+    };
+
+    it("is read as a list of pairs, in the order written, and of nothing that does not say it", () => {
+      expect(movesIn(object({ status: stated, note: { type: "string" } }))).toEqual([
+        [
+          "status",
+          [
+            { from: "draft", to: "submitted" },
+            { from: "submitted", to: "approved" },
+            { from: "submitted", to: "rejected" },
+            { from: "rejected", to: "draft" },
+          ],
+        ],
+        ["note", undefined],
+      ]);
+    });
+
+    it("is there and empty where the keyword lists no move, which is a rule too", () => {
+      expect(
+        movesIn(
+          object({
+            none: { ...words, "x-formation-moves": {} },
+            emptied: { ...words, "x-formation-moves": { draft: [] } },
+          }),
+        ),
+      ).toEqual([
+        ["none", []],
+        ["emptied", []],
+      ]);
+    });
+
+    it("reads the words every object has as words, from a document as JSON gives it", () => {
+      // An object literal written here would be given a prototype by
+      // `__proto__`, and hold no such key: a parsed document holds it as its
+      // own, which is what a schema file is.
+      const document: unknown = JSON.parse(
+        '{"title":"Thing","type":"object","properties":{"status":{"enum":["__proto__","constructor","toString"],"default":"__proto__","x-formation-moves":{"__proto__":["constructor"],"constructor":["toString"],"toString":["__proto__"]}}}}',
+      );
+
+      expect(movesIn(document)).toEqual([
+        [
+          "status",
+          [
+            { from: "__proto__", to: "constructor" },
+            { from: "constructor", to: "toString" },
+            { from: "toString", to: "__proto__" },
+          ],
+        ],
+      ]);
+    });
+
+    it("is read of a field that is one by reference or joined from one", () => {
+      expect(
+        movesIn(
+          object(
+            {
+              byReference: { $ref: "#/$defs/Status" },
+              joined: { allOf: [{ $ref: "#/$defs/Status" }], description: "Where it is." },
+              twice: { $ref: "#/$defs/Status", "x-formation-moves": stated["x-formation-moves"] },
+            },
+            { $defs: { Status: stated } },
+          ),
+        ).map(([name, moves]) => [name, Array.isArray(moves) ? moves.length : moves]),
+      ).toEqual([
+        ["byReference", 4],
+        ["joined", 4],
+        ["twice", 4],
+      ]);
+    });
+
+    it.each([
+      ["draft", '"draft"'],
+      [true, "true"],
+      [3, "3"],
+      [null, "null"],
+      [[["draft", "submitted"]], '[["draft","submitted"]]'],
+    ])("refuses %j, which is not an object of words", (said, shown) => {
+      refusedAs(object({ status: { ...words, "x-formation-moves": said } }), [
+        `schema/keyword-unusable: "x-formation-moves" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here it is ${shown}.`,
+      ]);
+    });
+
+    it("refuses a word that is not followed by a list of text, and names each", () => {
+      // One word where a list should be, read as nothing, would be a move its
+      // author believes is the only one, and every move would be refused.
+      refusedAs(
+        object({
+          status: {
+            ...words,
+            "x-formation-moves": { draft: "submitted", submitted: ["approved", 3], rejected: [] },
+          },
+        }),
+        [
+          'schema/keyword-unusable: "x-formation-moves" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here "draft", "submitted" are not followed by a list of text. A word that nothing may follow is left out, or given an empty list.',
+        ],
+      );
+    });
+
+    it("refuses it said of a list's items, of the schema, or of one alternative of several", () => {
+      refusedAs(object({ steps: { type: "array", items: stated } }), [
+        'schema/keyword-unusable: "x-formation-moves" is said of a field, a property of the schema, and here it is said of something inside "steps" (a list\'s items, say). Nothing is generated from it there: a list is stored whole and taken whole from whoever sends it, so no item of it is held to the word it was before. Take the keyword off, or make the field one word of a closed set.',
+      ]);
+      refusedAs(object({ status: words }, { "x-formation-moves": {} }), [
+        'schema/keyword-unusable: "x-formation-moves" is said of a field, a property of the schema, and here it is said of the schema itself. Nothing is generated from it there: the schema is the whole record, and nothing says which of its fields is meant. Put the keyword on that field.',
+      ]);
+      refusedAs(object({ status: { oneOf: [stated, { type: "integer" }] } }), [
+        'schema/keyword-unusable: "x-formation-moves" is said of a field, a property of the schema, and here it is said of one of several alternatives of "status".',
+      ]);
+    });
+
+    it("refuses two statements of it that differ", () => {
+      refusedAs(
+        object(
+          { status: { $ref: "#/$defs/Status", "x-formation-moves": { draft: ["approved"] } } },
+          { $defs: { Status: stated } },
+        ),
+        [
+          'schema/keyword-unusable: Not generated: the schema states "x-formation-moves" for it more than once, differently, and a keyword of formation\'s own says one thing of a field.',
+        ],
+      );
+    });
+
+    it("refuses a character nobody can see in a word moved from or a word moved to", () => {
+      // Left unasked, each would be refused further on as no word of the
+      // field, beside an enum that shows the same letters.
+      refusedAs(
+        object({
+          status: { ...words, "x-formation-moves": { [`draft${HIDDEN}`]: ["submitted"] } },
+        }),
+        [
+          'schema/hidden-character: The word "draft<U+200B>" in "x-formation-moves" of "status" holds a character',
+        ],
+      );
+      refusedAs(
+        object({ status: { ...words, "x-formation-moves": { draft: [`submitted${HIDDEN}`] } } }),
+        [
+          'schema/hidden-character: The word "submitted<U+200B>" in "x-formation-moves" of "status" holds a character',
+        ],
+      );
     });
   });
 

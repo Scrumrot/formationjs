@@ -13,6 +13,16 @@ import {
   taskRefused,
   taskInputSchema,
 } from "./resources/tasks";
+import type { ExpenseRepository } from "./resources/expenses";
+import {
+  createMemoryExpenseRepository,
+  createPostgresExpenseRepository,
+  createExpenseRoutes,
+  expenseOpenApi,
+  expenseExample,
+  expenseRefused,
+  expenseInputSchema,
+} from "./resources/expenses";
 import type { SqlClient } from "./resources/tasks";
 import { createGraphRoutes } from "./graphql/routes";
 import { createRoutesForTools } from "./mcp/routes";
@@ -20,22 +30,25 @@ import { createRoutesForTools } from "./mcp/routes";
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
   tasks: TaskRepository;
+  expenses: ExpenseRepository;
 }>;
 
 /** Storage that lives in memory: for tests, and for a first run with no database. */
 export const memoryRepositories = (): Repositories => ({
   tasks: createMemoryTaskRepository(),
+  expenses: createMemoryExpenseRepository(),
 });
 
 /** Storage in Postgres, through any client with a `query` method. */
 export const postgresRepositories = (client: SqlClient): Repositories => ({
   tasks: createPostgresTaskRepository(client),
+  expenses: createPostgresExpenseRepository(client),
 });
 
 export type { SqlClient };
 
 /** The path each resource is mounted under, in the order they are mounted. */
-export const resources = ["tasks"] as const;
+export const resources = ["tasks", "expenses"] as const;
 
 /**
  * The resources that can be listed: a GET at such a resource's own path
@@ -43,7 +56,7 @@ export const resources = ["tasks"] as const;
  * like the rest and is not in here, so whatever walks every collection (a
  * test of the whole app, an index page) reads this list, not `resources`.
  */
-export const listable: readonly (typeof resources)[number][] = ["tasks"];
+export const listable: readonly (typeof resources)[number][] = ["tasks", "expenses"];
 
 /**
  * What it takes to write to a resource, for a test that knows none of them.
@@ -89,6 +102,14 @@ export const examples: readonly ResourceExample[] = [
     bodies: taskExample,
     refused: taskRefused,
     accepted: (body) => taskInputSchema.parseAsync(body),
+  },
+  {
+    resource: "expenses",
+    key: "id",
+    operations: ["list", "read", "create", "update", "delete"],
+    bodies: expenseExample,
+    refused: expenseRefused,
+    accepted: (body) => expenseInputSchema.parseAsync(body),
   },
 ];
 
@@ -176,13 +197,20 @@ export const grants: Readonly<
     update: "signed-in",
     delete: "signed-in",
   },
+  expenses: {
+    list: "signed-in",
+    read: "signed-in",
+    create: "signed-in",
+    update: "signed-in",
+    delete: "signed-in",
+  },
 };
 
 /**
  * Every role those rules name, each once. A test that should be let through
  * everywhere calls as someone who holds all of them.
  */
-export const roles: readonly string[] = [];
+export const roles: readonly string[] = ["approver"];
 
 /** What a resource's `records` may state a rule for: `update` and `delete` each in place of `write`. */
 export type RecordRule = "read" | "write" | "update" | "delete";
@@ -200,7 +228,48 @@ export type RecordRule = "read" | "write" | "update" | "delete";
  */
 export const records: Readonly<
   Partial<Record<(typeof resources)[number], Readonly<Partial<Record<RecordRule, string>>>>>
-> = {};
+> = {
+  expenses: {
+    read: "all",
+    write: "claimants",
+  },
+};
+
+/**
+ * The resources with a field that is a record's state, each with the moves its
+ * schema lists under `x-formation-moves`: the field, the word a record starts
+ * as, every word of it, and the words that may follow each. A word that is
+ * not under `follows` has no move out of it. A create stores `start` and no
+ * other word, and a write changes the word only by a move that is here.
+ *
+ * `may` is who may make a move besides whoever may update the record, as
+ * formation.config.json says under `moves`, by the word moved to. A word
+ * that is not there asks nothing more.
+ */
+export const moves: readonly Readonly<{
+  resource: (typeof resources)[number];
+  field: string;
+  start: string;
+  words: readonly string[];
+  follows: readonly Readonly<{ from: string; to: readonly string[] }>[];
+  may: readonly Readonly<{ to: string; grant: AccessGrant }>[];
+}>[] = [
+  {
+    resource: "expenses",
+    field: "status",
+    start: "draft",
+    words: ["draft", "submitted", "approved", "rejected"],
+    follows: [
+      { from: "draft", to: ["submitted"] },
+      { from: "submitted", to: ["approved", "rejected"] },
+      { from: "rejected", to: ["draft"] },
+    ],
+    may: [
+      { to: "approved", grant: ["approver"] },
+      { to: "rejected", grant: ["approver"] },
+    ],
+  },
+];
 
 /**
  * Every caller is nobody: what the app goes by when it is not told how to find
@@ -343,7 +412,7 @@ type Described = Readonly<{
  * they are, not as they were when something was last generated.
  */
 export const openApi = (info: ApiInfo) => {
-  const parts: readonly Described[] = [taskOpenApi("/tasks")];
+  const parts: readonly Described[] = [taskOpenApi("/tasks"), expenseOpenApi("/expenses")];
 
   return {
     openapi: "3.1.0",
@@ -554,6 +623,7 @@ export const createApp = (
   );
   app.get("/openapi.json", (c) => c.json(openApi(info)));
   app.route("/tasks", createTaskRoutes(repositories.tasks, identify, audit));
+  app.route("/expenses", createExpenseRoutes(repositories.expenses, identify, audit));
   app.route("/graphql", createGraphRoutes(repositories, identify, audit));
   app.route("/mcp", createRoutesForTools(repositories, info, identify, audit));
 

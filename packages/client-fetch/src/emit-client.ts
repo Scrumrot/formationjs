@@ -18,6 +18,7 @@ import {
   CSV_LIMIT,
   CSV_MEDIA_TYPE,
   MAX_CSV_BYTES,
+  inComment,
   namesCaller,
   nounOf,
   tells,
@@ -209,6 +210,26 @@ const isOurs = ({ routes }: ClientAdapterInput): boolean => routes === undefined
 const tellsReferrer = (input: ClientAdapterInput): boolean =>
   isOurs(input) && supports(input.resource, "delete") && input.resource.referencedBy.length > 0;
 
+/**
+ * The moves a write can be told it is not one of: formation's own routes, of
+ * a resource that has a field with moves and can be updated. An API that is
+ * not its has its own word for that, if it has one.
+ */
+const movesTold = (input: ClientAdapterInput): Resource["moves"] =>
+  isOurs(input) && supports(input.resource, "update") ? input.resource.moves : undefined;
+
+/** The words of a state, as a TypeScript type: each as text. */
+const wordsType = (moves: NonNullable<Resource["moves"]>): string =>
+  moves.words.map((word) => tsString(word)).join(" | ");
+
+/**
+ * What a write that is no move is told, as a type: the field, the word the
+ * record holds, and the words that may follow it. `from` is any text, since a
+ * record may hold a word the schema does not know.
+ */
+const notAMoveType = (moves: NonNullable<Resource["moves"]>): string =>
+  `Readonly<{ kind: "not_a_move"; field: ${tsString(moves.field)}; from: string; moves: readonly (${wordsType(moves)})[] }>`;
+
 /** What can point at a record, as the type of what a refused remove says does. */
 const referrerType = (resource: Resource): string =>
   resource.referencedBy
@@ -342,6 +363,12 @@ const repliesOf = (
   // What a write that was held to a version can be told: the record is not the
   // one that was read, or it was written to every time this was about to write.
   const held = isOurs(input) ? [bare("conflict"), bare("changed")] : [];
+  const moves = movesTold(input);
+  // A write that would move the record's state where it may not go. With the
+  // words that may follow the one held, written out here as what points at a
+  // record is: this is all of the type there is.
+  const unmoved: readonly Reply[] =
+    moves === undefined ? [] : [{ kind: "not_a_move", type: notAMoveType(moves) }];
 
   return {
     list: {
@@ -378,6 +405,7 @@ const repliesOf = (
         invalid,
         tooLarge,
         bare("not_found"),
+        ...unmoved,
         // An API with rules of its own can refuse a replace by them.
         ...(isOurs(input) ? held : [bare("conflict")]),
       ],
@@ -404,6 +432,7 @@ const repliesOf = (
         invalid,
         tooLarge,
         bare("not_found"),
+        ...unmoved,
         // The record was written to every time the routes were about to write:
         // nothing was written, and the same call can be made again.
         ...held,
@@ -754,6 +783,7 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
           page: server.names.pageType,
           issue: server.names.issueType,
         });
+  const moves = movesTold(input);
 
   return [
     helper("UNDECODED", [
@@ -928,6 +958,41 @@ const readers = (input: ClientAdapterInput, names: ClientNames): readonly Helper
       "};",
       "",
     ]),
+    ...(moves === undefined
+      ? []
+      : [
+          helper("STATE_WORDS", [
+            `/** The words \`${inComment(moves.field)}\` may hold: what a word a 409 names is held to. */`,
+            `const STATE_WORDS: readonly string[] = [${moves.words.map((word) => tsString(word)).join(", ")}];`,
+            "",
+          ]),
+          helper("notAMoveIn", [
+            "/**",
+            " * What a 409 says of a write that is no move, or `UNDECODED` when the body is",
+            " * not exactly that: a 409 is also a record written to while a write was on",
+            " * its way, and whatever stands in front of the routes can answer one too.",
+            " *",
+            " * Nothing of the body is handed on as it came. The reply is made here, of",
+            " * the field this client was generated for and of words that are the",
+            " * schema's: a body that names any other is not the routes' own.",
+            " */",
+            `const notAMoveIn = async (response: Response): Promise<${notAMoveType(moves)} | typeof UNDECODED> => {`,
+            "const value = await decode(response);",
+            "",
+            `if (!isObject(value) || value["error"] !== "not_a_move" || value["field"] !== ${tsString(moves.field)}) return UNDECODED;`,
+            "",
+            `const from = value["from"];`,
+            `const listed: unknown = value["moves"];`,
+            "",
+            `return typeof from === "string" &&`,
+            "Array.isArray(listed) &&",
+            `listed.every((word) => typeof word === "string" && STATE_WORDS.includes(word))`,
+            `? { kind: "not_a_move", field: ${tsString(moves.field)}, from, moves: typed<readonly (${wordsType(moves)})[]>([...listed]) }`,
+            ": UNDECODED;",
+            "};",
+            "",
+          ]),
+        ]),
     helper("isIssue", [
       "const isIssue = (value: unknown): boolean =>",
       `  isObject(value) && typeof value["path"] === "string" && typeof value["message"] === "string";`,
@@ -1047,6 +1112,21 @@ const referencedReply: readonly string[] = [
   "}",
 ];
 
+/**
+ * A write's 409 where a field of the record is its state. Two things are then
+ * said with that status, as a remove's two are, and only the body tells them
+ * apart: the routes' own `not_a_move`, and anything else, which is the record
+ * written to while the write was on its way.
+ */
+const notAMoveReply: readonly string[] = [
+  "if (reply.response.status === 409) {",
+  "const unmoved = await notAMoveIn(reply.response);",
+  "",
+  `return unmoved === UNDECODED ? { kind: "conflict" } : unmoved;`,
+  "}",
+  CHANGED_REPLY,
+];
+
 const bodyReplies: readonly string[] = [
   `if (reply.response.status === 413) return { kind: "too_large" };`,
   ...invalidReply,
@@ -1073,10 +1153,15 @@ type Asked = "nothing" | "identity" | "role";
  */
 const asked = (server: ServerBinding, operation: Operation): Asked => {
   const grant = server.guard?.access[operation];
+  // A move of a record's state may ask for roles of its own, of an update
+  // that whoever is signed in may send: `forbids` in the handlers.
+  const byMove =
+    operation === "update" &&
+    (server.guard?.moves ?? []).some((move) => move.grant.kind === "roles");
 
   return server.guard === undefined || grant?.kind === "anyone"
     ? "nothing"
-    : grant?.kind === "signed-in" && !namesCaller(server.kept)[operation]
+    : grant?.kind === "signed-in" && !namesCaller(server.kept)[operation] && !byMove
       ? "identity"
       : "role";
 };
@@ -1224,7 +1309,9 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       ...refusalReplies(server, "update"),
       ...bodyReplies,
       `if (reply.response.status === 404) return { kind: "not_found" };`,
-      ...heldReplies,
+      // In place of the 409 that is taken by its status alone, where a field
+      // of the record is its state: that one is read.
+      ...(movesTold(input) === undefined ? heldReplies : notAMoveReply),
       "if (reply.response.status !== 200) return unexpected(reply.response);",
       "",
       "const record = await recordIn(reply.response);",
@@ -1242,7 +1329,7 @@ const ownMethods = (input: ClientAdapterInput): Readonly<Record<Operation, reado
       ...refusalReplies(server, "update"),
       ...bodyReplies,
       `if (reply.response.status === 404) return { kind: "not_found" };`,
-      ...heldReplies,
+      ...(movesTold(input) === undefined ? heldReplies : notAMoveReply),
       "if (reply.response.status !== 200) return unexpected(reply.response);",
       "",
       "const record = await recordIn(reply.response);",

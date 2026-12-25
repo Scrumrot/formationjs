@@ -51,6 +51,24 @@ describe("what a save came to, as a form's outcome", () => {
     );
   });
 
+  it("has a sentence of its own for a write that is no move of the record's state, after what is said of the record", () => {
+    const moved = {
+      ...UPDATE,
+      others: ["invalid", "not_found", "not_a_move", "conflict", "changed", "unexpected"],
+    };
+    const said = emitted({ create: CREATE, update: moved });
+
+    expect(said).toContain(
+      '  not_a_move: "That purchase order cannot go from the state it is in to the one asked for, so nothing was saved.",',
+    );
+    // Not the fallback, which is for a kind nobody wrote a sentence for.
+    expect(said).not.toContain('The request ended with \\"not_a_move\\"');
+    expect(said.indexOf("  changed: ")).toBeLessThan(said.indexOf("  not_a_move: "));
+    expect(said.indexOf("  not_a_move: ")).toBeLessThan(said.indexOf("  too_large: "));
+    // And a client that cannot be told it is said nothing of it.
+    expect(emitted({ create: CREATE, update: UPDATE })).not.toContain("not_a_move");
+  });
+
   it("asks nothing about issues of a client that has none to give", () =>
     expect(emitted({ create: { ...CREATE, others: ["unreachable"] } })).not.toContain("issues"));
 });

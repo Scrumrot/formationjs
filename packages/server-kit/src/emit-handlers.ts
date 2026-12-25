@@ -35,6 +35,7 @@ import {
   holdsNull,
   inputFields,
   isRead,
+  movesFrom,
   narrowsList,
   ownOrderFields,
   placeHeldFields,
@@ -76,6 +77,7 @@ import {
   namesCaller,
   ownHolds,
   replaces,
+  inComment,
   ruleInWords,
 } from "./records.js";
 import {
@@ -308,7 +310,12 @@ const checksKey = (resource: Resource): boolean =>
  * someone it could identify.
  */
 export const forbids = (guard: Guard | undefined): boolean =>
-  guard !== undefined && Object.values(guard.access).some((grant) => grant.kind === "roles");
+  guard !== undefined &&
+  // A move of a record's state is asked for roles as an operation is, by the
+  // same function and with the same answer.
+  [...Object.values(guard.access), ...(guard.moves ?? []).map((move) => move.grant)].some(
+    (grant) => grant.kind === "roles",
+  );
 
 /**
  * Whether anything the handlers do can answer 403: a role somebody lacks
@@ -377,6 +384,14 @@ const problemType = (
       : []),
     ...(addressesOne(resource) ? [`Readonly<{ error: "not_found" }>`] : []),
     ...(conflicts(resource) ? [`Readonly<{ error: "conflict" }>`] : []),
+    // A third thing a 409 can say, of a write that would move a record's
+    // state where it may not go: which field, the word held, and the words
+    // that may follow it.
+    ...(moved(resource) === undefined
+      ? []
+      : [
+          `Readonly<{ error: "${NOT_A_MOVE}"; field: ${tsString(moved(resource)?.field ?? "")}; from: string; moves: readonly (${wordsType(resource)})[] }>`,
+        ]),
     ...(pinned(resource) ? [`Readonly<{ error: "referenced"; by: ${names.referrerType} }>`] : []),
     ...(conditional(resource) ? [`Readonly<{ error: "changed" }>`] : []),
     ...(follows(resource) ? followProblems : []),
@@ -389,6 +404,230 @@ const problemType = (
   ";",
   "",
 ];
+
+// ---- A record's state, and the moves between its words ----------------------------
+//
+// What the handlers do about a field whose schema says which of its words may
+// follow which (`Resource.moves`). Two rules, each asked in every way a record
+// is written. A create stores the word a record starts as: asked of a create's
+// body and of every row of a file. And a write changes the word only by a
+// move the schema lists: asked of the record as it is held, inside the change
+// a repository is handed, so a replace and a revise are both asked and a
+// record moved while a write was deciding is asked about again.
+
+/** What the body of a 409 says of a write that is no move the schema lists. */
+export const NOT_A_MOVE = "not_a_move";
+
+/** The moves a resource's updates are held to, or nothing where it has none or nothing updates it. */
+const moved = (resource: Resource): Resource["moves"] =>
+  supports(resource, "update") ? resource.moves : undefined;
+
+/** The moves a resource's creates are held to the start of, or nothing. */
+const started = (resource: Resource): Resource["moves"] =>
+  supports(resource, "create") ? resource.moves : undefined;
+
+/** The words of a resource's state, as a TypeScript type: each as text. */
+const wordsType = (resource: Resource): string =>
+  (resource.moves?.words ?? []).map((word) => tsString(word)).join(" | ");
+
+/**
+ * The grants a move is asked for besides the one for an update: those the
+ * config states that ask anything. One open to anyone asks nothing, and is
+ * left out of what is generated as a word with no grant is.
+ */
+const moveGrants = (resource: Resource, guard: Guard | undefined): NonNullable<Guard["moves"]> =>
+  moved(resource) === undefined
+    ? []
+    : (guard?.moves ?? []).filter((move) => move.grant.kind !== "anyone");
+
+/** What a create is told that names any word but the one a record starts as. */
+const startsAs = (start: string): string => `A new record starts as "${start}"`;
+
+/**
+ * What the handlers module declares for a record's state: the word one starts
+ * as, the moves, and the two questions asked of a write. Each only where an
+ * operation asks it.
+ */
+const moving = (
+  resource: Resource,
+  names: ServerNames,
+  guard: Guard | undefined,
+): readonly string[] => {
+  const moves = resource.moves;
+
+  if (moves === undefined || (started(resource) === undefined && moved(resource) === undefined)) {
+    return [];
+  }
+
+  const noun = nounOf(resource);
+  const field = moves.field;
+  const words = wordsType(resource);
+  // What holds a word of the field: a record, or a body the validator has
+  // passed. Written out where it is used and not given a name: a type's name
+  // is one a resource could have had (`RESERVED_NAMES`), and each constant
+  // here has an underscore in it for the same reason.
+  const holding = `Readonly<{ ${keyText(field)}?: ${words} | undefined }>`;
+  const grants = moveGrants(resource, guard);
+  const leaving = moves.words.filter((word) => movesFrom(moves, word).length > 0);
+
+  return [
+    "/**",
+    ` * The word ${article(noun)} ${noun} starts as, in \`${inComment(field)}\`: the default its schema states. A create`,
+    " * stores this word and no other, and so does every row of a file.",
+    " */",
+    `const STARTS_AS = ${tsString(moves.start)};`,
+    "",
+    "/**",
+    ` * The word a record holds, or a body the validator has passed. The word ${article(noun)} ${noun}`,
+    " * starts as where there is none: a record that lacks the field is one the",
+    " * validator fills in at its next write, with that word.",
+    " */",
+    `const stateOf = (held: ${holding}): ${words} => ${access("held", field)} ?? STARTS_AS;`,
+    "",
+    ...(started(resource) === undefined
+      ? []
+      : [
+          "/**",
+          " * What is wrong with a body that would start a record anywhere else. A record",
+          " * gets to any other word by the moves below, from here.",
+          " */",
+          `const unstarted = (input: ${holding}): readonly ${names.issueType}[] =>`,
+          "  stateOf(input) === STARTS_AS",
+          "    ? []",
+          `    : [{ path: ${tsString(field)}, message: ${tsString(startsAs(moves.start))} }];`,
+          "",
+        ]),
+    ...(moved(resource) === undefined
+      ? []
+      : [
+          "/**",
+          ` * The words that may follow each word of \`${inComment(field)}\`, as the schema lists them under`,
+          " * `x-formation-moves`. A word that is not here has no move out of it: one the",
+          " * schema lists nothing after, and one the schema does not know (written by",
+          " * SQL, or from before the schema changed).",
+          " *",
+          " * A map and not an object. The words are the schema's own, and a word may be",
+          " * a name every object has (`constructor`), which a map looks up as text.",
+          " */",
+          `const MOVES_FROM: ReadonlyMap<string, readonly (${words})[]> = new Map<string, readonly (${words})[]>([`,
+          ...leaving.map(
+            (word) =>
+              `[${tsString(word)}, [${movesFrom(moves, word)
+                .map((to) => tsString(to))
+                .join(", ")}]],`,
+          ),
+          "]);",
+          "",
+          ...(grants.length === 0
+            ? []
+            : [
+                "/**",
+                ` * Who may move ${article(noun)} ${noun} to a word, as formation.config.json says under \`moves\`:`,
+                " * asked besides `MAY.update`, of a move the schema lists, by the word moved",
+                " * to. A word that is not here asks nothing more. It is generated from that",
+                " * file, so a grant is changed there and not here.",
+                " */",
+                `const MOVE_MAY: ReadonlyMap<string, ${moveGrantType(guard)}> = new Map<string, ${moveGrantType(guard)}>([`,
+                ...grants.map((move) => `[${tsString(move.to)}, ${grantText(move.grant)}],`),
+                "]);",
+                "",
+              ]),
+          "/**",
+          " * What a write is refused with that would change the word a record holds, or",
+          " * `undefined` when it may go on. Asked of the record as it is held, inside",
+          " * the change a repository is handed, so it is asked again of a record that",
+          " * was written to in between.",
+          " *",
+          " * A write that leaves the word as it is is no move. One to a word the schema",
+          " * does not list after the word held is a 409 that names the words that are",
+          " * listed, whoever asks: the list is in the schema, which is no secret.",
+          ...(grants.length === 0
+            ? []
+            : [
+                " * Only a move that is listed is then asked who may make it, and is refused",
+                " * as an operation is: 401, or 403.",
+              ]),
+          " */",
+          `const unmoved = (${[`current: ${holding}`, `input: ${holding}`, ...(grants.length === 0 ? [] : [`caller: ${CALLER_TYPE}`])].join(", ")}): ${names.answerType} | undefined => {`,
+          "const from = stateOf(current);",
+          "const to = stateOf(input);",
+          "",
+          "if (from === to) return undefined;",
+          "",
+          "const moves = MOVES_FROM.get(from) ?? [];",
+          "",
+          ...(grants.length === 0
+            ? [
+                "return moves.includes(to)",
+                "  ? undefined",
+                `  : { status: 409, body: { error: "${NOT_A_MOVE}", field: ${tsString(field)}, from, moves } };`,
+              ]
+            : [
+                "if (!moves.includes(to))",
+                `  return { status: 409, body: { error: "${NOT_A_MOVE}", field: ${tsString(field)}, from, moves } };`,
+                "",
+                "const grant = MOVE_MAY.get(to);",
+                "",
+                "return grant === undefined ? undefined : refusal(caller, grant);",
+              ]),
+          "};",
+          "",
+        ]),
+  ];
+};
+
+/** How the table of who may make a move types a grant: by the kinds of grant there are. */
+const moveGrantType = (guard: Guard | undefined): string =>
+  forbids(guard) ? `"signed-in" | readonly string[]` : `"signed-in"`;
+
+/**
+ * The lines of a `change` that ask whether the write is a move there is, once
+ * `parsed.data` is what would be written: after whose the record is and after
+ * its version, so a caller who is not given the record, or who wrote for a
+ * record that has since changed, learns nothing of its state from a 409.
+ */
+const movingOn = (resource: Resource, guard: Guard | undefined): readonly string[] =>
+  moved(resource) === undefined
+    ? []
+    : [
+        "// Then the move: the word held and the word that would be written.",
+        `const stopped = unmoved(current, parsed.data${moveGrants(resource, guard).length === 0 ? "" : ", caller"});`,
+        "",
+        `if (stopped !== undefined) return { kind: "refuse", refusal: stopped };`,
+        "",
+      ];
+
+/** The paragraph of the handlers' own comment that says what a record's state is held to. */
+const movesInWords = (resource: Resource, guard: Guard | undefined): readonly string[] => {
+  const moves = resource.moves;
+
+  return moves === undefined || (started(resource) === undefined && moved(resource) === undefined)
+    ? []
+    : [
+        " *",
+        ` * \`${inComment(moves.field)}\` is a record's state, with the moves its schema lists (\`x-formation-moves\`).`,
+        ...(started(resource) === undefined
+          ? []
+          : [
+              ` * A create stores ${inComment(tsString(moves.start))}, the word a record starts as, and one that names`,
+              " * another is a 422 at that field. So is such a row of a file.",
+            ]),
+        ...(moved(resource) === undefined
+          ? []
+          : [
+              " * A write that would change the word to one that does not follow it is a 409",
+              ` * that names the words that do (\`${NOT_A_MOVE}\`), with nothing written. It is`,
+              " * asked of the record as it is held, after whose the record is and after its",
+              " * version, and a write that leaves the word as it is is always let through.",
+              ...(moveGrants(resource, guard).length === 0
+                ? []
+                : [
+                    " * A move that is listed is then asked who may make it (`MOVE_MAY`), and is",
+                    " * refused as an operation is.",
+                  ]),
+            ]),
+      ];
+};
 
 /**
  * The statuses that carry a problem and nothing else, for the operations this
@@ -2787,8 +3026,12 @@ const readBody: readonly string[] = [
  * what the validator returned, and before the repository, because nothing
  * here may be found out once a record is stored.
  */
-const refuse = (resource: Resource, withKey: boolean): readonly string[] => [
-  `const refused = ${storageChecks(resource, withKey)};`,
+const refuse = (
+  resource: Resource,
+  withKey: boolean,
+  more: readonly string[] = [],
+): readonly string[] => [
+  `const refused = ${storageChecks(resource, withKey, more)};`,
   "",
   "if (refused.length > 0) return rejected(refused);",
   "",
@@ -3228,6 +3471,14 @@ const refusedAs = (resource: Resource): string => {
 };
 
 /**
+ * What a create asks of its body besides what storage asks: that it starts a
+ * record where one starts, where the resource has a state. Asked of a row of
+ * a file as well, which is a create that does not go through the handler.
+ */
+const startChecks = (resource: Resource): readonly string[] =>
+  started(resource) === undefined ? [] : ["unstarted(parsed.data)"];
+
+/**
  * A file of records taken in: read, each row made the body of a create, and
  * each such body held to everything a create's body is held to, by the same
  * lines. Then every record is stored or none is, by the repository.
@@ -3299,7 +3550,7 @@ const importing = (
         "const input = withCaller(parsed.data, subject);",
       ]
     : []),
-  `const refused = ${storageChecks(resource, true, mostNamed(resource, kept) === undefined ? [] : ["overfull(input)"])};`,
+  `const refused = ${storageChecks(resource, true, [...(mostNamed(resource, kept) === undefined ? [] : ["overfull(input)"]), ...startChecks(resource)])};`,
   "",
   "return refused.length > 0",
   "? { issues: refused.map((issue) => ({ row: row.row, ...issue })) }",
@@ -3427,6 +3678,7 @@ const bodies = (
   names: ServerNames,
   guarded: boolean,
   kept: Kept | undefined,
+  guard: Guard | undefined,
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
     `list: async (${taking(guarded, ["url", "accept"])}) => {`,
@@ -3525,12 +3777,12 @@ const bodies = (
           "// After the validator, so what is stored is still held to what the list may",
           "// hold, and before the repository, which is told nothing it has to check.",
           "const input = withCaller(parsed.data, subject);",
-          `const refused = ${storageChecks(resource, true, mostNamed(resource, kept) === undefined ? [] : ["overfull(input)"])};`,
+          `const refused = ${storageChecks(resource, true, [...(mostNamed(resource, kept) === undefined ? [] : ["overfull(input)"]), ...startChecks(resource)])};`,
           "",
           "if (refused.length > 0) return rejected(refused);",
           "",
         ]
-      : refuse(resource, true)),
+      : refuse(resource, true, startChecks(resource))),
     `const result = await repository.create(${who(asksWho(kept).create)}${joins(resource, kept) ? "input" : "parsed.data"});`,
     "",
     ...(dangles(resource)
@@ -3583,7 +3835,7 @@ const bodies = (
     // The key came from the URL, so it addressed something: only the body's
     // values are left to check.
     ...refuse(resource, false),
-    ...(replaces(kept)
+    ...(replaces(kept, resource)
       ? [
           "// Told which record it may write over, a replace is a revise of every field:",
           "// the repository shows it the record as it is held, and writes over that one",
@@ -3618,6 +3870,7 @@ const bodies = (
           ...theirs(kept?.update, "writableBy"),
           `if (ifMatch !== undefined && !matches(ifMatch, current)) return { kind: "refuse", refusal: CHANGED };`,
           "",
+          ...movingOn(resource, guard),
           ...staying(kept),
           `return { kind: "write", input: parsed.data };`,
           "}),",
@@ -3651,6 +3904,7 @@ const bodies = (
     "",
     `if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };`,
     "",
+    ...movingOn(resource, guard),
     ...staying(kept),
     `const refused = ${unheld(resource)};`,
     "",
@@ -3863,7 +4117,7 @@ export const emitHandlers = (
   const kept = guarded ? scoped : undefined;
   const records = putsOnRecord(resource, audited);
   const signature = signatures(names, guarded, (operation) => onRecord(operation, audited));
-  const body = bodies(resource, names, guarded, kept);
+  const body = bodies(resource, names, guarded, kept, guard);
   const modelTypes = [
     // A list answered as CSV writes records, and names their type to. So does
     // what says whose a record is to change.
@@ -3936,6 +4190,7 @@ export const emitHandlers = (
           " * A caller who may not is told nothing else about the request or the record.",
         ]),
     ...(kept === undefined || !forbidsByRecord(kept) ? [] : keptInWords(resource, kept)),
+    ...movesInWords(resource, guard),
     ...(!records
       ? []
       : keepsReads(audited)
@@ -4032,6 +4287,7 @@ export const emitHandlers = (
     ...(guard === undefined ? [] : guarding(resource, names, guard, kept)),
     ...helpers(resource, names),
     ...(guard === undefined ? [] : keeping(resource, names, kept)),
+    ...moving(resource, names, guard),
     ...(follows(resource) ? followHelpers(resource, names, guard, kept, audited) : []),
     ...(records
       ? [

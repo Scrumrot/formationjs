@@ -1,6 +1,6 @@
 import { isIdentifier, jsonText, tsString } from "@formationjs/core";
 import type { Audited, Grant } from "@formationjs/resource";
-import { isGuarded, operations, recordRules, rolesNamed } from "@formationjs/resource";
+import { isGuarded, movesFrom, operations, recordRules, rolesNamed } from "@formationjs/resource";
 
 import type { AppComposer, Mounted } from "./adapters.js";
 import { arrivedType } from "./emit-arrival.js";
@@ -303,6 +303,69 @@ const grantText = (grant: Grant): string =>
     : tsString(grant.kind);
 
 /**
+ * The moves of each resource that has a field with them, published: only in
+ * a project where some resource has, so that every other project's app module
+ * is the one written before there were any, to the character. Whatever reads
+ * it (a project's own tests) asks first whether it is there.
+ *
+ * Lists all the way down, and no object keyed by a word. The words are a
+ * schema author's, and one may be a name every object has.
+ */
+const published = (mounted: readonly Mounted[]): readonly string[] => {
+  const moving = mounted.flatMap((entry) =>
+    entry.moves === undefined ? [] : [{ slug: entry.slug, ...entry.moves }],
+  );
+  const list = (words: readonly string[]): string =>
+    `[${words.map((word) => tsString(word)).join(", ")}]`;
+
+  return moving.length === 0
+    ? []
+    : [
+        "/**",
+        " * The resources with a field that is a record's state, each with the moves its",
+        " * schema lists under `x-formation-moves`: the field, the word a record starts",
+        " * as, every word of it, and the words that may follow each. A word that is",
+        " * not under `follows` has no move out of it. A create stores `start` and no",
+        " * other word, and a write changes the word only by a move that is here.",
+        " *",
+        " * `may` is who may make a move besides whoever may update the record, as",
+        " * formation.config.json says under `moves`, by the word moved to. A word",
+        " * that is not there asks nothing more.",
+        " */",
+        "export const moves: readonly Readonly<{",
+        "  resource: (typeof resources)[number];",
+        "  field: string;",
+        "  start: string;",
+        "  words: readonly string[];",
+        "  follows: readonly Readonly<{ from: string; to: readonly string[] }>[];",
+        "  may: readonly Readonly<{ to: string; grant: AccessGrant }>[];",
+        "}>[] = [",
+        ...moving.flatMap((entry) => [
+          "{",
+          `resource: ${tsString(entry.slug)},`,
+          `field: ${tsString(entry.field)},`,
+          `start: ${tsString(entry.start)},`,
+          `words: ${list(entry.words)},`,
+          "follows: [",
+          ...entry.words.flatMap((word) => {
+            const to = movesFrom(entry, word);
+
+            return to.length === 0 ? [] : [`{ from: ${tsString(word)}, to: ${list(to)} },`];
+          }),
+          "],",
+          "may: [",
+          ...entry.may.map(
+            (move) => `{ to: ${tsString(move.to)}, grant: ${grantText(move.grant)} },`,
+          ),
+          "],",
+          "},",
+        ]),
+        "];",
+        "",
+      ];
+};
+
+/**
  * Who is calling, as this module declares it, and what the project's config
  * says about it, published. The two types are spelt as every guarded
  * resource's handlers module spells them, so the app's one `identify` is what
@@ -374,7 +437,11 @@ const identity = (mounted: readonly Mounted[], auth: string | undefined): readon
   " */",
   `export const roles: readonly string[] = [${[
     ...new Set(
-      mounted.flatMap((entry) => (entry.access === undefined ? [] : rolesNamed(entry.access))),
+      mounted.flatMap((entry) =>
+        // With the roles a move of a record's state is open to, where the
+        // config names any: someone let through everywhere holds those too.
+        entry.access === undefined ? [] : rolesNamed(entry.access, entry.moves?.may ?? []),
+      ),
     ),
   ]
     .sort()
@@ -416,6 +483,7 @@ const identity = (mounted: readonly Mounted[], auth: string | undefined): readon
   }),
   "};",
   "",
+  ...published(mounted),
   // Wherever `createApp` reads its `identify`: for a guarded route, or to
   // answer who is calling.
   ...(auth !== undefined || mounted.some(guarded)

@@ -1026,3 +1026,38 @@ describe("the statement that stores a file of records", () => {
     );
   });
 });
+
+describe("a resource whose state has moves", () => {
+  // Whether a write is a move is asked of the word the record holds. So no
+  // statement here puts a body over a record that nothing was shown: the
+  // replace is a revise, which reads the record under a lock and writes it
+  // with its version named (server-kit's `replaces`). That it holds against a
+  // real Postgres, with two moves of one record at once, is asserted in
+  // `examples/golden-api/src/moved.test.ts`.
+  const status: FieldNode = {
+    ...field("status", {
+      kind: "enum",
+      options: ["draft", "submitted", "approved"].map((value) => ({ value, label: value })),
+    }),
+    defaultValue: "draft",
+  };
+  const moves = [
+    { from: "draft", to: "submitted" },
+    { from: "submitted", to: "approved" },
+  ];
+
+  it("has no statement and no method that replaces a record unseen", () => {
+    const source = repository([field("title", text), { ...status, moves }]);
+
+    expect(source).not.toContain("const UPDATE =");
+    expect(source).not.toContain("update: async (");
+    expect(source).toContain("revise: async <Refusal>(");
+  });
+
+  it("has both for the same fields with no moves", () => {
+    const source = repository([field("title", text), status]);
+
+    expect(source).toContain("const UPDATE =");
+    expect(source).toContain("update: async (id, input)");
+  });
+});

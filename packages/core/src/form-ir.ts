@@ -169,6 +169,22 @@ export type FieldCaller = "creator";
 /** Every word `x-formation-caller` may hold, as a message lists them. */
 export const FIELD_CALLERS: readonly FieldCaller[] = ["creator"];
 
+/**
+ * One move a field's value may make: from one word of its closed set to
+ * another (`x-formation-moves`).
+ *
+ * A schema writes the moves as an object, each word with the words that may
+ * follow it. Here they are a list of pairs and never that object, because the
+ * words are the schema author's and `__proto__`, `constructor` and
+ * `toString` are legal words of an enum: an object keyed by them is one
+ * whose lookups can meet `Object.prototype`, and nothing that reads a list
+ * can.
+ *
+ * Carried as written, in the order written. Whether the words are words of
+ * the field at all is asked where a resource is read.
+ */
+export type FieldMove = Readonly<{ from: string; to: string }>;
+
 export type FieldNode = Readonly<{
   /**
    * Path as segments, never a joined string. `address.street` vs
@@ -244,6 +260,17 @@ export type FieldNode = Readonly<{
    * the schema draws the control its shape asks for.
    */
   caller?: FieldCaller;
+  /**
+   * The field is a record's state, and these are the moves between its words
+   * (`x-formation-moves` in JSON Schema and OpenAPI, and the same key in a
+   * Zod `.meta()`). Present and empty where the schema says the keyword and
+   * lists no move: a record then never leaves the word it starts as, which is
+   * a rule too. Carried as written. What it takes of the field (a closed set
+   * of text with a default, one of the record's own) is decided where a
+   * resource is read, and a form generated straight from the schema draws the
+   * control its shape asks for.
+   */
+  moves?: readonly FieldMove[];
   shape: FieldShape;
 }>;
 

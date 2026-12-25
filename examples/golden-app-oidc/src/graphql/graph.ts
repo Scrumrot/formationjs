@@ -38,6 +38,7 @@ import type {
 
 import type { Arrived, Audit, AuditEntry, Caller, Repositories } from "../app";
 import { createTaskHandlers } from "../resources/tasks/handlers";
+import { createExpenseHandlers } from "../resources/expenses/handlers";
 import { schemaText } from "./schema";
 
 /**
@@ -236,8 +237,8 @@ const written = (value: unknown): string => {
 const RULES = [...specifiedRules, NoSchemaIntrospectionCustomRule];
 
 /** The resources a record can be read of, and those that can be listed, by their key in `Repositories`. */
-type Readable = "tasks";
-type Listable = "tasks";
+type Readable = "tasks" | "expenses";
+type Listable = "tasks" | "expenses";
 
 /** A field of `Query`: which handler it asks, of which resource, and the type of the record. */
 type Root =
@@ -252,6 +253,8 @@ type Follow = Readonly<{ by: string; of: Readable; type: string }>;
 const ROOTS: ReadonlyMap<string, Root> = new Map<string, Root>([
   ["task", { operation: "read", of: "tasks", type: "Task" }],
   ["tasks", { operation: "list", of: "tasks", type: "Task" }],
+  ["expense", { operation: "read", of: "expenses", type: "Expense" }],
+  ["expenses", { operation: "list", of: "expenses", type: "Expense" }],
 ]);
 
 // By the type the field is in, and then by its name.
@@ -267,6 +270,7 @@ const FOLLOWS: ReadonlyMap<string, ReadonlyMap<string, Follow>> = new Map<
 const SERVED: Readonly<Record<Readable | Listable, Readonly<{ slug: string; guarded: boolean }>>> =
   {
     tasks: { slug: "tasks", guarded: true },
+    expenses: { slug: "expenses", guarded: true },
   };
 
 /** What a handler answered, as much of it as is read here. */
@@ -1314,6 +1318,7 @@ const errorOf = (error: GraphQLError): GraphError => ({
 export const createGraph = (repositories: Repositories, audit?: Audit) => {
   const handlers = {
     tasks: createTaskHandlers(repositories.tasks, audit),
+    expenses: createExpenseHandlers(repositories.expenses, audit),
   };
   // One record of each resource that has a `read`, asked of the handler its
   // route asks, with what the route hands it.
@@ -1321,6 +1326,7 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
     Record<Readable, (key: string, caller: Caller, arrived: Arrived) => Promise<Answered>>
   > = {
     tasks: (key, caller, arrived) => handlers.tasks.read(caller, key, arrived),
+    expenses: (key, caller, arrived) => handlers.expenses.read(caller, key, arrived),
   };
   // A page of each resource that has a `list`. The query is handed over as the
   // address a route would have been asked at, and `Accept` as not sent: JSON.
@@ -1329,6 +1335,8 @@ export const createGraph = (repositories: Repositories, audit?: Audit) => {
   > = {
     tasks: (query, caller, arrived) =>
       handlers.tasks.list(caller, `/?${query}`, undefined, arrived),
+    expenses: (query, caller, arrived) =>
+      handlers.expenses.list(caller, `/?${query}`, undefined, arrived),
   };
 
   return async (request: GraphRequest): Promise<GraphAnswer> => {

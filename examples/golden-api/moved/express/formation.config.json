@@ -1,0 +1,39 @@
+{
+  "server": {
+    "api": "express",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "openapi": "/openapi.json"
+  },
+  "resources": [
+    {
+      "schema": "../schemas/claim.json",
+      "access": {
+        "read": "signed-in",
+        "write": "signed-in"
+      },
+      "records": {
+        "read": "all",
+        "update": "owner",
+        "delete": "all"
+      },
+      "moves": {
+        "approved": ["approver"],
+        "rejected": ["approver"]
+      }
+    },
+    {
+      "schema": "../schemas/permit.json",
+      "key": "code",
+      "access": {
+        "read": "anyone",
+        "write": ["clerk", "officer"]
+      },
+      "moves": {
+        "granted": ["officer"],
+        "revoked": "signed-in"
+      }
+    }
+  ]
+}

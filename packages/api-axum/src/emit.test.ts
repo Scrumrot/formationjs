@@ -1114,6 +1114,43 @@ describe("what is refused, and said", () => {
     ]);
   });
 
+  // Until the Rust handlers hold a write to them. Written without them, the
+  // service would take any word over any other under a schema that lists the
+  // moves, which is worse than not being written.
+  it("refuses a resource whose schema gives a field moves", () => {
+    const status = (moves: FieldNode["moves"]): FieldNode => ({
+      ...field("status", options("draft", "submitted", "approved")),
+      defaultValue: "draft",
+      ...(moves === undefined ? {} : { moves }),
+    });
+    const output = emit([
+      field("title", text),
+      status([
+        { from: "draft", to: "submitted" },
+        { from: "submitted", to: "approved" },
+      ]),
+    ]);
+
+    expect(output.files).toEqual([]);
+    expect(errorsOf(output)).toEqual([
+      'The axum target cannot yet generate a resource whose state has moves: "status" of "Order" says which of its words may follow which ("x-formation-moves"), and a Rust service would store any word over any other. The moves are held by a TypeScript API (hono, express, fastify) and not yet by a Rust one: take the keyword out, or generate this project with a TypeScript API.',
+    ]);
+    // A field that lists no move at all is still one that says no word may
+    // follow another, and is refused as one that lists some.
+    expect(emit([field("title", text), status([])]).files).toEqual([]);
+    // And the same field with no keyword is written as it always was.
+    expect(errorsOf(emit([field("title", text), status(undefined)]))).toEqual([]);
+    // Whatever the resource can be asked to do: a create starts a record
+    // where one starts, which a Rust create would not hold to either.
+    expect(
+      errorsOf(
+        emit([field("title", text), status([{ from: "draft", to: "submitted" }])], {
+          operations: ["list", "read", "create"],
+        }),
+      ),
+    ).toHaveLength(1);
+  });
+
   it("refuses a union rather than hold it as something it is not", () => {
     const output = emit([field("payment", { kind: "union", variants: [text, whole] })]);
 

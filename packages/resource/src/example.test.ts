@@ -1008,3 +1008,52 @@ describe("an example of a record that is for the callers a list names", () => {
     ]);
   });
 });
+
+describe("an example of a record whose state has moves", () => {
+  // A create stores the word a record starts as and no other, and a replace
+  // that names another word is a move. A project's tests create the example,
+  // replace it and put it back, knowing nothing of the moves.
+  const words: FieldShape = {
+    kind: "enum",
+    options: ["draft", "submitted", "approved"].map((value) => ({ value, label: value })),
+  };
+  const status = (extra: Partial<FieldNode> = {}): FieldNode => ({
+    ...field("status", words),
+    defaultValue: "submitted",
+    moves: [{ from: "submitted", to: "approved" }],
+    ...extra,
+  });
+  const { moves: _moves, ...plain } = status();
+
+  it("starts where a record starts, in the body that creates and the one that replaces", () => {
+    const bodies = bodiesOf([field("title", text), status()]);
+
+    expect([bodies.create["status"], bodies.replace["status"]]).toEqual(["submitted", "submitted"]);
+    // The rest still differs wherever the schema allows two values.
+    expect(bodies.create["title"]).not.toEqual(bodies.replace["title"]);
+  });
+
+  it("is as it always was for the same field with no moves: two words", () => {
+    const bodies = bodiesOf([field("title", text), plain]);
+
+    expect(bodies.create["status"]).not.toEqual(bodies.replace["status"]);
+  });
+
+  it("holds the starting word where the field may be left out and would not have been made up", () => {
+    const bodies = bodiesOf([field("title", text), status({ optional: true })]);
+
+    expect([bodies.create["status"], bodies.replace["status"]]).toEqual(["submitted", "submitted"]);
+  });
+
+  it("changes that one field of an example the schema states, which the routes would refuse as written", () => {
+    const bodies = bodiesOf([field("title", text), status()], {}, [
+      { title: "A claim", status: "approved" },
+      { title: "Another", status: "draft" },
+    ]);
+
+    expect(bodies).toEqual({
+      create: { title: "A claim", status: "submitted" },
+      replace: { title: "Another", status: "submitted" },
+    });
+  });
+});

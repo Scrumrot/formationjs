@@ -341,3 +341,109 @@ describe("which caller the server writes into a field of a Zod schema", () => {
       );
     }));
 });
+
+describe("the moves of a field of a Zod schema that is a record's state", () => {
+  const claim = (moves: string, field = "status"): string =>
+    [
+      'import { z } from "zod";',
+      "",
+      `const MOVES = ${moves};`,
+      "",
+      "export const Claim = z.object({",
+      "  title: z.string().min(1),",
+      // Said after the default, which is the order a person writes the two in.
+      `  ${field}: z.enum(["draft", "submitted", "approved"]).default("draft").meta({ "x-formation-moves": MOVES }),`,
+      // And before it.
+      `  other: z.enum(["draft", "submitted", "approved"]).meta({ "x-formation-moves": MOVES }).default("draft"),`,
+      "});",
+      "",
+    ].join("\n");
+
+  it("is read from its metadata, said before the default or after it", () =>
+    inScratch(
+      "moves",
+      claim('{ draft: ["submitted"], submitted: ["approved", "draft"] }'),
+      async (file) => {
+        const read = await fromZodModule(file);
+
+        if (read.kind === "failed") {
+          throw new Error(read.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+        }
+
+        const expected = [
+          { from: "draft", to: "submitted" },
+          { from: "submitted", to: "approved" },
+          { from: "submitted", to: "draft" },
+        ];
+        const status = fieldOf(read.value.form, "status");
+
+        expect(status.moves).toEqual(expected);
+        expect(fieldOf(read.value.form, "other").moves).toEqual(expected);
+        // What a resource asks of such a field: a closed set of text that a
+        // record always holds, with a default that is one of its words.
+        expect(status).toMatchObject({
+          optional: true,
+          requiredInOutput: true,
+          nullable: false,
+          defaultValue: "draft",
+          shape: { kind: "enum" },
+        });
+        expect("moves" in fieldOf(read.value.form, "title")).toBe(false);
+      },
+    ));
+
+  it("is refused where it is not an object of words, as it is in a document", () =>
+    inScratch("moves", claim('["draft", "submitted"]'), async (file) => {
+      const read = await fromZodModule(file);
+
+      expect(read.kind).toBe("failed");
+      expect(read.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
+        "schema/keyword-unusable",
+        "schema/keyword-unusable",
+      ]);
+      expect(read.diagnostics[0]?.message).toBe(
+        '"x-formation-moves" says which word of a field may follow which, as an object: each word with the list of the words that may follow it ({ "draft": ["submitted"], "submitted": ["approved", "rejected"] }), and here it is ["draft","submitted"].',
+      );
+    }));
+});
+
+// Zod describes `.catch()` by writing the caught value over `default`. A
+// default is what a missing value becomes, and with `.default()` inside the
+// catch that is not the caught value. The reading matters most for a record's
+// state, whose default is the word every record starts as: read from the
+// catch, records would start at the word a broken value falls back to.
+describe("the default of a field of a Zod schema that catches", () => {
+  const caught = [
+    'import { z } from "zod";',
+    "",
+    "export const Claim = z.object({",
+    "  title: z.string().min(1),",
+    '  both: z.enum(["draft", "submitted", "void"]).default("draft").catch("void"),',
+    '  said: z.enum(["draft", "submitted", "void"]).default("draft").catch("void").meta({ "x-formation-moves": { draft: ["submitted"] } }),',
+    '  alone: z.enum(["draft", "submitted", "void"]).catch("void"),',
+    '  outside: z.enum(["draft", "submitted", "void"]).catch("void").default("draft"),',
+    '  absent: z.string().optional().catch("fallback"),',
+    "});",
+    "",
+  ].join("\n");
+
+  it("is what the validator fills a missing value with, not what it falls back to", () =>
+    inScratch("caught", caught, async (file) => {
+      const read = await fromZodModule(file);
+
+      if (read.kind === "failed") {
+        throw new Error(read.diagnostics.map((diagnostic) => diagnostic.message).join("; "));
+      }
+
+      const stated = (name: string): unknown => fieldOf(read.value.form, name).defaultValue;
+
+      expect(stated("both")).toBe("draft");
+      expect(stated("said")).toBe("draft");
+      expect(fieldOf(read.value.form, "said").moves).toEqual([{ from: "draft", to: "submitted" }]);
+      // Nothing else fills it, so the caught value is what a missing one becomes.
+      expect(stated("alone")).toBe("void");
+      expect(stated("outside")).toBe("draft");
+      // A missing value is allowed and stays missing: nothing is filled in.
+      expect(stated("absent")).toBeUndefined();
+    }));
+});

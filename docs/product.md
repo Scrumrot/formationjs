@@ -1768,12 +1768,60 @@ tools` (`scripts/mcp-in-app.ts`, and nine faults planted for it in
   authorization, sessions, streams and resumption, resources, prompts, completions and
   logging.
 
-- **A record's states, and the moves between them.** A field of a closed set of words
-  (`draft`, `submitted`, `approved`) with a keyword that says which word may follow which,
-  and who may make the move. The server refuses a move that is not listed with a `409`
-  that names the moves there are. The record's page draws a button for each move the
-  caller may make and no other. Most apps write this by hand, in the page and in the
-  service, and the two drift.
+- **A record's states, and the moves between them.** Built from 0.8.0 for the service,
+  the client and the project's tests, with a TypeScript API. Most apps write this by
+  hand, in the page and in the service, and the two drift.
+
+  A field of a closed set of words with a default (`draft`, `submitted`, `approved`) takes
+  a keyword, `"x-formation-moves"`, that says which word may follow which. The keyword
+  says which moves there are and nothing of who may make them. That is the config's:
+  `"moves"` on the resource, a grant by the word moved to, asked besides the update's.
+
+  A create stores the word a record starts as, and one that names another is a `422` at
+  the field: from a body, from each row of a file, and from an agent's tool. A replace
+  and a revise change the word only by a listed move, and any other is a `409` that
+  names the field, the word held and the words that may follow it. Where a resource has
+  moves, a `PUT` is always shown the stored record. The order inside a change is whose
+  the record is, the version, the body, the move, the rest, so a caller the record is
+  not theirs to change learns nothing from a `409`, and a write that loses a race is
+  asked again. A `PUT` checks its body and what storage could not hold before it asks
+  for the record, as it always did, so of that order it asks whose, the version and the
+  move inside the change. A listed move its caller may not make is a `401` or a `403`, asked only
+  after the move was found to be listed. The client answers `not_a_move` from `update`
+  and `revise`, read narrowly from the body, and the form says one sentence for it. The
+  OpenAPI document describes both bodies of the `409`. The app module publishes the
+  table (`moves`), and a created project's tests are made of it.
+
+  Held by `examples/golden-api/src/moved.test.ts` (four projects: the three TypeScript
+  frameworks in memory and Hono in Postgres, with a rule about whose a record is and
+  grants on moves, and one that asks nobody anything; every row above, the order, a
+  write that loses a race, a stored word the schema does not know, the three names every
+  object has as states, the client's reply to each body and to hostile ones, and real
+  answers held to the description), by the emitters' tests, by `laws/moving.test.ts`
+  (resources made at random and any sequence of writes: no record's history is anything
+  but a path through the moves) and `laws/injection.test.ts` (words, and a field's name,
+  that end a string or a comment: no file that names them calls anything they say), and
+  by the journey of `examples/golden-app-oidc`, whose
+  expense has a state (seven faults planted for it in `scripts/golden-app.mjs`: the move
+  not asked of a `PATCH`, of a `PUT`, the start not asked of a create, of a file, the
+  grant not asked, the move asked before whose the record is, and a move allowed from a
+  word one walk from the start does not pass).
+
+  Known and not closed:
+  - The moves hold one field and not the record. Whoever may update a record may change
+    its other fields in any state, so `approved` does not close a record.
+  - A grant is by the word moved to, and not by the pair of words.
+  - One field with moves a resource.
+  - The generated form still offers every word of the field, and learns that a move is
+    none when the service refuses it.
+  - `"moves"` in `formation.config.json` has no control in the form generated from the
+    config's own schema: it is an object keyed by an author's words, which that form
+    cannot draw.
+
+  Not built: the record's page drawing a button for each move its caller may make and no
+  other, Rust (`"api": "axum"` refuses a resource whose schema lists moves), and moves
+  through GraphQL or an agent's tools, which do not write a record that exists.
+
 - **What is sensitive, said in the schema.** One keyword on a field. What follows is the
   same everywhere: the value is not written to a log, it is left out of an export unless
   the export asks for it by name, it is not a column of a list or something a list can be

@@ -6,6 +6,7 @@ import type {
   AccessReading,
   AccessRules,
   Grant,
+  MoveGrants,
   RecordRules,
   RecordsReading,
   RecordsStated,
@@ -16,9 +17,12 @@ import {
   NO_ONE,
   closedWhereUnstated,
   isGuarded,
+  moveGrant,
   readAccess,
+  readMoves,
   readRecords,
   resolveAccess,
+  resolveMoves,
   resolveRecords,
   rolesNamed,
 } from "./access.js";
@@ -1309,5 +1313,240 @@ describe("resolveRecords", () => {
       ["anonymous", "read"],
       ["key-tells", "read"],
     ]);
+  });
+});
+
+describe("who may make a move of a record's state", () => {
+  const claim = (
+    moves: readonly Readonly<{ from: string; to: string }>[] = [
+      { from: "draft", to: "submitted" },
+      { from: "submitted", to: "approved" },
+      { from: "submitted", to: "rejected" },
+    ],
+    operationsOf: readonly Operation[] = operations,
+  ): Resource => {
+    const read = resourceFromForm(
+      {
+        name: "Claim",
+        diagnostics: [],
+        fields: [
+          {
+            path: ["status"],
+            label: "Status",
+            optional: false,
+            nullable: false,
+            defaultValue: "draft",
+            moves,
+            shape: {
+              kind: "enum",
+              options: ["draft", "submitted", "approved", "rejected"].map((value) => ({
+                value,
+                label: value,
+              })),
+            },
+          },
+        ],
+      },
+      { operations: operationsOf },
+    );
+
+    if (read.kind === "failed") throw new Error(read.diagnostics[0]?.message);
+
+    return read.value;
+  };
+  const signedIn: Access = { update: { kind: "signed-in" } };
+  const problems = (reading: ReturnType<typeof readMoves> | ReturnType<typeof resolveMoves>) =>
+    reading.kind === "unreadable" || reading.kind === "refused"
+      ? reading.problems.map((problem) => problem.message)
+      : [];
+
+  it("reads a grant for a word, as access writes one, into a list and never an object", () => {
+    expect(
+      readMoves({ approved: ["approver"], rejected: "signed-in", submitted: "anyone" }),
+    ).toEqual({
+      kind: "read",
+      rules: [
+        { to: "approved", grant: ["approver"] },
+        { to: "rejected", grant: "signed-in" },
+        { to: "submitted", grant: "anyone" },
+      ],
+    });
+    expect(readMoves({})).toEqual({ kind: "read", rules: [] });
+  });
+
+  it("reads the words every object has as words, from a config as JSON gives it", () => {
+    const stated: unknown = JSON.parse('{"__proto__":["a"],"constructor":"signed-in"}');
+
+    expect(readMoves(stated)).toEqual({
+      kind: "read",
+      rules: [
+        { to: "__proto__", grant: ["a"] },
+        { to: "constructor", grant: "signed-in" },
+      ],
+    });
+  });
+
+  it.each([[null], ["signed-in"], [["approver"]], [3]])(
+    "refuses %j, which is not an object of grants",
+    (value) => {
+      expect(problems(readMoves(value))).toEqual([
+        '"moves" must be an object of grants by the word a record is moved to, such as { "approved": ["approver"] }: each "anyone", "signed-in" or a list of role names.',
+      ]);
+    },
+  );
+
+  it("refuses a grant that is not a grant, in the words access refuses one", () => {
+    expect(
+      problems(readMoves({ approved: "approver", rejected: [], submitted: 3, draft: ["a", "a"] })),
+    ).toEqual([
+      '"approved" is "approver", which is neither "anyone" nor "signed-in". A role is written in a list: ["approver"].',
+      '"rejected" lists no roles, so nobody could do it. Name a role, or take the move out of "x-formation-moves" in the schema, where nobody is to make it.',
+      '"submitted" must be "anyone", "signed-in" or a list of role names.',
+      '"draft" lists the role "a" more than once.',
+    ]);
+  });
+
+  it("resolves each grant, for the words a move leads to", () => {
+    expect(
+      resolveMoves(
+        [
+          { to: "approved", grant: ["approver"] },
+          { to: "submitted", grant: "signed-in" },
+        ],
+        claim(),
+        signedIn,
+      ),
+    ).toEqual({
+      kind: "resolved",
+      moves: [
+        { to: "approved", grant: { kind: "roles", roles: ["approver"] } },
+        { to: "submitted", grant: { kind: "signed-in" } },
+      ],
+    });
+    expect(resolveMoves([], claim(), signedIn)).toEqual({ kind: "resolved", moves: [] });
+  });
+
+  it("refuses a word no move leads to, and tells one that is no word from one nothing lists", () => {
+    expect(
+      problems(
+        resolveMoves(
+          [
+            { to: "draft", grant: "signed-in" },
+            { to: "archived", grant: ["approver"] },
+          ],
+          claim(),
+          signedIn,
+        ),
+      ),
+    ).toEqual([
+      '"moves" names "draft", and no move of "status" leads to it: no word lists it under "x-formation-moves" in the schema. Nobody would ever be asked. Known: "submitted", "approved", "rejected".',
+      '"moves" names "archived", which is not a word of "status". A grant is written for the word a record is moved to. Known: "submitted", "approved", "rejected".',
+    ]);
+  });
+
+  it("says there is no word to write a grant for, where the schema lists no move at all", () => {
+    // `"x-formation-moves": {}` is a rule: no word follows any other.
+    expect(
+      problems(
+        resolveMoves(
+          [
+            { to: "approved", grant: ["approver"] },
+            { to: "archived", grant: ["approver"] },
+          ],
+          claim([]),
+          signedIn,
+        ),
+      ),
+    ).toEqual([
+      '"moves" names "approved", and no move of "status" leads to it: no word lists it under "x-formation-moves" in the schema. Nobody would ever be asked. The schema lists no move of "status" at all, so there is no word to write a grant for: take "moves" out.',
+      '"moves" names "archived", which is not a word of "status". A grant is written for the word a record is moved to. The schema lists no move of "status" at all, so there is no word to write a grant for: take "moves" out.',
+    ]);
+  });
+
+  it("refuses the key beside a resource whose schema gives no field moves", () => {
+    const plain = resourceFromForm({
+      name: "Note",
+      diagnostics: [],
+      fields: [
+        {
+          path: ["text"],
+          label: "Text",
+          optional: false,
+          nullable: false,
+          shape: { kind: "string" },
+        },
+      ],
+    });
+
+    if (plain.kind === "failed") throw new Error("not a resource");
+
+    expect(problems(resolveMoves([], plain.value, signedIn))).toEqual([
+      '"moves" says who may move a Note to a word of its state, and its schema gives no field moves: none has "x-formation-moves". Add the keyword to the field that is the state, or take "moves" out.',
+    ]);
+  });
+
+  it("refuses it beside a resource nothing updates", () => {
+    expect(
+      problems(
+        resolveMoves(
+          [{ to: "approved", grant: ["approver"] }],
+          claim(undefined, ["list", "read", "create"]),
+          { create: { kind: "signed-in" } },
+        ),
+      ),
+    ).toEqual([
+      '"moves" says who may move a Claim to a word of "status", and Claim has no "update" operation, so no route moves one. Add "update" to its "operations", or take "moves" out.',
+    ]);
+  });
+
+  it("refuses a grant that asks who is calling where anyone may update", () => {
+    const open: Access = { read: { kind: "signed-in" }, update: { kind: "anyone" } };
+    const refused = [
+      '"moves" asks who is calling ("approved", "rejected"), and "access" opens "update" of Claim to "anyone": a move is an update, and one that anyone may send is sent with nothing to say who is calling. Open "update" to "signed-in" or to roles, or take the grant off the move.',
+    ];
+
+    // Another operation that asks does not make an update one that does.
+    expect(
+      problems(
+        resolveMoves(
+          [
+            { to: "approved", grant: ["approver"] },
+            { to: "rejected", grant: "signed-in" },
+            { to: "submitted", grant: "anyone" },
+          ],
+          claim(),
+          open,
+        ),
+      ),
+    ).toEqual(refused);
+    // A grant that asks nothing is kept by asking nobody.
+    expect(resolveMoves([{ to: "approved", grant: "anyone" }], claim(), open).kind).toBe(
+      "resolved",
+    );
+    // An update no rule states is one nobody is let through, which asks.
+    expect(resolveMoves([{ to: "approved", grant: ["approver"] }], claim(), {}).kind).toBe(
+      "resolved",
+    );
+  });
+
+  it("finds the grant of a word by going through the list, whatever the word", () => {
+    const grants: MoveGrants = [
+      { to: "constructor", grant: { kind: "roles", roles: ["a"] } },
+      { to: "approved", grant: { kind: "signed-in" } },
+    ];
+
+    expect(moveGrant(grants, "approved")).toEqual({ kind: "signed-in" });
+    expect(moveGrant(grants, "constructor")).toEqual({ kind: "roles", roles: ["a"] });
+    expect(moveGrant(grants, "toString")).toBeUndefined();
+    expect(moveGrant([], "constructor")).toBeUndefined();
+  });
+
+  it("counts the roles a move names among the roles the rules name", () => {
+    expect(
+      rolesNamed({ update: { kind: "roles", roles: ["editor"] } }, [
+        { to: "approved", grant: { kind: "roles", roles: ["approver", "editor"] } },
+        { to: "submitted", grant: { kind: "signed-in" } },
+      ]),
+    ).toEqual(["approver", "editor"]);
   });
 });

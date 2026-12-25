@@ -27,7 +27,13 @@ import {
   stateLibraryIds,
   uiLibraryIds,
 } from "@formationjs/registry";
-import { accessRules, readAccess, readRecords, recordRules } from "@formationjs/resource";
+import {
+  accessRules,
+  readAccess,
+  readMoves,
+  readRecords,
+  recordRules,
+} from "@formationjs/resource";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
@@ -119,11 +125,28 @@ describe("the config's schema: read by formation itself", () => {
     expect(read.kind).toBe("ok");
     // Who an operation is open to was the one key with no control: a grant is
     // a word or a list of roles, and the reader had no field for that.
+    // One key has none now. Who may make a move is an object whose keys are a
+    // schema's own words, which this file cannot list, and the reader has no
+    // field for an object of any keys: it says so, and a form made from this
+    // schema leaves the key to be written by hand. Named here, so that a
+    // second key with no control is not passed over with it.
+    const MAP = ["resources", "*", "moves"].join(".");
+
     expect(
       read.kind === "ok"
         ? collectBindings(read.value.fields).unbound.map((field) => field.path.join("."))
         : ["not read"],
-    ).toEqual([]);
+    ).toEqual([MAP]);
+    expect(
+      read.diagnostics
+        .filter((diagnostic) => (diagnostic.path ?? []).join(".") === MAP)
+        .map((diagnostic) => [diagnostic.code, diagnostic.message]),
+    ).toEqual([
+      [
+        "schema/unsupported-node",
+        "Not generated: the object declares no fixed properties (a record/map has no fields to bind).",
+      ],
+    ]);
     // What it still says is said of a grant's list: that no role is to be
     // there twice and none spelled as one of the two words, which are rules
     // no generated form checks. formation checks both when it reads the file.
@@ -135,13 +158,18 @@ describe("the config's schema: read by formation itself", () => {
     // passing over the key the day one is built.
     const unbuilt = dataLibraryIds.every((id) => dataLibraries[id].status !== "available");
 
-    expect([...new Set(read.diagnostics.map((diagnostic) => diagnostic.code))]).toEqual([
-      "schema/dialect-approximated",
-    ]);
+    expect([
+      ...new Set(
+        read.diagnostics
+          .filter((diagnostic) => (diagnostic.path ?? []).join(".") !== MAP)
+          .map((diagnostic) => diagnostic.code),
+      ),
+    ]).toEqual(["schema/dialect-approximated"]);
     expect(
       read.diagnostics
         .filter(
           (diagnostic) =>
+            (diagnostic.path ?? []).join(".") !== MAP &&
             !(diagnostic.path ?? []).includes("access") &&
             !(diagnostic.path ?? []).includes("layout") &&
             !(unbuilt && (diagnostic.path ?? []).join(".") === "web.data"),
@@ -316,6 +344,51 @@ describe("the config's schema: a rule is what readAccess reads", () => {
   });
 });
 
+describe("the config's schema: a grant on a move is what readMoves reads", () => {
+  const moves = section("resources").items?.properties?.["moves"] ?? {};
+  const readByFormation = (rules: unknown): boolean => readMoves(rules).kind === "read";
+  const readBySchema = (rules: unknown): boolean => faults(moves, rules).length === 0;
+
+  it.each([
+    ["anyone", "anyone"],
+    ["whoever is signed in", "signed-in"],
+    ["a role", ["approver"]],
+    ["two roles", ["approver", "admin"]],
+    ["a role written as a word", "approver"],
+    ["no roles", []],
+    ["a role twice", ["admin", "admin"]],
+    ["a word written as a role", ["anyone"]],
+    ["the other word written as a role", ["approver", "signed-in"]],
+    ["a role with no name", [""]],
+    ["a role that is a space", [" "]],
+    ["a number", 3],
+    ["a list of numbers", [3]],
+    ["nothing", null],
+    ["an object", { role: "admin" }],
+  ])("a grant that is %s", (_name, grant) => {
+    expect(readBySchema({ approved: grant })).toBe(readByFormation({ approved: grant }));
+  });
+
+  it("whatever word it is for: the words are a field's, and the schema is where they are known", () => {
+    const words = ["approved", "in review", "", "read", "constructor", "toString"];
+
+    expect(words.filter((word) => !readBySchema({ [word]: ["approver"] }))).toEqual([]);
+    expect(words.filter((word) => !readByFormation({ [word]: ["approver"] }))).toEqual([]);
+    // A word that is the name of what every object comes from, as a file has it.
+    const named: unknown = JSON.parse('{"__proto__":["approver"]}');
+    const misnamed: unknown = JSON.parse('{"__proto__":"approver"}');
+
+    expect([readBySchema(named), readByFormation(named)]).toEqual([true, true]);
+    expect([readBySchema(misnamed), readByFormation(misnamed)]).toEqual([false, false]);
+  });
+
+  it("none at all, and anything but an object", () => {
+    expect([readBySchema({}), readByFormation({})]).toEqual([true, true]);
+    expect(["signed-in", ["admin"], 3, null].filter(readBySchema)).toEqual([]);
+    expect(["signed-in", ["admin"], 3, null].filter(readByFormation)).toEqual([]);
+  });
+});
+
 describe("the config's schema: a record rule is what readRecords reads", () => {
   const records = section("resources").items?.properties?.["records"] ?? {};
   const readByFormation = (rules: unknown): boolean => readRecords(rules).kind === "read";
@@ -478,7 +551,7 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
         ] as const,
     ),
     ...RESOURCE_KEYS.filter(
-      (key) => key !== "operations" && key !== "access" && key !== "records",
+      (key) => key !== "operations" && key !== "access" && key !== "records" && key !== "moves",
     ).map(
       (key) =>
         [
@@ -512,6 +585,8 @@ describe("the config's schema: what parseConfig refuses, it refuses", () => {
     ["operations as text", { ...whole, resources: [{ ...resource, operations: "list" }] }],
     ["operations of numbers", { ...whole, resources: [{ ...resource, operations: [1] }] }],
     ["access as a list", { ...whole, resources: [{ ...resource, access: ["admin"] }] }],
+    ["moves as a list", { ...whole, resources: [{ ...resource, moves: ["approver"] }] }],
+    ["moves as text", { ...whole, resources: [{ ...resource, moves: "signed-in" }] }],
     ["records as a list", { ...whole, resources: [{ ...resource, records: ["members"] }] }],
     ["records as text", { ...whole, resources: [{ ...resource, records: "all" }] }],
     ["a list in place of the file", []],

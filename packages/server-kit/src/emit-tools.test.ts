@@ -521,3 +521,47 @@ describe("a project with no tool", () => {
     ]);
   });
 });
+
+describe("a resource whose state has moves", () => {
+  // The tools were not changed for a record's state, and need not be. A tool
+  // lists, reads or creates, and never changes a record there is, so no tool
+  // can move one. And a tool's create is the route's create, by the same
+  // handler, which is where a record is held to the word it starts as
+  // (`examples/golden-api/src/moved.test.ts` calls the tool and is refused).
+  // So the module is told nothing of the moves, and what is asserted is that:
+  // it is the same text whether or not the field has them.
+  const stated = (moves: FieldNode["moves"]): Stated => ({
+    name: "Claim",
+    fields: [
+      field("title", text),
+      {
+        ...field("status", {
+          kind: "enum",
+          options: ["draft", "submitted", "approved"].map((value) => ({ value, label: value })),
+        }),
+        defaultValue: "draft",
+        ...(moves === undefined ? {} : { moves }),
+      },
+    ],
+  });
+  const FLOW = [
+    { from: "draft", to: "submitted" },
+    { from: "submitted", to: "approved" },
+  ];
+
+  it("is given the tools any resource is, and the module is the text it is without the moves", () => {
+    const [moving] = resourcesOf([stated(FLOW)]);
+    const withMoves = emitTools(project([stated(FLOW)]));
+
+    // The resource does have them: this is not two resources with none.
+    expect(moving?.moves?.moves).toEqual(FLOW);
+    expect(withMoves).toBe(emitTools(project([stated(undefined)])));
+    expect(listed(withMoves)).toEqual(["claims_list", "claims_read", "claims_create"]);
+  });
+
+  it("has no tool that writes over a record, so none that could move one", () => {
+    expect(TOOL_OPERATIONS).not.toContain("update");
+    expect(lines(emitTools(project([stated(FLOW)])), ".update(")).toEqual([]);
+    expect(lines(emitTools(project([stated(FLOW)])), ".revise(")).toEqual([]);
+  });
+});

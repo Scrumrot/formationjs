@@ -11,6 +11,9 @@ import { text } from "node:stream/consumers";
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { Audit, AuditEntry, Identify, ResourceExample, Repositories } from "../src/app";
+// The module as a whole too, for the one thing it publishes only where a
+// schema says it: see `stating`.
+import * as published from "../src/app";
 import {
   authentication,
   callerPath,
@@ -1207,9 +1210,11 @@ const config = JSON.parse(
 ) as Readonly<{
   server?: Readonly<{ audit?: unknown }>;
   resources?: readonly Readonly<{
+    schema?: string;
     operations?: readonly string[];
     access?: Readonly<Record<string, unknown>>;
     records?: Readonly<Record<string, unknown>>;
+    moves?: Readonly<Record<string, unknown>>;
   }>[];
 }>;
 
@@ -2913,6 +2918,581 @@ describe("which records a caller is given", () => {
         await attempt(await serving(memoryRepositories(), calling(subject)), resource, operation),
       ).toEqual(NOT_THEIRS);
     },
+  );
+});
+
+// ---- A record's state, and the moves between its words ------------------------
+//
+// A schema can say that a field is a record's state: which of its words a
+// record starts as (its default), and which word may follow which
+// ("x-formation-moves"). The routes hold every write to that. A create stores
+// the word a record starts as and no other, from a body and from a row of a
+// file. A replace and a revise change the word only by a move the schema
+// lists, and any other is answered 409 with the words that may follow the one
+// the record holds. formation.config.json can ask a role for a move besides
+// ("moves", by the word moved to).
+//
+// These are asked of what `src/app.ts` publishes, as the rules above are, so
+// a resource given a state tomorrow is held to it without a line changing
+// here. What the cases cannot know is what a state means in your project:
+// that an approved record is no longer changed, say. The moves hold one
+// field, and tests of the rest are yours to write beside these.
+
+type Stated = Readonly<{
+  resource: string;
+  field: string;
+  start: string;
+  words: readonly string[];
+  follows: readonly Readonly<{ from: string; to: readonly string[] }>[];
+  may: readonly Readonly<{ to: string; grant: unknown }>[];
+}>;
+
+/**
+ * Every resource with a field that is a record's state, as the app publishes
+ * it. `src/app.ts` has a `moves` only where some schema lists moves, so a
+ * name imported from it would not compile in a project with none: the module
+ * is asked whether it has one.
+ */
+const stating: readonly Stated[] =
+  (published as Readonly<{ moves?: readonly Stated[] }>).moves ?? [];
+
+/** The words that may follow one: none, for a word the schema lists nothing under. */
+const followsOf = (stated: Stated, word: string): readonly string[] =>
+  stated.follows.find(({ from }) => from === word)?.to ?? [];
+
+/** What a write is answered that asks for a word that does not follow the one a record holds. */
+const notAMove = (stated: Stated, from: string): Answer => ({
+  status: 409,
+  body: { error: "not_a_move", field: stated.field, from, moves: followsOf(stated, from) },
+});
+
+/** What a create is answered that names any word but the one a record starts as. */
+const notTheStart = (stated: Stated): string => `A new record starts as "${stated.start}"`;
+
+/**
+ * Each of them that has an example to create a record from, with what can be
+ * done to it. One with no example is asked nothing, and is a skipped case of
+ * its own below.
+ */
+const moving = stating.flatMap((stated) => {
+  const example = everyExample.find((one) => one.resource === stated.resource);
+
+  return example === undefined || !example.operations.includes("create")
+    ? []
+    : [
+        {
+          ...stated,
+          operations: example.operations,
+          key: example.key,
+          // One record and no more: a second create of the same body is a 409.
+          once: example.key in (example.bodies.create as Body),
+        },
+      ];
+});
+
+type Moving = (typeof moving)[number];
+
+const changing = moving.filter(({ operations }) => operations.includes("update"));
+
+/**
+ * The fields a JSON Schema the config names gives moves, read from the files:
+ * the field, the word a record starts as, and what may follow each word. It
+ * is `stating` counted a second way, for the reason `stated` is `ruled`
+ * counted again: every group below is made of what the app publishes, and
+ * passes when it publishes nothing. A schema written in Zod is not read
+ * here, so this is every one that can be, and not every one there is.
+ */
+const statedInSchemas = (config.resources ?? []).flatMap((resource) => {
+  if (resource.schema === undefined || !resource.schema.endsWith(".json")) return [];
+
+  const schema = JSON.parse(
+    readFileSync(new URL(`../${resource.schema}`, import.meta.url), "utf8"),
+  ) as Readonly<{ properties?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }>;
+
+  return Object.entries(schema.properties ?? {}).flatMap(([field, property]) => {
+    const listed = property["x-formation-moves"];
+
+    return listed === undefined
+      ? []
+      : [
+          {
+            field,
+            start: property["default"],
+            follows: Object.entries(listed as Readonly<Record<string, readonly string[]>>)
+              .filter(([, to]) => to.length > 0)
+              .map(([from, to]) => ({ from, to })),
+          },
+        ];
+  });
+});
+
+/** A field's moves as text that can be compared, whatever order its words were listed in. */
+const movesAsText = (
+  stated: Readonly<{ field: string; start: unknown; follows: Stated["follows"] }>,
+): string =>
+  JSON.stringify([
+    stated.field,
+    stated.start,
+    [...stated.follows.map(({ from, to }) => JSON.stringify([from, to]))].sort(),
+  ]);
+
+/** Every grant on a move, as text that can be put in order and compared. */
+const moveGrantsInOrder = (
+  all: readonly (readonly (readonly [string, unknown])[])[],
+): readonly string[] =>
+  [...all.flatMap((may) => may.map(([to, grant]) => JSON.stringify([to, grant])))].sort();
+
+/** What an update of a resource asks of its caller, as the app publishes it. */
+const updateGrant = (resource: string): unknown =>
+  (grants as Readonly<Record<string, Readonly<Partial<Record<string, unknown>>> | undefined>>)[
+    resource
+  ]?.["update"];
+
+/**
+ * A way from the word a record starts as to a word that `to` may follow:
+ * each word on it, the first being where a record starts. None, where no
+ * moves lead to such a word.
+ */
+const wayTo = (stated: Stated, to: string): readonly string[] | undefined => {
+  const last = (way: readonly string[]): string => way[way.length - 1] ?? stated.start;
+  const reach = (
+    ways: readonly (readonly string[])[],
+    seen: readonly string[],
+  ): readonly string[] | undefined => {
+    const found = ways.find((way) => followsOf(stated, last(way)).includes(to));
+    const further = ways.flatMap((way) =>
+      followsOf(stated, last(way))
+        .filter((word) => !seen.includes(word))
+        .map((word) => [...way, word]),
+    );
+
+    return found !== undefined
+      ? found
+      : further.length === 0
+        ? undefined
+        : reach(further, [...seen, ...further.map(last)]);
+  };
+
+  return reach([[stated.start]], [stated.start]);
+};
+
+/**
+ * Every move the config asks roles for, with a way to the word it is made
+ * from, and whether these tests can ask as somebody an update lets through
+ * who holds none of those roles. That is everybody known, where an update
+ * asks only that; and whoever holds another of its roles, where it asks one.
+ */
+const granted = changing.flatMap((entry) =>
+  entry.may.flatMap(({ to, grant }) => {
+    if (!Array.isArray(grant)) return [];
+
+    const lacking = grant as readonly string[];
+    const update = updateGrant(entry.resource);
+    const left: readonly string[] = roles.filter((role) => !lacking.includes(role));
+
+    return [
+      {
+        ...entry,
+        to,
+        lacking,
+        way: wayTo(entry, to),
+        through: !Array.isArray(update) || left.some((role) => update.includes(role)),
+      },
+    ];
+  }),
+);
+
+const askedOfARole = granted.filter(({ way, through }) => way !== undefined && through);
+
+/** The caller the tests ask as, without the roles named. */
+const without =
+  (lacking: readonly string[]): Identify =>
+  () =>
+    Promise.resolve({
+      kind: "identified",
+      subject: CALLER,
+      roles: roles.filter((role) => !lacking.includes(role)),
+    });
+
+/** Those whose records are not every caller's to change: where a 409 could tell of one. */
+const movingAndRuled = changing.filter(
+  ({ resource }) =>
+    withRules.some((one) => one.resource === resource) && writeRule(resource, "update") !== "all",
+);
+
+/** One thing after another: a record has one state, and each write is asked of the one before. */
+const eachInTurn = <Value>(
+  values: readonly Value[],
+  each: (value: Value) => Promise<void>,
+): Promise<void> =>
+  values.reduce<Promise<void>>(async (previous, value) => {
+    await previous;
+    await each(value);
+  }, Promise.resolve());
+
+/**
+ * A create that names any word but the one a record starts as is refused, at
+ * the field, and stores nothing: from a body, and from a row of a file where
+ * the resource's example can be written as one.
+ */
+const startedWhereItStarts = async (repositories: Repositories, entry: Moving): Promise<void> => {
+  const ask = await serving(repositories);
+  const example = await readied(ask, entry.resource);
+  const at = `/${entry.resource}`;
+  const naming = (word: string): Body => ({
+    ...(example.bodies.create as Body),
+    [entry.field]: word,
+  });
+  // Whether the example can be sent as a file at all is asked of an app of its
+  // own, in memory, so that nothing is stored here by the asking. A body that
+  // holds what a cell cannot is refused for that, and says nothing of states.
+  const elsewhere = await serving(memoryRepositories());
+  const there = await readied(elsewhere, entry.resource);
+  const filed = (await sendFile(elsewhere, at, fileOf(there.bodies.create))).status === 201;
+
+  await eachInTurn(
+    entry.words.filter((word) => word !== entry.start),
+    async (word) => {
+      expect(await send(ask, "POST", at, naming(word)), `POST ${at}, as ${word}`).toEqual({
+        status: 422,
+        body: {
+          error: "invalid",
+          issues: [{ path: entry.field, message: notTheStart(entry) }],
+        },
+      });
+      if (filed) {
+        // The header is row 1 of a file, and its one record row 2.
+        expect(
+          await sendFile(ask, at, fileOf(naming(word))),
+          `a file to ${at}, as ${word}`,
+        ).toEqual({
+          status: 422,
+          body: {
+            error: "invalid",
+            issues: [{ row: 2, path: entry.field, message: notTheStart(entry) }],
+            total: 1,
+          },
+        });
+      }
+    },
+  );
+  if (entry.operations.includes("list")) {
+    expect(await send(ask, "GET", at)).toEqual({ status: 200, body: { items: [], total: 0 } });
+  }
+  // And the word a record starts as is stored, named or not.
+  expect(await send(ask, "POST", at, naming(entry.start))).toMatchObject({
+    status: 201,
+    body: { [entry.field]: entry.start },
+  });
+};
+
+/**
+ * The words a record can come to hold, each as a way there from the word a
+ * record starts as. The first is that word alone.
+ */
+const reached = (stated: Stated): readonly (readonly string[])[] =>
+  stated.words.flatMap((word) => {
+    const way = word === stated.start ? [] : wayTo(stated, word);
+
+    return way === undefined ? [] : [[...(word === stated.start ? [] : way), word]];
+  });
+
+/**
+ * A record's state held to the moves its schema lists, at every word a record
+ * can come to hold. A record is brought to the word by the moves that lead
+ * there. Every word that does not follow it is then asked for, by a replace
+ * and by a revise, and each is answered 409 with the words that do. Then each
+ * word that does follow is asked for, of a record of its own, and stored.
+ *
+ * Every word, and not one walk: a walk goes one way at a fork, and a move the
+ * handlers allowed from a word off it would be asked by nothing.
+ *
+ * Where the example holds its own key there is one record to ask (see
+ * `madeOnce`), so that one is walked as far as the moves lead, and what is
+ * off its way is not asked. Such a resource is a skipped case of its own.
+ */
+const movedAsListed = async (repositories: Repositories, entry: Moving): Promise<void> => {
+  const ask = await serving(repositories);
+  const example = await readied(ask, entry.resource);
+  const replacing = (word: string): Body => ({
+    ...(example.bodies.replace as Body),
+    [entry.field]: word,
+  });
+  /** A record of its own, brought to the last word of a way by the moves on it. */
+  const brought = async (way: readonly string[]): Promise<string> => {
+    const created = await send(ask, "POST", `/${entry.resource}`, example.bodies.create);
+
+    expect(created).toMatchObject({ status: 201, body: { [entry.field]: entry.start } });
+
+    const one = `/${entry.resource}/${encodeURIComponent(String((created.body as Body)[entry.key]))}`;
+
+    await eachInTurn(way.slice(1), async (word) => {
+      expect(
+        await send(ask, "PATCH", one, { [entry.field]: word }),
+        `${one}, on the way, to ${word}`,
+      ).toMatchObject({ status: 200, body: { [entry.field]: word } });
+    });
+    return one;
+  };
+  /** What is asked of a record that holds a word, short of moving it. */
+  const held = async (one: string, from: string): Promise<void> => {
+    const listed = followsOf(entry, from);
+
+    await eachInTurn(
+      entry.words.filter((word) => word !== from && !listed.includes(word)),
+      async (word) => {
+        expect(
+          await send(ask, "PUT", one, replacing(word)),
+          `PUT ${one}, from ${from} to ${word}`,
+        ).toEqual(notAMove(entry, from));
+        expect(
+          await send(ask, "PATCH", one, { [entry.field]: word }),
+          `PATCH ${one}, from ${from} to ${word}`,
+        ).toEqual(notAMove(entry, from));
+      },
+    );
+    // Nothing of what was refused was written, and a write that leaves the
+    // word as it is goes through in any state.
+    expect(
+      await send(ask, "PATCH", one, { [entry.field]: from }),
+      `PATCH ${one}, staying ${from}`,
+    ).toMatchObject({ status: 200, body: { [entry.field]: from } });
+  };
+  /** A listed move, made. By a revise and by a replace in turn, so that both make one. */
+  const moved = async (one: string, from: string, next: string, revise: boolean): Promise<void> => {
+    expect(
+      revise
+        ? await send(ask, "PATCH", one, { [entry.field]: next })
+        : await send(ask, "PUT", one, replacing(next)),
+      `${revise ? "PATCH" : "PUT"} ${one}, from ${from} to ${next}`,
+    ).toMatchObject({ status: 200, body: { [entry.field]: next } });
+  };
+  /** The one record there is, walked: at each word, to the first word that follows and was not held yet. */
+  const walked = async (one: string, from: string, been: readonly string[]): Promise<void> => {
+    await held(one, from);
+
+    const next = followsOf(entry, from).find((word) => !been.includes(word));
+
+    if (next === undefined) return;
+
+    await moved(one, from, next, been.length % 2 === 1);
+    await walked(one, next, [...been, next]);
+  };
+
+  if (entry.once) {
+    await walked(await brought([entry.start]), entry.start, [entry.start]);
+    return;
+  }
+
+  await eachInTurn(reached(entry), async (way) => {
+    const from = way[way.length - 1] ?? entry.start;
+    const one = await brought(way);
+
+    await held(one, from);
+    await eachInTurn(
+      followsOf(entry, from).map((next, index) => ({ next, index })),
+      async ({ next, index }) =>
+        // The record asked above makes the first move, and each other is made
+        // by a record brought here for it: a record that moved is elsewhere.
+        moved(index === 0 ? one : await brought(way), from, next, (way.length + index) % 2 === 0),
+    );
+  });
+};
+
+/**
+ * A move the config asks roles for, asked by a caller an update lets through
+ * who holds none of them: refused, by a replace and by a revise, and the
+ * record is where it was. Then made by a caller who holds one.
+ */
+const moveAsksItsRole = async (
+  repositories: Repositories,
+  entry: (typeof askedOfARole)[number],
+): Promise<void> => {
+  const all = await serving(repositories);
+  const less = await serving(repositories, without(entry.lacking));
+  const example = await readied(all, entry.resource);
+  const created = await send(all, "POST", `/${entry.resource}`, example.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  const one = `/${entry.resource}/${encodeURIComponent(String((created.body as Body)[entry.key]))}`;
+  const [, ...way] = entry.way ?? [];
+  const from = way[way.length - 1] ?? entry.start;
+
+  // To the word the move is made from, as somebody who may make every move.
+  await eachInTurn(way, async (word) => {
+    expect(
+      await send(all, "PATCH", one, { [entry.field]: word }),
+      `${one}, to ${word}`,
+    ).toMatchObject({ status: 200 });
+  });
+  expect(
+    await send(less, "PATCH", one, { [entry.field]: entry.to }),
+    `PATCH ${one}, to ${entry.to}, without ${entry.lacking.join(", ")}`,
+  ).toEqual(NOT_THEIRS);
+  expect(
+    await send(less, "PUT", one, { ...(example.bodies.replace as Body), [entry.field]: entry.to }),
+    `PUT ${one}, to ${entry.to}, without ${entry.lacking.join(", ")}`,
+  ).toEqual(NOT_THEIRS);
+  // It is the move that was refused, and not the caller: the same caller
+  // writes the record where it leaves the word as it is.
+  expect(
+    await send(less, "PATCH", one, { [entry.field]: from }),
+    `PATCH ${one}, staying ${from}, without ${entry.lacking.join(", ")}`,
+  ).toMatchObject({ status: 200, body: { [entry.field]: from } });
+  expect(await send(all, "PATCH", one, { [entry.field]: entry.to })).toMatchObject({
+    status: 200,
+    body: { [entry.field]: entry.to },
+  });
+};
+
+/**
+ * Somebody else's record, asked to move by a caller it is not theirs to
+ * change. What they are answered is what they are answered for a write that
+ * leaves the word as it is: that the record is not theirs, or that there is
+ * none. Never a 409, which would tell them the word it holds and what may
+ * follow it.
+ */
+const notToldOfAMove = async (repositories: Repositories, entry: Moving): Promise<void> => {
+  const mine = await serving(repositories);
+  const theirs = await serving(repositories, calling(STRANGER));
+  const example = await readied(mine, entry.resource);
+  const created = await send(mine, "POST", `/${entry.resource}`, example.bodies.create);
+
+  expect(created).toMatchObject({ status: 201 });
+
+  const one = `/${entry.resource}/${encodeURIComponent(String((created.body as Body)[entry.key]))}`;
+  const replacing = (word: string): Body => ({
+    ...(example.bodies.replace as Body),
+    [entry.field]: word,
+  });
+  const revised = await send(theirs, "PATCH", one, { [entry.field]: entry.start });
+  const replaced = await send(theirs, "PUT", one, replacing(entry.start));
+
+  // Refused for whose it is, or the comparisons below say nothing.
+  expect([403, 404], `PATCH ${one}, as somebody else`).toContain(revised.status);
+  expect([403, 404], `PUT ${one}, as somebody else`).toContain(replaced.status);
+  await eachInTurn(
+    entry.words.filter((word) => word !== entry.start),
+    async (word) => {
+      expect(
+        await send(theirs, "PATCH", one, { [entry.field]: word }),
+        `PATCH ${one}, to ${word}, as somebody else`,
+      ).toEqual(revised);
+      expect(
+        await send(theirs, "PUT", one, replacing(word)),
+        `PUT ${one}, to ${word}, as somebody else`,
+      ).toEqual(replaced);
+    },
+  );
+};
+
+describe("a record's state, and the moves between its words", () => {
+  // Every group below is made of the moves the app publishes, and passes when
+  // it is given none. So moves a schema lists and the app left out would be a
+  // state anybody may write over, with every test here green.
+  it("is asked about every field a JSON Schema of formation.config.json gives moves", () => {
+    // The word a record starts as is compared where the property states its
+    // own default. One that takes it from a schema it refers to is read by
+    // formation and not by the few lines above, which follow no reference.
+    expect(
+      statedInSchemas
+        .filter(
+          (said) =>
+            !stating.some(
+              (one) =>
+                movesAsText({ ...one, start: said.start === undefined ? undefined : one.start }) ===
+                movesAsText(said),
+            ),
+        )
+        .map(movesAsText),
+    ).toEqual([]);
+  });
+
+  it("is asked about every grant formation.config.json states under moves, and about no other", () => {
+    expect(
+      moveGrantsInOrder(stating.map(({ may }) => may.map(({ to, grant }) => [to, grant] as const))),
+    ).toEqual(
+      moveGrantsInOrder(
+        (config.resources ?? []).map((resource) => Object.entries(resource.moves ?? {})),
+      ),
+    );
+  });
+
+  // Skipped by name, and not left out: see the same over the record rules.
+  it.skip.each(
+    stating
+      .filter(({ resource }) => !moving.some((one) => one.resource === resource))
+      .map(({ resource }) => resource),
+  )(
+    "asks nothing of the state of %s: src/app.ts publishes no example to create a record of it from",
+    () => undefined,
+  );
+
+  it.skip.each(granted.filter((entry) => !askedOfARole.includes(entry)))(
+    "does not ask whether a move of $resource to $to takes its role: no moves lead there from where a record starts, or an update asks the same role",
+    () => undefined,
+  );
+
+  it.each(moving)(
+    "does not let a record of $resource start as any word but the one its schema says, in memory",
+    async (entry) => startedWhereItStarts(memoryRepositories(), entry),
+  );
+
+  it.each(moving)(
+    "does not let a record of $resource start as any word but the one its schema says, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await startedWhereItStarts(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.skip.each(changing.filter(({ once }) => once).map(({ resource }) => resource))(
+    "asks of the state of %s only the words one record passes through: its example holds its own key, and a second create of it is a 409",
+    () => undefined,
+  );
+
+  it.each(changing)(
+    "changes the state of a record of $resource only by a move its schema lists, in memory",
+    async (entry) => movedAsListed(memoryRepositories(), entry),
+  );
+
+  it.each(changing)(
+    "changes the state of a record of $resource only by a move its schema lists, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await movedAsListed(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(askedOfARole)(
+    "asks the role a move of $resource to $to takes, besides what an update takes, in memory",
+    async (entry) => moveAsksItsRole(memoryRepositories(), entry),
+  );
+
+  it.each(askedOfARole)(
+    "asks the role a move of $resource to $to takes, besides what an update takes, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await moveAsksItsRole(postgresRepositories(database.client), entry);
+      }),
+  );
+
+  it.each(movingAndRuled)(
+    "says nothing of a move of $resource to a caller the record is not theirs to change, in memory",
+    async (entry) => notToldOfAMove(memoryRepositories(), entry),
+  );
+
+  it.each(movingAndRuled)(
+    "says nothing of a move of $resource to a caller the record is not theirs to change, in a Postgres its own migrations set up",
+    (entry) =>
+      inDatabase(async (database) => {
+        await migrate(database, "migrations");
+        await notToldOfAMove(postgresRepositories(database.client), entry);
+      }),
   );
 });
 

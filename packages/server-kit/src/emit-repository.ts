@@ -37,7 +37,7 @@ import type { Mounted } from "./adapters.js";
 import type { ServerNames } from "./names.js";
 import { MODEL_MODULE, access, keyText, keyTypeText, nounOf } from "./names.js";
 import type { Kept } from "./records.js";
-import { asksWho, ownHolds, replaces, ruleInWords } from "./records.js";
+import { asksWho, inComment, ownHolds, replaces, ruleInWords } from "./records.js";
 
 /**
  * The repository module: the type the routes call, and an in-memory
@@ -1717,7 +1717,11 @@ const removeMethod = (
  * the write happens only if the map still holds the very record that was
  * shown, which is one comparison: a replace puts a new object in its place.
  */
-const reviseMethod = (names: ServerNames, kept: Kept | undefined): readonly string[] => [
+const reviseMethod = (
+  resource: Resource,
+  names: ServerNames,
+  kept: Kept | undefined,
+): readonly string[] => [
   `revise: async <Refusal>(${asksWho(kept).revise ? "subject: string, " : ""}id: ${names.keyType}, change: ${names.changeType}<Refusal>) => {`,
   `const attempt = async (left: number): Promise<${names.revisionType}<Refusal>> => {`,
   "const current = records.get(id);",
@@ -1738,7 +1742,7 @@ const reviseMethod = (names: ServerNames, kept: Kept | undefined): readonly stri
   `if (records.get(id) !== current) return left > 1 ? attempt(left - 1) : { kind: "contended" };`,
   ...stillShown(kept),
   "",
-  replaces(kept)
+  replaces(kept, resource)
     ? "const written = await repository.update(id, changed.input);"
     : // Nothing is awaited between the comparison above and the write: no other
       // request is served in between, so what was asked about is what is written over.
@@ -1770,7 +1774,7 @@ const typeMembers = (
       `createAll: (${who(asks.create)}inputs: readonly ${names.inputType}[]) => Promise<${names.importResultType}>;`,
     ].join("\n"),
     update: [
-      ...(replaces(kept)
+      ...(replaces(kept, resource)
         ? [
             `update: (id: ${names.keyType}, input: ${names.inputType}) => Promise<${names.updateResultType}>;`,
           ]
@@ -1995,7 +1999,7 @@ const updateMethod = (
   const points = (scoped?.seen.length ?? 0) > 0;
 
   return [
-    replaces(scoped)
+    replaces(scoped, resource)
       ? "update: async (id, input) => {"
       : // Not a method, where a replace is not something a caller may ask for: what
         // a revise ends in, and nothing else can reach.
@@ -2033,8 +2037,8 @@ const updateMethod = (
     "",
     "records.set(id, record);",
     `return { kind: "updated", record };`,
-    replaces(scoped) ? "}," : "};",
-    ...(replaces(scoped) ? [] : [""]),
+    replaces(scoped, resource) ? "}," : "};",
+    ...(replaces(scoped, resource) ? [] : [""]),
   ];
 };
 
@@ -2169,8 +2173,8 @@ const methods = (
   update: [
     // Where a replace is no method it is a function of the factory's, written
     // above the methods (`emitRepository`), and only the revise is one.
-    ...(replaces(kept) ? updateMethod(resource, names, kept) : []),
-    ...reviseMethod(names, kept),
+    ...(replaces(kept, resource) ? updateMethod(resource, names, kept) : []),
+    ...reviseMethod(resource, names, kept),
   ],
   delete: removeMethod(resource, names, kept),
 });
@@ -2378,12 +2382,22 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
               ]),
         ]
       : []),
-    ...(supports(resource, "update") && !replaces(kept)
+    ...(supports(resource, "update") && !replaces(kept, resource)
       ? [
           " *",
           " * There is no `update` here. A replace is a `revise` that writes every field:",
           " * it is shown the record as it is held, which is where it is asked whether",
-          " * the record is its caller's to change.",
+          ...(replaces(kept, {})
+            ? [
+                // Left out for the moves alone, in a resource no rule narrows.
+                ` * \`${inComment(resource.moves?.field ?? "")}\` may move from the word it holds to the word that would be written.`,
+              ]
+            : resource.moves === undefined
+              ? [" * the record is its caller's to change."]
+              : [
+                  " * the record is its caller's to change, and whether",
+                  ` * \`${inComment(resource.moves.field)}\` may move from the word it holds to the word that would be written.`,
+                ]),
         ]
       : []),
     ...followed.note,
@@ -2431,10 +2445,12 @@ export const emitRepository = (resource: Resource, names: ServerNames, kept?: Ke
     ...danglingFunction(resource, names, kept),
     ...referrerFunction(resource, names),
     ...(supports(resource, "create") ? madeFunction(resource, names, kept) : []),
-    ...(supports(resource, "update") && !replaces(kept) ? updateMethod(resource, names, kept) : []),
+    ...(supports(resource, "update") && !replaces(kept, resource)
+      ? updateMethod(resource, names, kept)
+      : []),
     // Only a revise asks the repository for one of its own methods. A file of
     // records did too, when it was stored a create at a time; it is not now.
-    ...(supports(resource, "update") && replaces(kept)
+    ...(supports(resource, "update") && replaces(kept, resource)
       ? [
           "// Named, where it would otherwise be returned as it is written, because a\n// revise ends in a replace and asks this repository for it.",
           `const repository: ${names.repositoryType} = {`,

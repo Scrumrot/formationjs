@@ -103,8 +103,10 @@ describe("a screen made from what the app is made of", () => {
     // names of type `never` can be assigned to anything.
     const anywhere = givenExactly();
 
-    expect(anywhere.map((name) => resources[name].Create)).toHaveLength(1);
-    expect(anywhere).toEqual(["topics"]);
+    // Two are given nothing: a topic, and a proposal, which is in the app for
+    // its state and its moves (`moves.test.tsx`) and points at nothing.
+    expect(anywhere.map((name) => resources[name].Create)).toHaveLength(2);
+    expect(anywhere).toEqual(["topics", "proposals"]);
     expect(kinds.map((name) => resources[name].pointsAt.topicId)).toEqual(["topics", "topics"]);
     // Every page of the app is a resource in the map, at the same place.
     expect(pages.map(({ path, title }) => [path, title])).toEqual(

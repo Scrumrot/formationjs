@@ -27,6 +27,11 @@ const SAYINGS: Readonly<Record<string, (noun: string) => string>> = {
   conflict: (noun) => `That ${noun} is already there: another one has its key.`,
   changed: (noun) =>
     `Someone else has changed that ${noun} since this was opened, so nothing was saved. Close this and open it again to see it as it is now.`,
+  // A write that would move a record's state where its schema lists no move.
+  // It names neither word: this is said by whatever page holds the form, and
+  // the reply itself has the words for one that wants them.
+  not_a_move: (noun) =>
+    `That ${noun} cannot go from the state it is in to the one asked for, so nothing was saved.`,
   referenced: (noun) =>
     `That ${noun} is still in use: another record points at it, so it was not deleted. Delete what points at it, or point it somewhere else, and try again.`,
   too_large: () => "That is more than the server takes in one request.",

@@ -1551,6 +1551,9 @@ describe('a project whose config names what its pages keep answers in ("data")',
   // there was such a key, committed, and the same config synced now has to
   // come to those files. They are one text under every kit and form library
   // that example is written for, so one of its targets says it of all six.
+  // A fourth resource came after the key (a proposal, for its state and its
+  // moves): the config names its schema, so it is copied with the three, and
+  // its two hooks are compared as theirs are.
   //
   // What it does not hold: a module of pages for a project of another shape
   // (no sign-in, a Rust service). Recreating the app examples holds those.
@@ -1560,13 +1563,14 @@ describe('a project whose config names what its pages keep answers in ("data")',
     // Where that example keeps the app, so that its config finds its schemas
     // by the path it names them by.
     const app = "src/generated/zustand-mui9/app";
-    const schemas = ["topic", "decision", "estimate"];
+    const schemas = ["topic", "decision", "estimate", "proposal"];
     const reached = [
       "web/pages.tsx",
       ...[
         ["topics", "Topic"],
         ["decisions", "Decision"],
         ["estimates", "Estimate"],
+        ["proposals", "Proposal"],
       ].flatMap(([folder, name]) => [
         `resources/${folder}/use${name}ListPage.ts`,
         `resources/${folder}/use${name}DetailsPage.ts`,

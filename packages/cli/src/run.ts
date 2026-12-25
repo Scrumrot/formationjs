@@ -382,7 +382,7 @@ const BELONGS: Readonly<Record<Belongs, (alone: boolean) => string>> = {
   derived: (alone) =>
     alone
       ? "It follows from the schema and the flags the command was given. Change those, or put code of your own in a file beside it."
-      : 'It follows from the schema and from formation.config.json: "access", "records" and "operations" on a resource, and "theme" under "web" for the theme. Change those, or put code of your own in a file beside it.',
+      : 'It follows from the schema and from formation.config.json: "access", "records", "moves" and "operations" on a resource, and "theme" under "web" for the theme. Change those, or put code of your own in a file beside it.',
   unrecorded: () => "formation has no record of writing this file.",
 };
 

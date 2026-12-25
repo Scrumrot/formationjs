@@ -159,3 +159,57 @@ describe("a file of records, stored in memory", () => {
     expect([...keys].sort((left, right) => Number(left) - Number(right))).toEqual(keys);
   });
 });
+
+describe("a resource whose state has moves", () => {
+  // The contract, and the store that keeps nothing: neither has a replace
+  // that is told a key and a body and shown no record (`replaces`). The
+  // handlers ask whether a write is a move of the record as it is held, and
+  // a method that took none would be a way past that for whoever wires a
+  // repository in by hand.
+  const status: FieldNode = {
+    ...field("status", {
+      kind: "enum",
+      options: ["draft", "submitted", "approved"].map((value) => ({ value, label: value })),
+    }),
+    defaultValue: "draft",
+  };
+  const moves = [
+    { from: "draft", to: "submitted" },
+    { from: "submitted", to: "approved" },
+  ];
+  const sourceOf = (fields: readonly FieldNode[]): string => {
+    const outcome = resourceFromForm({ name: "Order", fields, diagnostics: [] });
+
+    if (outcome.kind === "failed") throw new Error("resource did not derive");
+
+    return (
+      emitServerKit({
+        resource: outcome.value,
+        schemaModule: "schema",
+        schemaExport: "orderSchema",
+        schemaOrigin: "generated",
+      }).files.find((file) => file.path === "repository.ts")?.content ?? ""
+    );
+  };
+
+  it("has no replace in the contract or in memory, and says why", () => {
+    const source = sourceOf([field("title", text), { ...status, moves }]);
+
+    expect(source).not.toMatch(/^update[:(]/m);
+    expect(source).toMatch(/^revise[:(]/m);
+    expect(source).toContain(
+      " * `status` may move from the word it holds to the word that would be written.",
+    );
+  });
+
+  it("has one for the same fields with no moves", () => {
+    expect(sourceOf([field("title", text), status])).toMatch(/^update[:(]/m);
+  });
+
+  it("stores no record by a replace: the repository it makes has none to call", async () => {
+    const stored = await repositoryOf([field("title", text), { ...status, moves }]);
+
+    expect(Object.keys(stored)).toContain("revise");
+    expect(Object.keys(stored)).not.toContain("update");
+  });
+});

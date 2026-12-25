@@ -1247,6 +1247,75 @@ describe("who may do what, in the config", () => {
     ).toEqual([{ schema: "schemas/thread.json", access: rules, records: { read: "all" } }]);
   });
 
+  it("reads who may move a record after which records a caller is given, and writes it back there", () => {
+    const moves = { approved: ["approver"], rejected: "signed-in" };
+    const records = { read: "all", write: "claimants" };
+    const written = JSON.stringify({
+      server: { api: "express", auth: "oidc" },
+      resources: [{ moves, records, schema: "schemas/claim.json", access: rules }],
+    });
+    const parsed = parseConfig(written, "formation.config.json");
+
+    expect(parsed.kind === "ok" ? parsed.value.resources[0]?.moves : undefined).toEqual(moves);
+    expect(
+      parsed.kind === "ok"
+        ? Object.keys(
+            (
+              JSON.parse(serializeConfig(parsed.value)) as Readonly<{
+                resources: readonly object[];
+              }>
+            ).resources[0] ?? {},
+          )
+        : [],
+    ).toEqual(["schema", "access", "records", "moves"]);
+    expect(
+      parsed.kind === "ok" ? parseConfig(serializeConfig(parsed.value), "x") : undefined,
+    ).toEqual(parsed);
+  });
+
+  it("keeps a word every object has as a word a grant is stated for", () => {
+    // The words are an author's, and `__proto__` is one they may write. Read
+    // as JSON it is a key like any other, and it has to come out as one.
+    const written =
+      '{"resources":[{"schema":"a.json","moves":{"__proto__":["approver"],"constructor":"signed-in"}}]}';
+    const parsed = parseConfig(written, "formation.config.json");
+    const moves = parsed.kind === "ok" ? (parsed.value.resources[0]?.moves ?? {}) : {};
+
+    expect(Object.keys(moves)).toEqual(["__proto__", "constructor"]);
+    expect(parsed.kind === "ok" ? serializeConfig(parsed.value) : "").toContain(
+      '"__proto__": [\n          "approver"\n        ]',
+    );
+  });
+
+  it("refuses grants on moves that are not an object, and leaves what a word may be to whoever generates", () => {
+    expect(problems({ resources: [{ schema: "a.json", moves: ["approver"] }] })).toEqual([
+      [
+        "resources.0.moves",
+        '"moves" must be an object of grants by the word a record is moved to, such as { "approved": ["approver"] }.',
+      ],
+    ]);
+    expect(problems({ resources: [{ schema: "a.json", moves: "approver" }] })).toHaveLength(1);
+    // A word is the schema's to have, and this file does not open one.
+    expect(problems({ resources: [{ schema: "a.json", moves: { nowhere: 7 } }] })).toEqual([]);
+  });
+
+  it("keeps a resource's grants on moves when it is added again without any", () => {
+    const moves = { approved: ["approver"] };
+    const base = config({
+      resources: [{ schema: "schemas/claim.json", access: rules, moves }],
+    });
+
+    // Lost to changing a key, whoever may update a claim could approve it,
+    // and nothing in the run would say so.
+    expect(withResource(base, { schema: "schemas/claim.json", key: "slug" }).resources).toEqual([
+      { schema: "schemas/claim.json", key: "slug", access: rules, moves },
+    ]);
+    expect(
+      withResource(base, { schema: "schemas/claim.json", moves: { approved: "signed-in" } })
+        .resources,
+    ).toEqual([{ schema: "schemas/claim.json", access: rules, moves: { approved: "signed-in" } }]);
+  });
+
   it("says a project identifies its callers only when it names a way that has callers", () => {
     expect(identifiesCallers(config({ server: { auth: "oidc" } }))).toBe(true);
     expect(identifiesCallers(config({ server: { auth: "none" } }))).toBe(false);

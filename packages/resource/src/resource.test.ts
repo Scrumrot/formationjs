@@ -22,6 +22,8 @@ import {
   holdsNull,
   inputFields,
   managedWith,
+  movedTo,
+  movesFrom,
   narrowsList,
   ownOrderFields,
   placeFields,
@@ -45,7 +47,14 @@ const field = (
   extra: Partial<
     Pick<
       FieldNode,
-      "optional" | "nullable" | "readOnly" | "requiredInOutput" | "references" | "caller"
+      | "optional"
+      | "nullable"
+      | "readOnly"
+      | "requiredInOutput"
+      | "references"
+      | "caller"
+      | "defaultValue"
+      | "moves"
     >
   > = {},
 ): FieldNode => ({
@@ -1944,5 +1953,255 @@ describe("a field the server fills with who created the record", () => {
         { heldElsewhere: true },
       ),
     ).toEqual([]);
+  });
+});
+
+describe("a field that is a record's state, and the moves between its words", () => {
+  const words = (...values: readonly (string | number)[]): FieldShape => ({
+    kind: "enum",
+    options: values.map((value) => ({ value, label: String(value) })),
+  });
+  const FLOW = [
+    { from: "draft", to: "submitted" },
+    { from: "submitted", to: "approved" },
+    { from: "submitted", to: "rejected" },
+    { from: "rejected", to: "draft" },
+  ];
+  const status = field("status", words("draft", "submitted", "approved", "rejected"), {
+    defaultValue: "draft",
+    moves: FLOW,
+  });
+  const refusals = (fields: readonly FieldNode[], options: ResourceOptions = {}) =>
+    derive(fields, options, "Claim").diagnostics.map((entry) => `${entry.code}: ${entry.message}`);
+  const refused = (moved: FieldNode): readonly string[] => refusals([field("title", text), moved]);
+  const because = (reasons: string): readonly string[] => [
+    `resource/moves-unusable: "status" is said to be a record's state, with the moves between its words ("x-formation-moves"), and it cannot be: ${reasons}. Such a field is one of the record's own that a client writes, never null, and a closed set of text with a default that is one of its words: \`"enum": ["draft", "submitted"], "default": "draft"\` in a document, \`z.enum(["draft", "submitted"]).default("draft")\` in Zod. Each word it lists, and each word listed after one, is a word of that set.`,
+  ];
+
+  it("is on the resource, with the word a record starts as and every word there is", () => {
+    const claim = resource([field("title", text), status], {}, "Claim");
+
+    expect(claim.moves).toEqual({
+      field: "status",
+      start: "draft",
+      words: ["draft", "submitted", "approved", "rejected"],
+      moves: FLOW,
+    });
+    // A client's own to write: it is in what a create and a write take.
+    expect(inputFields(claim).map((entry) => entry.path)).toEqual([["title"], ["status"]]);
+    expect(derive([field("title", text), status], {}, "Claim").diagnostics).toEqual([]);
+  });
+
+  it("is absent from a resource whose schema says no such thing", () => {
+    expect("moves" in resource([field("title", text)], {}, "Claim")).toBe(false);
+    // The same field without the keyword is a field like any other.
+    const { moves: _moves, ...plain } = status;
+
+    expect("moves" in resource([plain], {}, "Claim")).toBe(false);
+  });
+
+  it("is a state that never changes where the keyword lists no move", () => {
+    const fixed = resource([{ ...status, moves: [] }], {}, "Claim");
+
+    expect(fixed.moves).toEqual({
+      field: "status",
+      start: "draft",
+      words: ["draft", "submitted", "approved", "rejected"],
+      moves: [],
+    });
+  });
+
+  it("is read whether the schema requires the field or fills it in", () => {
+    // Required, with a default: a create has to name it. Optional: the
+    // validator fills the default in. Either is a record that starts somewhere.
+    expect(resource([{ ...status, optional: true }], {}, "Claim").moves?.start).toBe("draft");
+    expect(
+      resource([{ ...status, optional: true, requiredInOutput: true }], {}, "Claim").moves?.start,
+    ).toBe("draft");
+  });
+
+  it("says which words may follow a word, and none for a word it does not know", () => {
+    const claim = resource([status], {}, "Claim");
+    const moves = claim.moves;
+
+    if (moves === undefined) throw new Error("no moves");
+
+    expect(movesFrom(moves, "draft")).toEqual(["submitted"]);
+    expect(movesFrom(moves, "submitted")).toEqual(["approved", "rejected"]);
+    expect(movesFrom(moves, "approved")).toEqual([]);
+    expect(movesFrom(moves, "archived")).toEqual([]);
+    // The words some move leads to, in the field's own order.
+    expect(movedTo(moves)).toEqual(["draft", "submitted", "approved", "rejected"]);
+    expect(movedTo({ ...moves, moves: FLOW.slice(0, 2) })).toEqual(["submitted", "approved"]);
+  });
+
+  it("looks no word up on an object: the three every object has are words like any other", () => {
+    const odd = resource(
+      [
+        field("status", words("__proto__", "constructor", "toString"), {
+          defaultValue: "__proto__",
+          moves: [
+            { from: "__proto__", to: "constructor" },
+            { from: "constructor", to: "toString" },
+          ],
+        }),
+      ],
+      {},
+      "Claim",
+    );
+    const moves = odd.moves;
+
+    if (moves === undefined) throw new Error("no moves");
+
+    expect(moves.start).toBe("__proto__");
+    expect(movesFrom(moves, "__proto__")).toEqual(["constructor"]);
+    expect(movesFrom(moves, "constructor")).toEqual(["toString"]);
+    // Nothing may follow it, and an object's own `toString` is no list of words.
+    expect(movesFrom(moves, "toString")).toEqual([]);
+    expect(movesFrom(moves, "valueOf")).toEqual([]);
+    expect(movesFrom(moves, "hasOwnProperty")).toEqual([]);
+  });
+
+  it("is refused where it is not a closed set of text", () => {
+    expect(refused({ ...status, shape: text })).toEqual(
+      because("it holds text and not one of a closed set of words"),
+    );
+    expect(refused({ ...status, shape: whole, defaultValue: 1 })).toEqual(
+      because("it holds a number and not one of a closed set of words"),
+    );
+    // Numbers, and a set that mixes the two.
+    expect(refused({ ...status, shape: words(1, 2), defaultValue: 1, moves: [] })).toEqual(
+      because("its options are not all text (a number is no word of a state)"),
+    );
+    expect(
+      refused({ ...status, shape: words("draft", 2), defaultValue: "draft", moves: [] }),
+    ).toEqual(because("its options are not all text (a number is no word of a state)"));
+  });
+
+  it("is refused where it may be null", () => {
+    expect(refused({ ...status, nullable: true })).toEqual(
+      because("it may be null, which is no word to move from or to"),
+    );
+  });
+
+  it("is refused with no default, or one that is none of its words", () => {
+    const none = because(
+      'it has no default that is one of its words ("draft", "submitted", "approved", "rejected"), and a record needs a word to start as (a default that only one of several schemas joined by "allOf" states is not read: state it on the field itself)',
+    );
+    const { defaultValue: _defaultValue, ...bare } = status;
+
+    expect(refused(bare)).toEqual(none);
+    expect(
+      refused({ ...status, defaultValue: "archived" }).filter((line) =>
+        line.startsWith("resource/moves-unusable"),
+      ),
+    ).toEqual(none);
+    expect(
+      refused({ ...status, defaultValue: 3 }).filter((line) => line.includes("moves")),
+    ).toEqual(none);
+  });
+
+  it("is refused where the server fills it, and so nobody moves it", () => {
+    expect(
+      refused({ ...status, readOnly: true }).filter((line) =>
+        line.startsWith("resource/moves-unusable"),
+      ),
+    ).toEqual(because("it is read-only, so the server fills it and no request moves it"));
+    expect(
+      refused({ ...status, caller: "creator" }).filter((line) =>
+        line.startsWith("resource/moves-unusable"),
+      ),
+    ).toEqual(
+      because(
+        'the server fills it with who is calling ("x-formation-caller"), and nobody moves that',
+      ),
+    );
+  });
+
+  it("is refused as the record's key", () => {
+    // A closed set of words is no key at all, and is refused as one before
+    // anything is asked about its moves.
+    expect(refusals([field("title", text), status], { key: "status" })).toEqual([
+      'resource/key-unusable: "status" cannot identify a record: a key is a string or a whole number, and this is an enum.',
+    ]);
+    // Text that is the key says so of its moves, beside what else is wrong.
+    expect(refusals([field("title", text), { ...status, shape: text }], { key: "status" })).toEqual(
+      because(
+        "it is the record's key, which says which record and never changes; it holds text and not one of a closed set of words",
+      ),
+    );
+  });
+
+  it("is refused where a move names what is no word of the field", () => {
+    expect(
+      refused({
+        ...status,
+        moves: [
+          { from: "draft", to: "sent" },
+          { from: "archived", to: "draft" },
+        ],
+      }),
+    ).toEqual(
+      because(
+        '"sent", "archived" are not of its words ("draft", "submitted", "approved", "rejected")',
+      ),
+    );
+    // One an `allOf` took out of the set is no word of it either.
+    expect(
+      refused({ ...status, shape: words("draft", "submitted"), moves: FLOW.slice(0, 2) }),
+    ).toEqual(because('"approved" is not one of its words ("draft", "submitted")'));
+  });
+
+  it("is refused where a word lists itself, or lists a word twice", () => {
+    expect(refused({ ...status, moves: [...FLOW, { from: "approved", to: "approved" }] })).toEqual(
+      because('"approved" lists itself, and staying as it is is always allowed and never listed'),
+    );
+    expect(refused({ ...status, moves: [...FLOW, { from: "draft", to: "submitted" }] })).toEqual(
+      because('a word is listed twice after the same word ("submitted" after "draft")'),
+    );
+  });
+
+  it("says everything that is wrong with one field at once", () => {
+    expect(
+      refused({
+        ...status,
+        nullable: true,
+        defaultValue: "archived",
+        moves: [{ from: "draft", to: "draft" }],
+      }),
+    ).toEqual(
+      because(
+        'it may be null, which is no word to move from or to; it has no default that is one of its words ("draft", "submitted", "approved", "rejected"), and a record needs a word to start as (a default that only one of several schemas joined by "allOf" states is not read: state it on the field itself); "draft" lists itself, and staying as it is is always allowed and never listed',
+      ),
+    );
+  });
+
+  it("is refused inside a nested value, which is taken whole from whoever sends it", () => {
+    const nested: FieldNode = {
+      ...field("meta", { kind: "object", fields: [] }),
+      shape: { kind: "object", fields: [{ ...status, path: ["meta", "status"] }] },
+    };
+
+    expect(refusals([field("title", text), nested])).toEqual([
+      'resource/moves-unusable: "meta.status" is said to be a record\'s state ("x-formation-moves"), from inside a nested value. Only a record\'s own fields can be: a nested value is stored whole and taken whole from whoever sends it, so nothing holds one part of it to the word it was. Move the field to the top of the schema, or take "x-formation-moves" off it.',
+    ]);
+  });
+
+  it("is refused of a second field: one field with moves a resource, for now", () => {
+    expect(refusals([status, { ...status, path: ["stage"] }])).toEqual([
+      'resource/moves-unusable: "stage" is said to be a record\'s state ("x-formation-moves"), and "status" is already. A resource has one field with moves, for now: take the keyword off one of them.',
+    ]);
+  });
+
+  it("is not held to any of it where the records are kept by an API formation did not write", () => {
+    const elsewhere = derive(
+      [field("id", uuid), { ...status, nullable: true }],
+      { heldElsewhere: true },
+      "Claim",
+    );
+
+    expect(elsewhere.diagnostics).toEqual([]);
+    // And nothing generated acts on moves that API keeps.
+    expect(elsewhere.kind === "ok" && "moves" in elsewhere.value).toBe(false);
   });
 });

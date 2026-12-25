@@ -72,6 +72,7 @@ import type {
   FilterKind,
   Operation,
   RecordRules,
+  MoveGrants,
   RecordScopes,
   ReferenceTarget,
   Referrer,
@@ -345,6 +346,13 @@ export type ResourceRequest = Readonly<{
     challenge: string;
     records?: RecordScopes;
     stated?: RecordRules;
+    /**
+     * Who may move a record to a word of its state, besides whoever may
+     * update one. Settled like `records`, where the project is read
+     * (`settleMoves` in `moves.ts`): held against the schema's moves, and
+     * against who may update.
+     */
+    moves?: MoveGrants;
   }>;
   /**
    * The resource is one of a project's, and is mounted by the project's own
@@ -611,6 +619,7 @@ const guardOf = (request: ResourceRequest["guard"], resource: Resource): Guarded
           challenge: request.challenge,
           ...(request.records === undefined ? {} : { records: request.records }),
           ...(request.stated === undefined ? {} : { stated: request.stated }),
+          ...(request.moves === undefined ? {} : { moves: request.moves }),
         },
         diagnostics: resolved.unused.map((rule) => ({
           severity: "warning",
@@ -795,6 +804,11 @@ const emitServed = (
       ...mountedAsks(resource, kit.binding.kept),
       // As the config spells them, for the app to publish beside the grants.
       ...(guard?.stated === undefined ? {} : { records: guard.stated }),
+      // The moves the schema lists, with who may make each: published where
+      // there are any, in a project that asks nobody who they are as well.
+      ...(resource.moves === undefined
+        ? {}
+        : { moves: { ...resource.moves, may: guard?.moves ?? [] } }),
       ...(kit.binding.openapiModule === undefined
         ? {}
         : { openapi: kit.binding.names.openApiFactory }),

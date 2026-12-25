@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Permit",
+  "description": "Leave to do something, asked for and then granted. Its state may be left out of a record: the default stands in for it.",
+  "type": "object",
+  "required": ["code", "holder"],
+  "properties": {
+    "code": { "type": "string", "pattern": "^[A-Z]{2}-[0-9]{3}$" },
+    "holder": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "state": {
+      "type": "string",
+      "enum": ["requested", "granted", "revoked"],
+      "default": "requested",
+      "x-formation-moves": {
+        "requested": ["granted"],
+        "granted": ["revoked"]
+      }
+    }
+  }
+}

@@ -26,6 +26,7 @@
     "linked/schemas",
     "linked/src",
     "followed",
+    "moved",
     "guarded/src",
     "guarded/express/src",
     "guarded/fastify/src"

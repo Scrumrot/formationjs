@@ -5,6 +5,11 @@ import { z } from "zod";
 import type { ApiInfo, Arrived, Audit, AuditEntry, Caller, Repositories } from "../app";
 import { createTaskHandlers, unidentified as unidentifiedTask } from "../resources/tasks/handlers";
 import { taskInputSchema } from "../resources/tasks/model";
+import {
+  createExpenseHandlers,
+  unidentified as unidentifiedExpense,
+} from "../resources/expenses/handlers";
+import { expenseInputSchema } from "../resources/expenses/model";
 
 /**
  * What `POST /mcp` answers, with no web framework in it: this service's own
@@ -392,6 +397,127 @@ export const TOOLS: readonly Tool[] = [
       openWorldHint: false,
     },
   },
+  {
+    name: "expenses_list",
+    title: "List expenses",
+    description:
+      "One page of expenses: `items`, and `total` for how many the list has as it was narrowed, and `next` for where the page after it starts, where there is one. Up to 200 to a page, and 50 where `limit` is not given. It asks what `GET /expenses` asks, so the same rules say who may list and which expenses they are shown.",
+    inputSchema: {
+      type: "object",
+      properties: Object.fromEntries([
+        [
+          "limit",
+          {
+            type: "integer",
+            minimum: 1,
+            maximum: 200,
+            default: 50,
+            description: "How many to return. Out of range, it is brought back into range.",
+          },
+        ],
+        [
+          "offset",
+          {
+            type: "integer",
+            minimum: 0,
+            default: 0,
+            description:
+              "How many to skip. Not with `after`, which is another way to say where a page starts.",
+          },
+        ],
+        [
+          "after",
+          {
+            type: "string",
+            description:
+              "Where to read on from: the `next` a page of this list answered, handed back as it came. The expenses returned are the ones that follow that place in the order the list is in. Read this way to its end, a list shows once every one of the expenses that was there when the reading began and is still there. One written meanwhile may be shown or not. With no `sort` the list is in the order of its keys, and a new one lands anywhere in it: to watch a list for new ones, read it again, and not on from a `next` that was kept. A cursor is good for the order it was made under (the same `sort`, or none), and is refused with `offset`.",
+          },
+        ],
+        [
+          "sort",
+          {
+            type: "string",
+            enum: ["id", "-id", "title", "-title", "amount", "-amount", "status", "-status"],
+            description:
+              "What to put the expenses in order of: a field's name for the smallest first, and with a `-` before it for the largest first. Those that are equal in it come in the order of their keys, and one that holds nothing in it comes last either way. Left out, the list is in its own order.",
+          },
+        ],
+        [
+          "title",
+          { type: "string", description: "Only the expenses that hold exactly this value." },
+        ],
+        [
+          "status",
+          { type: "string", description: "Only the expenses that hold exactly this value." },
+        ],
+        [
+          "amount.from",
+          {
+            type: "number",
+            description:
+              "Only the expenses that hold at least this in `amount`, this value included. One that holds nothing there is left out.",
+          },
+        ],
+        [
+          "amount.to",
+          {
+            type: "number",
+            description:
+              "Only the expenses that hold at most this in `amount`, this value included. One that holds nothing there is left out.",
+          },
+        ],
+        [
+          "title.contains",
+          {
+            type: "string",
+            maxLength: 200,
+            description:
+              "Only the expenses whose `title` contains this text, anywhere in it. The letters A to Z match in either case, and nothing else is folded or normalised (an accented letter does not match its capital), and no character is a pattern. One that holds nothing there is left out, and empty text matches every one that holds some.",
+          },
+        ],
+      ]),
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "expenses_read",
+    title: "Read one expense",
+    description:
+      "One expense, by its key. It asks what `GET /expenses/{id}` asks, so the same rules say who may read it. One that is not there and one the caller is not shown are answered alike: `not_found`.",
+    inputSchema: {
+      type: "object",
+      properties: Object.fromEntries([
+        ["id", { type: "string", format: "uuid", description: "The key of the expense to read." }],
+      ]),
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  {
+    name: "expenses_create",
+    title: "Create an expense",
+    description:
+      "Stores a new expense from the fields given, and answers with it as it was stored. It asks what `POST /expenses` asks, so the same rules say who may create one, the fields are held to the same schema, and what the handler is asked is put on record as a route's request is.",
+    inputSchema: inputOf(expenseInputSchema),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+  },
 ];
 
 // ---- A message, read --------------------------------------------------------------
@@ -673,6 +799,7 @@ type Call = Readonly<{
 export const createTools = (repositories: Repositories, info: ApiInfo, audit?: Audit) => {
   const handlers = {
     tasks: createTaskHandlers(repositories.tasks, audit),
+    expenses: createExpenseHandlers(repositories.expenses, audit),
   };
   // Who is calling, for a tool that is put on record. Where that could not be
   // found out the request fails, as a route's does, and is on record first: as
@@ -716,6 +843,34 @@ export const createTools = (repositories: Repositories, info: ApiInfo, audit?: A
       async ({ given, who, arrived }) =>
         handlers.tasks.create(
           await asked(who, unidentifiedTask("create", undefined, arrived)),
+          async () => given,
+          arrived,
+        ),
+    ],
+    [
+      "expenses_list",
+      async ({ given, who, arrived }) =>
+        handlers.expenses.list(
+          await asked(who, unidentifiedExpense("list", undefined, arrived)),
+          `/?${queryOf(given, 17)}`,
+          undefined,
+          arrived,
+        ),
+    ],
+    [
+      "expenses_read",
+      async ({ given, who, arrived }) =>
+        handlers.expenses.read(
+          await asked(who, unidentifiedExpense("read", keyOf(given, "id"), arrived)),
+          keyOf(given, "id"),
+          arrived,
+        ),
+    ],
+    [
+      "expenses_create",
+      async ({ given, who, arrived }) =>
+        handlers.expenses.create(
+          await asked(who, unidentifiedExpense("create", undefined, arrived)),
           async () => given,
           arrived,
         ),

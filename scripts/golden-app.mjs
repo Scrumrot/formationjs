@@ -23,11 +23,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cli = fileURLToPath(new URL("../packages/cli/dist/bin.js", import.meta.url));
+const prettier = fileURLToPath(
+  new URL("../node_modules/prettier/bin/prettier.cjs", import.meta.url),
+);
 const smoke = fileURLToPath(new URL("./smoke-app.mjs", import.meta.url));
 const smokeWeb = fileURLToPath(new URL("./smoke-web.mjs", import.meta.url));
 
@@ -81,12 +84,22 @@ const apps = [
     // to list. Here for the reason the graph is: what a tool answers turns on
     // who asks and on what is put on record. What is put in afterwards is the
     // test of it (see `answeringTools`).
+    //
+    // And one of its resources has a state (see `addMoving`): an expense,
+    // added after the create as a person adds a resource, whose schema says
+    // which word of its `status` may follow which and whose config asks a
+    // role for two of the moves. No template starts a project with one, so
+    // without it nothing committed would be generated with moves under the
+    // project's own tests, which are made of the moves the app publishes and
+    // of a project that has none ask nothing. Here, because who may make a
+    // move turns on who asks, and whose a record is comes before both.
     directory: "examples/golden-app-oidc",
     name: "@formationjs/example-golden-app-oidc",
     options: ["--auth", "oidc", "--graphql", "graph", "--mcp", "tools"],
     reads: true,
     graph: true,
     tools: true,
+    moves: true,
   },
 
   {
@@ -309,6 +322,79 @@ const shelf = `${JSON.stringify(
   2,
 )}\n`;
 
+// A resource whose records have a state. An expense starts as a draft, is
+// submitted, and is then approved or rejected; a rejected one can be made a
+// draft again, and an approved one goes nowhere. It is for the callers its
+// list names to change, so that there is somebody a 409 must not be said to.
+// A list in the body and not a field the server fills with who is calling:
+// the app is also generated asking nobody (`callers-the-other-way`), where
+// such a field is refused, and the moves have to be held there too.
+const expense = `${JSON.stringify(
+  {
+    title: "Expense",
+    type: "object",
+    required: ["title", "status", "claimants"],
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: 200 },
+      amount: { type: "number", minimum: 0 },
+      status: {
+        type: "string",
+        enum: ["draft", "submitted", "approved", "rejected"],
+        default: "draft",
+        "x-formation-moves": {
+          draft: ["submitted"],
+          submitted: ["approved", "rejected"],
+          rejected: ["draft"],
+        },
+      },
+      claimants: { type: "array", items: { type: "string" }, maxItems: 20 },
+    },
+  },
+  null,
+  2,
+)}\n`;
+
+/**
+ * Whose an expense is, and who may make which move, as a config states them:
+ * every caller's to read and its claimants' to change, and approving or
+ * rejecting one takes a role besides. Submitting one, and taking a rejected
+ * one back to a draft, ask nothing more than an update does.
+ */
+const MOVING = {
+  "schemas/expense.json": {
+    records: { read: "all", write: "claimants" },
+    moves: { approved: ["approver"], rejected: ["approver"] },
+  },
+};
+
+/**
+ * Adds the expense to a project that asks who is calling, with its rules.
+ * `formation` runs the CLI in the project. The last sync is the caller's to
+ * run, since the app this is done to has one coming.
+ */
+const addMoving = (directory, formation) => {
+  writeFileSync(join(directory, "schemas", "expense.json"), expense);
+  // Added open to whoever is signed in, as `add` adds a resource to a
+  // project that asks who is calling, and then told the rest.
+  formation("add", "schemas/expense.json");
+  rewriteJson(join(directory, "formation.config.json"), (config) => ({
+    ...config,
+    resources: config.resources.map((resource) => ({
+      ...resource,
+      ...MOVING[resource.schema],
+    })),
+  }));
+  // Both are committed, so held to the repository's format check, and
+  // `JSON.stringify` breaks a short list over lines where Prettier does not.
+  // Nothing is generated from how either is laid out.
+  execFileSync(process.execPath, [
+    prettier,
+    "--write",
+    join(directory, "formation.config.json"),
+    join(directory, "schemas", "expense.json"),
+  ]);
+};
+
 /**
  * Which records of each a caller is given, as a config states it under
  * "records". And for a thread, who may ask at all: reading one takes a role
@@ -466,7 +552,12 @@ const withCallersTheOtherWay = (config) =>
     : {
         ...config,
         server: { ...config.server, auth: "none" },
-        resources: config.resources.map(({ access: _access, ...resource }) => resource),
+        // With everything that is about a caller: who may ask, whose a record
+        // is, and who may make a move. Which moves there are is the schema's
+        // to say and stays, held with nobody asked anything.
+        resources: config.resources.map(
+          ({ access: _access, records: _records, moves: _moves, ...resource }) => resource,
+        ),
       };
 
 /**
@@ -2222,6 +2313,143 @@ const askingAndKeeping = (copy) => {
   execFileSync(process.execPath, [cli, "sync"], { cwd: copy, stdio: "inherit" });
 };
 
+// ---- A record's state, and the moves between its words -----------------------------
+//
+// And six in holding a record's state to the moves its schema lists. Each is
+// one place the rule is asked, or the order it is asked in, and each could be
+// left out with every other test of the project still green: a write that is
+// not a move is an ordinary write, and is answered as one. They are made in
+// the app that asks who is calling, as it was created: its expense has a
+// state, a rule for whose it is, and a role asked of two of its moves.
+//
+// What notices is the group of the project's tests that is made of the moves
+// the app publishes (`test/app.test.ts`), and each fault names the case that
+// is written for it.
+const EXPENSES_HANDLERS = "src/resources/expenses/handlers.ts";
+
+const MOVE_NOTICES = {
+  start:
+    "does not let a record of expenses start as any word but the one its schema says, in memory",
+  startInPostgres:
+    "does not let a record of expenses start as any word but the one its schema says, in a Postgres its own migrations set up",
+  listed: "changes the state of a record of expenses only by a move its schema lists, in memory",
+  listedInPostgres:
+    "changes the state of a record of expenses only by a move its schema lists, in a Postgres its own migrations set up",
+  approving:
+    "asks the role a move of expenses to approved takes, besides what an update takes, in memory",
+  rejecting:
+    "asks the role a move of expenses to rejected takes, besides what an update takes, in memory",
+  untold:
+    "says nothing of a move of expenses to a caller the record is not theirs to change, in memory",
+  untoldInPostgres:
+    "says nothing of a move of expenses to a caller the record is not theirs to change, in a Postgres its own migrations set up",
+};
+
+/** The question a write asks of the word held and the word it would write, as the handlers write it. */
+const ASKED_OF_THE_MOVE = [
+  "        // Then the move: the word held and the word that would be written.",
+  "        const stopped = unmoved(current, parsed.data, caller);",
+].join("\n");
+
+/** The same question asked of the record against itself, which is never a move. */
+const ASKED_OF_NOTHING = [
+  "        // Then the move: the word held and the word that would be written.",
+  "        const stopped = unmoved(current, current, caller);",
+].join("\n");
+
+const moveFaults = [
+  {
+    // A revise validates the record as it would become, so a word of the
+    // field is a valid body whatever word the record holds. Not asked
+    // whether it follows, a PATCH writes "approved" over "draft".
+    name: "a revise that is not asked whether its change of state is a move",
+    file: EXPENSES_HANDLERS,
+    from: `        if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };\n\n${ASKED_OF_THE_MOVE}`,
+    to: `        if (!parsed.success) return { kind: "refuse", refusal: invalid(parsed.error) };\n\n${ASKED_OF_NOTHING}`,
+    caught: [MOVE_NOTICES.listed, MOVE_NOTICES.listedInPostgres],
+  },
+  {
+    // The same of a replace, which is the other way to write the field. Held
+    // in one and not the other, the rule is a suggestion: a client sends
+    // the other method.
+    name: "a replace that is not asked whether its change of state is a move",
+    file: EXPENSES_HANDLERS,
+    from: `          return { kind: "refuse", refusal: CHANGED };\n\n${ASKED_OF_THE_MOVE}`,
+    to: `          return { kind: "refuse", refusal: CHANGED };\n\n${ASKED_OF_NOTHING}`,
+    caught: [MOVE_NOTICES.listed, MOVE_NOTICES.listedInPostgres],
+  },
+  {
+    // A record gets to "approved" by the moves, each asked of somebody. A
+    // create that may name the word is a record nobody approved.
+    name: "a create that stores whatever word its body names",
+    file: EXPENSES_HANDLERS,
+    from: "    const refused = [...unstorable(parsed.data), ...unstarted(parsed.data)];\n\n    if (refused.length > 0) return rejected(refused);",
+    to: "    const refused = [...unstorable(parsed.data), ...unstarted({})];\n\n    if (refused.length > 0) return rejected(refused);",
+    caught: [MOVE_NOTICES.start, MOVE_NOTICES.startInPostgres],
+  },
+  {
+    // And the other way to create one: a row of a file. The body's create
+    // still refuses the word, so only a case that sends a file notices.
+    name: "a file of records whose rows start wherever they say",
+    file: EXPENSES_HANDLERS,
+    from: "        const refused = [...unstorable(parsed.data), ...unstarted(parsed.data)];\n\n        return refused.length > 0",
+    to: "        const refused = [...unstorable(parsed.data), ...unstarted({})];\n\n        return refused.length > 0",
+    caught: [MOVE_NOTICES.start, MOVE_NOTICES.startInPostgres],
+  },
+  {
+    // A listed move is asked who may make it, by the word moved to. Asked
+    // only that its caller is known, whoever may update an expense of their
+    // own approves it. Still a grant, so that the statement compiles.
+    name: "a move that asks no role of whoever makes it",
+    file: EXPENSES_HANDLERS,
+    from: "  return grant === undefined ? undefined : refusal(caller, grant);\n};",
+    to: '  return grant === undefined ? undefined : refusal(caller, "signed-in");\n};',
+    caught: [MOVE_NOTICES.approving, MOVE_NOTICES.rejecting],
+  },
+  {
+    // Whose a record is comes first, and the version it names second. With
+    // the move asked before either, a caller the expense is not theirs to
+    // change is told the word it holds and what may follow it: a 409 where
+    // everything else they ask of it is a 403.
+    name: "a replace that says its move is none before it asks whose the record is",
+    file: EXPENSES_HANDLERS,
+    from: [
+      '        if (!writableBy(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };',
+      "",
+      "        if (ifMatch !== undefined && !matches(ifMatch, current))",
+      '          return { kind: "refuse", refusal: CHANGED };',
+      "",
+      ASKED_OF_THE_MOVE,
+      "",
+      '        if (stopped !== undefined) return { kind: "refuse", refusal: stopped };',
+      "",
+    ].join("\n"),
+    to: [
+      ASKED_OF_THE_MOVE,
+      "",
+      '        if (stopped !== undefined) return { kind: "refuse", refusal: stopped };',
+      "",
+      '        if (!writableBy(current, subject)) return { kind: "refuse", refusal: notTheirs(caller) };',
+      "",
+      "        if (ifMatch !== undefined && !matches(ifMatch, current))",
+      '          return { kind: "refuse", refusal: CHANGED };',
+      "",
+    ].join("\n"),
+    caught: [MOVE_NOTICES.untold, MOVE_NOTICES.untoldInPostgres],
+  },
+  {
+    // One walk from "draft" goes to "submitted" and on to "approved", and
+    // never holds "rejected". A move allowed from there is asked only by a
+    // case that brings a record to every word it can come to hold: here, a
+    // rejected expense approved without being sent in again.
+    name: "a move the schema does not list, from a word one walk does not pass",
+    file: EXPENSES_HANDLERS,
+    from: '  ["rejected", ["draft"]],\n]);',
+    to: '  ["rejected", ["draft", "approved"]],\n]);',
+    caught: [MOVE_NOTICES.listed, MOVE_NOTICES.listedInPostgres],
+  },
+];
+
 // ---- What the pages keep, and whose it is -----------------------------------------
 //
 // A project created with `--data` has its pages read and write through one
@@ -2338,7 +2566,24 @@ const chosen = (directory) =>
 
 apps
   .filter((app) => chosen(app.directory))
-  .forEach(({ directory, name, options, reads, graph, tools }) => {
+  .forEach(({ directory, name, options, reads, graph, tools, moves }) => {
+    // The one app a table is added to after its create. Its committed
+    // migrations then hold that table, and a create over them would take the
+    // project for one that has dropped it: a migration that drops the table,
+    // and another that makes it again. So they are made from nothing, which
+    // is what a project's first two migrations are.
+    //
+    // So are the added resource's own files. A checkout has them and has no
+    // record of who wrote them (the manifest is not committed), and they are
+    // the files of the finished app, with the rules the config is given
+    // after the add. The add writes the files of a resource with no rules
+    // yet, finds others in their place, and stops: on CI every time, and
+    // never on a machine that has run this before and kept its manifest.
+    if (moves === true) {
+      rmSync(join(root, directory, "migrations"), { recursive: true, force: true });
+      rmSync(join(root, directory, dirname(EXPENSES_HANDLERS)), { recursive: true, force: true });
+    }
+
     execFileSync(
       process.execPath,
       // The goldens are recreated wholesale; nobody hand-edits them.
@@ -2353,10 +2598,18 @@ apps
 
     if (graph === true) answeringGraphQL(join(root, directory));
     if (tools === true) answeringTools(join(root, directory));
+    if (moves === true) {
+      addMoving(join(root, directory), (...args) =>
+        execFileSync(process.execPath, [cli, ...args], {
+          cwd: join(root, directory),
+          stdio: "inherit",
+        }),
+      );
+    }
 
     // Only for the config changed above: what a create is asked for with a
     // flag it has written already.
-    if (reads === true) {
+    if (reads === true || moves === true) {
       execFileSync(process.execPath, [cli, "sync"], {
         cwd: join(root, directory),
         stdio: "inherit",
@@ -2662,6 +2915,11 @@ BY_FRAMEWORK.filter(chosen).forEach((directory) =>
 // over `toolFaults`. Numbered from five hundred.
 (chosen(IDENTIFYING) ? toolFaults : []).forEach((fault, position) =>
   checkFault(IDENTIFYING, fault, 500 + position),
+);
+// And the faults in holding its expense to the moves between its states, as
+// it was created: see the note over `moveFaults`. Numbered from six hundred.
+(chosen(IDENTIFYING) ? moveFaults : []).forEach((fault, position) =>
+  checkFault(IDENTIFYING, fault, 600 + position),
 );
 // And in the apps that answer it on Express and on Fastify: the faults in the
 // route alone as each was created, and the faults in what the route is handed

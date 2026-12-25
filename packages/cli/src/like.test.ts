@@ -15,6 +15,12 @@ type Entry = Readonly<Record<string, unknown>>;
 const text = { type: "string" };
 const pointer = { type: "string", format: "uuid", "x-formation-references": "Thread" };
 const stamp = { type: "string", readOnly: true, "x-formation-caller": "creator" };
+const STATUS = {
+  type: "string",
+  enum: ["draft", "submitted", "approved"],
+  default: "draft",
+  "x-formation-moves": { draft: ["submitted"], submitted: ["approved"] },
+};
 const schema = (title: string, properties: Entry): Entry => ({
   title,
   type: "object",
@@ -44,6 +50,15 @@ const SCHEMAS: Readonly<Record<string, Entry>> = {
     },
   },
   loose: schema("Loose", { decision: text }),
+  // Two with one state and the same moves, and one with the state and none.
+  claim: schema("Claim", { decision: text, status: STATUS }),
+  appeal: schema("Appeal", { decision: text, status: STATUS }),
+  memo: schema("Memo", { decision: text, status: { type: "string", enum: ["draft", "sent"] } }),
+};
+const CLAIM = {
+  schema: "schemas/claim.json",
+  access: { read: "signed-in", write: "signed-in" },
+  moves: { approved: ["approver"] },
 };
 const THREAD = {
   schema: "schemas/thread.json",
@@ -221,6 +236,38 @@ describe("adding a resource like one the config has", () => {
       expect(said(run)).toContain("--without layout,records");
       expect((await bench.config()).resources).toHaveLength(2);
     }));
+
+  it("copies who may make a move, and says the grants it copied", () =>
+    inBench(
+      async (bench) => {
+        const run = await bench.add("appeal", { like: "Claim" });
+
+        expect(run.ok, said(run)).toBe(true);
+        expect(await added(bench)).toEqual({ ...CLAIM, schema: "schemas/appeal.json" });
+        expect(said(run)).toContain(
+          'Copied from Claim: access {"read":"signed-in","write":"signed-in"}, moves {"approved":["approver"]}.',
+        );
+      },
+      [CLAIM],
+    ));
+
+  it("refuses copied grants on moves a schema does not list, says they were copied, and adds without them", () =>
+    inBench(
+      async (bench) => {
+        const run = await bench.add("memo", { like: "Claim" });
+
+        expect(run.ok).toBe(false);
+        expect(run.diagnostics.map(({ code }) => code)).toContain("project/moves-unusable");
+        expect(said(run)).toContain('What is refused in "moves" was copied from Claim by --like');
+        expect((await bench.config()).resources).toHaveLength(1);
+
+        const without = await bench.add("memo", { like: "Claim", without: ["moves"] });
+
+        expect(without.ok, said(without)).toBe(true);
+        expect(await added(bench)).toEqual({ schema: "schemas/memo.json", access: CLAIM.access });
+      },
+      [CLAIM],
+    ));
 
   it("names a field the copied layout is missing where nothing is drawn by a layout yet", () =>
     inBench(

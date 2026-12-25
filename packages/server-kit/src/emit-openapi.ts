@@ -31,6 +31,7 @@ import {
   JSON_MEDIA_TYPE,
   DEFAULT_LIMIT,
   MAX_BODY_BYTES,
+  NOT_A_MOVE,
   UNSUPPORTED_ERROR,
   MAX_LIMIT,
   readsBody,
@@ -287,6 +288,13 @@ const forbidden = (resource: Resource, guard: Guard, operation: Operation): Path
   const kept = keptBy(resource, guard);
   const why = [
     ...(guard.access[operation]?.kind === "roles" ? ["holds no role this is open to"] : []),
+    // A move of the record's state may ask for roles of its own: only of a
+    // move the schema lists, and only of an update.
+    ...(operation === "update" &&
+    movesOf(resource) !== undefined &&
+    (guard.moves ?? []).some((move) => move.grant.kind === "roles")
+      ? ["holds no role that may move it to the word asked for"]
+      : []),
     ...((operation === "update" && kept?.update !== undefined) ||
     (operation === "delete" && kept?.delete !== undefined)
       ? [
@@ -403,6 +411,89 @@ const unremoved = (resource: Resource, described: Described): PathItem => {
               referencedSchema(resource),
             ),
       };
+};
+
+/** The moves an update is held to: where the resource has a state, and anything updates it. */
+const movesOf = (resource: Resource): Resource["moves"] =>
+  supports(resource, "update") ? resource.moves : undefined;
+
+/**
+ * `{ "error": "not_a_move", … }`: the field that is the record's state, the
+ * word it holds, and the words that may follow that one. `from` is any text:
+ * a record may hold a word the schema does not know (written by SQL, or from
+ * before the schema changed), and that word is what is answered.
+ */
+const notAMoveSchema = (moves: NonNullable<Resource["moves"]>): Json => ({
+  type: "object",
+  properties: {
+    error: { const: NOT_A_MOVE },
+    field: { const: moves.field },
+    from: { type: "string", description: "The word the record holds." },
+    moves: {
+      type: "array",
+      items: { enum: moves.words },
+      description: "Each word that may follow it. None, where it is where a record ends.",
+    },
+  },
+  required: ["error", "field", "from", "moves"],
+});
+
+/**
+ * A replace's 409, and a revise's. Where a field of the record is its state,
+ * a write that is no move the schema lists is one reason for it, and it has a
+ * body of its own: as a delete's has for a record that is pointed at
+ * (`unremoved`), and said together with the lost race for the same reason.
+ */
+const unmoved = (resource: Resource, described: Described): PathItem => {
+  const noun = nounOf(resource);
+  const moves = movesOf(resource);
+
+  return moves === undefined
+    ? contended(resource, described)
+    : {
+        "409": described.reviseConflicts
+          ? body(
+              `The ${noun} was not written. Either \`${moves.field}\` may not go from the word it holds to the word asked for (\`${NOT_A_MOVE}\`, with the words that may follow the one held), or the ${noun} was written to each time this was about to write (\`conflict\`), and the request can be sent again.`,
+              {
+                oneOf: [
+                  notAMoveSchema(moves),
+                  {
+                    type: "object",
+                    properties: { error: { const: "conflict" } },
+                    required: ["error"],
+                  },
+                ],
+              },
+            )
+          : body(
+              `\`${moves.field}\` may not go from the word the ${noun} holds to the word asked for. Nothing was written. The answer says the words that may follow the one held.`,
+              notAMoveSchema(moves),
+            ),
+      };
+};
+
+/** What a write's description says of a state besides, or nothing. */
+const moving = (resource: Resource, left: string): string => {
+  const moves = movesOf(resource);
+
+  return moves === undefined
+    ? ""
+    : ` \`${moves.field}\` is the record's state: it changes only to a word that may follow the one held, and stays as it is otherwise. ${left}`;
+};
+
+/**
+ * What a replace does with a state its body leaves out. Where the schema
+ * requires the field there is no such body to speak of: the validator refuses
+ * it before any move is asked, and saying it goes back to the start would
+ * describe a request that is a 422.
+ */
+const leftOutOfAReplace = (resource: Resource): string => {
+  const moves = movesOf(resource);
+  const state = resource.fields.find((field) => field.path[0] === moves?.field);
+
+  return state?.optional === true
+    ? `Left out of the body, it is asked to go back to "${moves?.start ?? ""}", the word a record starts as.`
+    : "The body has to hold it: one without it is not valid, and nothing is asked to move.";
 };
 
 const requestBody = (names: ServerNames): Json => ({
@@ -813,7 +904,7 @@ const operation = (
     update: {
       operationId: `replace${resource.name}`,
       summary: `Replace ${article(noun)} ${noun}`,
-      description: "Replaces the whole record: a field the body leaves out is gone, not kept.",
+      description: `Replaces the whole record: a field the body leaves out is gone, not kept.${moving(resource, leftOutOfAReplace(resource))}`,
       tags,
       parameters: [IF_MATCH],
       requestBody: requestBody(names),
@@ -823,7 +914,7 @@ const operation = (
         "400": malformed,
         ...refusals(resource, guard, "update"),
         "404": notFound(resource, guard),
-        ...contended(resource, described),
+        ...unmoved(resource, described),
         "412": changed(resource),
         "413": tooLarge,
         "415": unsupported(false),
@@ -892,8 +983,7 @@ const revise = (
   return {
     operationId: `revise${resource.name}`,
     summary: `Revise ${article(noun)} ${noun}`,
-    description:
-      "Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.",
+    description: `Replaces the fields the body names and keeps the rest. A field sent as null is blanked. Only the record's own fields are put in place: an object named in the body replaces the one held, whole. What results is validated as a whole record is.${moving(resource, "Left out of the body, it is not changed.")}`,
     tags: [resource.slug],
     parameters: [IF_MATCH],
     requestBody: {
@@ -907,7 +997,7 @@ const revise = (
       "400": malformed,
       ...refusals(resource, guard, "update"),
       "404": notFound(resource, guard),
-      ...contended(resource, described),
+      ...unmoved(resource, described),
       "412": changed(resource),
       "413": tooLarge,
       "415": unsupported(false),

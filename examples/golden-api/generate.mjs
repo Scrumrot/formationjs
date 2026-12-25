@@ -134,3 +134,24 @@ execFileSync(process.execPath, [cli, "sync", "--force"], {
     cwd: fileURLToPath(new URL(`./guarded/${project}`, import.meta.url)),
   }),
 );
+
+// And records with a state (moved/): a field whose schema says which of its
+// words may follow which ("x-formation-moves"). A create stores the word a
+// record starts as, and a replace or a revise changes the word only by a move
+// that is listed. A claim is its owner's to change, and approving or rejecting
+// one asks a role besides ("moves" in the config); a permit is under a key its
+// maker chooses, with a state a body may leave out, and its two moves ask a
+// role and that a caller is known.
+//
+// Made three times with nothing different but `api`, since the moves are asked
+// inside the change each framework's handler hands its repository. Only the
+// one on Hono has a database, a client and tools for an agent. And `open`, for
+// a project that asks nobody anything: the moves are the schema's, and are
+// held where there is no guard to hang them on. Its parcel has for states the
+// three names every object has, and its stage is said in Zod.
+["hono", "express", "fastify", "open"].forEach((project) =>
+  execFileSync(process.execPath, [cli, "sync", "--force"], {
+    stdio: "inherit",
+    cwd: fileURLToPath(new URL(`./moved/${project}`, import.meta.url)),
+  }),
+);

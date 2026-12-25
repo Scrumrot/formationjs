@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Claim",
+  "description": "An expense somebody asks to be paid back, and where it has got to.",
+  "type": "object",
+  "required": ["id", "title", "status", "owner"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid", "readOnly": true },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "amount": { "type": "integer", "minimum": 0, "maximum": 100000 },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "submitted", "approved", "rejected"],
+      "default": "draft",
+      "x-formation-moves": {
+        "draft": ["submitted"],
+        "submitted": ["approved", "rejected"],
+        "rejected": ["draft"]
+      }
+    },
+    "owner": { "type": "string", "readOnly": true, "x-formation-caller": "creator" }
+  }
+}
