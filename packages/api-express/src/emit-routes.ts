@@ -8,6 +8,8 @@ import {
   ARRIVED_TYPE,
   AUDIT_ENTRY_TYPE,
   AUDIT_TYPE,
+  CONTAINED,
+  CONTENT_TYPE_OF,
   IDENTIFY_TYPE,
   REQUEST_ID_HEADER,
   ROUTES_MODULE,
@@ -18,6 +20,8 @@ import {
   askedLines,
   arrivalOf,
   auditNote,
+  contained,
+  contentTypeOf,
   followArgument,
   followNote,
   follows,
@@ -58,11 +62,19 @@ import {
  * - **A rejection.** The handlers are `async`, and it is Express 5 that passes
  *   a rejected one on to its error handling. Under Express 4 a failing
  *   database would be an unhandled rejection, so the output is for Express 5.
+ *   What Express is passed is not what a route failed with. Express reads a
+ *   status and headers off an error it is handed, and a failure of storage,
+ *   of `identify` or of the record can carry both, so every route runs inside
+ *   the kit's `contained` (`emit-failure.ts` there says why): the failure is
+ *   written down, and Express is handed an error that says nothing.
  *
  * What is left to Express, and so can differ from another binding, is how the
  * bytes of a body become text: its parser inflates a compressed body and
  * honours the charset a request declares. Neither changes which answer a
- * handler gives for the text it is handed. Express also answers `OPTIONS`
+ * handler gives for the text it is handed. What a request says its body is, is
+ * not left to it: `request.get` answers with the first of two `Content-Type`
+ * lines, so the header is read from the lines as they arrived, and two are
+ * none (the kit's `contentTypeOf`). Express also answers `OPTIONS`
  * itself for a path these routes are on, which is not a request any handler
  * is asked about. The golden project pins each of these differences by name
  * (examples/golden-api/src/routes.test.ts).
@@ -104,7 +116,7 @@ import {
  * The id goes out as a header from here, set before the handler is asked, so
  * the answer carries it whatever the answer turns out to be.
  */
-const arrival: readonly string[] = [
+export const arrival: readonly string[] = [
   "/**",
   " * How a request arrived, to go on record with what it is answered: the id",
   " * this service gives it, the address it came from, and what its headers",
@@ -280,6 +292,7 @@ const useDecodable: readonly string[] = [
  * inflater, and resuming a piped stream would buffer all of it there.
  */
 const bodyOf: readonly string[] = [
+  ...contentTypeOf,
   "/**",
   " * Reads a body as text, so that it is `bodyOf` that parses it. Left to",
   " * `express.json()`, a body that is not JSON would be answered by Express, in",
@@ -344,15 +357,16 @@ const bodyOf: readonly string[] = [
   " * So the request itself is asked what it was ended with (`errored`), and",
   " * asked first.",
   " *",
-  " * Only a body the request says is JSON (`sendsJson`). Any other is not read",
-  " * at all, and `UNSUPPORTED` is passed in its place: asked first, before a",
-  " * byte of it is taken, so that a body a page of another site had a browser",
-  " * send, which cannot be called JSON, is never parsed.",
+  " * Only a body the request says is JSON (`sendsJson`), and says once",
+  " * (`contentTypeOf`). Any other is not read at all, and `UNSUPPORTED` is",
+  " * passed in its place: asked first, before a byte of it is taken, so that a",
+  " * body a page of another site had a browser send, which cannot be called",
+  " * JSON, is never parsed.",
   " * That holds for a body an app-wide parser has already read too: a form that",
   " * `express.urlencoded()` turned into a value is not a create's body.",
   " */",
   "const bodyOf = (request: Request, response: Response): Promise<unknown> =>",
-  `!sendsJson(request.get("Content-Type"))`,
+  `!sendsJson(${CONTENT_TYPE_OF}(request.rawHeaders))`,
   "? Promise.resolve(UNSUPPORTED)",
   ": new Promise((resolve) => {",
   "asText(request, response, (refused?: unknown) => {",
@@ -396,10 +410,17 @@ const fileOf: readonly string[] = [
   " * What the parser read, as bytes. A body an app-wide parser has already read",
   " * as text is that text's bytes; anything else, no body among it, is a file of",
   " * nothing.",
+  " *",
+  " * Whether it is bytes is asked of the value (`ArrayBuffer.isView`) and not of",
+  " * where it was made (`instanceof Uint8Array`). The parser hands over a",
+  " * `Buffer` of Node's own, and code that runs with another set of globals,",
+  " * as a test under jsdom does, has a `Uint8Array` that Node's is no instance",
+  " * of: every file was then read as a file of nothing. What is handed on is a",
+  " * view of the same bytes, not a copy.",
   " */",
   "const bytesIn = (body: unknown): Uint8Array =>",
-  "body instanceof Uint8Array",
-  "? body",
+  "ArrayBuffer.isView(body)",
+  "? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)",
   `: typeof body === "string"`,
   "? new TextEncoder().encode(body)",
   ": new Uint8Array(0);",
@@ -454,7 +475,8 @@ const routes = (
   followed: readonly string[],
 ): Readonly<Record<Operation, readonly string[]>> => ({
   list: [
-    `router.get("/", async (request, response) => {`,
+    `router.get("/", (request, response) =>`,
+    `${CONTAINED}(async () => {`,
     "// One address with two answers, JSON and CSV, chosen by `Accept`: whatever",
     "// keeps answers must keep them apart by it. `vary` adds to what the answer",
     "// varies by already, and takes nothing off.",
@@ -466,48 +488,59 @@ const routes = (
     // query themselves, so that every binding's list was asked the same thing.
     `await handlers.list(${who("list", "list")}request.originalUrl, request.get("Accept")${how("list")}),`,
     ");",
-    "});",
+    "}),",
+    ");",
   ],
   read: [
-    `router.get("/:${key}", async (request, response) => {`,
+    `router.get("/:${key}", (request, response) =>`,
+    `${CONTAINED}(async () => {`,
     `send(response, await handlers.read(${who("read", "read", access("request.params", key))}${access("request.params", key)}${how("read")}));`,
-    "});",
+    "}),",
+    ");",
   ],
   create: [
-    `router.post("/", async (request, response) => {`,
+    `router.post("/", (request, response) =>`,
+    `${CONTAINED}(async () => {`,
     // A body is handed over as a way of reading it. The handlers call it once
     // they know the caller may, so one who may not is refused with it unread.
     // A body whose `Content-Type` is `text/csv` is a file of records, and any
     // other is a create's, read as JSON as it always was.
     "send(",
     "response,",
-    `sendsCsv(request.get("Content-Type"))`,
+    `sendsCsv(${CONTENT_TYPE_OF}(request.rawHeaders))`,
     `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request, response)${how("create")})`,
     `: await handlers.create(${who("create", "create")}() => bodyOf(request, response)${how("create")}),`,
     ");",
-    "});",
+    "}),",
+    ");",
   ],
   update: [
-    `router.put("/:${key}", async (request, response) => {`,
+    `router.put("/:${key}", (request, response) =>`,
+    `${CONTAINED}(async () => {`,
     "send(",
     "response,",
     `await handlers.update(${who("update", "update", access("request.params", key))}${access("request.params", key)}, () => bodyOf(request, response), request.get("If-Match")${how("update")}),`,
     ");",
-    "});",
-    `router.patch("/:${key}", async (request, response) => {`,
+    "}),",
+    ");",
+    `router.patch("/:${key}", (request, response) =>`,
+    `${CONTAINED}(async () => {`,
     "send(",
     "response,",
     `await handlers.revise(${who("update", "revise", access("request.params", key))}${access("request.params", key)}, () => bodyOf(request, response), request.get("If-Match")${how("update")}),`,
     ");",
-    "});",
+    "}),",
+    ");",
   ],
   delete: [
-    `router.delete("/:${key}", async (request, response) => {`,
+    `router.delete("/:${key}", (request, response) =>`,
+    `${CONTAINED}(async () => {`,
     "send(",
     "response,",
     `await handlers.remove(${who("delete", "remove", access("request.params", key))}${access("request.params", key)}, request.get("If-Match")${how("delete")}),`,
     ");",
-    "});",
+    "}),",
+    ");",
   ],
 });
 
@@ -572,6 +605,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
+    ...contained("Express"),
     ...(addressesOne(resource) ? decodable : []),
     ...(readsBody(resource) ? bodyOf : []),
     ...(supports(resource, "create") ? fileOf : []),
@@ -588,8 +622,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     " *",
     ` * What each one answers is decided in \`./${server.handlersModule}\`, which has no Express in it.`,
     " * This module hands it a request's parts and sends back what it says. A",
-    " * handler that rejects (a database that is down, say) goes to Express's own",
-    " * error handling, which is what Express 5 does with any async handler.",
+    " * handler that rejects (a database that is down, say) is a 500 from Express's",
+    " * own error handling, which is where Express 5 sends any async handler that",
+    " * does. What it rejected with is written down here first, and kept from",
+    ` * Express: see \`${CONTAINED}\`.`,
     ...(guarded
       ? [
           " *",

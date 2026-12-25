@@ -780,6 +780,23 @@ const NOT_JSON = refused(400, "The body is not JSON.", { error: "malformed" });
 /** The three things a request may say, and one more that clients send and nothing here reads. */
 const SAID = ["query", "variables", "operationName", "extensions"];
 
+/**
+ * How many names a request does not have are said back to it. After that
+ * many, only how many more there were.
+ *
+ * A name is said twice in an answer, in the message and among the issues,
+ * with this service's words about it each time: some ninety bytes for a name
+ * of one. A body of nothing but short names was then answered with ten times
+ * what was sent, a megabyte for the hundred thousand bytes a body may be. With
+ * a bound, an answer is twice the names it says back and under two thousand
+ * bytes more, however many there were.
+ *
+ * The bound is twice the names a request has. A client that sends more wrong
+ * names than there are right ones is not one that mistyped a name, and is
+ * told enough by the first of them.
+ */
+const NAMED_BACK = 8;
+
 type Sent =
   | Readonly<{
       kind: "read";
@@ -795,7 +812,8 @@ type Sent =
  * queries are sent as one request: each would be held to the limits alone,
  * and together they are what the limits are there to stop. A name the request
  * does not have is refused too, and not passed over: `variable` for
- * `variables` would run the query with none.
+ * `variables` would run the query with none. The first `NAMED_BACK` of them are
+ * said back, and of the rest only how many.
  */
 const sentOf = (body: unknown): Sent => {
   if (Array.isArray(body)) {
@@ -812,10 +830,19 @@ const sentOf = (body: unknown): Sent => {
   }
 
   const { query, variables, operationName } = body;
+  const unknown = Object.keys(body).filter((name) => !SAID.includes(name));
   const issues: readonly GraphIssue[] = [
-    ...Object.keys(body)
-      .filter((name) => !SAID.includes(name))
+    ...unknown
+      .slice(0, NAMED_BACK)
       .map((name) => ({ path: name, message: "Not something a request here has" })),
+    ...(unknown.length > NAMED_BACK
+      ? [
+          {
+            path: "",
+            message: `${unknown.length - NAMED_BACK} more not named here: only the first ${NAMED_BACK} names a request does not have are listed`,
+          },
+        ]
+      : []),
     ...(typeof query !== "string"
       ? [{ path: "query", message: "Must be text: a GraphQL document" }]
       : query.length > MAX_DOCUMENT

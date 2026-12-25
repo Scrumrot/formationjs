@@ -20,5 +20,14 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true
   },
-  "include": ["schemas", "src", "linked/schemas", "linked/src", "followed", "guarded/src"]
+  "include": [
+    "schemas",
+    "src",
+    "linked/schemas",
+    "linked/src",
+    "followed",
+    "guarded/src",
+    "guarded/express/src",
+    "guarded/fastify/src"
+  ]
 }

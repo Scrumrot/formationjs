@@ -98,7 +98,7 @@
           ]
         },
         "graphql": {
-          "description": "A second surface over the same resources, beside the routes: GraphQL. \"graph\" answers reads at POST /graphql, through the handlers the routes ask: one record, a list, and the record a field points at. It needs \"api\": \"hono\", an \"app\" module, and the graphql package among the project's dependencies. Left out, it is \"none\", and nothing is written for it.",
+          "description": "A second surface over the same resources, beside the routes: GraphQL. \"graph\" answers reads at POST /graphql, through the handlers the routes ask: one record, a list, and the record a field points at. It needs \"api\" to be \"hono\", \"express\" or \"fastify\", an \"app\" module, and the graphql package among the project's dependencies. Left out, it is \"none\", and nothing is written for it.",
           "type": "string",
           "enum": [
             "none",

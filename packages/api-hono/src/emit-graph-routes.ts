@@ -10,6 +10,7 @@ import {
   arrivalOf,
   sentOnce,
 } from "@formationjs/server-kit";
+import type { GraphRoutesInput } from "@formationjs/server-kit";
 
 import { arrival, bodyOf, headerOf, linesOf } from "./emit-routes.js";
 
@@ -31,15 +32,6 @@ import { arrival, bodyOf, headerOf, linesOf } from "./emit-routes.js";
  * A POST and nothing else. A query in the address of a GET is one a link on
  * any page can have a browser send, and one a proxy keeps in its log.
  */
-export type GraphRoutesInput = Readonly<{
-  /** Where the app module is, from this one, without an extension: its types are declared there. */
-  app: string;
-  /** Whether anything the graph answers for asks who is calling, and so whether the route takes `identify`. */
-  identifies: boolean;
-  /** Whether what the graph reads goes on record, and so whether the route takes `audit`. */
-  records: boolean;
-}>;
-
 export const emitGraphRoutes = ({ app, identifies, records }: GraphRoutesInput): string =>
   [
     // Node's own: the id a request is given is made with it (`arrivalOf`).

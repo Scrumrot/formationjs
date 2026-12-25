@@ -9,10 +9,18 @@ import {
   isAxumLogs,
   isRustWord,
 } from "@formationjs/api-axum";
-import { composeApp as composeExpressApp } from "@formationjs/api-express";
-import { composeApp as composeFastifyApp } from "@formationjs/api-fastify";
-import { composeApp as composeHonoApp, emitGraphRoutes } from "@formationjs/api-hono";
-import type { GraphRoutesInput } from "@formationjs/api-hono";
+import {
+  composeApp as composeExpressApp,
+  emitGraphRoutes as emitExpressGraphRoutes,
+} from "@formationjs/api-express";
+import {
+  composeApp as composeFastifyApp,
+  emitGraphRoutes as emitFastifyGraphRoutes,
+} from "@formationjs/api-fastify";
+import {
+  composeApp as composeHonoApp,
+  emitGraphRoutes as emitHonoGraphRoutes,
+} from "@formationjs/api-hono";
 import { planMigration } from "@formationjs/db-postgres";
 import type { Diagnostic, GeneratedFile, Outcome } from "@formationjs/core";
 import { failed, hasErrors, legible, ok } from "@formationjs/core";
@@ -82,7 +90,12 @@ import {
   isGuarded,
   readAccess,
 } from "@formationjs/resource";
-import type { AppComposer, MigrationPlanner, Mounted } from "@formationjs/server-kit";
+import type {
+  AppComposer,
+  GraphRoutesInput,
+  MigrationPlanner,
+  Mounted,
+} from "@formationjs/server-kit";
 import {
   CALLER_PATH,
   GRAPH_DEPENDENCY,
@@ -184,7 +197,9 @@ export const appComposers: Readonly<Partial<Record<ApiFrameworkId, AppComposer>>
 export const graphBindings: Readonly<
   Partial<Record<ApiFrameworkId, (input: GraphRoutesInput) => string>>
 > = {
-  hono: emitGraphRoutes,
+  hono: emitHonoGraphRoutes,
+  express: emitExpressGraphRoutes,
+  fastify: emitFastifyGraphRoutes,
 };
 
 export const migrationPlanners: Readonly<Partial<Record<DatabaseId, MigrationPlanner>>> = {

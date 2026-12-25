@@ -34,6 +34,34 @@ const send = (
 };
 
 /**
+ * What a route does, with whatever it fails with kept from Fastify.
+ *
+ * A route is handed things that are not this module's: storage, a way to find
+ * out who is calling, somewhere to put entries on record. Any of them can fail
+ * with an error that carries more than a message. One from an HTTP client or
+ * an SDK often has the status it was answered with (`status`, `statusCode`)
+ * and that answer's headers, and Fastify reads those off an error it is handed
+ * as how to answer the request. A 403 from a service behind this one was then
+ * this service's 403 to its own caller.
+ *
+ * So what failed is written to this process's errors here, as it is, for
+ * whoever runs the service. Fastify is handed an error that says nothing in
+ * its place: no status, no headers, no code and no cause. It answers that as
+ * it answers any failure, with a 500. Whatever writes down the errors Fastify
+ * is handed writes that one too: a line that says a request failed, after the
+ * one that says why.
+ */
+const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {
+  try {
+    return await route();
+  } catch (cause) {
+    console.error(cause);
+
+    throw new Error("Internal Server Error");
+  }
+};
+
+/**
  * How many header lines a request may arrive with before nothing in it is
  * believed about who sent it.
  *
@@ -304,8 +332,10 @@ const arrival = (request: FastifyRequest, reply: FastifyReply): Arrived => {
  *
  * What each one answers is decided in `./handlers`, which has no Fastify in it.
  * This module hands it a request's parts and sends back what it says. A
- * handler that rejects (a database that is down, say) goes to Fastify's own
- * error handling.
+ * handler that rejects (a database that is down, say) is a 500 from whatever
+ * answers a failure in the app these routes are registered on. What it
+ * rejected with is written down here first, and kept from Fastify: see
+ * `contained`.
  *
  * The list can be followed: a GET whose `Accept` asks for `text/event-stream` is
  * answered with its records and then each new one, on a connection that stays
@@ -317,23 +347,25 @@ export const createReadingRoutes =
   async (app) => {
     const handlers = createReadingHandlers(repository, following);
 
-    app.get("/", async (request, reply) => {
-      // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
-      // keeps answers must keep them apart by it. Added to what the answer varies
-      // by already, where a hook before this route said so: taken off, a
-      // `Vary: Origin` would be an answer for one origin kept for every other.
-      const varies = reply.getHeader("vary");
+    app.get("/", (request, reply) =>
+      contained(async () => {
+        // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+        // keeps answers must keep them apart by it. Added to what the answer varies
+        // by already, where a hook before this route said so: taken off, a
+        // `Vary: Origin` would be an answer for one origin kept for every other.
+        const varies = reply.getHeader("vary");
 
-      void reply.header(
-        "vary",
-        varies === undefined ? "Accept" : `${[varies].flat().join(", ")}, Accept`,
-      );
+        void reply.header(
+          "vary",
+          varies === undefined ? "Accept" : `${[varies].flat().join(", ")}, Accept`,
+        );
 
-      // Or as events that go on, where `Accept` asks to follow it. A GET alone: a HEAD
-      // has no body to wait for, and is answered as the page would be.
-      if (request.method === "GET" && asksForEvents(request.headers.accept))
-        return send(request, reply, await handlers.follow(request.url, arrival(request, reply)));
+        // Or as events that go on, where `Accept` asks to follow it. A GET alone: a HEAD
+        // has no body to wait for, and is answered as the page would be.
+        if (request.method === "GET" && asksForEvents(request.headers.accept))
+          return send(request, reply, await handlers.follow(request.url, arrival(request, reply)));
 
-      return send(request, reply, await handlers.list(request.url, request.headers.accept));
-    });
+        return send(request, reply, await handlers.list(request.url, request.headers.accept));
+      }),
+    );
   };

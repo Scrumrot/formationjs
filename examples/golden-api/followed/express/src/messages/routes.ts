@@ -72,6 +72,52 @@ const send = (response: Response, answer: MessageFollowAnswer): void => {
 };
 
 /**
+ * What a route does, with whatever it fails with kept from Express.
+ *
+ * A route is handed things that are not this module's: storage, a way to find
+ * out who is calling, somewhere to put entries on record. Any of them can fail
+ * with an error that carries more than a message. One from an HTTP client or
+ * an SDK often has the status it was answered with (`status`, `statusCode`)
+ * and that answer's headers, and Express reads those off an error it is handed
+ * as how to answer the request. A 403 from a service behind this one was then
+ * this service's 403 to its own caller.
+ *
+ * So what failed is written to this process's errors here, as it is, for
+ * whoever runs the service. Express is handed an error that says nothing in
+ * its place: no status, no headers, no code and no cause. It answers that as
+ * it answers any failure, with a 500. Whatever writes down the errors Express
+ * is handed writes that one too: a line that says a request failed, after the
+ * one that says why.
+ */
+const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {
+  try {
+    return await route();
+  } catch (cause) {
+    console.error(cause);
+
+    throw new Error("Internal Server Error");
+  }
+};
+
+/**
+ * What a request says its body is: its `Content-Type`, where it has one line
+ * of it, out of every header line of the request as Node's HTTP server took
+ * it in (`rawHeaders`: a name, its value, the next name, and so on).
+ *
+ * `undefined` for a request with two such lines, whatever they say and even
+ * where they agree. Node keeps the first and says nothing of the second, and
+ * whatever stood in front of this service may have gone by the last: one
+ * body, taken for two types. A server that hands on both (the one a project
+ * on Hono is served by does) hands on no media type at all, and the body is
+ * refused there. So two are none, here too, and the body is not read.
+ */
+const contentTypeOf = (raw: readonly string[]): string | undefined => {
+  const said = raw.filter((_, at) => at % 2 === 1 && raw[at - 1]?.toLowerCase() === "content-type");
+
+  return said.length === 1 ? said[0] : undefined;
+};
+
+/**
  * Reads a body as text, so that it is `bodyOf` that parses it. Left to
  * `express.json()`, a body that is not JSON would be answered by Express, in
  * its own words, before a route was asked. It reads up to the limit the
@@ -135,15 +181,16 @@ const outOfTime = (cause: unknown): boolean =>
  * So the request itself is asked what it was ended with (`errored`), and
  * asked first.
  *
- * Only a body the request says is JSON (`sendsJson`). Any other is not read
- * at all, and `UNSUPPORTED` is passed in its place: asked first, before a
- * byte of it is taken, so that a body a page of another site had a browser
- * send, which cannot be called JSON, is never parsed.
+ * Only a body the request says is JSON (`sendsJson`), and says once
+ * (`contentTypeOf`). Any other is not read at all, and `UNSUPPORTED` is
+ * passed in its place: asked first, before a byte of it is taken, so that a
+ * body a page of another site had a browser send, which cannot be called
+ * JSON, is never parsed.
  * That holds for a body an app-wide parser has already read too: a form that
  * `express.urlencoded()` turned into a value is not a create's body.
  */
 const bodyOf = (request: Request, response: Response): Promise<unknown> =>
-  !sendsJson(request.get("Content-Type"))
+  !sendsJson(contentTypeOf(request.rawHeaders))
     ? Promise.resolve(UNSUPPORTED)
     : new Promise((resolve) => {
         asText(request, response, (refused?: unknown) => {
@@ -177,10 +224,17 @@ const asBytes = raw({ type: () => true, limit: MAX_CSV_BYTES });
  * What the parser read, as bytes. A body an app-wide parser has already read
  * as text is that text's bytes; anything else, no body among it, is a file of
  * nothing.
+ *
+ * Whether it is bytes is asked of the value (`ArrayBuffer.isView`) and not of
+ * where it was made (`instanceof Uint8Array`). The parser hands over a
+ * `Buffer` of Node's own, and code that runs with another set of globals,
+ * as a test under jsdom does, has a `Uint8Array` that Node's is no instance
+ * of: every file was then read as a file of nothing. What is handed on is a
+ * view of the same bytes, not a copy.
  */
 const bytesIn = (body: unknown): Uint8Array =>
-  body instanceof Uint8Array
-    ? body
+  ArrayBuffer.isView(body)
+    ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
     : typeof body === "string"
       ? new TextEncoder().encode(body)
       : new Uint8Array(0);
@@ -485,8 +539,10 @@ const arrival = (request: Request, response: Response): Arrived => {
  *
  * What each one answers is decided in `./handlers`, which has no Express in it.
  * This module hands it a request's parts and sends back what it says. A
- * handler that rejects (a database that is down, say) goes to Express's own
- * error handling, which is what Express 5 does with any async handler.
+ * handler that rejects (a database that is down, say) is a 500 from Express's
+ * own error handling, which is where Express 5 sends any async handler that
+ * does. What it rejected with is written down here first, and kept from
+ * Express: see `contained`.
  *
  * `identify` is how the app finds out who sent a request. Every route asks it
  * first and hands the handler what it says; whether that caller may is the
@@ -536,50 +592,54 @@ export const createMessageRoutes = (
       throw failure;
     });
 
-  router.get("/", async (request, response) => {
-    // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
-    // keeps answers must keep them apart by it. `vary` adds to what the answer
-    // varies by already, and takes nothing off.
-    response.vary("Accept");
-    // Or as events that go on, where `Accept` asks to follow it. A GET alone: a HEAD
-    // has no body to wait for, and is answered as the page would be.
-    if (request.method === "GET" && asksForEvents(request.get("Accept"))) {
+  router.get("/", (request, response) =>
+    contained(async () => {
+      // One address with two answers, JSON and CSV, chosen by `Accept`: whatever
+      // keeps answers must keep them apart by it. `vary` adds to what the answer
+      // varies by already, and takes nothing off.
+      response.vary("Accept");
+      // Or as events that go on, where `Accept` asks to follow it. A GET alone: a HEAD
+      // has no body to wait for, and is answered as the page would be.
+      if (request.method === "GET" && asksForEvents(request.get("Accept"))) {
+        send(
+          response,
+          await handlers.follow(
+            () => caller(request),
+            request.originalUrl,
+            arrival(request, response),
+          ),
+        );
+        return;
+      }
       send(
         response,
-        await handlers.follow(
-          () => caller(request),
+        await handlers.list(
+          await asked(request, response, "list"),
           request.originalUrl,
+          request.get("Accept"),
           arrival(request, response),
         ),
       );
-      return;
-    }
-    send(
-      response,
-      await handlers.list(
-        await asked(request, response, "list"),
-        request.originalUrl,
-        request.get("Accept"),
-        arrival(request, response),
-      ),
-    );
-  });
-  router.post("/", async (request, response) => {
-    send(
-      response,
-      sendsCsv(request.get("Content-Type"))
-        ? await handlers.createFromCsv(
-            await asked(request, response, "create"),
-            () => fileOf(request, response),
-            arrival(request, response),
-          )
-        : await handlers.create(
-            await asked(request, response, "create"),
-            () => bodyOf(request, response),
-            arrival(request, response),
-          ),
-    );
-  });
+    }),
+  );
+  router.post("/", (request, response) =>
+    contained(async () => {
+      send(
+        response,
+        sendsCsv(contentTypeOf(request.rawHeaders))
+          ? await handlers.createFromCsv(
+              await asked(request, response, "create"),
+              () => fileOf(request, response),
+              arrival(request, response),
+            )
+          : await handlers.create(
+              await asked(request, response, "create"),
+              () => bodyOf(request, response),
+              arrival(request, response),
+            ),
+      );
+    }),
+  );
 
   return router;
 };

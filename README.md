@@ -1955,8 +1955,8 @@ something only an apply there shows.
 
 ### GraphQL beside the routes
 
-A project whose API is Hono can answer GraphQL as well (from 0.8.0), at one more route. It
-is turned on in the config, in a project that lists the package:
+A project whose API is Hono, Express or Fastify can answer GraphQL as well (from 0.8.0), at
+one more route. It is turned on in the config, in a project that lists the package:
 
 ```bash
 npm install graphql@^16.15.0
@@ -1969,9 +1969,10 @@ npm install graphql@^16.15.0
 `formation sync` then writes three modules in a `graphql` folder beside the app module
 (`schema.ts`, `graph.ts`, `routes.ts`), and the app mounts `POST /graphql` after its
 resources. `sync` never writes a `package.json`, so it says that the package is missing
-(`graphql/package-missing`) until it is listed. No template sets the key yet, and it is
-refused beside Express, Fastify and Axum, where it is not built. Left out, or `"none"`,
-nothing is written for it and every generated file is what it was.
+(`graphql/package-missing`) until it is listed. `"api"` may be `"hono"`, `"express"` or
+`"fastify"`. No template sets the key yet, and it is refused beside Axum, where it is not
+built. Left out, or `"none"`, nothing is written for it and every generated file is what it
+was.
 
 It reads, and nothing else: one record by its key, a list with the filters, the sort, the
 `limit`, the `offset` and the cursor its route has, and the record a field points at
@@ -2017,8 +2018,15 @@ ask (`"access"`), which records are a caller's (`"records"`) and what is put on 
   it is held. Where the schema says the field always holds something, the record is `null`
   with it, and so is a page that has such a record: that is the language's rule. The other
   fields are answered, and what the handlers put on record stands.
-- A failure of storage or of the service is the routes' 500 and a line on standard error.
-  Nothing of it is in the answer, and neither is what the other fields had answered.
+- A failure of storage or of the service is the routes' 500, and what failed is written
+  to standard error. Nothing of it is in the answer, and neither is what the other fields
+  had answered. That holds whatever the failure carries. An error from an HTTP client or
+  an SDK often has a `status` or a `statusCode` and headers, and Express and Fastify read
+  those off an error they are handed as how to answer the request. So under both, this
+  route and every resource's route write the failure down themselves and hand the
+  framework an error that says nothing: a 403 from a service behind this one is this
+  service's 500, in the app formation generates and in an app of your own that mounts the
+  routes.
   Nothing a request says is answered that way: what is wrong with a request is refused
   before any handler is asked.
 
@@ -2030,7 +2038,78 @@ project the rule about other sites is in front of this route as it is in front o
 write. A body over 102,400 bytes is a 413, and one that is not JSON a 400. A list of queries
 is refused: one request is one query. So are a mutation and a subscription, which the
 schema does not have. A GET is not answered. The answer is `application/json` and is never
-cached.
+cached. A name a request does not have (`variable` for `variables`) is a 422 that says
+which: the first eight such names, and then only how many more there were. An answer is
+then at most twice the names it says back and under 2,000 bytes more, where a body of
+nothing but short names had been answered with ten times what was sent.
+
+The three frameworks answer the same. One module, `graph.ts`, decides what a request is
+answered, and it has no framework in it. `routes.ts` is the framework's own few lines: they
+hand it the body, who is calling and how the request arrived, and send back what it says.
+One list of requests is sent to all three and held to one answer each
+(`examples/golden-api/src/graphql-bindings.test.ts`): the same status, the same body to
+the byte, `Cache-Control: no-store`, `WWW-Authenticate` where a caller is told to come
+back, and the same entries on record. Under all three:
+
+- The body is read off the request as bytes, as UTF-8, and counted against the limit while
+  it arrives. A `charset` in `Content-Type` and a `Content-Encoding` are not looked at:
+  a body declared UTF-16, or sent compressed, is not decoded and so is not JSON. A query is
+  then one text to the service and to whatever stood in front of it and read it first.
+- No parser of the framework's reaches the body first, so what is wrong with one is
+  refused in the same words: no JSON is a 400, and a prototype key (`__proto__`) is a key
+  the request does not have, a 422.
+- A request with two `Content-Type` lines has said nothing of its body, whatever the lines
+  say and even where they agree: a 415, and the body is not read. Node keeps the first of
+  two lines and what serves a Hono app hands on both, so left to each the same request
+  was run under Express and Fastify and refused under Hono. A resource's routes keep the
+  same rule under all three, for a JSON body and for a file of records.
+- `/graphql` is the address, as written. `/graphql/`, `/GraphQL` and `/graphql/x` are not,
+  and nor is any method but POST: an OPTIONS and a HEAD are a 404 like a GET, and a header
+  that names another method (`X-HTTP-Method-Override`) is not read. A request line that
+  gives the address whole (`POST http://host/graphql`) asks for the path in it, and a
+  path ends at a `#` as it does at a `?`.
+- A body that stops arriving is ended by what serves the app (`src/timeout.ts`), which
+  answers 408 and closes the connection. The route takes the read that was cut off for
+  what it is, a request out of time, and not for a body that is not JSON.
+
+What still differs is each framework's own. The same test holds each of these:
+
+- A request no route is asked for (a GET, an address nothing is at) is a 404 in the
+  framework's words, and a failure is a 500 in them. The status is the same. Under
+  Express and Fastify a failure is two entries on standard error where Hono writes one:
+  what failed, written by the route, and after it the error the framework was handed in
+  its place, which says only that a request failed.
+- Express and Fastify say `; charset=utf-8` after `application/json`, and Express adds an
+  `ETag`. Nothing stores the answer, so nothing has a use for the tag.
+- Express does not take `/%67raphql` for the address, where Hono and Fastify read the
+  escape as the letter it is. The request is refused there.
+- An address with a step that goes nowhere (`/./graphql`, `/a/../graphql`) is `/graphql`
+  to what serves a Hono app, which reads the address as a URL. Express and Fastify look
+  for the path as it was sent, and nothing is at it.
+- The Express route answers where the path it is mounted at ends in `/graphql`. In an app
+  of your own that lists a body parser ahead of it (`express.json()`), it uses what that
+  parser left of a body sent as JSON: the parser's limit, its charsets and its refusals
+  are then the parser's, and an empty body is `{}`. Text or bytes a parser left
+  (`express.text()`, `express.raw()`) are read as UTF-8 and parsed by the route. The
+  generated app lists none.
+
+That list is not complete. Each server reads a request its own way before any route is
+asked, and the test's Hono side is Node's own server handing a request over as
+`@hono/node-server` does, not that package. One difference is known and is held by no
+test: a `Host` that is no host name (`Host: a b`) is a 400 with no body from
+`@hono/node-server`, and Express and Fastify do not look at it.
+
+An app served by a server of your own needs one thing a created project has. A body that
+is refused (not said to be JSON, or over the limit) is let run out unread, so that its
+answer can be read by a client that sends all of a body first. A created project then
+closes the connection, with the `closing` listener of its `src/timeout.ts`, which its
+`src/listen.ts` lists on Node's server. Add that listener, or one like it, to yours.
+Without it, Express and Fastify go on reading and dropping a refused body for as long as
+the client sends it: until Node gives up on the request (`requestTimeout`, five minutes
+on a server Node was left to make), and with no limit on a Fastify instance, which sets
+none unless it is given one. Sent without stopping, that was about a gigabyte a second on
+one machine. It costs bandwidth and processor time, and no memory. `@hono/node-server`
+cuts such a connection off itself after half a second.
 
 Variables are held to what the query declares them as, and to where it uses them: a
 variable that may be null, sent as null where a field, a filter or a directive needs a
@@ -2117,9 +2196,9 @@ a time as one of them does, and the record beside it is answered in 4 ms. Record
 held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
 them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
 
-Not built: writes (mutations), a list that is followed (subscriptions), Express, Fastify
-and Rust, and what a gateway needs to join several services (`"subgraph"`, which is
-refused). `/graphql` is not in the OpenAPI document.
+Not built: writes (mutations), a list that is followed (subscriptions), Rust (Axum), and
+what a gateway needs to join several services (`"subgraph"`, which is refused).
+`/graphql` is not in the OpenAPI document.
 
 ## The server side
 

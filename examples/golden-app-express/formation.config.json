@@ -8,7 +8,8 @@
     "out": "src/resources",
     "app": "src/app.ts",
     "migrations": "migrations",
-    "openapi": "/openapi.json"
+    "openapi": "/openapi.json",
+    "graphql": "graph"
   },
   "resources": [
     {

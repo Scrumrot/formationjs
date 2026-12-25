@@ -211,6 +211,35 @@ describe("the schema, as a module", () => {
   });
 });
 
+describe("what a request that names what it should not is told", () => {
+  it("is the first eight of the names it does not have, and of the rest only how many", () => {
+    const module = emitGraph(project([thread]));
+
+    // Every name said back, a body of nothing but short names was answered
+    // with ten times what was sent. That the answer is then under two
+    // thousand bytes for a body at the limit is measured where the module
+    // runs: `examples/golden-api/src/graphql-bindings.test.ts`.
+    expect(lines(module, "const NAMED_BACK = ")).toEqual(["const NAMED_BACK = 8;"]);
+    expect(module).toContain(
+      [
+        "const unknown = Object.keys(body).filter((name) => !SAID.includes(name));",
+        "const issues: readonly GraphIssue[] = [",
+        "...unknown",
+        ".slice(0, NAMED_BACK)",
+        '.map((name) => ({ path: name, message: "Not something a request here has" })),',
+        "...(unknown.length > NAMED_BACK",
+      ].join("\n"),
+    );
+    expect(module).toContain(
+      "message: `${unknown.length - NAMED_BACK} more not named here: only the first ${NAMED_BACK} names a request does not have are listed`,",
+    );
+    // Twice the names a request has, which is what the comment says of it.
+    expect(lines(module, "const SAID = ")).toEqual([
+      'const SAID = ["query", "variables", "operationName", "extensions"];',
+    ]);
+  });
+});
+
 describe("what a request hands over", () => {
   const dated: Stated = {
     name: "Visit",

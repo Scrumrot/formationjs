@@ -8,6 +8,8 @@ import {
   ARRIVED_TYPE,
   AUDIT_ENTRY_TYPE,
   AUDIT_TYPE,
+  CONTAINED,
+  CONTENT_TYPE_OF,
   IDENTIFY_TYPE,
   REQUEST_ID_HEADER,
   ROUTES_MODULE,
@@ -18,11 +20,14 @@ import {
   askedLines,
   arrivalOf,
   auditNote,
+  contained,
   followArgument,
   followNote,
   follows,
   FOLLOWING_TYPE,
   keyText,
+  nodeBodyImport,
+  nodeBodyOf,
   nounOf,
   onRecord,
   putsOnRecord,
@@ -67,6 +72,12 @@ import {
  * Fastify also reads the bytes of a body as UTF-8 and looks at no header that
  * says otherwise, as Hono does and Express does not.
  *
+ * And one thing is kept from Fastify. It reads a status, headers and a code
+ * off an error it is handed, and answers by them, and a failure of storage,
+ * of `identify` or of the record can carry all three. So every route runs
+ * inside the kit's `contained` (`emit-failure.ts` there says why): the
+ * failure is written down, and Fastify is handed an error that says nothing.
+ *
  * Where a resource asks who is calling, the routes are handed the app's
  * `identify` beside the repository, and each one finds the caller before it
  * calls its handler. Whether the caller may is the handler's first question
@@ -109,7 +120,7 @@ import {
  * The id goes out as a header from here, set before the handler is asked, so
  * the answer carries it whatever the answer turns out to be.
  */
-const arrival: readonly string[] = [
+export const arrival: readonly string[] = [
   "/**",
   " * How a request arrived, to go on record with what it is answered: the id",
   " * this service gives it, the address it came from, and what its headers",
@@ -217,91 +228,12 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
 ];
 
 /**
- * Reading a body, emitted only where an operation takes one.
- *
- * The read goes one chunk per call to itself, with no loop and no variable
- * reassigned. It is not recursion that can run out of stack: every call
- * follows an `await`, which starts it on a fresh one.
- *
- * Past the limit it stops keeping what arrives and lets the rest run out
- * unread. A body is the connection it arrives on: left with bytes nobody
- * takes, a client that sends all of a body before it reads a reply waits on a
- * server that has stopped listening. The iterator is asked not to destroy the
- * stream when it is let go of, for the same reason the Hono binding does not
- * cancel one: destroying it closes the connection the answer has yet to go
- * out on.
+ * Reading a body, emitted only where an operation takes one: off the request
+ * as Node has it, by the kit's own lines (`nodeBodyOf`, which says how and
+ * why). They are the kit's because the route that answers GraphQL reads a
+ * body with them too, here and on Express.
  */
-const bodyOf: readonly string[] = [
-  "/**",
-  " * A body as text, counted as it arrives and kept no further once it is over",
-  " * the limit: then `TOO_LARGE`. Reading all of it first and measuring it after",
-  " * would hold whatever was sent in memory, which is what a limit is there to",
-  " * prevent. A length the request states is not asked for: it is only a claim.",
-  " */",
-  "const textOf = async (payload: IncomingMessage): Promise<string | typeof TOO_LARGE> => {",
-  "const chunks = payload.iterator({ destroyOnReturn: false });",
-  "const decoder = new TextDecoder();",
-  "// One chunk per turn, carrying the text so far and how many bytes it took.",
-  "const read = async (text: string, size: number): Promise<string | typeof TOO_LARGE> => {",
-  "const chunk = await chunks.next();",
-  "",
-  "if (chunk.done === true) return `${text}${decoder.decode()}`;",
-  "",
-  "const bytes: Uint8Array = chunk.value;",
-  "",
-  "if (size + bytes.byteLength > MAX_BODY_BYTES) {",
-  "// The rest is let run out unread, and the stream is not destroyed: the",
-  "// answer has yet to go out on the connection it is.",
-  "await chunks.return?.();",
-  "payload.resume();",
-  "",
-  "return TOO_LARGE;",
-  "}",
-  "",
-  "return read(`${text}${decoder.decode(bytes, { stream: true })}`, size + bytes.byteLength);",
-  "};",
-  "",
-  `return read("", 0);`,
-  "};",
-  "",
-  "/**",
-  " * Whether a body could not be read because the request was out of time:",
-  " * whether what the read failed with, or anything that names as its cause, has",
-  " * the code `ETIMEDOUT`. Whatever serves these routes ends a request that way",
-  " * when its time is up, and the code is all the two have to agree on.",
-  " */",
-  "const outOfTime = (cause: unknown): boolean =>",
-  `typeof cause === "object" &&`,
-  "cause !== null &&",
-  `(("code" in cause && cause.code === "ETIMEDOUT") || ("cause" in cause && outOfTime(cause.cause)));`,
-  "",
-  "/**",
-  " * A request's body as JSON, read off the request as Node has it when this is",
-  " * called and not before. In its place, `TOO_LARGE` for a body over the limit,",
-  " * `TIMED_OUT` for one the request ran out of time before reading, and",
-  " * `MALFORMED` for one that is not JSON or was not sent: what each is answered",
-  " * with is the handlers' to say.",
-  " *",
-  " * Only a body the request says is JSON (`sendsJson`). Any other is not read",
-  " * at all, and `UNSUPPORTED` is passed in its place: asked first, before a",
-  " * byte of it is taken, so that a body a page of another site had a browser",
-  " * send, which cannot be called JSON, is never parsed.",
-  " */",
-  "const bodyOf = async (payload: IncomingMessage): Promise<unknown> => {",
-  `if (!sendsJson(payload.headers["content-type"])) return UNSUPPORTED;`,
-  "",
-  "try {",
-  "const text = await textOf(payload);",
-  "",
-  "return text === TOO_LARGE ? TOO_LARGE : (JSON.parse(text) as unknown);",
-  "} catch (cause) {",
-  "// Out of time, or else not JSON, nothing at all, or a body that stopped",
-  "// arriving part way: no JSON was sent.",
-  "return outOfTime(cause) ? TIMED_OUT : MALFORMED;",
-  "}",
-  "};",
-  "",
-];
+const bodyOf = nodeBodyOf;
 
 /**
  * Reading a file of records, emitted only where a create takes one: off the
@@ -401,7 +333,7 @@ const fileOf: readonly string[] = [
  * `undefined` for every request, and nothing in the app mistakes a stream
  * for a parsed body.
  */
-const ownParser: readonly string[] = [
+export const ownParser: readonly string[] = [
   "// Fastify reads and parses a JSON body before a route is asked, and answers",
   "// one it refuses itself. Inside this plugin, and nowhere else in the app, a",
   "// body of any type is left unread instead: a route hands the handlers a way",
@@ -440,7 +372,8 @@ const routes = (
 
   return {
     list: [
-      `app.get("/", async (request, reply) => {`,
+      `app.get("/", (request, reply) =>`,
+      `${CONTAINED}(async () => {`,
       "// One address with two answers, JSON and CSV, chosen by `Accept`: whatever",
       "// keeps answers must keep them apart by it. Added to what the answer varies",
       "// by already, where a hook before this route said so: taken off, a",
@@ -457,15 +390,17 @@ const routes = (
       // query themselves, so that every binding's list was asked the same thing.
       `await handlers.list(${who("list", "list")}request.url, request.headers.accept${how("list")}),`,
       ");",
-      "});",
+      "}),",
+      ");",
     ],
     read: [
-      `app.get<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.read(${who("read", "read", own)}${own}${how("read")})),`,
+      `app.get<${params}>("/:${key}", (request, reply) =>`,
+      `${CONTAINED}(async () => send(request, reply, await handlers.read(${who("read", "read", own)}${own}${how("read")}))),`,
       ");",
     ],
     create: [
-      `app.post("/", async (request, reply) =>`,
+      `app.post("/", (request, reply) =>`,
+      `${CONTAINED}(async () =>`,
       // A body is handed over as a way of reading it. The handlers call it once
       // they know the caller may, so one who may not is refused with it unread.
       // A body whose `Content-Type` is `text/csv` is a file of records, and any
@@ -473,23 +408,24 @@ const routes = (
       "send(",
       "request,",
       "reply,",
-      `sendsCsv(request.headers["content-type"])`,
+      `sendsCsv(${CONTENT_TYPE_OF}(request.raw.rawHeaders))`,
       `? await handlers.createFromCsv(${who("create", "create")}() => fileOf(request.raw)${how("create")})`,
       `: await handlers.create(${who("create", "create")}() => bodyOf(request.raw)${how("create")}),`,
+      "),",
       "),",
       ");",
     ],
     update: [
-      `app.put<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.update(${who("update", "update", own)}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
+      `app.put<${params}>("/:${key}", (request, reply) =>`,
+      `${CONTAINED}(async () => send(request, reply, await handlers.update(${who("update", "update", own)}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")}))),`,
       ");",
-      `app.patch<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.revise(${who("update", "revise", own)}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")})),`,
+      `app.patch<${params}>("/:${key}", (request, reply) =>`,
+      `${CONTAINED}(async () => send(request, reply, await handlers.revise(${who("update", "revise", own)}${own}, () => bodyOf(request.raw), request.headers["if-match"]${how("update")}))),`,
       ");",
     ],
     delete: [
-      `app.delete<${params}>("/:${key}", async (request, reply) =>`,
-      `send(request, reply, await handlers.remove(${who("delete", "remove", own)}${own}, request.headers["if-match"]${how("delete")})),`,
+      `app.delete<${params}>("/:${key}", (request, reply) =>`,
+      `${CONTAINED}(async () => send(request, reply, await handlers.remove(${who("delete", "remove", own)}${own}, request.headers["if-match"]${how("delete")}))),`,
       ");",
     ],
   };
@@ -546,7 +482,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
   return [
     // Node's own: the id a request is given is made with it (`arrivalOf`).
     ...(recorded || follows(resource) ? [arrivalImport] : []),
-    ...(readsBody(resource) ? [`import type { IncomingMessage } from "node:http";`] : []),
+    ...(readsBody(resource) ? [nodeBodyImport] : []),
     ...(recorded || follows(resource) || readsBody(resource) ? [""] : []),
     `import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";`,
     "",
@@ -555,6 +491,7 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     `import type { ${server.names.repositoryType} } from "./${server.repositoryModule}";`,
     "",
     ...send(input),
+    ...contained("Fastify"),
     ...(readsBody(resource) ? bodyOf : []),
     ...(supports(resource, "create") ? fileOf : []),
     // A header is read for two things: to find out who is calling, and to put
@@ -570,8 +507,10 @@ export const emitRoutes = (input: ApiAdapterInput): string => {
     " *",
     ` * What each one answers is decided in \`./${server.handlersModule}\`, which has no Fastify in it.`,
     " * This module hands it a request's parts and sends back what it says. A",
-    " * handler that rejects (a database that is down, say) goes to Fastify's own",
-    " * error handling.",
+    " * handler that rejects (a database that is down, say) is a 500 from whatever",
+    " * answers a failure in the app these routes are registered on. What it",
+    " * rejected with is written down here first, and kept from Fastify: see",
+    ` * \`${CONTAINED}\`.`,
     ...(addressesOne(resource)
       ? [
           " *",

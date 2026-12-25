@@ -25,10 +25,11 @@ import {
  * A project's GraphQL surface, as the modules that answer it: the schema as
  * text, and what reads a request against it and asks the handlers.
  *
- * Nothing here is a web framework's. A binding (`@formationjs/api-hono` has
- * the first) hands over a request's body, a way to find out who sent it and
- * how it arrived, and sends back what this says, as a resource's routes do
- * with a resource's handlers.
+ * Nothing here is a web framework's. A binding (`@formationjs/api-hono`,
+ * `@formationjs/api-express` and `@formationjs/api-fastify` each have one)
+ * hands over a request's body, a way to find out who sent it and how it
+ * arrived, and sends back what this says, as a resource's routes do with a
+ * resource's handlers.
  *
  * Three things are decided here and nowhere else.
  *
@@ -145,6 +146,14 @@ export const GRAPH_LIMITS = {
   key: 16_384,
 } as const;
 
+/**
+ * How many names a request does not have a 422 says back, before it only
+ * counts them. Not one of `GRAPH_LIMITS`: those say what a query may ask for,
+ * and this is about an answer's size. The generated comment says why it is a
+ * bound at all, and why this one.
+ */
+const NAMED_BACK = 8;
+
 /** One resource the graph answers for, as whatever writes the modules is told of it. */
 export type GraphServed = Readonly<{
   resource: Resource;
@@ -179,6 +188,20 @@ const asked = (input: GraphInput) =>
       ),
     }))
     .filter((served) => served.read || served.list);
+
+/**
+ * What a binding is told, to write the one route that answers GraphQL. The
+ * same under every framework: what differs between them is how a request's
+ * parts are handed over, and none of that is the project's to say.
+ */
+export type GraphRoutesInput = Readonly<{
+  /** Where the app module is, from this one, without an extension: its types are declared there. */
+  app: string;
+  /** Whether anything the graph answers for asks who is calling, and so whether the route takes `identify`. */
+  identifies: boolean;
+  /** Whether what the graph reads goes on record, and so whether the route takes `audit`. */
+  records: boolean;
+}>;
 
 /** Whether any resource the graph answers for asks who is calling. */
 export const graphIdentifies = (input: Pick<GraphInput, "schema" | "served">): boolean =>
@@ -1074,6 +1097,23 @@ export const emitGraph = (input: GraphInput): string => {
     "/** The three things a request may say, and one more that clients send and nothing here reads. */",
     `const SAID = ["query", "variables", "operationName", "extensions"];`,
     "",
+    "/**",
+    " * How many names a request does not have are said back to it. After that",
+    " * many, only how many more there were.",
+    " *",
+    " * A name is said twice in an answer, in the message and among the issues,",
+    " * with this service's words about it each time: some ninety bytes for a name",
+    " * of one. A body of nothing but short names was then answered with ten times",
+    " * what was sent, a megabyte for the hundred thousand bytes a body may be. With",
+    " * a bound, an answer is twice the names it says back and under two thousand",
+    " * bytes more, however many there were.",
+    " *",
+    " * The bound is twice the names a request has. A client that sends more wrong",
+    " * names than there are right ones is not one that mistyped a name, and is",
+    " * told enough by the first of them.",
+    " */",
+    `const NAMED_BACK = ${NAMED_BACK};`,
+    "",
     "type Sent =",
     "| Readonly<{",
     `kind: "read";`,
@@ -1089,7 +1129,8 @@ export const emitGraph = (input: GraphInput): string => {
     " * queries are sent as one request: each would be held to the limits alone,",
     " * and together they are what the limits are there to stop. A name the request",
     " * does not have is refused too, and not passed over: `variable` for",
-    " * `variables` would run the query with none.",
+    " * `variables` would run the query with none. The first `NAMED_BACK` of them are",
+    " * said back, and of the rest only how many.",
     " */",
     "const sentOf = (body: unknown): Sent => {",
     "if (Array.isArray(body)) {",
@@ -1106,10 +1147,19 @@ export const emitGraph = (input: GraphInput): string => {
     "}",
     "",
     "const { query, variables, operationName } = body;",
+    "const unknown = Object.keys(body).filter((name) => !SAID.includes(name));",
     "const issues: readonly GraphIssue[] = [",
-    "...Object.keys(body)",
-    ".filter((name) => !SAID.includes(name))",
+    "...unknown",
+    ".slice(0, NAMED_BACK)",
     `.map((name) => ({ path: name, message: "Not something a request here has" })),`,
+    "...(unknown.length > NAMED_BACK",
+    "? [",
+    "{",
+    `path: "",`,
+    "message: `${unknown.length - NAMED_BACK} more not named here: only the first ${NAMED_BACK} names a request does not have are listed`,",
+    "},",
+    "]",
+    ": []),",
     `...(typeof query !== "string"`,
     `? [{ path: "query", message: "Must be text: a GraphQL document" }]`,
     ": query.length > MAX_DOCUMENT",

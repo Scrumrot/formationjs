@@ -578,6 +578,9 @@ importers:
       express:
         specifier: ^5.3.0
         version: 5.3.0
+      graphql:
+        specifier: ^16.15.0
+        version: 16.15.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -618,6 +621,9 @@ importers:
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
+      graphql:
+        specifier: ^16.15.0
+        version: 16.15.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1

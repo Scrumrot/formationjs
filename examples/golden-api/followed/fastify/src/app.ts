@@ -673,6 +673,34 @@ const sentOnce = (raw: readonly string[], name: string): string | undefined => {
 };
 
 /**
+ * What a route does, with whatever it fails with kept from Fastify.
+ *
+ * A route is handed things that are not this module's: storage, a way to find
+ * out who is calling, somewhere to put entries on record. Any of them can fail
+ * with an error that carries more than a message. One from an HTTP client or
+ * an SDK often has the status it was answered with (`status`, `statusCode`)
+ * and that answer's headers, and Fastify reads those off an error it is handed
+ * as how to answer the request. A 403 from a service behind this one was then
+ * this service's 403 to its own caller.
+ *
+ * So what failed is written to this process's errors here, as it is, for
+ * whoever runs the service. Fastify is handed an error that says nothing in
+ * its place: no status, no headers, no code and no cause. It answers that as
+ * it answers any failure, with a 500. Whatever writes down the errors Fastify
+ * is handed writes that one too: a line that says a request failed, after the
+ * one that says why.
+ */
+const contained = async <Answer>(route: () => Promise<Answer>): Promise<Answer> => {
+  try {
+    return await route();
+  } catch (cause) {
+    console.error(cause);
+
+    throw new Error("Internal Server Error");
+  }
+};
+
+/**
  * Everything the app answers, as a plugin: for an app of your own to register,
  * under whatever path it likes (`app.register(appRoutes(repositories), { prefix:
  * "/api" })`). `createApp` registers it on an instance made for it.
@@ -681,7 +709,9 @@ const sentOnce = (raw: readonly string[], name: string): string | undefined => {
  * `createApp` gives, yours answers a key that cannot be decoded, and one longer than
  * its `maxParamLength`, before any of these routes is asked. And it answers a failure
  * as it was made to: left to itself, Fastify tells the caller the failure's own
- * message. Give it an error handler like `createApp`'s.
+ * message. Give it an error handler like `createApp`'s. A failure of these routes is
+ * safe either way: it is written to the process's errors where it failed, and what
+ * your instance is handed in its place says only that there was one.
  */
 export const appRoutes =
   (
@@ -698,14 +728,18 @@ export const appRoutes =
     // more than the process has room for.
     const attended: Following = { gate: atMost(4), room: roomFor(200_000), ...following };
     app.get("/health", async () => ({ ok: true }));
-    app.get("/whoami", async (request, reply) => {
-      // Who somebody is changes with the request that asks: no cache keeps it.
-      void reply.header("cache-control", "no-store");
+    app.get("/whoami", (request, reply) =>
+      // Whatever `identify` fails with is kept from Fastify, as it is in every
+      // resource's routes.
+      contained(async () => {
+        // Who somebody is changes with the request that asks: no cache keeps it.
+        void reply.header("cache-control", "no-store");
 
-      // Read from the request as Node took it in (`request.raw`): a header sent twice
-      // is one not sent, which `request.headers` could no longer tell.
-      return identify((name) => sentOnce(request.raw.rawHeaders, name));
-    });
+        // Read from the request as Node took it in (`request.raw`): a header sent twice
+        // is one not sent, which `request.headers` could no longer tell.
+        return identify((name) => sentOnce(request.raw.rawHeaders, name));
+      }),
+    );
     app.get("/openapi.json", async () => openApi(info));
     void app.register(createThreadRoutes(repositories.threads, identify, audit), {
       prefix: "/threads",
@@ -773,6 +807,9 @@ export const createApp = (
   // operator's to read, so it is written to this process's output, and the
   // answer is Fastify's own without it. A refusal of Fastify's own (a 4xx: a
   // body in a type it does not read, say) is answered as Fastify words it.
+  // So is an error with a 4xx that a route of your own raises. What a route
+  // generated here fails with never comes with one: it is written down where
+  // it failed, and what arrives here in its place carries nothing.
   app.setErrorHandler((error: unknown, _request, reply) => {
     const status =
       typeof error === "object" && error !== null && "statusCode" in error
