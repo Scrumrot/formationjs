@@ -144,8 +144,15 @@ const RULES = [
     jobs: [RUST_EXAMPLES],
   },
   {
+    // A `.test-kit.ts` is what several test files of a package share, and is
+    // a test's file like them: the CLI's tests of a project were one file
+    // that took most of `check`, and are nine with one of these. That holds
+    // only while no kit is built, which a package's `tsconfig.json` says and
+    // `check-packages.mjs` holds it to: a kit that is built, by a config
+    // that forgot it or by something built that imports it, is a test file
+    // in a tarball, and refused there.
     why: "a test of this repository's own, which `check` runs",
-    under: /^(packages\/[^/]+\/src\/.*\.test\.ts$|scripts\/[^/]+\.test\.ts$|laws\/)/,
+    under: /^(packages\/[^/]+\/src\/.*\.test(-kit)?\.ts$|scripts\/[^/]+\.test\.ts$|laws\/)/,
     jobs: [],
   },
   {

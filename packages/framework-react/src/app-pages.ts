@@ -45,6 +45,14 @@ export type AppPageInput = Readonly<{
     factory: string;
     /** Exported type of one record as the client hands it back. Needed beside `theirs`. */
     record?: string;
+    /**
+     * The function that hands a client back with its reads asked through the
+     * app's cache, and its module as this file imports it. Only where the
+     * project keeps a cache (`data` below). Given, a page that is handed
+     * this resource's client, because its records point here, is handed one
+     * that reads through the cache.
+     */
+    through?: Readonly<{ from: string; name: string }>;
   }>;
   page: Readonly<{
     /** The page component's module, as this file imports it. */
@@ -107,15 +115,17 @@ export type AppPagesInput = Readonly<{
    * routes answered in one cache: its name, and its module as this file
    * imports it (`./data`). It is handed how the page reaches the API and who
    * is looking, which is what says whose the cache is, so every page then
-   * takes `viewer`, with buttons to withhold or without. Absent, each page
-   * keeps what it was answered for itself, and this module is the one
-   * written before there was a choice, to the letter.
+   * takes `viewer`, with buttons to withhold or without. `cache` is the
+   * function of the same module that finds that cache, for the clients a
+   * page is handed of other resources (`through` of a page's client).
+   * Absent, each page keeps what it was answered for itself, and this module
+   * is the one written before there was a choice, to the letter.
    */
   data?: AppPagesData;
 }>;
 
 /** The provider of an app's cache, as the module of pages is told of it. */
-export type AppPagesData = Readonly<{ from: string; provider: string }>;
+export type AppPagesData = Readonly<{ from: string; provider: string; cache: string }>;
 
 /** A grant as the generated module spells it: one of two words, or the roles. */
 const grantText = (grant: PageGrant): string => {
@@ -144,13 +154,20 @@ const BUTTONS: Readonly<Record<keyof AppPageInput["page"]["can"], PageOperation>
 const at = (object: string, key: string): string =>
   /^[A-Za-z_$][\w$]*$/.test(key) ? `${object}.${key}` : `${object}[${quoted(key)}]`;
 
-/** The lines that make a client of a page's resource, bound to `name`. */
-const madeClient = (page: AppPageInput, name: string): readonly string[] => [
-  `  const ${name} = useMemo(`,
-  `    () => ${page.client.factory}({ url: \`\${api.url}${page.path ?? `/${page.slug}`}\`, fetch: api.fetch }),`,
-  "    [api.url, api.fetch],",
-  "  );",
-];
+/**
+ * The lines that make a client of a page's resource, bound to `name`. With
+ * `through`, one that asks what it reads through the cache in scope.
+ */
+const madeClient = (page: AppPageInput, name: string, through?: string): readonly string[] => {
+  const made = `${page.client.factory}({ url: \`\${api.url}${page.path ?? `/${page.slug}`}\`, fetch: api.fetch })`;
+
+  return [
+    `  const ${name} = useMemo(`,
+    `    () => ${through === undefined ? made : `${through}(cache, ${made})`},`,
+    `    [${through === undefined ? "" : "cache, "}api.url, api.fetch],`,
+    "  );",
+  ];
+};
 
 /** `PurchaseOrder` → `purchaseOrderClient`. */
 const clientName = (page: AppPageInput): string =>
@@ -179,21 +196,70 @@ const othersOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly 
     // fields that point (`ofRecord`), which is another object and the same page.
     .filter((to, index, all) => to.name !== page.name && all.indexOf(to) === index);
 
+/**
+ * Whether a page's records point at themselves in an app that keeps a cache:
+ * the page is then handed its own client a second time, reading through it.
+ */
+const pointsAtItself = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[],
+  data: AppPagesData | undefined,
+): boolean =>
+  data !== undefined &&
+  page.client.through !== undefined &&
+  relatedOf(page, pages).some(({ to }) => to.name === page.name);
+
+/** Whether a page is handed any client that reads through the app's cache. */
+const readsThrough = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[],
+  data: AppPagesData | undefined,
+): boolean =>
+  data !== undefined && relatedOf(page, pages).some(({ to }) => to.client.through !== undefined);
+
 /** The lines that make a page its client, which the list's page and the record's both begin with. */
-const clientOf = (page: AppPageInput, pages: readonly AppPageInput[] = []): readonly string[] => [
+const clientOf = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[] = [],
+  data?: AppPagesData,
+): readonly string[] => [
   "  // Made when the API it calls changes and not on every render: a new client",
   "  // is a reason for the page to load again.",
   ...madeClient(page, "client"),
+  ...(data === undefined || !readsThrough(page, pages, data)
+    ? []
+    : [
+        "  // The cache of whoever is looking, which is the one the provider below",
+        "  // draws with: what the page asks of another resource is asked through it.",
+        `  const cache = ${data.cache}(api, viewer);`,
+      ]),
+  ...(pointsAtItself(page, pages, data)
+    ? [
+        "  // Its records point at each other: the same client, reading through the cache.",
+        `  const ${clientName(page)} = useMemo(() => ${page.client.through?.name ?? ""}(cache, client), [cache, client]);`,
+      ]
+    : []),
   ...othersOf(page, pages).flatMap((other) => [
     `  // The ${other.title.toLowerCase()} its records point at, asked by a client of their own.`,
-    ...madeClient(other, clientName(other)),
+    ...madeClient(
+      other,
+      clientName(other),
+      data === undefined ? undefined : other.client.through?.name,
+    ),
   ]),
   "",
 ];
 
 /** `const related` for a page, or nothing where its records point at no page here. */
-const relatedProp = (page: AppPageInput, pages: readonly AppPageInput[]): readonly string[] => {
+const relatedProp = (
+  page: AppPageInput,
+  pages: readonly AppPageInput[],
+  data?: AppPagesData,
+): readonly string[] => {
   const related = relatedOf(page, pages);
+  // Its own client, where its records point at themselves: the one it was
+  // made, or with a cache the one that reads through it.
+  const own = pointsAtItself(page, pages, data) ? clientName(page) : "client";
 
   return related.length === 0
     ? []
@@ -203,7 +269,7 @@ const relatedProp = (page: AppPageInput, pages: readonly AppPageInput[]): readon
         "      related={{",
         ...related.flatMap(({ field, to }) => [
           `        ${/^[A-Za-z_$][\w$]*$/.test(field) ? field : quoted(field)}: {`,
-          `          client: ${to.name === page.name ? "client" : clientName(to)},`,
+          `          client: ${to.name === page.name ? own : clientName(to)},`,
           ...(to.record === undefined
             ? []
             : [
@@ -271,14 +337,14 @@ const recordOf = (
     ? []
     : [
         `const ${recordName(page, pages)} = ({ api, ${data === undefined ? "" : "viewer, "}id, navigation }: RecordPageProps): ReactElement => {`,
-        ...clientOf(ofRecord(page), pages),
+        ...clientOf(ofRecord(page), pages, data),
         "  return (",
         ...provided(data, [
           `    <${page.record.component}`,
           "      client={client}",
           "      id={id}",
           `      back={navigation?.linkTo(${quoted(`/${page.slug}`)})}`,
-          ...relatedProp(ofRecord(page), pages),
+          ...relatedProp(ofRecord(page), pages, data),
           "    />",
         ]),
         "  );",
@@ -359,7 +425,7 @@ const componentOf = (
   const buttons = buttonsOf(page);
   const rules = rulesName(page.name);
 
-  const related = relatedProp(page, pages);
+  const related = relatedProp(page, pages, data);
   const taken = [
     "api",
     // Who is looking is whose the cache is, so a page under one takes the
@@ -375,7 +441,7 @@ const componentOf = (
     ...rulesOf(page),
     ...theirsOf(page),
     `const ${page.name}Page = ({ ${taken.join(", ")} }: PageProps): ReactElement => {`,
-    ...clientOf(page, pages),
+    ...clientOf(page, pages, data),
     ...(bare && data === undefined
       ? [`  return <${page.page.component} client={client} />;`]
       : bare
@@ -453,8 +519,25 @@ const entryOf = (page: AppPageInput, pages: readonly AppPageInput[]): readonly s
 /** The module's text, not yet formatted. */
 export const emitAppPages = (input: AppPagesInput): string => {
   const guarded = input.pages.some((page) => page.access !== undefined);
+  // The resources some page is handed a client of that reads through the
+  // app's cache: each one's function for that is imported once.
+  const through =
+    input.data === undefined
+      ? []
+      : input.pages.filter(
+          (page) =>
+            page.client.through !== undefined &&
+            input.pages.some((from) =>
+              relatedOf(from, input.pages).some(({ to }) => to.name === page.name),
+            ),
+        );
   const imports = input.pages
     .flatMap((page) => [
+      ...(through.includes(page)
+        ? [
+            `import { ${page.client.through?.name ?? ""} } from ${quoted(page.client.through?.from ?? "")};`,
+          ]
+        : []),
       `import { ${page.page.component} } from ${quoted(page.page.from)};`,
       `import { ${page.client.factory} } from ${quoted(page.client.from)};`,
       ...(asksRecords(page)
@@ -477,7 +560,9 @@ export const emitAppPages = (input: AppPagesInput): string => {
     // compile in a project that is strict about them.
     ...(data === undefined || input.pages.length === 0
       ? []
-      : [`import { ${data.provider} } from ${quoted(data.from)};`]),
+      : [
+          `import { ${[data.provider, ...(through.length === 0 ? [] : [data.cache])].join(", ")} } from ${quoted(data.from)};`,
+        ]),
     ...imports,
     ...(imports.length === 0 ? [] : [""]),
     "// Every page of the app, one for each resource in formation.config.json that",

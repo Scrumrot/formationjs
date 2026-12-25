@@ -16,8 +16,9 @@ import { readConfig } from "./project.js";
 // The files in `./graphql` are the schema as the emitter writes it for an
 // example project, kept to be read: a person deciding whether this is the
 // schema they would want reads these, and a change to the emitter shows here
-// as a difference in them. Nothing serves these schemas yet, and no project
-// is written one: "graphql" in a config takes only "none" today.
+// as a difference in them. A project that sets "graphql": "graph" serves this
+// text and no other: it is written as a module beside its app, and what
+// answers a query builds its schema from that module (`emitGraphSchema`).
 //
 // To write one again after a change that is meant, print the text this test
 // builds for its project into the file it names. Each is also a document

@@ -215,10 +215,10 @@ const SERVER: Readonly<Record<(typeof SERVER_KEYS)[number], ConfigSchema>> = {
     IMPORT_ENDINGS,
   ),
   // The words the registry lists as available, like every choice above. So
-  // "graph" and "subgraph" are not offered while they are planned: an editor
-  // that completed one would complete a config `sync` refuses.
+  // "subgraph" is not offered while it is planned: an editor that completed
+  // it would complete a config `sync` refuses.
   graphql: oneOf(
-    'A second surface over the same resources, beside the routes: GraphQL. Left out, it is "none", and nothing is written for it. A surface that serves a schema is planned and not built yet, so "none" is the one word taken today.',
+    'A second surface over the same resources, beside the routes: GraphQL. "graph" answers reads at POST /graphql, through the handlers the routes ask: one record, a list, and the record a field points at. It needs "api": "hono", an "app" module, and the graphql package among the project\'s dependencies. Left out, it is "none", and nothing is written for it.',
     available(graphIds, graphs),
     { default: NO_GRAPH },
   ),
@@ -285,7 +285,7 @@ const WEB: Readonly<Record<(typeof WEB_KEYS)[number], ConfigSchema>> = {
     examples: [{ mode: "system", primary: "#0b5fff", radius: 8 }],
   },
   data: oneOfThoseBuilt(
-    `What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs "list" to be "page", and "app".${
+    `What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs "list" to be "page", and "app", and the library among the project's packages: the run says which to add. The cache is one caller's, is in memory and is never stored.${
       dataPlanned.length === 0
         ? ""
         : ` On the roadmap and not built yet: ${dataPlanned.join(", ")}.`

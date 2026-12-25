@@ -455,3 +455,40 @@ describe("the record, in a project that keeps reads on it too", () => {
     },
   );
 });
+
+// GraphQL beside the routes (`"graphql": "graph"` under `"server"`): one more
+// thing the app mounts, handed what the resources' routes are handed.
+describe("a graph beside the routes", () => {
+  const graph = { from: "./graphql/routes" };
+
+  it("is mounted at its one address, after every resource, over the same repositories", () => {
+    const app = composeApp([tasks, tickets], {
+      graph: { ...graph, identifies: false, records: false },
+    });
+
+    expect(app).toContain('import { createGraphRoutes } from "./graphql/routes";');
+    expect(app).toContain('app.route("/graphql", createGraphRoutes(repositories));');
+    expect(app.indexOf('"/support-tickets"')).toBeLessThan(app.indexOf('"/graphql"'));
+    expect(app).toContain("It answers GraphQL at `POST /graphql` too");
+  });
+
+  it("is handed the way to find out who is calling, and the record, where it has a use for each", () => {
+    const app = composeApp([tasks], {
+      audited: "reads-and-writes",
+      graph: { ...graph, identifies: true, records: true },
+    });
+
+    expect(app).toContain(
+      'app.route("/graphql", createGraphRoutes(repositories, identify, audit));',
+    );
+    expect(
+      composeApp([tasks], { graph: { ...graph, identifies: true, records: false } }),
+    ).toContain('app.route("/graphql", createGraphRoutes(repositories, identify));');
+  });
+
+  it("is nothing in an app that was not asked for one: not a line", () => {
+    const app = composeApp([tasks, tickets]);
+
+    expect(app).not.toContain("raph");
+  });
+});

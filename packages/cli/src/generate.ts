@@ -93,7 +93,7 @@ export const componentsAliasFor = async (
  * both included. A folder that is not under the working directory has none of
  * its own to offer: only the working directory is looked in, as it always was.
  */
-const upTo = (folder: string, cwd: string): readonly string[] => {
+export const upTo = (folder: string, cwd: string): readonly string[] => {
   const path = relative(cwd, folder);
   const under = path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
   const segments = under && path !== "" ? path.split(sep) : [];

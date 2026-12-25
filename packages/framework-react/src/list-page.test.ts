@@ -1989,7 +1989,12 @@ describe("a list page's import", () => {
 
 // ---- Read through the app's cache -----------------------------------------------
 
-const data = { from: "./queries", list: "useVisitList", writes: "useVisitWrites" } as const;
+const data = {
+  from: "./queries",
+  list: "useVisitList",
+  writes: "useVisitWrites",
+  reads: "useVisitReads",
+} as const;
 
 /** A page of visits, as the routes answer with one. */
 const pageOf = (
@@ -2002,6 +2007,7 @@ const pageOf = (
 
 type Drawn = Readonly<{
   rows: readonly Readonly<{ id: string }>[];
+  held: boolean;
   loading: boolean;
   problem: string | undefined;
   range: string;
@@ -2033,6 +2039,8 @@ const drawn = (
   answer: (reply: unknown) => void;
   /** Another page's write: the routes are asked again for what this one shows. */
   written: () => void;
+  /** The cache is told to drop every answer it holds, and asks nothing. */
+  dropped: () => void;
   /** The page drawn again, as it is after something on it was pressed. */
   redrawn: () => void;
   /** What the page's writes were sent through, by the method's name. */
@@ -2103,9 +2111,11 @@ const drawn = (
         useVisitList: (_client: unknown, question: unknown) => {
           const key = JSON.stringify(question);
 
-          // As the library does for a question it has never been asked, and
-          // for any it holds an answer to when a page that shows it is drawn.
-          if (!replies.has(key) || before.question !== key) ask(key);
+          // As the library does when a hook comes to a question: whether it
+          // has never been asked or an answer to it is held. A hook that
+          // stays on a question is not why it is asked again, also where
+          // the answer was dropped from under it.
+          if (before.question !== key) ask(key);
           before.question = key;
 
           return { reply: replies.get(key), asking: asking.has(key), again: () => ask(key) };
@@ -2154,6 +2164,10 @@ const drawn = (
       if (before.question !== undefined) ask(before.question);
       page.now = render();
     },
+    dropped: () => {
+      replies.clear();
+      page.now = render();
+    },
     redrawn: () => {
       page.now = render();
     },
@@ -2198,7 +2212,7 @@ describe("a list page that reads through the app's cache", () => {
     expect(source).toContain("  }, [client, pageSize, asked]);");
   });
 
-  it("makes every write through the client that tells the cache, and reads through its own", () => {
+  it("makes every write through the client that tells the cache, and every read through the cache", () => {
     const imported = {
       call: call("createFromCsv", "ok", ["invalid", "malformed", "too_large"]),
       plural: "visits",
@@ -2228,20 +2242,32 @@ describe("a list page that reads through the app's cache", () => {
     expect(new Set(sent(source, "writes"))).toEqual(
       new Set(["create", "createFromCsv", "update", "remove"]),
     );
-    // What an edit learns its version from is read from the routes, and
-    // never from what the cache holds.
-    expect(sent(source, "client")).toEqual(["read"]);
+    // What an edit learns its version from is asked of the routes through
+    // the cache, as the page without one asks its client: nothing is left
+    // that the page asks the client itself.
+    expect(source).toContain(
+      'import { useVisitList, useVisitWrites, useVisitReads } from "./queries";',
+    );
+    expect(source).toContain("const reads = useVisitReads(client);");
+    expect(sent(source, "reads")).toEqual(["read"]);
+    expect(sent(without, "client").filter((name) => name === "read")).toEqual(["read"]);
+    expect(sent(source, "client")).toEqual([]);
+    // And asked again when the cache is another one, as when the client is.
+    expect(source).toContain("  }, [reads, opened]);");
+    expect(without).toContain("  }, [client, opened]);");
     expect(syntaxErrors(source)).toEqual([]);
   });
 
   it("has no writing client where the page writes nothing", () => {
     const source = written(
       { list: everything.list },
-      { data: { from: data.from, list: data.list } },
+      { data: { from: data.from, list: data.list, reads: data.reads } },
     );
 
+    // Nor a reading one where no form opens on a record's version: an
+    // import nothing uses is one a strict project refuses.
     expect(source).toContain('import { useVisitList } from "./queries";');
-    expect(source).not.toMatch(/\bwrites\b/);
+    expect(source).not.toMatch(/\bwrites\b|useVisitReads|\breads\./);
     expect(syntaxErrors(source)).toEqual([]);
   });
 
@@ -2274,6 +2300,158 @@ describe("a list page that reads through the app's cache", () => {
     expect(on.page()).toMatchObject({ rows: [{ id: "a" }], loading: false, range: "1 to 1 of 1" });
   });
 
+  const UNREACHABLE = "The server could not be reached. Check your connection and try again.";
+
+  // A record or a form opened from a row copies it, and stays open with it
+  // after the routes refuse the list. So the page says while its rows are
+  // the cache's, and the table disables what acts on one until it stops.
+  it("says that its rows are what the cache held, from being drawn with them until the routes answer or the cache drops them", () => {
+    const answered = drawn({ [FIRST]: pageOf(["a", "b"], 2) });
+
+    expect(answered.page()).toMatchObject({ rows: [{ id: "a" }, { id: "b" }], held: true });
+    answered.answer(pageOf(["a"], 1));
+    expect(answered.page()).toMatchObject({ rows: [{ id: "a" }], held: false });
+
+    const refused = drawn({ [FIRST]: pageOf(["a", "b"], 2) });
+
+    refused.answer({ kind: "unreachable" });
+    expect(refused.page()).toMatchObject({ rows: [], held: false });
+
+    const dropped = drawn({ [FIRST]: pageOf(["a", "b"], 2) });
+
+    expect(dropped.page().held).toBe(true);
+    dropped.dropped();
+    expect(dropped.page()).toMatchObject({ rows: [], held: false });
+
+    // With nothing held there are no rows to say it of.
+    expect(drawn().page()).toMatchObject({ rows: [], held: false });
+  });
+
+  it("says so of another page of the list the cache held, and not of rows the routes answered while they are asked for again", () => {
+    const on = drawn({ [SECOND]: pageOf(["c"], 3) });
+
+    on.answer(pageOf(["a", "b"], 3));
+    expect(on.page()).toMatchObject({ rows: [{ id: "a" }, { id: "b" }], held: false });
+
+    // Asked again by the page itself, and because another page wrote: the
+    // rows are the routes' own answer to this page, and stay as they were.
+    on.page().reload();
+    on.redrawn();
+    expect(on.page()).toMatchObject({
+      rows: [{ id: "a" }, { id: "b" }],
+      loading: true,
+      held: false,
+    });
+    on.answer(pageOf(["a", "b"], 3));
+    on.written();
+    expect(on.page()).toMatchObject({ rows: [{ id: "a" }, { id: "b" }], held: false });
+    on.answer(pageOf(["a", "b"], 3));
+    expect(on.page().held).toBe(false);
+
+    // The next page, which the cache held: not the routes' answer yet.
+    on.page().next?.();
+    on.redrawn();
+    expect(on.page()).toMatchObject({ rows: [{ id: "c" }], held: true });
+    on.answer(pageOf(["c"], 3));
+    expect(on.page()).toMatchObject({ rows: [{ id: "c" }], held: false });
+  });
+
+  it("hands the table whether its rows are held only where there is a cache to have held them", () => {
+    const cached = emitListPageState(input(everything, { form, filter, sort, data }));
+    const plain = emitListPageState(input(everything, { form, filter, sort }));
+
+    expect(flat(cached.file.content)).toContain("held: view.meanwhile !== undefined,");
+    // Not drawn apart where what is held is the answer the rows are from.
+    expect(flat(cached.file.content)).toContain(
+      "page === undefined || page.items === held.rows ? held.meanwhile === undefined ? held : { ...held, meanwhile: undefined }",
+    );
+    expect(cached.binding.held).toBe(true);
+    // A page that asks the client itself has no such word, in its hook or
+    // in what its markup is told of it.
+    expect(plain.file.content).not.toMatch(/\bheld: view\b/);
+    expect("held" in plain.binding).toBe(false);
+  });
+
+  // What the cache held was given to whoever asked then. It is drawn while
+  // the routes are asked, and a refusal is their answer to whoever asks now.
+  it("draws nothing the cache held once the routes refuse what it was held for", () => {
+    const on = drawn({ [FIRST]: pageOf(["a", "b"], 2) });
+
+    expect(on.page()).toMatchObject({ rows: [{ id: "a" }, { id: "b" }], range: "1 to 2 of 2" });
+
+    on.answer({ kind: "unreachable" });
+
+    expect(on.page()).toMatchObject({ rows: [], range: "", loading: false, problem: UNREACHABLE });
+    // And nothing of it is left to page through.
+    expect(on.page().next).toBeUndefined();
+  });
+
+  it("keeps the rows the routes answered it with when it is refused later, as a page that asks the client itself does", () => {
+    const on = drawn();
+
+    on.answer(pageOf(["a", "b"], 3));
+    on.page().reload();
+    on.redrawn();
+
+    expect(on.page()).toMatchObject({ rows: [{ id: "a" }, { id: "b" }], loading: true });
+
+    on.answer({ kind: "unreachable" });
+
+    expect(on.page()).toMatchObject({
+      rows: [{ id: "a" }, { id: "b" }],
+      range: "1 to 2 of 3",
+      loading: false,
+      problem: UNREACHABLE,
+    });
+  });
+
+  it("goes back to the page the routes answered when the next one, which the cache held, is refused", () => {
+    const on = drawn({ [SECOND]: pageOf(["c"], 3) });
+
+    on.answer(pageOf(["a", "b"], 3));
+    on.page().next?.();
+    on.redrawn();
+
+    // The second page as it was last answered, while the routes are asked.
+    expect(on.asking()).toEqual([SECOND]);
+    expect(on.page()).toMatchObject({ rows: [{ id: "c" }], range: "3 to 3 of 3", loading: true });
+
+    on.answer({ kind: "unreachable" });
+
+    // The first, which is what the routes last answered this page with: its
+    // rows were never written over by what the cache held.
+    expect(on.page()).toMatchObject({
+      rows: [{ id: "a" }, { id: "b" }],
+      range: "1 to 2 of 3",
+      loading: false,
+      problem: UNREACHABLE,
+    });
+    // And the next page is the one after those.
+    on.page().next?.();
+    on.redrawn();
+    expect(on.asking()).toEqual([SECOND]);
+  });
+
+  it("keeps the rows the routes answered it with when the cache is told to drop what it holds, and asks nothing", () => {
+    const on = drawn();
+
+    on.answer(pageOf(["a", "b"], 2));
+    on.dropped();
+
+    expect(on.page()).toMatchObject({
+      rows: [{ id: "a" }, { id: "b" }],
+      loading: false,
+      problem: undefined,
+    });
+    expect(on.requests()).toBe(1);
+
+    // Another page's write still reaches it: it is asked again and answered.
+    on.written();
+    on.answer(pageOf(["a"], 1));
+
+    expect(on.page()).toMatchObject({ rows: [{ id: "a" }], loading: false });
+  });
+
   it("does not say again a refusal it is asking about again", () => {
     const on = drawn({ [FIRST]: { kind: "unreachable" } });
 
@@ -2292,13 +2470,17 @@ describe("a list page that reads through the app's cache", () => {
 
     expect(source).toContain("failed: string | undefined;");
     expect(source).toContain(
-      "{ ...held, loading: false, problem: undefined, failed: SAID[reply.kind] }",
+      "{ ...held, loading: false, problem: undefined, failed: SAID[reply.kind], meanwhile: undefined, }",
     );
     expect(source).toContain("problem: view.problem ?? (view.loading ? undefined : view.failed),");
 
     const without = flat(written(everything, { form, filter, sort }));
 
-    expect(without).not.toMatch(/\bfailed: |view\.failed/);
+    // Nor rows held apart from the ones the routes answered: there is no
+    // cache to have held any.
+    expect(without).not.toMatch(/\bfailed: |view\.failed|\bmeanwhile\b|\bdrawn\.rows/);
+    expect(source).toContain("const drawn = view.meanwhile ?? view;");
+    expect(source).toContain("rows: drawn.rows,");
     expect(without).toContain("{ ...held, loading: false, problem: SAID[reply.kind] }");
     expect(without).toContain("problem: view.problem,");
   });
@@ -2333,8 +2515,6 @@ describe("a list page that reads through the app's cache", () => {
 
     expect(on.page()).toMatchObject({ rows: [{ id: "a" }], loading: false });
   });
-
-  const UNREACHABLE = "The server could not be reached. Check your connection and try again.";
 
   it("stops saying that a load failed once a later one succeeds, though nobody here asked for it", () => {
     const on = drawn();

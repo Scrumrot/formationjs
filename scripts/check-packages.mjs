@@ -75,12 +75,17 @@ const problemsOf = (folder, manifest) => {
     // part's, for the same reason: a part is files templates are put
     // together from, and its tests are written into every project that
     // takes it.
+    //
+    // What a package's tests share (`*.test-kit.ts`) is a test file too. It
+    // is built only by mistake: a `tsconfig.json` that does not leave it
+    // out, or something built that imports it. Either puts it in `dist`,
+    // and `ci-jobs.mjs` takes a change to one to reach nothing built.
     ...files
       .filter(
         (path) =>
           !path.startsWith("templates/") &&
           !path.startsWith("parts/") &&
-          /\.test\.[cm]?[jt]sx?$/.test(path),
+          /\.test(-kit)?\.[cm]?[jt]sx?$/.test(path),
       )
       .map((path) => `ships a test file: ${path}`),
     ...(has("README.md") ? [] : ["has no README.md, so its npm page would be empty"]),

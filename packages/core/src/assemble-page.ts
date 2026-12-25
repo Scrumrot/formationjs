@@ -161,8 +161,12 @@ export type ListPageInput = Readonly<{
    * whose columns were chosen may be: none of them need be a field that
    * points at another record. It is then handed none, where the record in
    * view still is.
+   *
+   * `held` is `true` for a table that takes `held`, which is one written
+   * for a project whose pages read through a cache. It is handed the page's
+   * own where the state has one (`state.held`), and nothing otherwise.
    */
-  table: Readonly<{ component: string; from: string; related?: false }>;
+  table: Readonly<{ component: string; from: string; related?: false; held?: true }>;
   /**
    * The resource's form: its component and its folder. Absent where nothing
    * on the page opens one, which `state.can` already says. `columns` is the
@@ -324,6 +328,12 @@ export const assembleListPage = (input: ListPageInput, ui: UiAdapter): Assembled
     ...(input.state.byRecord?.edit === true ? [exprProp("mayEdit", handle("mayEdit"))] : []),
     ...(can.remove ? [exprProp("onRemove", handle("remove"))] : []),
     ...(input.state.byRecord?.remove === true ? [exprProp("mayRemove", handle("mayRemove"))] : []),
+    // Whether the rows are what a cache held, for the table to withhold what
+    // acts on one until the routes have answered. Both or neither: a table
+    // that takes no such prop is handed none.
+    ...(input.state.held === true && input.table.held === true
+      ? [exprProp("held", handle("held"))]
+      : []),
     ...(input.table.related === false ? [] : relatedTo),
   ]);
 

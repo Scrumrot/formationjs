@@ -178,6 +178,46 @@ targets.forEach(({ state, ui }) => {
   execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
 });
 
+// And the same kind of app with its pages reading through one cache: "data"
+// under "web". A topic is its members' to read here, so that two people are
+// answered differently and what one was answered can be told from what the
+// next is. A decision points at a topic, so that a page asks another
+// resource too. `data-layer.test.tsx` draws the pages against the library
+// itself and holds the cache to whose it is: two pages on one record, a write
+// on one, and then somebody else looking.
+//
+// Under every target: a page's hook is written for its form's state library,
+// and the spec is one file that every target's types are checked against.
+targets.forEach(({ state, ui }) => {
+  const folder = `src/generated/${state}-${ui.replace("@", "")}/cached`;
+  const open = { read: "signed-in", write: "signed-in" };
+  const config = {
+    server: { api: "hono", client: "fetch", auth: "oidc", out: "resources", app: "app.ts" },
+    web: { state, ui, list: "page", app: "web/pages.tsx", data: "tanstack-query" },
+    resources: [
+      {
+        schema: "../../../../schemas/topic.json",
+        access: open,
+        records: { read: "members", update: "members", delete: "owner" },
+      },
+      {
+        schema: "../../../../schemas/decision.json",
+        access: open,
+        // Whoever is given the topic is given what was decided under it: a
+        // rule that goes through another resource's record, so that a write
+        // to a topic changes what a list of decisions answers.
+        records: { read: "topicId", write: "all" },
+        layout: { given: ["topicId"], detailsBlank: "hide" },
+      },
+    ],
+  };
+
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(`${folder}/formation.config.json`, `${JSON.stringify(config, null, 2)}\n`);
+  execFileSync(process.execPath, [prettier, "--write", `${folder}/formation.config.json`]);
+  execFileSync(process.execPath, [cli, "sync", "--force"], { cwd: folder, stdio: "inherit" });
+});
+
 // A page is written to match what its resource can do, so it is not one file
 // but several, and the run above writes only the fullest of them. These are
 // the others, each a resource that lacks something: the page for it has no

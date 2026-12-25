@@ -8,6 +8,7 @@ import { runInNewContext } from "node:vm";
 import type { GeneratedFile, Outcome } from "@formationjs/core";
 import type { ServerStack } from "@formationjs/registry";
 import ts from "typescript";
+import { afterAll } from "vitest";
 
 import type { FormTarget, ViewTarget } from "../packages/cli/src/pipeline.js";
 import type { GeneratedResource, ResourceRequest } from "../packages/cli/src/resource.js";
@@ -25,7 +26,12 @@ import type { JsonSchema } from "./schemas.js";
 // twice is asking about the same thing twice.
 const directory = mkdtempSync(join(tmpdir(), "formation-laws-"));
 
-process.once("exit", () => rmSync(directory, { recursive: true, force: true }));
+// When the tests of the file that imported this are done, and not when the
+// process ends: a test file is run by a worker, which is stopped without being
+// asked to tidy up, so a folder left for `exit` was left for good, one for
+// every law on every run. Only a law's file imports this module, and each
+// gets its own copy of it, so this is that file's own hook.
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
 /** Everything a resource can be written with, on the stack a created project starts with. */
 export const SERVED: ServerStack = { api: "hono", database: "postgres", client: "fetch" };

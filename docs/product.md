@@ -1318,9 +1318,9 @@ question the registry already asks, and is listed there as `planned` before it i
   name GraphQL keeps. A nested value, a choice or one field's filter whose name is taken
   is left out, or held as text, and reported; where two of those would have had one name
   neither has it, and each is told of the other. The registry has the seam it lacked:
-  `graphs`, with `none`, and with `graph` and `subgraph` listed as `planned`. `"graphql"`
-  under `server` in `formation.config.json` takes `"none"` today and is refused with
-  either of the others in the registry's words, so no project is written a schema yet.
+  `graphs`, with `none`, `graph` and `subgraph`, and `"graphql"` under `server` in
+  `formation.config.json` is the key that names one. In this slice both words were
+  listed as `planned` and refused, so no project was written a schema.
   `laws/surfaces.test.ts` holds the schema for projects made at random: the text is
   GraphQL, each name is defined once and each type named is one there is, every field of
   every resource is in it or reported, each handler that reads has exactly one field to
@@ -1330,9 +1330,155 @@ question the registry already asks, and is listed there as `planned` before it i
   string of the document, and a config that says `"none"` is written the files of one that
   says nothing.
 
-  Not built: anything that serves it. Next is reads and references on Hono with every
-  limit, errors and the audit entry; then Express and Fastify, mutations,
-  `create --graphql`, typed unions, the subgraph, and Rust.
+  Built, the second slice: reads and references, served beside Hono's routes.
+  `"graphql": "graph"` is taken where `"api"` is `hono` and the project has an `app`
+  module, and is refused beside any other framework in words that say where it is built.
+  `subgraph` stays planned. A run then writes three modules beside the app module
+  (`src/graphql/schema.ts`, `graph.ts` and `routes.ts`) and mounts one route,
+  `POST /graphql`, after the resources. The schema that is executed is built from the
+  text `graphSchemaText` gives, kept as a module, so there is no second description to
+  drift. The package is the project's to list: `sync` writes no `package.json`, and says
+  `graphql/package-missing` with the command to run until `graphql` is among the
+  dependencies. A project with nothing to ask, or with a resource or a description at
+  `/graphql`, is refused. No template turns the surface on yet.
+  `examples/golden-app-oidc` has it, turned on the way a person would.
+
+  Every field that reads asks a resource's generated handler, the one its route asks,
+  with the caller found once for the request and the request's own `Arrived`. So
+  `access`, `records` and the entry on record are decided where the routes decide them.
+  A 404 from a handler is `null`. A 401, 403 or 422 is `null` with an error that carries
+  the handler's body under `extensions`, and a 401's challenge is sent as
+  `WWW-Authenticate`. Anything else is a failure: it is thrown on, answered with the
+  routes' 500 and written to standard error, and nothing of it reaches the caller, nor
+  does what the other fields answered. A record is read once for a request however
+  many fields point at it. A request that was run is a 200, with `errors` beside `data`
+  only for the fields a handler refused, and for a field whose value is held and is not
+  what the schema says it holds: a state outside its `enum`, nothing where there is
+  always something. The route hands such a value over as it is held. The library fails
+  on one, which was the whole request failed for one value in storage, so each field is
+  held to its type before the library sees it and answers `null` with
+  `{ "error": "unfit" }` instead. Where the field is never null the record is null with
+  it, and a page with such a record, by the language's rule. The rest is answered.
+
+  What is refused is refused before any handler is asked, and as the routes refuse it:
+  a body not said to be JSON is 415 and is not read, one over 102,400 bytes is 413, one
+  that did not arrive in time is 408, one that is not JSON is 400. A list of queries, a
+  key that is not `query`, `variables`, `operationName` or `extensions`, a mutation, a
+  subscription, and a document that does not fit the schema are 422, and one that does
+  not parse is 400, each with where and never with a suggestion: the library's own
+  messages name the schema's types and guess at what was meant, so each is replaced
+  whole. `__schema` and `__type` are refused, and `__typename` is answered. GET is not
+  served. The answer is `application/json` with `cache-control: no-store`. In a created
+  project the rule about other sites stands in front of it, as in front of every write.
+
+  Nothing a request says reaches the executor to fail there. The rules a document is
+  held to let a variable that may be null, with a default, stand where null may not, and
+  sent as null it was found out at the field: a 500, a stack on standard error, and an
+  entry on record for whatever had been read first. So after the variables are held to
+  what they are declared as, every argument of every field and directive the operation
+  would run is read with the functions the executor reads them with (`handedOn`), and a
+  request one of them cannot read is a 422 at `variables`, before anything is asked.
+  `Date` and `DateTime` take text and nothing else: built from a document they took any
+  value, and one nested 10,000 deep ran the stack out where it was written as text. The
+  check of a document against the schema is read as those functions are, through what
+  catches a throw. Two fields of one name, one of them handed 800 lists inside one
+  another, are 1,700 characters the library ran out of stack on as it wrote the two out
+  to compare them: a 500 from anybody, with nothing on record. It is now the 422 of a
+  document that does not fit, on record as one. Since what the check throws is taken
+  for the query's fault, the schema is held to the rules for a schema when the module
+  loads, and a fault there stops the service from starting. A
+  filter's field with nothing in it is refused by the list's handler, which is asked in
+  a way it refuses (the field named twice), so the caller is asked for first, as on the
+  route, and the handler writes the one entry. A key over 16,384 characters, which is
+  what Node reads of a request's first lines and so more than a route was ever sent, is
+  cut there and ended with U+0000: its handler says it names nothing, asks storage
+  nothing, and no more of it is on record.
+
+  The limits are fixed, the same in every project, and counted from the document and
+  its variables before anything is read. Depth, 12 fields: a list is two deep before a
+  record's own fields and each record another points at is one more, so twelve is a
+  list, five records in a row from it, and what those hold. A fragment written where it
+  stands (`... { }`) is no field and adds no depth, so those are held to the same
+  number apart: twelve inside one another with no field between, and a thirteenth is a 422. A document has room for about 1,600 of them, and the count, the walk for the
+  record, the look over what a query hands on and the executor each go a call deeper
+  for each. With less stack than a process starts with (a third less, for the first of
+  them) each ran out of it on such a document, which was a 500. What a request asks of
+  `Query` inside more than twelve of them is not looked for, so it is on record as what
+  it asked above there. A chain of fragments that each spread the next is followed as
+  long as a document has room for: 264 of them ran out of stack only with an eighth of
+  what a process starts with. Reads, 201 calls of a
+  handler: the largest page the routes give (200) and one record each of its records
+  points at. Lists, 10 of those calls, and read one after another: a list is a page and
+  a count, either of which may read a whole table, where a record is read from an index
+  (measured below). Cost, 10,000: every field and every fragment spread counts one for each
+  record it is asked of, and a list counts each record of its page besides, asked for or
+  not. That is the most records one request to the routes is handed (a list as a file),
+  and 50 fields of each record of the largest page. It is counted through lists,
+  references and fragments, so asking twice costs twice. The walk that counts has one
+  count for the whole document and visits nothing once it is over: 10,001 selections at
+  the most. Counted from nothing at each selection inside another, as it first was, a
+  document of 8,000 characters cost eight million visits and held the process for a
+  second. A field below `Query` may not be asked for under another name: it takes no
+  argument, so it could only be the same value again. A field of `Query` may, so one
+  record can be answered under 201 names, read once. That is not refused, since a page
+  of 200 records that point at one record answers it 200 times with no name changed:
+  how many times is bounded (201), how many fields (10,000), and the bytes of an answer
+  are not, here or on the routes. The
+  document, 8,000 characters, counted before it is parsed: checking a document against
+  the schema is done before any handler asks who is calling, so anybody can have it
+  done. It takes time that grows faster than a document's length until the library's
+  own budget of 500,000 comparisons is spent, where it gives the check up and the
+  document is refused. Measured on the golden project's schema, the costliest 8,000
+  characters found spend that budget and are checked in 50 to 105 ms: one name nested
+  in itself four or eight deep (`a{a{a{a{a}}}}`), as often as fits, in the operation or
+  in a fragment nothing spreads. Fifty at once from nobody signed in took 3.1 to 3.8 s,
+  one after another. One field of `Query` asked for 290 times over, which was first
+  taken for the costliest, is 25 to 40 ms. The nested shape has spent the budget by
+  4,000 characters and is about 150 ms at the size of a body the routes read, so this
+  limit halves the worst and does not make it small. Not built: a refusal, before the
+  check, of a document that says one name very many times in one selection. The largest
+  query that passes there is a page of 200 members with the team each points at. It is
+  counted as 201 reads, which is the limit, and costs the database 200 statements: two
+  for the page and how many there are in all, and one for each of the 198 teams, each
+  read once though three members point at the first. 54 kB are answered in 110 to 175 ms
+  on the embedded Postgres. A request refused at a limit is answered in 1 to 11 ms, and
+  one whose fragments unfold past the cost limit in 1 to 7 ms: the document a review
+  sent, 860 inline fragments inside one another with a fragment spread in each, took a
+  second before the walk had one count.
+
+  Lists have a limit of their own because of what one costs a database. On a Postgres
+  server with a pool of ten connections and 300,000 records in a table, a record by its
+  key over its route is one statement and 2 ms, and a list narrowed by text its field
+  contains is two statements and 1.7 s. Asked together, as fields of `Query` were, 201
+  lists of one record were 402 statements at once (350 ms, with a record by its key over
+  the routes answered in 150 ms meanwhile), and 150 lists narrowed by text held all ten
+  connections for 42 s, with that record answered after 20 s. Ten lists, read one after
+  another, are what ten requests to the route are in a row: 17 s for the costliest, two
+  connections at a time, and the record beside them answered in 4 ms. Ten, because it
+  is room for what one screen lists and keeps the costliest query to a few requests'
+  worth. Records by key are not held to a turn: 200 of them asked together were done in
+  66 ms, and a record beside them waited 29 ms, which is a delay and not a hold.
+
+  Where reads are put on record, each handler a query asks writes the entry its route
+  writes, all under the one request id, which is sent back as `X-Request-Id`. A request
+  refused whole once it could be read (a limit, the schema, its variables) writes an
+  entry for each thing it asked of `Query`, with the 422 it was answered, as a route
+  writes a refusal. One whose caller could not be found out writes them with 500. One
+  refused before it could be read as a query names no resource, and writes nothing.
+
+  Held by `examples/golden-api/src/graphql.test.ts` (real requests, in memory and in
+  Postgres, against three generated projects: `guarded/` is the one where a record asks
+  a role that listing what points at it does not), by `graphql-walk.test.ts` beside it
+  (the walk's visits, counted and not timed, over documents that unfold past the limit
+  in each way a fragment can be asked for again), by `laws/surfaces.test.ts` (projects made
+  at random and run: every field answers each of several callers what the route answers
+  them, by key, through a reference and in a list, with the same entries on record;
+  storage is asked only through handlers; the limits hold), and by the journey of
+  `examples/golden-app-oidc` (`scripts/graphql-in-app.ts`, the faults planted for it in
+  `scripts/golden-app.mjs`, and a query asked of the built bundle).
+
+  Not built: Express and Fastify, mutations, `create --graphql`, typed unions, the
+  subgraph, and Rust. `/graphql` is not in the OpenAPI document.
 
 - **An edit to a generated file, kept across runs** (asked for 2026-12-23). Today a
   generated file is exactly what the generator writes: `sync` stops at one that was
@@ -1358,8 +1504,8 @@ question the registry already asks, and is listed there as `planned` before it i
   record, and the two pages. Only those will be able to carry an edit, and a law holds
   the list and that no such file is part of what a server loads (`laws/drawing.test.ts`).
   Recording an edit and applying it at each run is not begun.
-- **A data layer for the pages: TanStack Query, then Redux Toolkit** (asked for
-  2026-12-23). The `state` choice is about a form's own state, and Redux is not offered
+- **A data layer for the pages: TanStack Query, then Redux Toolkit. Built for TanStack
+  Query** (asked for 2026-12-23, built 2026-12-24). The `state` choice is about a form's own state, and Redux is not offered
   there: a form's keystrokes in a store shared by the whole app is what its own
   maintainers advise against. Where Redux Toolkit fits is the part formation does not
   generate at all today. A generated page asks the client by hand in a hook and keeps
@@ -1372,7 +1518,39 @@ question the registry already asks, and is listed there as `planned` before it i
   API slice the project adds to its own store, because teams that already hold a Redux
   store are common where the contracts are. Each is a dependency named to the owner
   before it is added. Until then a project can run RTK Query's own generator over the
-  `/openapi.json` every service publishes, and the README should say so. Not begun.
+  `/openapi.json` every service publishes, and the README should say so.
+  **What is built:** `"data": "tanstack-query"` under `web`. Each resource gets
+  `queries.ts` and the app gets `data.tsx` beside the module of pages. Every read a page
+  makes goes through the cache (the list, a record, the record a form opens on, another
+  resource's records shown by name), and every write names every answer the pages keep
+  as stale, because a record rule or a label can go through another resource's record.
+  The package (`@tanstack/react-query` at `^5.108.9`, approved by name) is in no
+  template: a run tells a project that set the key to add it
+  (`project/data-uninstalled`), so a project without the key does not have it.
+  `create` has no option for it. **A cache is one caller's:** it is found by who is
+  looking and by what the app sends with, one found for somebody new is empty, one no
+  page is drawn under is emptied (sign-out, a 401 and a new token in the `fullstack`
+  app), an answer that arrives after the caller changed is dropped, what was held for
+  a list is drawn only while the routes are asked and goes when they answer (a refusal
+  leaves a page the rows the routes answered it with, which for one just opened is
+  none), with View, Edit and Remove on its rows disabled meanwhile, the routes are
+  asked each time whatever the computer's clock says (by a negative `staleTime`, which
+  the library does not document, beside its documented ways), an `unauthenticated`
+  reply drops what is held without asking anything and without taking any page off the
+  question it reads (an answer being asked again for a page on screen is left to the
+  reply on its way), and nothing is stored. Held
+  against the library in `examples/golden` (a `cached` tree under each target and
+  `src/data-layer.test.tsx`) and by laws (`laws/choices.test.ts`). **What does not
+  hold:** an app that sends as somebody else under the same `viewer` and the same
+  `fetch` has told the cache nothing (a card changed under an open tab with no 401):
+  a page already drawn keeps what it shows as it does with no cache, and a page opened
+  then draws what is held for it, which can be five minutes old, for as long as its
+  one request takes;
+  a write made round the cache (the resource map's `Create`) and somebody else's write
+  are seen when a page next asks. **Not built:** a followed list feeding the cache (a
+  followed list works as it did with the key set, and no generated page follows one
+  yet), a created app that has the key from the start with a journey of its own
+  (`scripts/golden-app.mjs`), and Redux Toolkit, which is still refused at `web.data`.
 - **A followed list that keeps to its turn** (from a review of 2026-12-23). Built. A
   create ends the wait of every stream in its process, and each looks for what is new.
   Where the resource has a record rule, the look is also made for whoever is not given the

@@ -526,6 +526,46 @@ const expect = (condition, message) => {
   if (!condition) throw new Error(`smoke check failed: ${message}`);
 };
 
+/** Whether the app answers GraphQL, as its config says. */
+const graph = config.server.graphql === "graph";
+
+/**
+ * A query, asked of the built server: the one task, by the list and by its
+ * key. The package that reads a query is not in the bundle. It is found
+ * beside it when the server starts, like every other the project depends on,
+ * and nothing but starting the bundle and asking shows that it is.
+ *
+ * And asked again by nobody, in an app that identifies its callers: the field
+ * says what the route says, and hands nothing over.
+ */
+const checkGraph = async (base, id) => {
+  const asked = (headers) =>
+    fetch(`${base}/graphql`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ query: `{ tasks { total } task(id: "${id}") { title } }` }),
+    });
+  const answered = await asked(CREDENTIALS[way]());
+  const said = await answered.json();
+
+  expect(answered.status === 200, `POST /graphql answered ${answered.status}`);
+  expect(
+    said.data?.tasks?.total === 1 && said.data?.task?.title === "Write the docs",
+    `a query did not answer with the task the routes stored: ${JSON.stringify(said)}`,
+  );
+
+  if (!identified) return;
+
+  const unsigned = await (await asked({})).json();
+
+  expect(
+    unsigned.data?.tasks === null &&
+      unsigned.data?.task === null &&
+      unsigned.errors?.every((error) => error.extensions?.error === "unauthenticated") === true,
+    `a query from nobody was not refused as the routes refuse nobody: ${JSON.stringify(unsigned)}`,
+  );
+};
+
 /**
  * The environment a built entry point runs in. With no `dataDir`, `DATA_DIR`
  * is not set at all, whatever this process inherited: that is what somebody
@@ -711,6 +751,8 @@ try {
 
     expect(found.status === 200, `the task did not survive a restart (${found.status})`);
     expect(page.total === 1, `expected one task after a restart, found ${page.total}`);
+
+    if (graph) await checkGraph(base, id);
   });
 
   // A database that holds data is never changed by starting the server. With a
@@ -759,6 +801,8 @@ try {
 
   console.log(
     `${directory}: starts with nothing configured, serves, validates, describes itself, keeps its data across a restart, and waits for its migrations to be run${
+      graph ? ", answers a query with what its routes stored" : ""
+    }${
       {
         none: "",
         oidc: ", and lets in only the callers its identity provider vouches for, by keys it fetched",

@@ -66,6 +66,16 @@ where their types are imported from are taken out, and those statements name the
 types. Every relative import in the tree lands on a file in the tree. So the specs that
 render and drive the zustand and MUI 9 tree have rendered and driven this one's.
 
+## Pages that read through one cache
+
+Under each target, `cached` is a small app (topics and decisions) whose config sets
+`"data": "tanstack-query"`. `src/data-layer.test.tsx` draws its pages against TanStack Query
+itself and the service the same config generates. It holds the cache to what it is for (two
+pages on one record ask once, and a write on one is seen on the other) and to whose it is:
+what one caller was answered is not drawn for the next, by any of the ways a caller stops
+being who is looking. The trees beside it set no such key, and are what they were before
+there was one.
+
 ## One spec, every target
 
 `src/forms.test.tsx` names no state library and no UI kit. It imports the forms through

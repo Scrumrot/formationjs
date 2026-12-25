@@ -116,6 +116,22 @@ export {
   pathItems,
 } from "./emit-openapi.js";
 export { HEADER_LINES, SENT_ONCE, sentOnce } from "./emit-headers.js";
+export type { GraphInput, GraphServed } from "./emit-graph.js";
+export {
+  GRAPH_DEPENDENCY,
+  GRAPH_FACTORY,
+  GRAPH_FOLDER,
+  GRAPH_LIMITS,
+  GRAPH_MODULE,
+  GRAPH_PATH,
+  GRAPH_ROUTES_FACTORY,
+  GRAPH_ROUTES_MODULE,
+  GRAPH_SCHEMA_MODULE,
+  emitGraph,
+  emitGraphSchema,
+  graphIdentifies,
+  graphRecords,
+} from "./emit-graph.js";
 export {
   ADDRESS_AT_LEAST,
   ADDRESS_AT_MOST,
@@ -151,6 +167,7 @@ export type {
   GraphArgument,
   GraphDefinition,
   GraphField,
+  GraphFollow,
   GraphInputField,
   GraphOmission,
   GraphOperation,

@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import type { FieldNode, FieldShape } from "@formationjs/core";
 import { camelCase } from "@formationjs/core";
@@ -12,6 +13,7 @@ import {
   GRAPH_NAMES,
   containsFields,
   cursorOrders,
+  exampleOf,
   fieldName,
   filterFields,
   rangeFields,
@@ -23,6 +25,7 @@ import {
 import type { GraphSchema } from "@formationjs/server-kit";
 import { graphSchemaOf, graphSchemaText } from "@formationjs/server-kit";
 import * as graphqlPlugin from "prettier/plugins/graphql";
+import ts from "typescript";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { generateProject } from "../packages/cli/src/project.js";
@@ -46,14 +49,19 @@ import { anySchema } from "./schemas.js";
  * The tests beside the emitter hold that for the schemas somebody thought
  * of. This holds it for all of them, whatever the fields are called and
  * whichever operations a resource has, and holds first that the text is
- * GraphQL at all. Nothing serves the schema yet, so nothing here is run:
- * what is read is the document, by a parser that is not the emitter's own
- * (Prettier's, which is the reference parser of the language and is in this
- * repository already as the formatter).
+ * GraphQL at all. For that nothing is run: what is read is the document, by
+ * a parser that is not the emitter's own (Prettier's, which is the reference
+ * parser of the language and is in this repository already as the
+ * formatter).
  *
  * That parser reads grammar and nothing more. What a schema must also be to
  * be one (each name once, each type named a type there is, an input made
  * only of what can be sent) is checked here by hand, from what it read.
+ *
+ * The last part of the file is the schema served (`"graphql": "graph"`
+ * beside Hono). There projects made at random are generated whole and run,
+ * and every query is asked twice: of the graph, and of the routes. What the
+ * graph answers each caller has to be what the routes answer them.
  */
 
 // ---- Projects ---------------------------------------------------------------
@@ -1466,7 +1474,7 @@ describe("it is a law that can fail", () => {
   });
 });
 
-// ---- The key that is named and not yet served ----------------------------------
+// ---- The key in a project's config ------------------------------------------------
 
 const directory = mkdtempSync(join(tmpdir(), "formation-laws-surfaces-"));
 
@@ -1549,20 +1557,39 @@ describe('"graphql" in a project\'s config', () => {
     expect(kinds.filter((kind) => kind === "ok").length).toBeGreaterThan(PROJECTS / 3);
   }, 240_000);
 
-  it("refuses the words that would serve a schema, which nothing does yet, and any other", async () => {
+  it("takes the word that serves a schema beside Hono, and refuses it beside any other framework", async () => {
     await holds(
       anyProject,
       async (project) => {
-        expect(await generated(project, "graph")).toEqual({
-          kind: "failed",
-          diagnostics: [
-            expect.objectContaining({
-              severity: "error",
-              message: 'graphql "graph" is on the roadmap but not implemented yet.',
-              path: ["server"],
-            }),
-          ],
-        });
+        const served = (await generated(project, "graph")) as Readonly<{
+          kind: string;
+          diagnostics: readonly Readonly<{ code: string; severity: string }>[];
+        }>;
+        const without = (await generated(project, undefined)) as Readonly<{ kind: string }>;
+
+        if (project.api !== "hono") {
+          expect(served).toEqual({
+            kind: "failed",
+            diagnostics: [
+              expect.objectContaining({
+                severity: "error",
+                message: `graphql "graph" is built beside --api hono, where it answers reads and the record a reference points at. Beside --api ${project.api} it is on the roadmap but not implemented yet.`,
+                path: ["server"],
+              }),
+            ],
+          });
+        } else if (without.kind === "ok" && served.kind !== "ok") {
+          // Beside Hono a project that is generated without the key is refused
+          // with it only for what its schema is refused for.
+          expect(
+            served.diagnostics
+              .filter((one) => one.severity === "error")
+              .map((one) => one.code)
+              .filter((code) => code !== "graphql/name-taken" && code !== "graphql/nothing-to-ask"),
+          ).toEqual([]);
+        } else {
+          expect(served.kind).toBe(without.kind);
+        }
         expect(await generated(project, "subgraph")).toMatchObject({
           kind: "failed",
           diagnostics: [
@@ -1577,4 +1604,1252 @@ describe('"graphql" in a project\'s config', () => {
       PROJECTS,
     );
   }, 240_000);
+});
+
+// ---- The schema, served -----------------------------------------------------------
+
+/**
+ * What follows runs what is generated. A project made at random is generated
+ * whole with `"graphql": "graph"`, compiled as the project would compile it,
+ * and loaded: its own `createApp` over its own `memoryRepositories`, asked
+ * through Hono as a request would ask it.
+ *
+ * One claim is held, and the others follow from it: **what the graph answers
+ * a caller is what the routes answer that caller.** The graph has no rules of
+ * its own to get wrong. Who may list, which records are whose and what goes
+ * on record are the handlers' to say, and the routes are the handlers asked
+ * the plain way. So every field of every type is asked for as each of four
+ * callers, and each answer is put beside the routes' answers to the same
+ * caller: a page, a record by its key, and the record each field points at.
+ * A record a rule keeps from a caller is then null by every way of reaching
+ * it, since by every way the routes say there is none, and a caller who may
+ * not list is told what the routes tell them, word for word.
+ *
+ * The limits are asked about apart: they are the one thing the graph decides
+ * with nothing to compare it to.
+ */
+
+// A generated service imports three packages. They are installed where the
+// example that is such a service is, and a folder outside the repository is
+// given a link to each: see `zodScratch` in `./made`, which is the same thing
+// for one package, and says why the folder is not in the repository's tree.
+const INSTALLED = fileURLToPath(new URL("../examples/golden-api/node_modules/", import.meta.url));
+const IMPORTED = ["graphql", "hono", "zod"] as const;
+
+const runDirectory = mkdtempSync(join(tmpdir(), "formation-laws-served-"));
+
+mkdirSync(join(runDirectory, "node_modules"));
+// A junction on Windows, which needs no rights a test has not got.
+IMPORTED.forEach((name) =>
+  symlinkSync(join(INSTALLED, name), join(runDirectory, "node_modules", name), "junction"),
+);
+// The compiled modules are ES modules, and say so by where they are.
+writeFileSync(join(runDirectory, "package.json"), JSON.stringify({ type: "module" }));
+
+afterAll(() => {
+  // Each link first and as a link, so nothing walks through one into the
+  // package it points at.
+  IMPORTED.forEach((name) => unlinkSync(join(runDirectory, "node_modules", name)));
+  rmSync(runDirectory, { recursive: true, force: true });
+});
+
+/** Which of its records a resource gives a caller: those a list of its own names them in, those they made, those of a thread they are given, or all. */
+type Rule = "list" | "stamp" | "pointer" | "all";
+
+type Kept = Readonly<{
+  /** Open to anyone, signed in or not, and so with no rule: every record is everyone's. */
+  open: boolean;
+  /** Reading asks a role, and not only a sign-in. */
+  role: boolean;
+  rule: Rule;
+  operations: readonly string[] | undefined;
+}>;
+
+type Served = Readonly<{
+  thread: JsonSchema;
+  message: JsonSchema;
+  kept: Readonly<{ thread: Kept; message: Kept }>;
+  /** The message's field that holds a thread's key. */
+  pointer: string;
+  /** Whether a message may point at another message. */
+  again: boolean;
+  /** Whether a thread is known by a code its client chooses. */
+  coded: boolean;
+  /** Whether reads are put on record. */
+  reads: boolean;
+}>;
+
+const MEMBERS = "members";
+const OWNER = "owner";
+const SHARED = "sharedWith";
+const AUTHOR = "author";
+const AGAIN = "replyTo";
+
+const A_LIST: JsonSchema = { type: "array", items: { type: "string" } };
+const A_STAMP: JsonSchema = { type: "string", readOnly: true, "x-formation-caller": "creator" };
+
+// Every set has `create`: the records a case asks about are made through the
+// routes, as a client would make them.
+const SERVED_OPERATIONS: readonly [
+  readonly string[] | undefined,
+  ...(readonly string[] | undefined)[],
+] = [
+  undefined,
+  undefined,
+  undefined,
+  ["list", "read", "create"],
+  ["list", "create"],
+  ["read", "create", "delete"],
+];
+
+/**
+ * A schema with nothing in it that only the server writes. A field no client
+ * sends and no rule fills is stored through a function the app hands its
+ * repositories, and nothing here has one to hand over for a schema made at
+ * random: such a project could be generated and not run.
+ */
+const sendable = (schema: JsonSchema): JsonSchema =>
+  Object.fromEntries(
+    Object.entries(schema)
+      .filter(([name]) => name !== "readOnly")
+      .map(([name, value]) => [
+        name,
+        Array.isArray(value)
+          ? value.map((one: unknown) =>
+              typeof one === "object" && one !== null ? sendable(one as JsonSchema) : one,
+            )
+          : typeof value === "object" && value !== null
+            ? sendable(value as JsonSchema)
+            : value,
+      ]),
+  );
+
+type Schemas = Readonly<{ thread: JsonSchema; message: JsonSchema }>;
+
+/**
+ * Two schemas without the fields no example can be made with. The records a
+ * case asks about are made from each resource's example, and a schema made
+ * at random has fields no value can be chosen for (a type nothing reads, a
+ * name no path can hold). The run says which, and each is taken out here,
+ * one at a time, until an example can be made or nothing more is named.
+ */
+const exemplified = (schemas: Schemas, coded: boolean, tries = 12): Schemas => {
+  const [thread, message] = resourcesOf({
+    thread: { schema: schemas.thread, ...(coded ? { key: "code" } : {}) },
+    message: { schema: schemas.message },
+  });
+  const unmade = (resource: Resource | undefined): string | undefined => {
+    const example = resource === undefined ? undefined : exampleOf(resource);
+
+    return example?.kind === "none"
+      ? example.diagnostics.flatMap((one) => one.path ?? [])[0]
+      : undefined;
+  };
+  const without = (schema: JsonSchema, field: string | undefined): JsonSchema =>
+    field === undefined
+      ? schema
+      : {
+          ...schema,
+          properties: Object.fromEntries(
+            Object.entries((schema["properties"] ?? {}) as JsonSchema).filter(
+              ([name]) => name !== field,
+            ),
+          ),
+          required: ((schema["required"] ?? []) as readonly string[]).filter(
+            (name) => name !== field,
+          ),
+        };
+  const [inThread, inMessage] = [unmade(thread), unmade(message)];
+
+  return tries === 0 || (inThread === undefined && inMessage === undefined)
+    ? schemas
+    : exemplified(
+        { thread: without(schemas.thread, inThread), message: without(schemas.message, inMessage) },
+        coded,
+        tries - 1,
+      );
+};
+
+/**
+ * Two resources with any fields, the second pointing at the first and now
+ * and then at itself, each open to anyone or kept by a rule drawn from every
+ * kind of rule there is, behind a sign-in or a role.
+ */
+const anyServed: Gen<Served> = (seed, size) => {
+  const pick = <T>(values: readonly [T, ...T[]], part: number): T =>
+    oneOf(values)(derive(seed, part), size);
+  const pointer = pick(POINTERS, 2);
+  const again = sometimes(50)(derive(seed, 3), size);
+  // What a run takes is narrower than every pairing of these, and each
+  // choice below stays inside it: a rule needs a caller, so nothing open to
+  // anyone has one. A key its client chooses tells of the records it is
+  // taken by, so a thread with a rule has a key the server makes. What points
+  // at a thread that is somebody's says whose it is itself. And a role is
+  // asked to read a thread only where every thread is every reader's, so
+  // that nobody who may write a message is told of a thread they may not read.
+  const threadOpen = sometimes(20)(derive(seed, 4), size);
+  const threadRule = threadOpen ? "all" : pick<Rule>(["list", "list", "stamp", "all"], 5);
+  const messageOpen = threadRule === "all" && sometimes(20)(derive(seed, 6), size);
+  // Through the thread only where a thread is somebody's: a run refuses a
+  // rule that reads as one that hides records and hides none.
+  const messageRule = messageOpen
+    ? "all"
+    : threadRule === "all"
+      ? pick<Rule>(["list", "stamp", "all"], 7)
+      : pick<Rule>(["pointer", "pointer", "list", "stamp", "all"], 7);
+  const coded = threadRule === "all" && sometimes(40)(derive(seed, 1), size);
+
+  const stated = {
+    thread: withFields(sendable(anySchema(derive(seed, 8), size)), "Thread", {
+      ...awkward(derive(seed, 9), size),
+      ...(coded ? { code: { type: "string", minLength: 1, maxLength: 40 } } : {}),
+      ...(threadOpen ? {} : { [MEMBERS]: A_LIST, [OWNER]: A_STAMP }),
+    }),
+    message: withFields(sendable(anySchema(derive(seed, 10), size)), "Message", {
+      ...awkward(derive(seed, 11), size),
+      [pointer]: coded
+        ? { type: "string", maxLength: 40, "x-formation-references": "Thread" }
+        : { type: "string", format: "uuid", "x-formation-references": "Thread" },
+      ...(messageOpen ? {} : { [SHARED]: A_LIST, [AUTHOR]: A_STAMP }),
+      ...(again
+        ? {
+            [AGAIN]: {
+              type: ["string", "null"],
+              format: "uuid",
+              "x-formation-references": "Message",
+            },
+          }
+        : {}),
+    }),
+  };
+
+  return {
+    ...exemplified(stated, coded),
+    kept: {
+      thread: {
+        open: threadOpen,
+        role: threadRule === "all" && sometimes(40)(derive(seed, 12), size),
+        rule: threadRule,
+        operations: pick(SERVED_OPERATIONS, 13),
+      },
+      message: {
+        open: messageOpen,
+        role: sometimes(40)(derive(seed, 14), size),
+        rule: messageRule,
+        operations: pick(SERVED_OPERATIONS, 15),
+      },
+    },
+    pointer,
+    again,
+    coded,
+    reads: sometimes(50)(derive(seed, 16), size),
+  };
+};
+
+/** The field a rule is stated by, for each resource. */
+const ruledBy = (served: Served, name: "thread" | "message"): string | undefined => {
+  const fields: Readonly<Record<Rule, string | undefined>> =
+    name === "thread"
+      ? { list: MEMBERS, stamp: OWNER, pointer: undefined, all: undefined }
+      : { list: SHARED, stamp: AUTHOR, pointer: served.pointer, all: undefined };
+
+  return fields[served.kept[name].rule];
+};
+
+const servedConfig = (served: Served): ProjectConfig => ({
+  server: {
+    api: "hono",
+    db: "postgres",
+    client: "fetch",
+    auth: "oidc",
+    out: "src/resources",
+    app: "src/app.ts",
+    openapi: "/openapi.json",
+    // What Node asks of an import it is to follow without a bundler.
+    imports: "js",
+    graphql: "graph",
+    ...(served.reads ? { audit: "reads-and-writes" } : {}),
+  },
+  resources: (["thread", "message"] as const).map((name) => {
+    const { open, role, rule: kind, operations } = served.kept[name];
+    const rule = ruledBy(served, name);
+    // Whoever may read may write, for a message: one that names a record its
+    // writer may not read would tell them that it is there.
+    const reading = role ? ["reader"] : "signed-in";
+
+    return {
+      schema: `schemas/${name}.json`,
+      ...(name === "thread" && served.coded ? { key: "code" } : {}),
+      ...(operations === undefined ? {} : { operations }),
+      access: open
+        ? { read: "anyone", write: "anyone" }
+        : { read: reading, write: name === "message" ? reading : "signed-in" },
+      // Said aloud where every record is everyone's, as a run asks of a
+      // resource that points at one with a rule. A write goes by the record's
+      // own field, or by none: not by the record it points at.
+      ...(open
+        ? {}
+        : {
+            records: { read: rule ?? "all", write: kind === "pointer" ? "all" : (rule ?? "all") },
+          }),
+    };
+  }),
+});
+
+type Sent = Readonly<{ status: number; body: unknown; challenge: string | null }>;
+
+type Entry = Readonly<Record<string, unknown>>;
+
+/** A generated project, running: a way to ask it, what it puts on record, and how often its storage was asked. */
+type Running = Readonly<{
+  served: Served;
+  resources: readonly Resource[];
+  schema: GraphSchema;
+  definitions: readonly Definition[];
+  /** A request as a caller, by the name they send, or as nobody. */
+  ask: (caller: string | undefined, path: string, body?: unknown, type?: string) => Promise<Sent>;
+  /** A query, as a caller. */
+  query: (caller: string | undefined, query: string) => Promise<Sent>;
+  entries: Entry[];
+  storage: { calls: number };
+  /** The body that creates an example of a resource, by the resource's name. */
+  example: (resource: string) => Readonly<Record<string, unknown>>;
+}>;
+
+/** The four who ask: two who hold the role, one signed in without it, and nobody. */
+const CALLERS = ["ada", "eve", "bob", undefined] as const;
+
+const KNOWN: Readonly<Record<string, unknown>> = {
+  ada: { kind: "identified", subject: "ada", roles: ["reader"] },
+  eve: { kind: "identified", subject: "eve", roles: ["reader"] },
+  bob: { kind: "identified", subject: "bob", roles: [] },
+};
+
+type Loaded = Readonly<Record<string, unknown>>;
+
+/**
+ * A project, generated and loaded, or nothing where it is one a run refuses.
+ * `changed` is what is done to the text of the module that answers queries
+ * before it is compiled, which is how a fault is planted in it.
+ */
+const running = async (
+  served: Served,
+  changed: (text: string) => string = (text) => text,
+): Promise<Running | undefined> => {
+  const root = mkdtempSync(join(directory, "project-"));
+
+  mkdirSync(join(root, "schemas"));
+  writeFileSync(join(root, "schemas/thread.json"), JSON.stringify(served.thread));
+  writeFileSync(join(root, "schemas/message.json"), JSON.stringify(served.message));
+
+  const outcome = await generateProject(servedConfig(served), root);
+
+  rmSync(root, { recursive: true, force: true });
+
+  if (outcome.kind !== "ok") return undefined;
+
+  const folder = mkdtempSync(join(runDirectory, "run-"));
+  const files = outcome.value.files.filter((file) => file.path.endsWith(".ts"));
+
+  files.forEach((file) => {
+    const path = join(folder, file.path.replace(/\.ts$/, ".js"));
+
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(
+      path,
+      ts.transpileModule(
+        file.path.endsWith("graphql/graph.ts") ? changed(file.content) : file.content,
+        {
+          fileName: file.path,
+          compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+        },
+      ).outputText,
+    );
+  });
+
+  const load = async (path: string): Promise<Loaded> =>
+    (await import(/* @vite-ignore */ pathToFileURL(join(folder, path)).href)) as Loaded;
+  const app = await load("src/app.js");
+
+  // A record that holds what only the app can fill in (a field no client
+  // sends and no rule fills) is stored through a function the app hands its
+  // repositories. Nothing here has one to hand over for a schema made at
+  // random, so such a project is not one this asks.
+  if ((app["memoryRepositories"] as (...given: readonly unknown[]) => unknown).length > 0) {
+    return undefined;
+  }
+  const resources = resourcesOf({
+    thread: {
+      schema: served.thread,
+      ...(served.coded ? { key: "code" } : {}),
+      ...(served.kept.thread.operations === undefined
+        ? {}
+        : { operations: served.kept.thread.operations }),
+    },
+    message: {
+      schema: served.message,
+      ...(served.kept.message.operations === undefined
+        ? {}
+        : { operations: served.kept.message.operations }),
+    },
+  });
+  const made = written(resources);
+
+  // A record is made from the project's own example of it, and a schema may
+  // be one no example can be made for (the run says which). Such a project
+  // has nothing to ask about.
+  const exampled = resources.every((resource) =>
+    files.some((file) => file.path === `src/resources/${resource.slug}/example.ts`),
+  );
+
+  if (made === undefined || !exampled) return undefined;
+
+  const examples = await Promise.all(
+    resources.map(async (resource) => {
+      const module = await load(`src/resources/${resource.slug}/example.js`);
+      const [example] = Object.entries(module).flatMap(([name, value]) =>
+        name.endsWith("Example")
+          ? [value as Readonly<{ create: Readonly<Record<string, unknown>> }>]
+          : [],
+      );
+
+      return [resource.name, example?.create ?? {}] as const;
+    }),
+  );
+  const storage = { calls: 0 };
+  const entries: Entry[] = [];
+  // Every call of every repository, counted: a request refused at a limit
+  // has to have made none.
+  const counted = Object.fromEntries(
+    Object.entries((app["memoryRepositories"] as () => Loaded)()).map(([name, repository]) => [
+      name,
+      Object.fromEntries(
+        Object.entries(repository as Loaded).map(([method, held]) => [
+          method,
+          typeof held === "function"
+            ? (...given: readonly unknown[]): unknown => {
+                storage.calls += 1;
+
+                return (held as (...given: readonly unknown[]) => unknown)(...given);
+              }
+            : held,
+        ]),
+      ),
+    ]),
+  );
+  const hono = (
+    app["createApp"] as (
+      repositories: unknown,
+      info: unknown,
+      identify: unknown,
+      audit: unknown,
+    ) => Readonly<{ request: (path: string, init?: RequestInit) => Promise<Response> }>
+  )(
+    counted,
+    undefined,
+    async (header: (name: string) => string | undefined) =>
+      KNOWN[header("authorization") ?? ""] ?? { kind: "anonymous" },
+    (entry: Entry) => {
+      entries.push(entry);
+    },
+  );
+  const ask: Running["ask"] = async (caller, path, body, type = "application/json") => {
+    const answer = await hono.request(path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {
+        ...(caller === undefined ? {} : { authorization: caller }),
+        ...(body === undefined ? {} : { "content-type": type }),
+      },
+      ...(body === undefined
+        ? {}
+        : { body: typeof body === "string" ? body : JSON.stringify(body) }),
+    });
+    const text = await answer.text();
+
+    return {
+      status: answer.status,
+      body: text.startsWith("{") || text.startsWith("[") ? (JSON.parse(text) as unknown) : text,
+      challenge: answer.headers.get("www-authenticate"),
+    };
+  };
+
+  return {
+    served,
+    resources,
+    schema: made.schema,
+    definitions: definitionsOf(made.text),
+    ask,
+    query: (caller, query) => ask(caller, "/graphql", { query }),
+    entries,
+    storage,
+    example: (resource) => Object.fromEntries(examples)[resource] ?? {},
+  };
+};
+
+/** The records a case asks about, by the resource's name: the keys of those there are, and one of none. */
+type Keys = Readonly<Record<string, readonly string[]>>;
+
+const NO_SUCH = "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b";
+
+/**
+ * A thread of Ada's and one of Eve's, and three messages: Ada's in her thread,
+ * Eve's in hers, and one of Eve's in her thread that she shares with Ada and
+ * that answers her other. So under most rules there is a record each of them
+ * is not given, a message one is given that points at a thread she is not,
+ * and one that points at a message she is not.
+ */
+const peopled = async (project: Running): Promise<Keys> => {
+  const { served, resources, ask } = project;
+  const [thread, message] = resources;
+
+  if (thread === undefined || message === undefined) return {};
+
+  const made = async (
+    caller: string,
+    resource: Resource,
+    fields: Readonly<Record<string, unknown>>,
+  ): Promise<string> => {
+    const answer = await ask(caller, `/${resource.slug}`, {
+      ...project.example(resource.name),
+      ...fields,
+    });
+
+    if (answer.status !== 201) {
+      throw new Error(
+        `a ${resource.name} was not made (${answer.status}): ${JSON.stringify(answer.body)}`,
+      );
+    }
+
+    return String((answer.body as Readonly<Record<string, unknown>>)[resource.key.name]);
+  };
+  const aThread = (who: string): Promise<string> =>
+    made(who, thread, {
+      ...(served.coded ? { code: `T-${who}` } : {}),
+      ...(served.kept.thread.open ? {} : { [MEMBERS]: [who] }),
+    });
+  const aMessage = (
+    who: string,
+    inThread: string,
+    shared: readonly string[],
+    answers: string | null,
+  ): Promise<string> =>
+    made(who, message, {
+      [served.pointer]: inThread,
+      ...(served.kept.message.open ? {} : { [SHARED]: shared }),
+      ...(served.again ? { [AGAIN]: answers } : {}),
+    });
+  const adas = await aThread("ada");
+  const eves = await aThread("eve");
+  const hers = await aMessage("ada", adas, ["ada"], null);
+  const theirs = await aMessage("eve", eves, ["eve"], null);
+  const shared = await aMessage("eve", eves, ["ada", "eve"], theirs);
+
+  return {
+    [thread.name]: [adas, eves, served.coded ? "T-nobody" : NO_SUCH],
+    [message.name]: [hers, theirs, shared, NO_SUCH],
+  };
+};
+
+// ---- What the routes say, as what the graph has to ---------------------------------
+
+/** What a query has to answer, worked out from the routes: the value, and the error of each field that was refused. */
+type Expected = Readonly<{
+  value: unknown;
+  errors: readonly Readonly<{ path: string; extensions: unknown }>[];
+  /** How many times the routes said a record was not there, or not the caller's. */
+  kept: number;
+}>;
+
+const nothingWrong = (value: unknown): Expected => ({ value, errors: [], kept: 0 });
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A type's fields as a selection that asks for every one of them, however deep, and once for the record each points at. */
+const selectionOf = (project: Running, type: string, followed: boolean): string => {
+  const { definitions, schema } = project;
+
+  return (definitions.find((one) => one.name === type)?.members ?? [])
+    .flatMap((member) => {
+      const follow = schema.follows.find((one) => one.type === type && one.name === member.name);
+
+      if (follow !== undefined) {
+        // The record pointed at, with its own fields and no further: a
+        // message that answers a message would otherwise never end.
+        return followed ? [] : [`${member.name} { ${selectionOf(project, member.of, true)} }`];
+      }
+
+      return definitions.some((one) => one.name === member.of && one.kind === TYPE)
+        ? [`${member.name} { ${selectionOf(project, member.of, followed)} }`]
+        : [member.name];
+    })
+    .join(" ");
+};
+
+/**
+ * One record as the routes answered it, as the graph has to answer the
+ * selection `selectionOf` asks: each field the schema has, null where the
+ * record has none, and for a field that points at a record, what the routes
+ * answer the same caller for that record.
+ */
+const projected = async (
+  project: Running,
+  caller: string | undefined,
+  record: unknown,
+  type: string,
+  path: string,
+  followed: boolean,
+): Promise<Expected> => {
+  const { definitions, schema, resources, ask } = project;
+
+  if (Array.isArray(record)) {
+    const each = await record.reduce<Promise<readonly Expected[]>>(
+      async (before, one, at) => [
+        ...(await before),
+        await projected(project, caller, one, type, `${path}.${at}`, followed),
+      ],
+      Promise.resolve([]),
+    );
+
+    return {
+      value: each.map((one) => one.value),
+      errors: each.flatMap((one) => one.errors),
+      kept: each.reduce((sum, one) => sum + one.kept, 0),
+    };
+  }
+  if (!isObject(record)) return nothingWrong(null);
+
+  const members = definitions.find((one) => one.name === type)?.members ?? [];
+  const fields = await members.reduce<Promise<readonly (readonly [string, Expected])[]>>(
+    async (before, member) => {
+      const so = await before;
+      const follow = schema.follows.find((one) => one.type === type && one.name === member.name);
+      const at = `${path}.${member.name}`;
+
+      if (follow !== undefined) {
+        if (followed) return so;
+
+        const key = record[follow.by];
+        const target = resources.find((one) => one.name === follow.resource);
+
+        if ((typeof key !== "string" && typeof key !== "number") || target === undefined) {
+          return [...so, [member.name, nothingWrong(null)] as const];
+        }
+
+        const answer = await ask(caller, `/${target.slug}/${encodeURIComponent(String(key))}`);
+
+        return [
+          ...so,
+          [
+            member.name,
+            answer.status === 200
+              ? await projected(project, caller, answer.body, member.of, at, true)
+              : answer.status === 404
+                ? { value: null, errors: [], kept: 1 }
+                : { value: null, errors: [{ path: at, extensions: answer.body }], kept: 0 },
+          ] as const,
+        ];
+      }
+
+      const held = record[member.name];
+
+      return [
+        ...so,
+        [
+          member.name,
+          definitions.some((one) => one.name === member.of && one.kind === TYPE)
+            ? await projected(project, caller, held ?? null, member.of, at, followed)
+            : nothingWrong(held ?? null),
+        ] as const,
+      ];
+    },
+    Promise.resolve([]),
+  );
+
+  return {
+    value: Object.fromEntries(fields.map(([name, one]) => [name, one.value])),
+    errors: fields.flatMap(([, one]) => one.errors),
+    kept: fields.reduce((sum, [, one]) => sum + one.kept, 0),
+  };
+};
+
+/** What an entry says, without what is a request's own: its id, and where it came from. */
+const saidOf = (entries: readonly Entry[]): readonly string[] =>
+  entries
+    .map(({ request: _request, peer: _peer, claimed: _claimed, ...entry }) => JSON.stringify(entry))
+    .sort();
+
+/** How often each thing was seen, so that a law that compared nothing says so. */
+type Seen = Readonly<{
+  compared: number;
+  refused: number;
+  unidentified: number;
+  kept: number;
+  records: number;
+  entries: number;
+}>;
+
+const NOTHING_SEEN: Seen = {
+  compared: 0,
+  refused: 0,
+  unidentified: 0,
+  kept: 0,
+  records: 0,
+  entries: 0,
+};
+
+type Verdict = Readonly<{ faults: readonly string[]; seen: Seen }>;
+
+/**
+ * What is wrong with what the graph answers one caller for one field of
+ * `Query`, put beside what the routes answer them: the value, the error of
+ * every field that was refused, what to come back with, and what went on
+ * record.
+ */
+const answerFaults = async (
+  project: Running,
+  caller: string | undefined,
+  root: GraphSchema["query"][number],
+  key: string | undefined,
+): Promise<Verdict> => {
+  const { resources, ask, query, entries } = project;
+  const resource = resources.find((one) => one.name === root.resource);
+
+  if (resource === undefined)
+    return { faults: [`no resource for ${root.name}`], seen: NOTHING_SEEN };
+
+  const selection = selectionOf(project, resource.name, false);
+  const document =
+    key === undefined
+      ? `{ asked: ${root.name}(limit: 20) { items { ${selection} } total } }`
+      : `{ asked: ${root.name}(id: ${JSON.stringify(key)}) { ${selection} } }`;
+
+  entries.length = 0;
+
+  // The routes first: the page or the record, and then each record pointed at.
+  const routed = await ask(
+    caller,
+    key === undefined
+      ? `/${resource.slug}?limit=20`
+      : `/${resource.slug}/${encodeURIComponent(key)}`,
+  );
+  const page = isObject(routed.body) ? routed.body : {};
+  const expected: Expected =
+    routed.status !== 200
+      ? routed.status === 404 && key !== undefined
+        ? { value: null, errors: [], kept: 1 }
+        : { value: null, errors: [{ path: "asked", extensions: routed.body }], kept: 0 }
+      : key === undefined
+        ? await (async (): Promise<Expected> => {
+            const items = await projected(
+              project,
+              caller,
+              page["items"],
+              resource.name,
+              "asked.items",
+              false,
+            );
+
+            return { ...items, value: { items: items.value, total: page["total"] } };
+          })()
+        : await projected(project, caller, routed.body, resource.name, "asked", false);
+  const routedEntries = saidOf(entries.splice(0));
+  const answer = await query(caller, document);
+  const written = entries.splice(0);
+  const body = isObject(answer.body) ? answer.body : {};
+  const errors = (Array.isArray(body["errors"]) ? (body["errors"] as readonly Entry[]) : [])
+    .map((error) => ({
+      path: (Array.isArray(error["path"]) ? error["path"] : []).join("."),
+      extensions: error["extensions"],
+    }))
+    .sort((one, other) => (one.path < other.path ? -1 : one.path > other.path ? 1 : 0));
+  const wanted = [...expected.errors].sort((one, other) =>
+    one.path < other.path ? -1 : one.path > other.path ? 1 : 0,
+  );
+  const who = caller ?? "nobody";
+  const about = `${who} asking ${document.slice(0, 60)}`;
+  const differs = (left: unknown, right: unknown): boolean =>
+    JSON.stringify(left) !== JSON.stringify(right);
+  // The graph asks for a record once however many fields point at it, and
+  // the routes were asked here once for each: the same entries, each once.
+  const once = [...new Set(routedEntries)];
+
+  return {
+    faults: [
+      ...(answer.status === 200
+        ? []
+        : [`${about}: answered ${answer.status}, ${JSON.stringify(answer.body).slice(0, 300)}`]),
+      ...(answer.status === 200 &&
+      differs((body["data"] as Entry | undefined)?.["asked"], expected.value)
+        ? [
+            `${about}: the routes give ${JSON.stringify(expected.value).slice(0, 400)} and the graph ${JSON.stringify((body["data"] as Entry | undefined)?.["asked"]).slice(0, 400)}`,
+          ]
+        : []),
+      ...(answer.status === 200 && differs(errors, wanted)
+        ? [
+            `${about}: the routes refuse ${JSON.stringify(wanted).slice(0, 300)} and the graph ${JSON.stringify(errors).slice(0, 300)}`,
+          ]
+        : []),
+      // Told what to come back with exactly where a route says who is asking
+      // could not be told.
+      ...(routed.status === 401 && answer.challenge !== routed.challenge
+        ? [
+            `${about}: the route says to come back with ${String(routed.challenge)} and the graph ${String(answer.challenge)}`,
+          ]
+        : []),
+      ...(differs(saidOf(written), once)
+        ? [
+            `${about}: the routes put on record ${JSON.stringify(once)} and the graph ${JSON.stringify(saidOf(written))}`,
+          ]
+        : []),
+      // One request, whatever it asked.
+      ...(new Set(written.map((entry) => entry["request"])).size > 1
+        ? [`${about}: its entries are under more than one request`]
+        : []),
+    ],
+    seen: {
+      compared: 1,
+      refused: routed.status === 403 ? 1 : 0,
+      unidentified: routed.status === 401 ? 1 : 0,
+      kept: expected.kept,
+      records:
+        routed.status === 200
+          ? key === undefined
+            ? (page["items"] as readonly unknown[]).length
+            : 1
+          : 0,
+      entries: written.length,
+    },
+  };
+};
+
+const seenTogether = (one: Seen, other: Seen): Seen => ({
+  compared: one.compared + other.compared,
+  refused: one.refused + other.refused,
+  unidentified: one.unidentified + other.unidentified,
+  kept: one.kept + other.kept,
+  records: one.records + other.records,
+  entries: one.entries + other.entries,
+});
+
+/** Every field of `Query`, asked as each caller: a list once, and a record by each key there is and one there is not. */
+const servedFaults = async (project: Running, keys: Keys): Promise<Verdict> => {
+  const asked = CALLERS.flatMap((caller) =>
+    project.schema.query.flatMap((root) =>
+      root.operation === "list"
+        ? [{ caller, root, key: undefined as string | undefined }]
+        : (keys[root.resource] ?? []).map((key) => ({ caller, root, key })),
+    ),
+  );
+
+  // One after another: what goes on record is read off between two requests.
+  return asked.reduce<Promise<Verdict>>(
+    async (before, { caller, root, key }) => {
+      const so = await before;
+      const next = await answerFaults(project, caller, root, key);
+
+      return { faults: [...so.faults, ...next.faults], seen: seenTogether(so.seen, next.seen) };
+    },
+    Promise.resolve({ faults: [], seen: NOTHING_SEEN }),
+  );
+};
+
+// ---- The limits --------------------------------------------------------------------
+
+/**
+ * What is wrong with how a project holds its limits: each request that is
+ * over one, or is not a query at all, has to be refused with the status and
+ * the words it is refused with everywhere, and before storage is asked
+ * anything.
+ */
+const limitFaults = async (project: Running): Promise<readonly string[]> => {
+  const { schema, ask, query, storage } = project;
+  const list = schema.query.find((root) => root.operation === "list");
+  const read = schema.query.find((root) => root.operation === "read");
+  const one = `{ __typename }`;
+  // 202 records by their keys, which is one read more than a request may make.
+  const reads =
+    read === undefined
+      ? undefined
+      : `{ ${Array.from({ length: 202 }, (_, at) => `a${at}: ${read.name}(id: "x") { __typename }`).join(" ")} }`;
+  const refusals: readonly (readonly [string, () => Promise<Sent>, number, string])[] = [
+    [
+      "a query 13 fields deep",
+      () => query("ada", `{ x${" { x".repeat(12)}${" }".repeat(13)}`),
+      422,
+      "Goes more than 12 fields deep",
+    ],
+    // No field at all, and so no depth: fragments written where they stand,
+    // one inside the other, which everything that follows a document goes a
+    // call deeper for each of.
+    [
+      "13 fragments written inside one another",
+      () => query("ada", `{ ${"... { ".repeat(13)}__typename${" }".repeat(13)} }`),
+      422,
+      "Has more than 12 fragments written inside one another",
+    ],
+    [
+      "a query of 8,001 characters",
+      () => query("ada", one.padEnd(8_001, " ")),
+      422,
+      "Must be at most 8000 characters",
+    ],
+    [
+      "a query about the schema",
+      () => query("ada", `{ __schema { types { name } } }`),
+      422,
+      "Asks the schema about itself, which this service does not answer",
+    ],
+    [
+      "a query through a fragment about a type",
+      () => query("ada", `{ ...F } fragment F on Query { __type(name: "Thread") { name } }`),
+      422,
+      "Asks the schema about itself, which this service does not answer",
+    ],
+    [
+      "a mutation",
+      () => query("ada", `mutation { __typename }`),
+      422,
+      "Only a query is answered here",
+    ],
+    ["a list of queries", () => ask("ada", "/graphql", [{ query: one }]), 422, "A list of queries"],
+    [
+      "a body that is not said to be JSON",
+      () => ask("ada", "/graphql", { query: one }, "text/plain"),
+      415,
+      "unsupported_media_type",
+    ],
+    ["a GET", () => ask("ada", `/graphql?query=${encodeURIComponent(one)}`), 404, ""],
+    ...(list === undefined
+      ? []
+      : [
+          [
+            "a page of 200 with 50 fields of each record",
+            () =>
+              query("ada", `{ ${list.name}(limit: 200) { items { ${"__typename ".repeat(50)}} } }`),
+            422,
+            "Asks for more than 10000 fields in all",
+          ] as const,
+          // Ten lists are as many as a request may ask. Nine pages are 9 fields,
+          // 9 times 200 records and 9 totals, which is 1,818, and the tenth is
+          // its 202 and 41 fields of each record: 10,220 in all, and 8,220 were
+          // the records of a page not counted where nothing is asked of them.
+          [
+            "10 pages of 200, with nothing asked of the records of nine",
+            () =>
+              query(
+                "ada",
+                `{ ${Array.from({ length: 9 }, (_, at) => `p${at}: ${list.name}(limit: 200) { total }`).join(" ")} ${list.name}(limit: 200) { items { ${"__typename ".repeat(41)}} } }`,
+              ),
+            422,
+            "Asks for more than 10000 fields in all",
+          ] as const,
+          [
+            "11 lists",
+            () =>
+              query(
+                "ada",
+                `{ ${Array.from({ length: 11 }, (_, at) => `p${at}: ${list.name}(limit: 1) { total }`).join(" ")} }`,
+              ),
+            422,
+            "Asks for more than 10 lists",
+          ] as const,
+          // Under every limit, and more than the library can follow: to say
+          // whether two fields of one name may be answered as one, it writes
+          // out what each is handed, a call deeper for each level, and runs
+          // out of stack. That is the sender's doing, and is refused as a
+          // document that does not fit, not thrown as a failure of the service.
+          [
+            "two lists of one name, one handed a value nested 1,500 deep",
+            () =>
+              query(
+                "ada",
+                `{ ${list.name}(limit: 1) { total } ${list.name}(limit: ${"[".repeat(1_500)}${"]".repeat(1_500)}) { total } }`,
+              ),
+            422,
+            "Does not fit the schema",
+          ] as const,
+        ]),
+    // Where the name is short enough for 202 of them to be a query at all.
+    ...(reads === undefined || reads.length > 8_000
+      ? []
+      : [
+          [
+            `202 records by key`,
+            () => query("ada", reads),
+            422,
+            "Asks for more than 201 reads",
+          ] as const,
+        ]),
+  ];
+
+  return refusals.reduce<Promise<readonly string[]>>(
+    async (before, [what, send, status, words]) => {
+      const so = await before;
+
+      storage.calls = 0;
+
+      const answer = await send();
+      const text = JSON.stringify(answer.body);
+
+      return [
+        ...so,
+        ...(answer.status === status
+          ? []
+          : [`${what} is answered ${answer.status}: ${text.slice(0, 200)}`]),
+        ...(text.includes(words)
+          ? []
+          : [`${what} is not refused in its words: ${text.slice(0, 200)}`]),
+        ...(storage.calls === 0
+          ? []
+          : [`${what} asked storage ${storage.calls} times before it was refused`]),
+        // Nothing of the schema in a refusal: not a type of it, by name.
+        ...(/ThreadPage|MessagePage|ThreadFilter|Did you mean/.test(text)
+          ? [`${what} is refused in words that name the schema: ${text.slice(0, 200)}`]
+          : []),
+      ];
+    },
+    Promise.resolve([]),
+  );
+};
+
+/** A project, run and asked everything: what is wrong, and how much was looked at. */
+const held = async (
+  served: Served,
+  changed?: (text: string) => string,
+): Promise<Verdict | undefined> => {
+  const project = await running(served, changed);
+
+  if (project === undefined) return undefined;
+
+  const keys = await peopled(project);
+  const answered = await servedFaults(project, keys);
+
+  return { faults: [...answered.faults, ...(await limitFaults(project))], seen: answered.seen };
+};
+
+// Fewer than the claims about text: each is a project generated, compiled,
+// loaded and asked a hundred questions twice.
+const SERVED = 20;
+
+describe("a schema that is served, beside Hono", () => {
+  it("answers each caller what the routes answer them, by every field and every way to a record, and holds its limits", async () => {
+    const verdicts = await casesOf(anyServed, SERVED).reduce<
+      Promise<readonly (Verdict | undefined)[]>
+    >(async (before, { seed, size, value }) => {
+      const so = await before;
+      const verdict = await held(value).catch((cause: unknown) => {
+        throw new Error(
+          `Could not be asked, case ${seed} (size ${size}):\n${JSON.stringify(servedConfig(value), undefined, 2)}\n\n${cause instanceof Error ? (cause.stack ?? cause.message) : String(cause)}`,
+        );
+      });
+
+      if (verdict !== undefined && verdict.faults.length > 0) {
+        throw new Error(
+          `Does not hold for case ${seed} (size ${size}):\n${JSON.stringify(servedConfig(value), undefined, 2)}\n\n${verdict.faults.slice(0, 12).join("\n")}`,
+        );
+      }
+
+      return [...so, verdict];
+    }, Promise.resolve([]));
+    const ran = verdicts.flatMap((verdict) => (verdict === undefined ? [] : [verdict.seen]));
+    const seen = ran.reduce(seenTogether, NOTHING_SEEN);
+
+    // Held against something: most projects ran, records were answered, a
+    // caller was refused a list, nobody was told to sign in, a record was
+    // kept from somebody who asked for it, and reads went on record.
+    expect(ran.length).toBeGreaterThan(SERVED / 2);
+    expect(seen.compared).toBeGreaterThan(SERVED * 10);
+    expect(seen.records).toBeGreaterThan(SERVED * 4);
+    expect(seen.refused).toBeGreaterThan(0);
+    expect(seen.unidentified).toBeGreaterThan(0);
+    expect(seen.kept).toBeGreaterThan(SERVED);
+    expect(seen.entries).toBeGreaterThan(SERVED * 4);
+  }, 480_000);
+
+  it("asks storage only through the handlers: the module names a repository only to hand it to them", async () => {
+    await holds(
+      anyServed,
+      async (served) => {
+        const root = mkdtempSync(join(directory, "project-"));
+
+        mkdirSync(join(root, "schemas"));
+        writeFileSync(join(root, "schemas/thread.json"), JSON.stringify(served.thread));
+        writeFileSync(join(root, "schemas/message.json"), JSON.stringify(served.message));
+
+        const outcome = await generateProject(servedConfig(served), root);
+
+        rmSync(root, { recursive: true, force: true });
+
+        if (outcome.kind !== "ok") return;
+
+        const module =
+          outcome.value.files.find((file) => file.path === "src/graphql/graph.ts")?.content ?? "";
+        // Every place the module reaches into the app's repositories, and
+        // every place it hands one to the handlers made from it: the same
+        // places, so there is none where it asks one itself.
+        const reached = module.match(/\brepositories\s*[.[]/g) ?? [];
+        const handed =
+          module.match(/Handlers\(\s*repositories\s*(?:\.[\w$]+|\[[^\]]+\])\s*[,)]/g) ?? [];
+
+        expect(reached.length).toBeGreaterThan(0);
+        expect(handed).toHaveLength(reached.length);
+      },
+      SERVED,
+    );
+  }, 240_000);
+});
+
+describe("the law of a schema that is served can fail", () => {
+  // A project in which every rule there is keeps something: a thread is its
+  // members', a message is its thread's, reading a message asks a role, and
+  // reads are kept.
+  const strict: Served = {
+    thread: {
+      title: "Thread",
+      type: "object",
+      required: ["subject", MEMBERS, OWNER],
+      properties: { subject: { type: "string" }, [MEMBERS]: A_LIST, [OWNER]: A_STAMP },
+    },
+    message: {
+      title: "Message",
+      type: "object",
+      required: ["threadId", "body", SHARED, AUTHOR],
+      properties: {
+        threadId: { type: "string", format: "uuid", "x-formation-references": "Thread" },
+        body: { type: "string" },
+        [SHARED]: A_LIST,
+        [AUTHOR]: A_STAMP,
+        [AGAIN]: { type: ["string", "null"], format: "uuid", "x-formation-references": "Message" },
+      },
+    },
+    kept: {
+      thread: { open: false, role: false, rule: "list", operations: undefined },
+      message: { open: false, role: true, rule: "list", operations: undefined },
+    },
+    pointer: "threadId",
+    again: true,
+    coded: false,
+    reads: true,
+  };
+
+  const faultsWith = async (from: string | RegExp, to: string): Promise<readonly string[]> => {
+    const planted = { found: false };
+    const verdict = await held(strict, (text) => {
+      const changed = text.replace(from, to);
+
+      planted.found = changed !== text;
+
+      return changed;
+    });
+
+    // A fault that was not planted would find nothing and prove nothing.
+    expect(planted.found).toBe(true);
+
+    return verdict?.faults ?? ["the project did not run"];
+  };
+
+  it("finds nothing in the project as it is generated", async () => {
+    const verdict = await held(strict);
+
+    expect(verdict?.faults).toEqual([]);
+    expect(verdict?.seen).toMatchObject({ compared: 36 });
+    expect(verdict?.seen.kept).toBeGreaterThan(10);
+    expect(verdict?.seen.refused).toBeGreaterThan(0);
+  }, 120_000);
+
+  it.each([
+    [
+      "a record read past its handler, as whoever it is kept for",
+      /threads: \(key, caller, arrived\) => handlers\.threads\.read\(caller, key, arrived\),/,
+      'threads: async (key) => { const found = await repositories.threads.read("eve", key); return found === undefined ? { status: 404 } : { status: 200, body: found }; },',
+      "the routes give",
+    ],
+    [
+      "a list asked with a role nobody gave",
+      "handlers.messages.list(caller,",
+      'handlers.messages.list(caller.kind === "identified" ? { ...caller, roles: ["reader"] } : caller,',
+      "the routes refuse",
+    ],
+    [
+      "a refusal answered as a record that is not there",
+      "answer.status === 200 ? answer.body : answer.status === 404 ? null : problemOf(answer)",
+      "answer.status === 200 ? answer.body : null",
+      "the routes refuse",
+    ],
+    [
+      "a record that is not there answered as a refusal",
+      "answer.status === 404 ? null : problemOf(answer)",
+      "problemOf(answer)",
+      "the routes refuse",
+    ],
+    [
+      "what to come back with left out",
+      "...(challenge === undefined ? {} : { challenge }),",
+      "",
+      "come back with",
+    ],
+    [
+      "handlers that are not handed the record",
+      "createThreadHandlers(repositories.threads, audit)",
+      "createThreadHandlers(repositories.threads)",
+      "put on record",
+    ],
+    [
+      "a record read once for each field that points at it",
+      /const answer = held\.get\(name\) \?\? (reads\[of\]\([^;]*\));/,
+      "const answer = $1;",
+      "put on record",
+    ],
+    [
+      "a depth that is not held",
+      ": at.level > MAX_DEPTH\n",
+      ": at.level > 100\n",
+      "13 fields deep",
+    ],
+    [
+      "fragments inside one another that are followed however deep",
+      "return at.inline >= MAX_DEPTH\n",
+      "return at.inline >= 100000\n",
+      "13 fragments written inside one another",
+    ],
+    [
+      "a page whose records cost nothing",
+      "cost: own.cost + each * many,",
+      "cost: own.cost,",
+      "10 pages of 200",
+    ],
+    [
+      "lists that are not counted",
+      ": sum.lists > MAX_LISTS\n",
+      ": sum.lists > 100000\n",
+      "11 lists",
+    ],
+    [
+      "reads that are not counted",
+      ": sum.calls > MAX_CALLS\n",
+      ": sum.calls > 100000\n",
+      "202 records by key",
+    ],
+    [
+      "a schema that describes itself",
+      'inward: own.inward || name === "__schema" || name === "__type"',
+      "inward: false",
+      "a query about the schema",
+    ],
+    [
+      "a check of the document that is left to throw",
+      /const checked = tried\(\(\) =>\s*validate\(schema, document, RULES, \{ maxErrors: 1 \}\),?\s*\);/,
+      'const checked = { kind: "read" as const, value: validate(schema, document, RULES, { maxErrors: 1 }) };',
+      "two lists of one name",
+    ],
+  ])(
+    "finds %s",
+    async (_what, from, to, words) => {
+      const faults = await faultsWith(from, to);
+
+      expect(faults.filter((fault) => fault.includes(words))).not.toEqual([]);
+    },
+    120_000,
+  );
 });

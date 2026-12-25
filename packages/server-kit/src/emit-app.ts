@@ -8,6 +8,7 @@ import { auditEntryType } from "./emit-audit-entry.js";
 import { callerType } from "./emit-handlers.js";
 import { sentOnce } from "./emit-headers.js";
 import { FOLLOW, followingType, gateFunction, roomFunction } from "./emit-follow.js";
+import { GRAPH_PATH, GRAPH_ROUTES_FACTORY } from "./emit-graph.js";
 import { SECURITY_SCHEME } from "./emit-openapi.js";
 import {
   ARRIVED_TYPE,
@@ -808,6 +809,16 @@ export const composeAppWith =
           `${entry.routes}(${dot("repositories", entry.name)}${guarded(entry) ? ", identify" : ""}${takesAudit(entry, options.audited) ? ", audit" : ""}${entry.followed === true ? ", attended" : ""})`,
         ),
       ),
+      // After every resource, and handed what they are: the same storage, the
+      // same way of finding out who is calling, the same record.
+      ...(options.graph === undefined
+        ? []
+        : [
+            binding.mount(
+              GRAPH_PATH,
+              `${GRAPH_ROUTES_FACTORY}(repositories${options.graph.identifies ? ", identify" : ""}${options.graph.records ? ", audit" : ""})`,
+            ),
+          ]),
     ];
     const keepsReads = options.audited === "reads-and-writes";
 
@@ -819,6 +830,9 @@ export const composeAppWith =
       ...(database && first?.database !== undefined
         ? [`import type { ${first.database.clientType} } from ${tsString(first.from)};`]
         : []),
+      ...(options.graph === undefined
+        ? []
+        : [`import { ${GRAPH_ROUTES_FACTORY} } from ${tsString(options.graph.from)};`]),
       "",
       "/** One repository per resource: everything the app asks of storage. */",
       mounted.length === 0
@@ -963,6 +977,14 @@ export const composeAppWith =
             " *",
           ]
         : []),
+      ...(options.graph === undefined
+        ? []
+        : [
+            ` * It answers GraphQL at \`POST ${GRAPH_PATH}\` too: reads, over the same storage and`,
+            " * through the same handlers as the routes, so what a caller may read there",
+            " * is what they may read here.",
+            " *",
+          ]),
       ...(described === undefined
         ? [
             " * It serves no description of itself, so the name and version it is given",

@@ -13,6 +13,15 @@ import { defineConfig } from "vite";
 // `/api` and not the service's own paths, because the app has a page at
 // `/tasks` and the service has a list at `/tasks`, and a browser asking for
 // one must not be answered with the other.
+//
+// A request is passed on as the browser sent it, `Host` included:
+// `changeOrigin` is left unset on purpose. The service takes no write that a
+// browser says comes from another site, and where a browser says only where
+// its page is (`Origin`), the service holds that to the `Host` the request
+// was addressed to. Both are this server's address, as the browser wrote
+// them, so a write from the app passes. With `changeOrigin` set, `Host`
+// would be the service's own, the two would differ, and a write from a
+// browser that sends no `Sec-Fetch-Site` would be refused.
 
 const SERVICE = `http://localhost:${process.env["PORT"] ?? 3000}`;
 
@@ -25,17 +34,25 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    // No leave for a page of another origin. The app asks under its own
+    // (`/api`) and needs none. Left as Vite has it, a page on any other port
+    // of this machine is told it may read what the service answers, as
+    // whoever is developing, and send it any kind of body.
+    cors: false,
     proxy: {
       "/api": {
         target: SERVICE,
         rewrite: (path) => path.replace(/^\/api/, ""),
-        // Formation gap: a list that is followed is an answer with no end, and
-        // when the service stops under one, Vite reports it and leaves the
-        // browser's half open. The page would wait on it for ever and look well.
-        // Closed here, it is a connection that broke, and is made again.
+        // An answer the service stopped in the middle of is cut off here too. Vite
+        // does not do it: its proxy reports the broken connection, or nothing where
+        // the service closed it, and leaves the browser waiting for the rest. A
+        // list that is followed is an answer with no end, so every restart of the
+        // service would leave the page waiting on a list that says nothing more.
         configure: (proxy) => {
-          proxy.on("error", (_cause, _request, response) => {
-            if ("headersSent" in response && response.headersSent) response.destroy();
+          proxy.on("proxyRes", (answer, _request, response) => {
+            answer.on("close", () => {
+              if (!answer.complete) response.destroy();
+            });
           });
         },
       },

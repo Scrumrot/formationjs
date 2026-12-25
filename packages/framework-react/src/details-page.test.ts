@@ -213,54 +213,151 @@ type Shown = Readonly<{
 }>;
 
 /**
- * The hook of a page that reads through a cache, run with this in place of
- * the cache's hook. It keeps nothing of its own, so it is a function of what
- * the cache holds, and can be asked what it says of each thing a cache can
- * hold. `asked` is what it handed the cache's hook for a key.
+ * The hook of a page that reads through a cache, run: with a React that is
+ * one cell of state for each `useState` and nothing else, and with this in
+ * place of the cache's hook. `draw` is the page drawn with what the cache
+ * holds then, at an address, and can be called again as the cache changes
+ * under the page. `asked` is what the last render handed the cache's hook
+ * for a key.
  */
-const shownWith = (
-  held: Partial<Held>,
+const pageOver = (
   key: DetailsPageStateInput["key"] = "uuid",
-  id = "7",
-): Readonly<{ shown: Shown; asked: readonly unknown[] }> => {
+): Readonly<{
+  draw: (held: Partial<Held>, id?: string) => Shown;
+  asked: () => readonly unknown[];
+}> => {
   const source = emitDetailsPageState(input({ key, data })).file.content;
   const script = ts.transpileModule(source, {
     fileName: "hook.ts",
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  const asked: unknown[] = [];
+  const cells: unknown[] = [];
+  const turn: { cell: number; dirty: boolean; held: Partial<Held>; asked: unknown[] } = {
+    cell: 0,
+    dirty: false,
+    held: {},
+    asked: [],
+  };
+  const react = {
+    useState: (initial: unknown) => {
+      const at = turn.cell;
+
+      turn.cell += 1;
+      if (cells.length <= at) cells.push(initial);
+
+      return [
+        cells[at],
+        (next: unknown) => {
+          cells[at] = next;
+          turn.dirty = true;
+        },
+      ];
+    },
+  };
   const exported: Record<string, unknown> = {};
 
   new Function("require", "exports", script)((name: string) => {
-    // No React: a hook that kept state of its own would ask for it here.
+    // State and nothing else of React's: an effect would ask for more here.
+    if (name === "react") return react;
     if (name !== "./queries") throw new Error(`Nothing stands in for "${name}".`);
 
     return {
-      usePurchaseOrderRecord: (_client: unknown, key: unknown): Held => {
-        asked.push(key);
+      usePurchaseOrderRecord: (_client: unknown, asked: unknown): Held => {
+        turn.asked.push(asked);
 
-        return { reply: undefined, asking: false, again: () => undefined, ...held };
+        return { reply: undefined, asking: false, again: () => undefined, ...turn.held };
       },
     };
   }, exported);
 
   const hook = exported["usePurchaseOrderDetailsPage"] as (options: unknown) => Shown;
+  const render = (id: string): Shown => {
+    turn.cell = 0;
+    turn.dirty = false;
+    turn.asked = [];
 
-  return { shown: hook({ client: {}, id }), asked };
+    const shown = hook({ client: {}, id });
+
+    // Until a render set nothing, as React draws again after one that did.
+    return turn.dirty ? render(id) : shown;
+  };
+
+  return {
+    draw: (held, id = "7") => {
+      turn.held = held;
+
+      return render(id);
+    },
+    asked: () => turn.asked,
+  };
+};
+
+/** A page drawn once, over what the cache holds. */
+const shownWith = (
+  held: Partial<Held>,
+  key: DetailsPageStateInput["key"] = "uuid",
+  id = "7",
+): Readonly<{ shown: Shown; asked: readonly unknown[] }> => {
+  const page = pageOver(key);
+  const shown = page.draw(held, id);
+
+  return { shown, asked: page.asked() };
 };
 
 describe("the hook behind a page for one record, read through the app's cache", () => {
-  it("parses for every kind of key, and imports the cache's hook and nothing of React's", () => {
+  it("parses for every kind of key, and imports the cache's hook and one cell of state", () => {
     (["string", "uuid", "integer"] as const).forEach((key) => {
       const source = emitDetailsPageState(input({ key, data })).file.content;
 
       expect(syntaxErrors(source)).toEqual([]);
       expect(source).toContain('import { usePurchaseOrderRecord } from "./queries";');
-      // It holds nothing: an import it has no use for does not compile in a
-      // project that is strict about them.
-      expect(source).not.toMatch(/from "react"|useState|useEffect|setView|type View\b/);
+      // The last answer it drew from, and nothing else of its own: an import
+      // it has no use for does not compile in a project that is strict
+      // about them.
+      expect(source).toContain('import { useState } from "react";');
+      expect(source.match(/useState</g)).toHaveLength(1);
+      expect(source).not.toMatch(/useEffect|setView|type View\b/);
       expect(source).not.toContain("client.read(");
     });
+  });
+
+  it("goes on showing what it showed when the cache is told to drop what it holds, and waits once it is asked again", () => {
+    const found = { kind: "found", record: { id: "7" } };
+    const page = pageOver();
+
+    expect(page.draw({ reply: found })).toMatchObject({ loading: false, record: { id: "7" } });
+    // Dropped from under the page, with nothing asked: a reply to some other
+    // page said the routes do not know who is asking.
+    expect(page.draw({})).toMatchObject({
+      loading: false,
+      record: { id: "7" },
+      problem: undefined,
+    });
+    // Asked again, by a write that was told or by the page: it waits, and
+    // then says what the routes say now.
+    expect(page.draw({ asking: true })).toMatchObject({ loading: true, record: undefined });
+    expect(page.draw({ reply: { kind: "not_found" } })).toMatchObject({
+      loading: false,
+      record: undefined,
+      problem:
+        "There is no purchase order here. It may have been removed, or the address may be wrong.",
+    });
+    // A refusal that was dropped is still what the page says.
+    expect(page.draw({}).problem).toBe(
+      "There is no purchase order here. It may have been removed, or the address may be wrong.",
+    );
+  });
+
+  it("shows nothing it kept under another address, and nothing where it never held an answer", () => {
+    const page = pageOver();
+
+    // Opened onto a cache that holds nothing and asks nothing.
+    expect(page.draw({})).toMatchObject({ loading: true, record: undefined });
+
+    page.draw({ reply: { kind: "found", record: { id: "7" } } });
+
+    // The address changes under the page, and the cache holds nothing there.
+    expect(page.draw({}, "8")).toMatchObject({ loading: true, record: undefined });
   });
 
   // A few of its lines, and not the file to the letter: that is held where a

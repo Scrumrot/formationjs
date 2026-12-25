@@ -289,6 +289,13 @@ export type TableSite = Readonly<{
    * hold for has no such button, and the column stays.
    */
   actions: readonly Readonly<{ label: string; handler: Expr; offered?: Expr }>[];
+  /**
+   * Given, every row's button is disabled while this holds, in the kit's own
+   * way of disabling one: drawn, and not to be pressed. For rows that are
+   * not yet the answer to what was asked (`ListTableInput.held`). Absent,
+   * the buttons take no such prop and the markup is what it is without.
+   */
+  withheld?: Expr;
   /** Text shown in place of the rows when there are none. */
   empty: Expr;
 }>;
@@ -504,6 +511,16 @@ export type ListPageBinding = Readonly<{
   sorts: boolean;
   /** Whether the state can hold one record up to be read on its own. */
   details: boolean;
+  /**
+   * Set where the page's handle has `held`: whether the rows it hands the
+   * table are what a cache held for the question, and not yet what the
+   * routes answered the page with. The table is handed it where it takes
+   * one (`ListPageInput.table.held`), and disables what acts on a row
+   * while it holds. Absent, the handle has none and the markup must hand the
+   * table none: a page that asks the client itself has no rows but the ones
+   * it was answered with.
+   */
+  held?: true;
   /**
    * Given where the resource's records point at other resources' and the
    * state asks those about them. The page then takes `related` (of `type`,

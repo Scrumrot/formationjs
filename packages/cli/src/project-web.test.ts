@@ -33,8 +33,8 @@ import { parseManifest } from "./write.js";
 // of one resource; here it is said of a project, with its rules, after
 // formatting, as the files reach a disk.
 //
-// What a Rust project is *refused* for a browser is in `project.test.ts`,
-// beside every other refusal of a `web` section.
+// What a Rust project is *refused* for a browser is in
+// `project-browser.test.ts`, beside every other refusal of a `web` section.
 
 const fixture = (name: string): string =>
   fileURLToPath(new URL(`../../../examples/golden-api/schemas/${name}`, import.meta.url));
@@ -355,7 +355,7 @@ describe("syncing a Rust project whose config asks for a web side", () => {
 
   it("writes a form and no client where the config asks for a form and no client", () =>
     inDirectory(async (directory) => {
-      // The other way round is not sayable (see `project.test.ts`): a
+      // The other way round is not sayable (see `project-browser.test.ts`): a
       // section says what is drawn, and a client is not something drawn.
       const { root } = await projectOf(directory, "app", "rust-service", "none", (config) => ({
         ...config,
@@ -1490,7 +1490,10 @@ describe('a project whose config names what its pages keep answers in ("data")',
         diagnostic.message,
       ]);
 
-  it.each(["tanstack-query", "redux-toolkit"])(
+  // TanStack Query is written, and what a project that names it is written
+  // as is `project-data.test.ts`. What is still only on the roadmap is
+  // refused as it was.
+  it.each(["redux-toolkit"])(
     "refuses %s as on the roadmap and not built, at its own key, and writes nothing",
     async (library) => {
       const { result, written } = await syncedWith({ data: library });
@@ -1528,7 +1531,7 @@ describe('a project whose config names what its pages keep answers in ("data")',
     // No module for a cache to be beside. Said of a library that could be
     // had, that is advice; of one that cannot, it is noise. Left out of the
     // config by being `undefined`, which is not written down.
-    const { result } = await syncedWith({ data: "tanstack-query", app: undefined });
+    const { result } = await syncedWith({ data: "redux-toolkit", app: undefined });
 
     expect(refusals(result).map(([, path]) => path)).toEqual(["web.data"]);
   });

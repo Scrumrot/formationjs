@@ -1,0 +1,26 @@
+{
+  "server": {
+    "api": "hono",
+    "auth": "oidc",
+    "out": "src",
+    "app": "src/app.ts",
+    "audit": "reads-and-writes",
+    "graphql": "graph"
+  },
+  "resources": [
+    {
+      "schema": "schemas/ledger.json",
+      "access": {
+        "read": ["auditor"],
+        "write": "signed-in"
+      }
+    },
+    {
+      "schema": "schemas/receipt.json",
+      "access": {
+        "read": "anyone",
+        "write": "signed-in"
+      }
+    }
+  ]
+}

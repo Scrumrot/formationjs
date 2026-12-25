@@ -33,7 +33,7 @@ generates a form for one form library, and formation is the same idea with the s
 parameter: what holds the form's state and what draws it are independent choices, each
 served by its own adapter.
 
-> **Status: pre-alpha, on npm as 0.6.2.** Zod, JSON Schema and OpenAPI in. Forms out for
+> **Status: pre-alpha, on npm as 0.7.0.** Zod, JSON Schema and OpenAPI in. Forms out for
 > React + TypeScript: a raw **zustand** store or a **formstand**, **react-hook-form** or
 > **TanStack Form** form, with **MUI 7 or 9** or **shadcn/ui** controls. Other stacks are
 > listed in the registry as planned and refused by name.
@@ -444,6 +444,10 @@ for every resource, into the resource's own folder:
 - `theme` is what the app looks like, as a few tokens (from 0.7.0). It is described
   under [What it looks like](#what-it-looks-like), with `layout`, which says where a
   resource's fields go.
+- `data` is what the pages keep answers in (from 0.8.0): `tanstack-query`, for one cache
+  that every page of a caller reads through. Left out, each page keeps what it was
+  answered for itself, and every file is written as it was. It is described under
+  [One cache for the pages](#one-cache-for-the-pages).
 
 These are the files `formation resource` writes for `--state`, `--ui` and `--list`,
 described under [The server side](#the-server-side), with one thing a project knows that a single run does not:
@@ -747,6 +751,171 @@ is compared, catalog to catalog in a real Postgres, with one created fresh from 
 schema. And every pair of column types a generated table can have, with and without rules
 (870 pairs), and every pair of key forms (90) is planned and run on an empty table, so no
 migration holds a statement that cannot run.
+
+#### One cache for the pages
+
+Without `data`, a generated page asks its client in a hook and keeps the answer for
+itself. Two pages that show one record ask twice, and one does not learn of the other's
+write. `"data": "tanstack-query"` under `web` (from 0.8.0) puts
+[TanStack Query](https://tanstack.com/query) between the pages and the client:
+
+```json
+"web": { "state": "zustand", "ui": "mui", "list": "page", "app": "src/web/pages.tsx", "data": "tanstack-query" }
+```
+
+It needs `list` to be `page`, and `app`. `redux-toolkit` is named and not built: a config
+that asks for it is refused at `web.data`.
+
+The package is the project's to add. Nothing formation runs installs one, so the run that
+writes the modules says which package they import and at what range, and says it again
+on every run until `package.json` lists it (`project/data-uninstalled`):
+`npm install @tanstack/react-query@^5.108.9`, with `--save-dev` where React is among the
+development packages, as it is in a project made from `fullstack`. No template lists it,
+so a project that does not set the key does not have it.
+
+Two kinds of module are written, and written again on every run:
+
+- `queries.ts`, in each resource's folder. `use<Name>List(client, question)` and
+  `use<Name>Record(client, id)` are what the two pages read with. `use<Name>Writes(client)`
+  hands the client back with every method that writes telling the cache, and
+  `use<Name>Reads(client)` hands it back with `list` and `read` asked through the cache.
+  `<name>Keys` is what an answer is kept under: a page of the list under everything it was
+  asked with (filters, sort, where it starts and how many), a record under its key.
+- `data.tsx`, beside the module of pages. `DataProvider` is what every generated page is
+  drawn under, and `cacheFor(api, viewer)` is the cache of whoever is looking. A screen
+  of your own that uses a resource's `queries.ts` wraps itself in the same provider:
+  `<DataProvider api={api} viewer={viewer}>`.
+
+What a page then does:
+
+- Every read it makes goes through the cache: the list, a record, the record a form
+  opens on, and the records of another resource it shows by what they are called. Two
+  pages that ask the same thing at the same time send one request.
+- The routes are asked every time a page is shown. What is held is drawn while the
+  answer is on its way, and is never taken for the answer: it goes when the routes
+  answer, whatever they answer, and when the request fails. Nothing is asked again on a
+  timer, on focus, or when the network comes back.
+- That does not go by the computer's clock. The library tells a current answer by the
+  time it arrived and the time now, so a clock set back (corrected after sleep, or in a
+  virtual machine) can make an answer look newer than now. Three things keep such an
+  answer from being drawn or handed back with nothing asked. A hook drawn anew asks
+  (`refetchOnMount: "always"`). A read through `use<Name>Reads` marks what is held as
+  invalid before it asks. Both are the library's documented ways. A hook that moves to
+  another question while it is drawn (the next page of a list, another record) has no
+  documented way: the library goes by `staleTime` and the clock alone there. So
+  `staleTime` is negative infinity, which no clock satisfies. That value is not in the
+  library's documentation. The tests in `examples/golden` hold the version formation
+  names to it, with the clock set back.
+- While the rows a list draws are what the cache held, and not yet what the routes
+  answered that page with, the buttons that act on a row are disabled: View, Edit and
+  Remove. Each would open a record or a form on a row the routes may be about to refuse,
+  and a dialog stays open after the rows have gone. They are disabled from the moment
+  the page is drawn with such rows (a list that is opened, or moved to a page, a
+  narrowing or an order the cache holds an answer for) until the routes answer or the
+  request fails. With rows, they can be pressed again. With a refusal, the rows go. Rows
+  the routes answered the page with keep their buttons while the page asks again.
+  Everything else on the page (New, Export, Import, the filters, the page buttons) is as
+  it was.
+- Every write names what it makes stale, and that is every answer the pages keep, of
+  every resource. All of them, because what a caller is given of one resource can turn on
+  a record of another (a record rule that goes through the record pointed at, or a label
+  that is another record's name). Requests on their way are called off first, since one
+  that left before the write can be answered with things as they were. Each page that is
+  on screen asks again, and the rest ask when they are next shown. An answer whose
+  request was called off while no page was reading it is dropped with the request: the
+  library would put back the answer the write made stale. A write that was
+  refused before anything was stored (`unauthenticated`, `forbidden`, `invalid`,
+  `too_large`, `malformed`) tells nothing.
+
+**A cache is one caller's.** It holds what the routes answered one caller, and the routes
+are what decides who may see what. So this is what is held about it, each by a test
+against the library itself (`examples/golden/src/data-layer.test.tsx`):
+
+- A cache is found by who is looking (`viewer`: the name and the roles), by where the API
+  is, and by the function the app sends requests with. For anybody new it is a new and
+  empty one, and the last one is emptied. The pages under the provider are drawn again
+  from nothing, so no row a page was holding is left on screen.
+- A cache no page is drawn under is emptied. The `fullstack` app stops drawing its pages
+  when somebody signs out and when the routes stop taking their sign-in (a 401), so by
+  then nothing of theirs is held. Going from one page to the next does not empty it.
+- Emptying a cache calls off what was on its way for it. An answer that arrives after
+  the caller changed is dropped: it is drawn nowhere and kept nowhere.
+- What is held does not outlive a refusal. A list that is opened draws the rows the
+  cache holds for it while the routes are asked, and keeps them apart from the rows the
+  routes answer it with. When the routes refuse (a 403, a 401, a failure), the rows that
+  were held go. A page that was just opened is left with none, under what the routes
+  said. A page that was on screen is left with the rows the routes last answered it
+  with, which is what a page with no cache keeps. A record's page says the refusal in
+  place of the record.
+- A reply of `unauthenticated` to anything a page asks or writes drops what the cache
+  holds, whatever the app around it then does, and nothing is asked because of it. Every
+  answer no page is reading goes, with any request that was out for it. Every answer a
+  page is reading goes too, with two exceptions. One that is itself that refusal stays,
+  so that a page refused a moment earlier still says so. And one the routes are being
+  asked again for at that moment is left to the reply on its way, and goes when that
+  reply comes. Until then its page shows what it showed, and a page opened on the same
+  question in that time draws it too (a list with its row buttons disabled). If its page
+  is left before the reply and a write is then stored, the write drops it. That is the
+  one answer held before a 401 that can be drawn after it: one being asked again for a
+  page on screen, until the routes answer that request. Every page stays on the
+  question it was reading, so the next write that is told still reaches it. A page that
+  is on screen keeps what it shows until it next asks, as it would with no cache.
+- It is in memory only. Nothing generated writes it to `localStorage`, `sessionStorage`,
+  IndexedDB or a cookie, and no persister of the library is set up. A reload starts with
+  nothing. A law holds that no generated module names any of those
+  (`laws/choices.test.ts`).
+
+What does not hold, and what it means for an app:
+
+- Who is looking is what the app says. `viewer` and `api.fetch` are all the cache can go
+  by. An app that goes on sending as somebody else under the same `viewer` and the same
+  `fetch` has told it nothing, and what the last caller was answered is drawn until the
+  routes have answered again. The `fullstack` app with `oidc` sends with a new function
+  for each token. With `client-certificate` it sends with one function whoever holds
+  the card, and asks who that is when it starts and when somebody signs in: a card
+  changed under an open tab with no 401 and no sign-in is that case. The routes still
+  answer the new holder only what is theirs. What the last holder was answered can be
+  on screen in two ways. A page that is already drawn goes on showing it, exactly as it
+  does with no cache: until the routes answer that page with something else, and a list
+  they refuse keeps its rows under the refusal. And an answer the cache holds for a page
+  that is not drawn is drawn when that page is opened. An answer is held for as long as
+  a page shows it and for five minutes after the last one that did has gone. Drawn that
+  way, it is on screen for as long as the one request the page makes as it opens, which
+  it makes whatever the computer's clock says: it goes when the routes answer the new
+  holder, with their rows or with a refusal, and when the request fails. While it is
+  there on a list, the buttons on its rows are disabled, so nothing is opened from it.
+  A record's page has no such buttons.
+- An app of your own that keeps drawing pages after a sign-in ran out is not emptied by
+  the second rule. The fifth still drops what is held at the first 401, as it says. A
+  hook of `queries.ts` on a screen of your own whose answer was dropped then hands back
+  `reply: undefined` with `asking: false`, until a write is told or the screen calls
+  `again`. The hook that was itself refused hands back that refusal. One that was being
+  asked at that moment hands back what it held, with `asking: true`, until its reply
+  comes.
+- A write made round the cache is not told. `resource-map.tsx` hands a screen of your own
+  a `Create` for each resource, and it writes through a client of its own: a page learns
+  of it when it next asks. Write through `use<Name>Writes` to have every page told.
+- Somebody else's write is not told either. A page shows it when it next asks, as before.
+- What a page shows of another resource (the names its records are shown by, and the
+  list a form picks one from) is asked through the cache when the page is shown. A write
+  made on another page does not make it ask again: it is kept by the page and is no
+  query the cache is watching. It is asked again when the page is next shown.
+- A read asked through `use<Name>Reads` or `<name>Reads` is not handed what the routes
+  answer once its cache was emptied under it, or once a reply of `unauthenticated` to
+  something else took its question out: that answer is for the last caller. It is
+  answered `{ kind: "unreachable", cause }`, the client's own reply for a request that
+  came to nothing, and `cause` says that the cache was emptied or told to drop what it
+  held. It is answered the same, with a `cause` that says nothing was asked, if the
+  library ever hands back what it held without making a request: the read settles, and
+  does not ask again without end. So code of your own that awaits one finishes, and has
+  to read `unreachable` as "no answer", and not only as "no network".
+- A file of the list (`listCsv`) and a followed list (`follow`) are not asked through
+  the cache: one is a file to save and the other a stream. A followed list works as it
+  did, and does not yet feed the cache.
+- A record is not written into the cache from what a write was answered. A caller may
+  create what they may not then read, so the routes are asked.
+- A version an edit saves against is asked of the routes as the form opens, and is never
+  taken from what is held.
 
 ### What the app is made of
 
@@ -1783,6 +1952,174 @@ written for is refused by name. A `fips` variable has Terraform use AWS's FIPS 1
 validated endpoints. None of it has been applied in GovCloud, and whether GovCloud has
 everything asked for (EKS Auto Mode, PostgreSQL 18, the post-quantum key exchange) is
 something only an apply there shows.
+
+### GraphQL beside the routes
+
+A project whose API is Hono can answer GraphQL as well (from 0.8.0), at one more route. It
+is turned on in the config, in a project that lists the package:
+
+```bash
+npm install graphql@^16.15.0
+```
+
+```json
+{ "server": { "api": "hono", "app": "src/app.ts", "graphql": "graph" } }
+```
+
+`formation sync` then writes three modules in a `graphql` folder beside the app module
+(`schema.ts`, `graph.ts`, `routes.ts`), and the app mounts `POST /graphql` after its
+resources. `sync` never writes a `package.json`, so it says that the package is missing
+(`graphql/package-missing`) until it is listed. No template sets the key yet, and it is
+refused beside Express, Fastify and Axum, where it is not built. Left out, or `"none"`,
+nothing is written for it and every generated file is what it was.
+
+It reads, and nothing else: one record by its key, a list with the filters, the sort, the
+`limit`, the `offset` and the cursor its route has, and the record a field points at
+(`x-formation-references`), which the routes have no way to give in the same request.
+
+```graphql
+{
+  messages(filter: { threadId: { is: "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b" } }, limit: 20) {
+    total
+    next
+    items {
+      body
+      thread {
+        subject
+      }
+    }
+  }
+}
+```
+
+The schema is `src/graphql/schema.ts`: the document as text, and what is executed is built
+from that text and from nothing else. What GraphQL cannot say of a resource is left out of
+it and reported by the run, never approximated.
+
+Every field asks the generated handler its route asks, and never a repository. So who may
+ask (`"access"`), which records are a caller's (`"records"`) and what is put on record
+(`"audit"`) are decided in one place for both, and nothing has to be said twice:
+
+- A record that is not the caller's is `null`: asked for by its key, through a field that
+  points at it, or in a list, where it is not among the items. It is a 404 on the routes.
+- A caller who may not ask gets `null` for that field and an error whose `extensions` are
+  the route's own body (`{ "error": "unauthenticated" }`, `{ "error": "forbidden" }`).
+  The request is still a 200, since the query was run, and a 401's `WWW-Authenticate`
+  is sent with it. The other fields are answered.
+- Who is calling is found out once for a request, as the routes find it out, and only where
+  the query reaches something that asks.
+- Where reads are put on record, each handler a query asks writes the entry its route
+  writes, all under one request id, which comes back as `X-Request-Id`. A record that
+  several fields point at is read once, and is one entry.
+- A value that is held and is not what the schema says its field holds, a state outside
+  its `enum` or nothing where there is always something, is `null` with an error at that
+  field and `{ "error": "unfit" }` under `extensions`. A route hands such a value over as
+  it is held. Where the schema says the field always holds something, the record is `null`
+  with it, and so is a page that has such a record: that is the language's rule. The other
+  fields are answered, and what the handlers put on record stands.
+- A failure of storage or of the service is the routes' 500 and a line on standard error.
+  Nothing of it is in the answer, and neither is what the other fields had answered.
+  Nothing a request says is answered that way: what is wrong with a request is refused
+  before any handler is asked.
+
+What a request has to be is held before any handler is asked, and refused as the routes
+refuse it. One query, as JSON, in a POST: `query`, with `variables` and `operationName`
+where they are wanted. A body not sent as `application/json` is a 415 and is not read, so a
+form or a script on another site cannot have a browser send one unasked, and in a created
+project the rule about other sites is in front of this route as it is in front of every
+write. A body over 102,400 bytes is a 413, and one that is not JSON a 400. A list of queries
+is refused: one request is one query. So are a mutation and a subscription, which the
+schema does not have. A GET is not answered. The answer is `application/json` and is never
+cached.
+
+Variables are held to what the query declares them as, and to where it uses them: a
+variable that may be null, sent as null where a field, a filter or a directive needs a
+value, is a 422 for the whole request, before anything is read. `Date` and `DateTime` take
+text and nothing else, and whether the text is a date is the handler's to say, as it is of
+a parameter. A filter's field given with nothing in it is refused by the list's own
+handler, after it has asked who is calling: a caller who may not list is told that, as on
+the route, and not what was wrong with the filter. A key over 16,384 characters names
+nothing, since no route could be sent one that long (Node reads that many bytes of a
+request's first lines): its handler answers as it does for a record that is not there,
+storage is not asked, and no more of the key than that is put on record.
+
+The schema does not describe itself. `__schema` and `__type` are refused, and a query that
+does not fit the schema is told where and nothing more: no field is suggested, and no type
+is named. `__typename` is answered. Give a client the schema from `src/graphql/schema.ts`.
+A document the check cannot follow to its end, as one that hands a field a value nested
+hundreds deep, is refused the same way, and is on record as a refusal where reads are.
+
+What one request may ask for has five limits. They are fixed, they are the same in every
+project, and each is counted from the query and its variables before anything is read:
+
+| Limit    | Is                | Because                                                                                                                |
+| -------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Document | 8,000 characters  | a query is checked against the schema before any handler asks who sent it, and that takes longer than its length grows |
+| Depth    | 12 fields         | a list is two deep before a record's own fields, and each record another points at is one more                         |
+| Reads    | 201 handler calls | the largest page the routes give, 200, and one record each of its records points at                                    |
+| Lists    | 10 of those calls | a list is a page and a count, and either may read a whole table: a query asks for few, and for one at a time           |
+| Cost     | 10,000            | the most records one request to the routes is handed, a list as a file: 50 fields of each record of the largest page   |
+
+Depth counts fields. A fragment written where it stands (`... { }`) is not a field, so
+those have the same number of their own: 12 inside one another with no field between
+them, and a thirteenth is a 422. A document has room for about 1,600 of them, and
+everything that follows a document goes a call deeper for each.
+
+Cost counts every field and every fragment spread once for each record it is asked of, and
+a list counts each record of its page besides, asked for or not. So a field asked for twice
+costs twice, through a fragment too. The count is one walk of the document that stops at
+the limit: it visits 10,001 selections at the most, however far the fragments of a document
+would unfold. A request over a limit is a 422 that says which, and where reads are put on
+record it is an entry, as a refusal is on the routes. A client that needs more reads on
+with `after`, or asks the routes, where a list as a file gives up to 10,000 records.
+
+The lists of one query are read one after another, so at any moment a query asks the
+database for what one request to a list's route asks: a page and its count. Records are
+read by their keys as the query comes to them.
+
+A field below `Query` may not be given another name (an alias): it takes no argument, so
+under another name it could only be the same value again. A field of `Query` may, since
+two of one name with different arguments are two questions. So one record can be asked
+for under as many names as a request has reads, 201, and is then answered 201 times,
+though it is read once and is one entry on record. That is not refused, because refusing it
+would bound nothing: a page of 200 records that all point at one record answers that record
+200 times with no name changed, and a page on the routes is 200 records. What is bounded is
+how many times, 201, and how many fields in all, 10,000. How many bytes an answer is has no
+limit of its own, here or on the routes: it is what the records hold.
+
+Measured on this repository's own example (`examples/golden-api`, the embedded Postgres,
+one machine): the largest query that passes is a page of 200 records with the record each
+points at. It is counted as 201 reads, costs the database 200 statements (two for the page
+and one for each record pointed at, each read once), and is answered in 110 to 175 ms. A
+query over a limit is refused in 1 to 11 ms. That holds for a document whose fragments
+unfold to millions of fields, in each way a fragment can be asked for again: each is
+refused in 1 to 7 ms, after 10,001 visits at the most (`src/graphql-walk.test.ts` counts
+them).
+
+The check against the schema is the costliest thing a request can have done, and it is
+done before any handler asks who is calling, so anybody can have it done. The costliest
+8,000 characters found take 50 to 105 ms to check: one name nested in itself
+(`a{a{a{a{a}}}}`), as often as fits, in the operation or in a fragment nothing spreads.
+Fifty of them sent at once by nobody signed in were answered in 3.1 to 3.8 seconds, one
+after another. What bounds the check is the library's own budget of 500,000 comparisons:
+when that is spent it gives the check up, and the document is refused. That shape has
+spent it by 4,000 characters, so the limit on a document halves the worst (about 150 ms
+at the size of a body the routes read) and does not make it small.
+
+Measured on a Postgres server, with a pool of ten connections and a table of 300,000
+records: a record by its key is one statement and 2 ms over its route, and a list narrowed
+by text its field contains is two statements and 1.7 seconds. Before lists had a limit of
+their own, one query could ask for 150 such lists at once. It held all ten connections
+for 42 seconds, and a record asked for by its key over the routes meanwhile was answered
+after 20 seconds. With ten lists, read one after another, the costliest such query takes
+what ten requests to the list's route take in a row (17 seconds), holds two connections at
+a time as one of them does, and the record beside it is answered in 4 ms. Records are not
+held to a turn: a page of 200 and the record each points at are 202 statements, 200 of
+them asked together, done in 66 ms, and a record by its key beside them waited 29 ms.
+
+Not built: writes (mutations), a list that is followed (subscriptions), Express, Fastify
+and Rust, and what a gateway needs to join several services (`"subgraph"`, which is
+refused). `/graphql` is not in the OpenAPI document.
 
 ## The server side
 

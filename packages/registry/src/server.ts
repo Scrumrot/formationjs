@@ -151,17 +151,21 @@ export type Graph = Readonly<{
    * for each framework is how a request reaches them. So a graph is available
    * for a framework by name, and this is where that is said.
    *
-   * Empty today, for all three. Nothing reads it yet: both words are refused
-   * as planned before a framework is asked about. The first binding adds its
-   * framework here, and `resolveServer` then refuses the others by name, as
-   * it does a database a language has no repository for.
+   * `resolveServer` refuses a graph beside any other framework by name, as
+   * it does a database a language has no repository for. Empty for a word
+   * that serves nothing, and for one that is still planned.
    */
   frameworks: readonly ApiFrameworkId[];
 }>;
 
 export const graphs: Readonly<Record<GraphId, Graph>> = {
   none: { label: "None: the routes are the one surface", status: "available", frameworks: [] },
-  graph: { label: "GraphQL: one schema for the service", status: "planned", frameworks: [] },
+  // Reads and the record a reference points at, beside Hono's routes.
+  graph: {
+    label: "GraphQL: one schema for the service",
+    status: "available",
+    frameworks: ["hono"],
+  },
   subgraph: {
     label: "GraphQL, as a subgraph a gateway joins to others",
     status: "planned",
@@ -259,6 +263,29 @@ export const resolveServer = (selection: ServerSelection): ServerResolution => {
   );
 
   if (problems.length > 0) return { kind: "invalid", diagnostics: problems };
+
+  // A graph is served beside a framework's routes, and is written for one
+  // framework at a time. Said by name, with what is built, so that it reads as
+  // a piece that is not there yet and not as a word that was misspelled.
+  if (graphql.kind === "found" && graphql.id !== "none") {
+    const built = graphs[graphql.id].frameworks;
+
+    if (api.kind !== "found" || !built.includes(api.id)) {
+      return {
+        kind: "invalid",
+        diagnostics: [
+          {
+            severity: "error",
+            code: "stack/incompatible",
+            message:
+              api.kind === "found"
+                ? `graphql "${graphql.id}" is built beside --api ${built.join(", ")}, where it answers reads and the record a reference points at. Beside --api ${api.id} it is on the roadmap but not implemented yet.`
+                : `graphql "${graphql.id}" is served beside a service's routes, through the handlers they ask, so it needs --api ${built.join(", ")} beside it.`,
+          },
+        ],
+      };
+    }
+  }
 
   // Checked only once each option is known on its own, for the reason
   // `resolveStack` gives: one wrong flag should read as one problem.

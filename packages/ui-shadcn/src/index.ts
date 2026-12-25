@@ -1021,7 +1021,7 @@ const columnHeading = (column: TableColumn): ElementNode =>
         plainHeading(column),
       );
 
-const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, empty }) =>
+const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, withheld, empty }) =>
   element(
     "Table",
     [staticProp("aria-label", label)],
@@ -1104,6 +1104,13 @@ const table: UiAdapter["table"] = ({ label, columns, rows, row, key, actions, em
                                     parts: [`${action.label} `, key],
                                   }),
                                   eventProp("click", arrow([], call(action.handler, [ref(row)]))),
+                                  // Disabled, and not left out, while the rows are not
+                                  // yet the routes' answer: the row keeps its shape,
+                                  // and nothing is opened on a record that may be
+                                  // about to be refused.
+                                  ...(withheld === undefined
+                                    ? []
+                                    : [exprProp("disabled", withheld)]),
                                 ],
                                 [text(action.label)],
                               ),

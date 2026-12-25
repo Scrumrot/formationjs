@@ -14,6 +14,7 @@ import {
   taskInputSchema,
 } from "./resources/tasks";
 import type { SqlClient } from "./resources/tasks";
+import { createGraphRoutes } from "./graphql/routes";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
@@ -508,6 +509,10 @@ const headerOf = (c: Context): ((name: string) => string | undefined) => {
  * process's own output, a line of JSON for each. A test hands it somewhere
  * to collect them, or `() => {}` to keep none.
  *
+ * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
+ * through the same handlers as the routes, so what a caller may read there
+ * is what they may read here.
+ *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
  */
@@ -526,6 +531,7 @@ export const createApp = (
   );
   app.get("/openapi.json", (c) => c.json(openApi(info)));
   app.route("/tasks", createTaskRoutes(repositories.tasks, identify, audit));
+  app.route("/graphql", createGraphRoutes(repositories, identify, audit));
 
   return app;
 };

@@ -201,6 +201,23 @@ describe("what a change reaches", () => {
     ).toEqual([]);
   });
 
+  // The CLI's tests of a project were one file, and are nine with what they
+  // share in a module beside them. That module is a test's file by its
+  // ending and by nothing else, so a name that only looks like it is still
+  // the CLI's source, which reaches everything.
+  it("is `check` alone for what a package's tests share, and everything for a name that only looks like it", () => {
+    expect(
+      jobsFor([
+        "packages/cli/src/project.test-kit.ts",
+        "packages/cli/src/project-create.test.ts",
+        "packages/cli/src/project-callers.test.ts",
+      ]),
+    ).toEqual([]);
+    ["packages/cli/src/project-kit.ts", "packages/cli/src/test-kit.ts"].forEach((path) =>
+      expect(jobsFor([path]), path).toEqual(JOBS),
+    );
+  });
+
   it("is a journey, for the README a journey follows", () => {
     expect(sorted(jobsFor(["packages/project/templates/service/base/README.md"]))).toEqual(
       sorted(["golden-apps", ...TS_JOURNEYS]),

@@ -166,7 +166,7 @@ export const headerOf: readonly string[] = [
  * be: Hono writes what a context was given onto the response it makes from
  * it, the one for a failure included.
  */
-const arrival: readonly string[] = [
+export const arrival: readonly string[] = [
   "/**",
   " * How a request arrived, to go on record with what it is answered: the id",
   " * this service gives it, the address it came from, and what its headers",
@@ -282,7 +282,7 @@ const send = ({ resource, server }: ApiAdapterInput): readonly string[] => [
  * left unread is the server's to discard once the answer is out, which
  * `@hono/node-server` does and the other runtimes do themselves.
  */
-const bodyOf: readonly string[] = [
+export const bodyOf: readonly string[] = [
   "/**",
   " * A body as text, counted as it arrives and read no further once it is over",
   " * the limit: then `TOO_LARGE`. Reading all of it first and measuring it after",

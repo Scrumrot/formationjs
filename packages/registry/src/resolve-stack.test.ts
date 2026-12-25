@@ -201,6 +201,16 @@ describe("resolveData", () => {
     );
   });
 
+  // Written down, so that opening the key to a library is a line somebody
+  // changed here on purpose: a library is one more package in every project
+  // that names it.
+  it("lets a project name TanStack Query, and not yet Redux Toolkit", () => {
+    expect(dataLibraryIds.map((id) => [id, resolveData(id).kind])).toEqual([
+      ["tanstack-query", "valid"],
+      ["redux-toolkit", "invalid"],
+    ]);
+  });
+
   it("says a library that is named and not written yet is on the roadmap, in the words every choice is told", () => {
     const planned = dataLibraryIds.filter((id) => dataLibraries[id].status === "planned");
 

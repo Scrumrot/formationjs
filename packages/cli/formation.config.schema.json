@@ -98,10 +98,11 @@
           ]
         },
         "graphql": {
-          "description": "A second surface over the same resources, beside the routes: GraphQL. Left out, it is \"none\", and nothing is written for it. A surface that serves a schema is planned and not built yet, so \"none\" is the one word taken today.",
+          "description": "A second surface over the same resources, beside the routes: GraphQL. \"graph\" answers reads at POST /graphql, through the handlers the routes ask: one record, a list, and the record a field points at. It needs \"api\": \"hono\", an \"app\" module, and the graphql package among the project's dependencies. Left out, it is \"none\", and nothing is written for it.",
           "type": "string",
           "enum": [
-            "none"
+            "none",
+            "graph"
           ],
           "default": "none"
         }
@@ -215,10 +216,11 @@
           ]
         },
         "data": {
-          "description": "What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs \"list\" to be \"page\", and \"app\". On the roadmap and not built yet: tanstack-query, redux-toolkit.",
+          "description": "What the generated pages keep answers in: one cache for a caller, which every page reads through. Left out, each page keeps its own. It needs \"list\" to be \"page\", and \"app\", and the library among the project's packages: the run says which to add. The cache is one caller's, is in memory and is never stored. On the roadmap and not built yet: redux-toolkit.",
           "type": "string",
-          "minLength": 1,
-          "not": {}
+          "enum": [
+            "tanstack-query"
+          ]
         }
       },
       "required": [

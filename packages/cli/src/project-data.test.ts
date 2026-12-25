@@ -4,34 +4,20 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
+import { DATA_NEEDS } from "./data.js";
 import { executeCreate, executeSync } from "./project.js";
 import type { RunResult } from "./run.js";
 
 // What a project is written as when its pages keep what they are answered in
-// one cache: `data` under `web`.
+// one cache: `data` under `web`, as `tanstack-query`. The other library the
+// registry names is on its roadmap, and that a config which names it is
+// refused is `project-web.test.ts` and the end of this file.
 //
-// No project can ask for that yet. Both libraries the registry names are on
-// its roadmap, and stay there until the owner has said yes to the package one
-// needs: that a config which names one is refused is `project-web.test.ts`.
-// Everything behind the refusal is built, though, and is held here, so that
-// the day a name is let through is a day nothing else has to be found out.
-//
-// So the registry is stood in for, in one answer and no more: it says
-// `tanstack-query` can be had. Every other question it is asked here is
-// answered by the registry itself.
-vi.mock("@formationjs/registry", async (original) => {
-  const registry = await original<typeof import("@formationjs/registry")>();
-
-  return {
-    ...registry,
-    resolveData: (value: string) =>
-      value === "tanstack-query"
-        ? ({ kind: "valid", library: value } as const)
-        : registry.resolveData(value),
-  };
-});
+// What the written modules do when they are run against the library is
+// `examples/golden/src/data-layer.test.tsx`. Here it is what a project is
+// written, what it is told, and that the text fits the library's own types.
 
 type Config = Readonly<{
   server: Readonly<Record<string, unknown>>;
@@ -41,6 +27,8 @@ type Config = Readonly<{
 
 type Project = Readonly<{
   read: (path: string) => Promise<string | undefined>;
+  /** A file of the project's own, written over. */
+  write: (path: string, text: string) => Promise<void>;
   /** The project's config with this under `web`, written back, and the project synced. */
   synced: (web: Readonly<Record<string, unknown>>) => Promise<RunResult>;
 }>;
@@ -55,6 +43,12 @@ const FOLDER = "src/resources/tasks";
 const QUERIES = `${FOLDER}/queries.ts`;
 const LIST_HOOK = `${FOLDER}/useTaskListPage.ts`;
 const RECORD_HOOK = `${FOLDER}/useTaskDetailsPage.ts`;
+const LIST = `${FOLDER}/TaskListPage.tsx`;
+const TABLE = `${FOLDER}/TaskListTable.tsx`;
+
+/** How often a table's markup has a button that calls one of the three a row is acted on by. */
+const rowButtons = (table: string): number =>
+  [...table.matchAll(/onClick=\{\(\) => on(?:View|Edit|Remove)\(row\)\}/g)].length;
 
 /** Everything a project can be asked to draw, and the module that lists the pages. */
 const DRAWN = { state: "zustand", ui: "mui", list: "page", app: PAGES } as const;
@@ -81,6 +75,7 @@ const inProject = async (body: (project: Project) => Promise<void>): Promise<voi
 
     await body({
       read: (file) => readFile(join(root, file), "utf8").catch(() => undefined),
+      write: (file, text) => writeFile(join(root, file), text, "utf8"),
       synced: async (web) => {
         const config = JSON.parse(await readFile(path, "utf8")) as Config;
 
@@ -123,65 +118,27 @@ const refusals = (result: RunResult): readonly (readonly [string, string, string
 // ---- Whether it compiles ------------------------------------------------------
 
 /**
- * A project with everything a generated web side imports installed, but for
- * the library a cache is: that is installed nowhere, and is not until its
- * package has been approved. The files of a synced project are compiled as if
- * they were in it, from memory, as `project-look.test.ts` compiles a layout.
- */
-const EXAMPLE = join(REPOSITORY, "examples/golden-app-fullstack/");
-const AT = "unwritten-data";
-
-/**
- * The library, as far as the two generated modules use it: what each thing
- * they import takes and hands back, written from the library's own
- * declarations (5.90). It is what stands where the package will be, so that
- * everything else is checked: that the pages' hooks fit the modules they read
- * through, and that nothing is imported and left unused.
+ * A project with everything a generated web side imports installed, the
+ * library a cache is among them: `examples/golden`, under the settings its
+ * own generated trees are held to, which are the ones a created app has and
+ * no laxer. The files of a synced project are compiled as if they were in
+ * it, from memory, as `project-look.test-kit.ts` compiles a layout.
  *
- * It is not the library. Whether the modules fit the library's real types is
- * asked of the package itself once it is installed, and this goes then.
+ * That example holds its own trees with a cache to the same types. What is
+ * asked here besides is a project of another shape: one whose routes are
+ * open, so that nothing in its modules is there for a caller the routes do
+ * not know.
  */
-const LIBRARY = `import type { ReactElement, ReactNode } from "react";
-
-export declare const skipToken: unique symbol;
-export type QueryKey = readonly unknown[];
-type Filters = Readonly<{ queryKey?: QueryKey }>;
-type Cache = Readonly<{
-  clear: () => void;
-  cancelQueries: (filters?: Filters) => Promise<void>;
-  invalidateQueries: (filters?: Filters) => Promise<void>;
-}>;
-export declare const QueryClient: new () => Cache;
-export type QueryClient = Cache;
-export declare const QueryClientProvider: (
-  props: Readonly<{ client: QueryClient; children?: ReactNode }>,
-) => ReactElement;
-export declare const useQueryClient: () => QueryClient;
-export declare const useQuery: <Data>(
-  options: Readonly<{
-    queryKey: QueryKey;
-    queryFn: (() => Promise<Data>) | typeof skipToken;
-    staleTime?: number;
-    gcTime?: number;
-    retry?: boolean | number;
-    refetchOnWindowFocus?: boolean;
-    refetchOnReconnect?: boolean;
-    networkMode?: "online" | "always" | "offlineFirst";
-    structuralSharing?: boolean;
-  }>,
-) => Readonly<{
-  data: Data | undefined;
-  isFetching: boolean;
-  refetch: (options?: Readonly<{ cancelRefetch?: boolean }>) => Promise<unknown>;
-}>;
-`;
+const EXAMPLE = join(REPOSITORY, "examples/golden/");
+const SETTINGS = "tsconfig.base.json";
+const AT = "unwritten-data";
 
 const canonical = (path: string): string => path.replace(/\\/g, "/").toLowerCase();
 
 const complaintsOf = (
   files: readonly Readonly<{ path: string; content: string }>[],
 ): readonly string[] => {
-  const settings = join(EXAMPLE, "tsconfig.json");
+  const settings = join(EXAMPLE, SETTINGS);
   const { options } = ts.parseJsonConfigFileContent(
     ts.readConfigFile(settings, ts.sys.readFile).config,
     ts.sys,
@@ -190,9 +147,7 @@ const complaintsOf = (
     settings,
   );
   const texts = new Map(
-    [...files, { path: "node_modules/@tanstack/react-query/index.d.ts", content: LIBRARY }].map(
-      (file) => [canonical(join(EXAMPLE, AT, file.path)), file.content],
-    ),
+    files.map((file) => [canonical(join(EXAMPLE, AT, file.path)), file.content]),
   );
   const folders = new Set(
     [...texts.keys()].flatMap((path) =>
@@ -253,24 +208,44 @@ describe("a project whose pages keep what they are answered in one cache", () =>
         expect(cached.stack).toBe(
           "1 resource, hono + postgres, zustand + mui + page + tanstack-query",
         );
-        // The two new modules, the two hooks and the module of pages: no file
-        // of markup, no client and no route is written again.
+        // The two new modules, the two hooks and the module of pages. Of the
+        // markup, the list's page and its table alone, for one prop: whether
+        // the rows are what the cache held. No client and no route is
+        // written again.
         expect([...withStatus(cached, "written")].sort()).toEqual([
+          LIST,
+          TABLE,
           QUERIES,
           RECORD_HOOK,
           LIST_HOOK,
           DATA,
           PAGES,
         ]);
+        // While the rows are what the cache held, every button that acts on
+        // one is disabled, and there is no other difference in the two files.
+        const [table, plain] = [cached, without].map((run) => written(run, TABLE));
+
+        expect(rowButtons(table ?? "")).toBe(3);
+        expect((table ?? "").split("disabled={held}")).toHaveLength(4);
+        expect(table).toContain("  held = false,\n");
+        expect(plain).not.toMatch(/\bheld\b|disabled/);
+        expect(rowButtons(plain ?? "")).toBe(3);
+        expect(written(cached, LIST)).toContain("held={page.held}");
+        expect(written(without, LIST)).not.toMatch(/\bheld\b/);
+        expect(written(cached, LIST).replace(/\n\s*held=\{page\.held\}/, "")).toBe(
+          written(without, LIST),
+        );
         expect(without.files.map((file) => file.path)).not.toContain(QUERIES);
         expect(without.files.map((file) => file.path)).not.toContain(DATA);
         expect(withStatus(cached, "removed")).toEqual([]);
 
         expect(await read(DATA)).toContain('import type { Api, Viewer } from "./pages";');
+        // The provider alone: no page here shows another resource's records,
+        // so none is handed a client that reads through the cache.
         expect(written(cached, PAGES)).toContain('import { DataProvider } from "./data";');
         expect(written(cached, PAGES)).toContain("<DataProvider api={api} viewer={viewer}>");
         expect(written(cached, LIST_HOOK)).toContain(
-          'import { useTaskList, useTaskWrites } from "./queries";',
+          'import { useTaskList, useTaskWrites, useTaskReads } from "./queries";',
         );
         expect(written(cached, RECORD_HOOK)).toContain(
           'import { useTaskRecord } from "./queries";',
@@ -293,12 +268,26 @@ describe("a project whose pages keep what they are answered in one cache", () =>
   );
 
   it(
+    "disables what acts on a held row in the other kit's table too",
+    () =>
+      inProject(async ({ synced }) => {
+        const other = written(sound(await synced({ ...CACHED, ui: "shadcn" })), TABLE);
+
+        expect(rowButtons(other)).toBe(3);
+        expect(other.split("disabled={held}")).toHaveLength(4);
+        expect(other).toContain("  held = false,\n");
+      }),
+    120_000,
+  );
+
+  it(
     "finds nothing to do the second time, and is what it was once the key is taken out again",
     () =>
       inProject(async ({ synced, read }) => {
         sound(await synced(DRAWN));
 
-        const before = await Promise.all([PAGES, LIST_HOOK, RECORD_HOOK].map(read));
+        const drawn = [PAGES, LIST_HOOK, RECORD_HOOK, LIST, TABLE];
+        const before = await Promise.all(drawn.map(read));
 
         sound(await synced(CACHED));
 
@@ -312,13 +301,13 @@ describe("a project whose pages keep what they are answered in one cache", () =>
         expect([...withStatus(back, "removed")].sort()).toEqual([QUERIES, DATA]);
         expect(await read(DATA)).toBeUndefined();
         expect(await read(QUERIES)).toBeUndefined();
-        expect(await Promise.all([PAGES, LIST_HOOK, RECORD_HOOK].map(read))).toEqual(before);
+        expect(await Promise.all(drawn.map(read))).toEqual(before);
       }),
     120_000,
   );
 
   it(
-    "typechecks, under the settings a created app has, against what the two modules ask of the library",
+    "typechecks, under the settings a created app has, against the library itself",
     () =>
       inProject(async ({ synced }) => {
         const files = forBrowser(sound(await synced(CACHED)));
@@ -349,6 +338,77 @@ describe("a project whose pages keep what they are answered in one cache", () =>
       }),
     180_000,
   );
+});
+
+// ---- The package --------------------------------------------------------------
+
+describe("the package a project's pages then import", () => {
+  const MANIFEST = "package.json";
+  const told = (result: RunResult): readonly string[] =>
+    result.diagnostics
+      .filter(({ code }) => code === "project/data-uninstalled")
+      .map(({ severity, source, message }) => `${severity} ${source}: ${message}`);
+  const listing = async (
+    root: (file: string) => Promise<string | undefined>,
+    write: (text: string) => Promise<void>,
+    list: string,
+    packages: Readonly<Record<string, string>>,
+  ): Promise<void> => {
+    const manifest = JSON.parse((await root(MANIFEST)) ?? "{}") as Readonly<
+      Record<string, Readonly<Record<string, string>> | undefined>
+    >;
+
+    await write(
+      JSON.stringify({ ...manifest, [list]: { ...manifest[list], ...packages } }, null, 2),
+    );
+  };
+
+  it(
+    "is told on every run until the project's manifest lists it, and never where there is no cache",
+    () =>
+      inProject(async ({ synced, read, write }) => {
+        expect(told(sound(await synced(DRAWN)))).toEqual([]);
+
+        const first = told(sound(await synced(CACHED)));
+
+        // A warning: the run wrote everything, and the project does not
+        // build until the package is there.
+        expect(first).toHaveLength(1);
+        expect(first[0]).toMatch(
+          /^warning package\.json: .*does not list it.* npm install @tanstack\/react-query@\^5\.108\.9$/,
+        );
+        // Again on a run that has nothing else to do.
+        expect(told(sound(await synced(CACHED)))).toEqual(first);
+
+        // A front end that is bundled keeps React among its development
+        // packages, and the library goes beside it.
+        await listing(read, (text) => write(MANIFEST, text), "devDependencies", {
+          react: "^19.0.0",
+        });
+        expect(told(sound(await synced(CACHED)))[0]).toMatch(
+          /npm install --save-dev @tanstack\/react-query@\^5\.108\.9$/,
+        );
+
+        await listing(read, (text) => write(MANIFEST, text), "devDependencies", {
+          "@tanstack/react-query": "^5.108.9",
+        });
+        expect(told(sound(await synced(CACHED)))).toEqual([]);
+      }),
+    180_000,
+  );
+
+  // The range is the one generated code is compiled and run against, and the
+  // one `pnpm check:advisories` is able to look up, for as long as it is this.
+  it("is asked for at the range examples/golden holds it at", async () => {
+    const { dependencies = {} } = JSON.parse(
+      await readFile(join(REPOSITORY, "examples/golden/package.json"), "utf8"),
+    ) as Readonly<{ dependencies?: Readonly<Record<string, string>> }>;
+
+    expect(DATA_NEEDS["tanstack-query"]).not.toEqual([]);
+    DATA_NEEDS["tanstack-query"].forEach((need) =>
+      expect([need.name, need.range]).toEqual([need.name, dependencies[need.name]]),
+    );
+  });
 });
 
 // ---- Refused -------------------------------------------------------------------

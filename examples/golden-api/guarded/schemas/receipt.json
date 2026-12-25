@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Receipt",
+  "description": "What was taken in, entered in a ledger. Anyone may list them, and the ledger one points at is not anyone's to read.",
+  "type": "object",
+  "required": ["ledgerId", "label", "state"],
+  "properties": {
+    "ledgerId": {
+      "type": "string",
+      "format": "uuid",
+      "x-formation-references": "Ledger"
+    },
+    "label": { "type": "string", "minLength": 1 },
+    "state": { "type": "string", "enum": ["open", "settled"] },
+    "paidOn": { "type": "string", "format": "date" }
+  }
+}

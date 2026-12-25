@@ -1,5 +1,8 @@
 import { once } from "node:events";
+import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
+import { text } from "node:stream/consumers";
 
 import type { Express } from "express";
 import Fastify from "fastify";
@@ -53,4 +56,115 @@ export const registered = async (prefix: string, routes: FastifyPluginAsync): Pr
   const { port } = app.server.address() as AddressInfo;
 
   return (url, init) => fetch(`http://127.0.0.1:${port}${url}`, init);
+};
+
+/** What a Hono app is to whatever serves it: something that answers a request, handed what the server knows besides. */
+type Fetching = Readonly<{
+  fetch: (request: Request, env?: unknown) => Response | Promise<Response>;
+}>;
+
+/** What came back from a request made line by line: see `hosted`. */
+export type Raw = Readonly<{
+  status: number;
+  headers: Readonly<Record<string, string>>;
+  text: string;
+}>;
+
+/**
+ * Hono, asked over HTTP by Node's own server, for the cases that are about
+ * what only a real request has: header lines as they arrived, one name twice
+ * among them, and an address at the other end.
+ *
+ * A created project serves its app with `@hono/node-server`, which hands the
+ * app Node's request as `env.incoming`. This does that one thing and nothing
+ * else of that package, which this example does not install: the generated
+ * routes read `rawHeaders` and the socket's address from there.
+ *
+ * `ask` is `fetch`. `raw` sends the header lines it is given exactly, a name
+ * and then its value, which `fetch` will not do for a name sent twice.
+ */
+export const hosted = async (
+  app: Fetching,
+): Promise<
+  Readonly<{
+    ask: Ask;
+    raw: (path: string, method: string, lines: readonly string[], body?: string) => Promise<Raw>;
+  }>
+> => {
+  const server = createServer((incoming, outgoing) => {
+    const sent = incoming.method !== "GET" && incoming.method !== "HEAD";
+    const asked = new Request(
+      `http://${incoming.headers.host ?? "127.0.0.1"}${incoming.url ?? "/"}`,
+      {
+        ...(incoming.method === undefined ? {} : { method: incoming.method }),
+        headers: Object.entries(incoming.headers).flatMap(([name, value]): [string, string][] =>
+          value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]],
+        ),
+        ...(sent
+          ? { body: Readable.toWeb(incoming) as ReadableStream, duplex: "half" as const }
+          : {}),
+      },
+    );
+
+    void Promise.resolve(app.fetch(asked, { incoming })).then(
+      async (answer) => {
+        outgoing.writeHead(answer.status, [...answer.headers]);
+        outgoing.end(Buffer.from(await answer.arrayBuffer()));
+      },
+      () => {
+        outgoing.writeHead(500);
+        outgoing.end();
+      },
+    );
+  });
+
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+
+  const { port } = server.address() as AddressInfo;
+
+  return {
+    ask: (url, init) => fetch(`http://127.0.0.1:${port}${url}`, init),
+    raw: (path, method, lines, body) =>
+      new Promise<Raw>((resolve, reject) => {
+        const asking = request(
+          {
+            host: "127.0.0.1",
+            port,
+            path,
+            method,
+            // Given as lines, Node adds none of its own: the two a request
+            // cannot be read without are said here.
+            headers: [
+              "host",
+              `127.0.0.1:${port}`,
+              "content-length",
+              String(Buffer.byteLength(body ?? "")),
+              ...lines,
+            ],
+          },
+          (answer) => {
+            void text(answer).then((read) =>
+              resolve({
+                status: answer.statusCode ?? 0,
+                headers: Object.fromEntries(
+                  Object.entries(answer.headers).map(([name, value]) => [name, String(value)]),
+                ),
+                text: read,
+              }),
+            );
+          },
+        );
+
+        asking.once("error", reject);
+        asking.end(body);
+      }),
+  };
 };

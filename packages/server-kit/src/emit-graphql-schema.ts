@@ -182,11 +182,31 @@ export type GraphOmission =
     }>
   | Readonly<{ kind: "resource"; resource: string; why: "name" | "no-fields" }>;
 
+/**
+ * A field that answers the record another field points at: which type it is
+ * in, what it is called there, the field beside it that holds the key, and the
+ * resource whose `read` it asks. Said as data, beside the type it is a field
+ * of, so that whatever serves the schema is told which fields ask a handler
+ * and does not work it out from where a field stands in its type.
+ */
+export type GraphFollow = Readonly<{
+  /** The type the field is in: a resource's own. */
+  type: string;
+  /** The field: `thread`. */
+  name: string;
+  /** The field of the same type that holds the key: `threadId`. */
+  by: string;
+  /** The resource pointed at, by name. Its type has that name too. */
+  resource: string;
+}>;
+
 export type GraphSchema = Readonly<{
   /** Every definition but `Query`, in the order the document has them. */
   definitions: readonly GraphDefinition[];
   /** The fields of `Query`: at least one. */
   query: readonly GraphRootField[];
+  /** Every field that answers the record another points at, in the order the document has them. */
+  follows: readonly GraphFollow[];
   omissions: readonly GraphOmission[];
 }>;
 
@@ -1528,6 +1548,12 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
         ...(supports(resource, "read") ? [readOf(resource)] : []),
         ...list.map((one) => one.root),
       ],
+      follows: [...follows.fields].map(([by, field]): GraphFollow => ({
+        type: resource.name,
+        name: field.name,
+        by,
+        resource: namedIn(field.type),
+      })),
       omissions: [
         ...own.drafted.flatMap((one) => one.omissions),
         ...follows.omissions,
@@ -1570,6 +1596,7 @@ export const graphSchemaOf = (resources: readonly Resource[]): Outcome<GraphSche
     {
       definitions: [...SCALARS.filter(({ name }) => used.has(name)), ...definitions],
       query,
+      follows: built.flatMap((one) => one.follows),
       omissions,
     },
     omissions.map(graphDiagnostic),

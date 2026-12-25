@@ -3,6 +3,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type { GeneratedResource, ResourceRequest } from "../packages/cli/src/resource.js";
+import { emitDataProvider } from "../packages/framework-react/src/tanstack-query.js";
 import { holds } from "./kit.js";
 import { DRAWN, EVERYTHING, FORMED, SERVED, differing, filesOf, made } from "./made.js";
 import type { JsonSchema } from "./schemas.js";
@@ -37,10 +38,9 @@ const bothWays = async (
 };
 
 /**
- * Everything, with the pages reading through one cache. The library is one
- * the registry does not yet let a project name: these laws ask the generator
- * itself, which writes with what it is handed, so that what a project gets on
- * the day the name is let through has been held to them since before it.
+ * Everything, with the pages reading through one cache: what a project that
+ * sets "data" under "web" is written with. These laws ask the generator
+ * itself, which writes with what it is handed.
  */
 const CACHED: Partial<ResourceRequest> = { ...EVERYTHING, data: { library: "tanstack-query" } };
 
@@ -49,6 +49,27 @@ const QUERIES = "queries.ts";
 
 /** The two hooks that say what a page does: the list's and one record's. */
 const PAGE_HOOK = /^use\w+(List|Details)Page\.ts$/;
+
+/**
+ * The markup of the list's page and of its table. With a cache the table
+ * takes one prop more and the page hands it: whether the rows are what the
+ * cache held, for which every row's button is disabled.
+ */
+const LIST_MARKUP = /^\w+List(Page|Table)\.tsx$/;
+
+/** Text without regard to where a line was broken: what is generated is not yet formatted. */
+const spaceless = (text: string | undefined): string => (text ?? "").replace(/\s+/g, "");
+
+/** A list's markup as it is written with a cache, without that one prop, and spaceless. */
+const unheld = (markup: string): string =>
+  spaceless(markup)
+    // What the table takes, with what it says of it, and its default.
+    .replace(/\/\*\*Setwhiletherowsarewhatacacheheld.*?\*\/held\?:boolean;/, "")
+    .replace(/,held=false/, "")
+    // What the page hands it.
+    .replace(/held=\{page\.held\}/, "")
+    // And each button it disables.
+    .replace(/disabled=\{held\}/g, "");
 
 /** A plain resource every law here can be asked of: one that is always generated from. */
 const TASK: JsonSchema = {
@@ -76,7 +97,7 @@ const WRITING = ["POST", "PUT", "PATCH", "DELETE"];
  * method's own body, or in the body of a function declared in the client
  * that it calls (a file of records is sent by one).
  */
-const writingMethods = (client: string): readonly string[] => {
+const methodsOf = (client: string): readonly Readonly<{ name: string; writes: boolean }>[] => {
   const source = ts.createSourceFile("client.ts", client, ts.ScriptTarget.ES2022, true);
   const within = (node: ts.Node): readonly ts.Node[] => [
     node,
@@ -116,11 +137,68 @@ const writingMethods = (client: string): readonly string[] => {
   );
 
   return (clients.at(-1)?.properties ?? []).flatMap((member) =>
-    ts.isPropertyAssignment(member) && sends(member.initializer, true)
-      ? [member.name.getText(source)]
+    ts.isPropertyAssignment(member)
+      ? [{ name: member.name.getText(source), writes: sends(member.initializer, true) }]
       : [],
   );
 };
+
+const writingMethods = (client: string): readonly string[] =>
+  methodsOf(client)
+    .filter(({ writes }) => writes)
+    .map(({ name }) => name);
+
+/** The others: every method of a generated client that asks and changes nothing. */
+const readingMethods = (client: string): readonly string[] =>
+  methodsOf(client)
+    .filter(({ writes }) => !writes)
+    .map(({ name }) => name);
+
+/**
+ * The two reads that are no answer a page keeps, and so are not asked
+ * through a cache: a file of the list for somebody to save, and a list that
+ * is followed, which is a stream. Named here, so that a third method that
+ * reads has to be asked through the cache or be added to this by somebody
+ * who meant it.
+ */
+const NOT_KEPT: readonly string[] = ["listCsv", "follow"];
+
+/** The methods a module of queries hands back asked through the cache. */
+const askedMethods = (queries: string): readonly string[] =>
+  [...queries.matchAll(/^\s+(\w+): \((?:question|id)\) =>\s+asked\(\s*cache,/gm)].flatMap(
+    ([, method]) => (method === undefined ? [] : [method]),
+  );
+
+/**
+ * What a page's hook reaches on the client it was handed: every `client.name`
+ * in the file, called or not, so that a method taken off the client and
+ * called later is seen too.
+ *
+ * But for what is inside `useRelated`. The client there is not the page's:
+ * it is another resource's, handed in by the module of pages, and that module
+ * is what hands one that reads through the cache (held where it is written:
+ * `app-pages.test.ts`, and against the library in `examples/golden`).
+ */
+const reachedOnClient = (hook: string): readonly string[] => {
+  const source = ts.createSourceFile("hook.ts", hook, ts.ScriptTarget.ES2022, true);
+  const reached = (node: ts.Node): readonly string[] =>
+    ts.isVariableDeclaration(node) && node.name.getText(source) === "useRelated"
+      ? []
+      : [
+          ...(ts.isPropertyAccessExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === "client"
+            ? [node.name.text]
+            : []),
+          ...node.getChildren(source).flatMap(reached),
+        ];
+
+  return reached(source);
+};
+
+/** What a browser keeps from one visit to the next, and what the library stores a cache with. */
+const STORES =
+  /\b(localStorage|sessionStorage|indexedDB|cookie|persistQueryClient|PersistQueryClientProvider|createSyncStoragePersister|createAsyncStoragePersister|dehydrate|hydrate)\b/;
 
 /** The methods a module of queries hands back telling the cache. */
 const toldMethods = (queries: string): readonly string[] =>
@@ -187,14 +265,20 @@ describe("a choice changes what it is about, and nothing else", () => {
 
   it("what the pages keep answers in adds one module, and changes what the two pages do and nothing else", async () => {
     // That it is about anything: a plain resource is generated both ways,
-    // and these three are what came out different.
+    // and these are what came out different. The three that say what a page
+    // does, and the list's markup, for the one prop that says its rows are
+    // what the cache held.
     const plain = await bothWays(TASK, CACHED);
 
     expect(plain === undefined ? undefined : [...differing(...plain)].sort()).toEqual([
+      "TaskListPage.tsx",
+      "TaskListTable.tsx",
       QUERIES,
       "useTaskDetailsPage.ts",
       "useTaskListPage.ts",
     ]);
+    // And the reading below finds that prop where it is.
+    expect(unheld("<Button\n  onClick={go}\n  disabled={held}\n>")).toBe("<ButtononClick={go}>");
 
     await holds(anySchema, async (schema) => {
       const pair = await bothWays(schema, CACHED);
@@ -203,11 +287,21 @@ describe("a choice changes what it is about, and nothing else", () => {
 
       const [without, cached] = pair;
 
-      // The routes, the client, the form, the markup of both pages and the
-      // folder's index are one text with a cache or without.
+      // The routes, the client, the form, the markup of a record's page
+      // and the folder's index are one text with a cache or without.
       expect(
-        differing(without, cached).filter((path) => path !== QUERIES && !PAGE_HOOK.test(path)),
+        differing(without, cached).filter(
+          (path) => path !== QUERIES && !PAGE_HOOK.test(path) && !LIST_MARKUP.test(path),
+        ),
       ).toEqual([]);
+      // And the list's markup is, but for that prop: with it taken out, and
+      // both texts read without regard to where a line was broken, they are
+      // one text.
+      [...filesOf(cached)]
+        .filter(([path]) => LIST_MARKUP.test(path))
+        .forEach(([path, markup]) =>
+          expect(unheld(markup)).toBe(spaceless(filesOf(without).get(path))),
+        );
       expect(filesOf(without).has(QUERIES)).toBe(false);
       // Where there is a page, there is the module it reads through.
       expect(filesOf(cached).has(QUERIES)).toBe(cached.listPage !== undefined);
@@ -294,6 +388,165 @@ describe("a choice changes what it is about, and nothing else", () => {
 
         expect(toldMethods(queries)).toEqual(writingMethods(client));
       });
+    });
+  });
+
+  // The other half of what a cache is for. A read that went round it would
+  // be answered and held nowhere, and what is worse, would be drawn after
+  // whoever asked had stopped being who is looking: the cache is what drops
+  // an answer for the last caller.
+  it("with a cache, a page asks its client for nothing itself", async () => {
+    // That the reading finds something: without a cache a page's hook asks
+    // the client for the list and for a record, and with one for neither.
+    const [plain, cached] = (await bothWays(TASK, CACHED)) ?? [];
+    const hook = (resource: GeneratedResource | undefined): string =>
+      (resource === undefined ? undefined : filesOf(resource).get("useTaskListPage.ts")) ?? "";
+
+    expect([...new Set(reachedOnClient(hook(plain)))].sort()).toEqual([
+      "create",
+      "createFromCsv",
+      "list",
+      "listCsv",
+      "read",
+      "remove",
+      "update",
+    ]);
+    expect(reachedOnClient(hook(cached))).toEqual(["listCsv"]);
+
+    const asked: readonly Partial<ResourceRequest>[] = [
+      CACHED,
+      { ...CACHED, operations: ["list", "read"] },
+      { ...CACHED, operations: ["list", "read", "update", "delete"] },
+    ];
+
+    await holds(anySchema, async (schema) => {
+      const written = await Promise.all(asked.map((request) => made(schema, request)));
+
+      written.forEach((outcome) => {
+        if (outcome.kind !== "ok") return;
+
+        const reached = [...filesOf(outcome.value)]
+          .filter(([path]) => PAGE_HOOK.test(path))
+          .flatMap(([, content]) => reachedOnClient(content));
+
+        // A file to save is the one thing asked of the client itself.
+        expect(reached.filter((method) => !NOT_KEPT.includes(method))).toEqual([]);
+      });
+    });
+  });
+
+  it("with a cache, every method of the client that reads is asked through it, but a file to save and a list that is followed", async () => {
+    // What the reading of a client finds in one that does everything and is
+    // followed, so that the two exceptions are ones a client has.
+    const followed = await made(
+      {
+        ...TASK,
+        required: ["id", "title", "createdAt"],
+        properties: {
+          ...TASK.properties,
+          createdAt: { type: "string", format: "date-time", readOnly: true },
+        },
+      },
+      { ...CACHED, follow: true },
+    );
+    const files = followed.kind === "ok" ? filesOf(followed.value) : undefined;
+
+    expect(readingMethods(files?.get("client.ts") ?? "")).toEqual([
+      "list",
+      "listCsv",
+      "follow",
+      "read",
+    ]);
+    expect(askedMethods(files?.get(QUERIES) ?? "")).toEqual(["list", "read"]);
+
+    const asked: readonly Partial<ResourceRequest>[] = [
+      CACHED,
+      { ...CACHED, operations: ["list"] },
+      { ...CACHED, operations: ["list", "create"] },
+    ];
+
+    await holds(anySchema, async (schema) => {
+      const written = await Promise.all(asked.map((request) => made(schema, request)));
+
+      written.forEach((outcome) => {
+        if (outcome.kind !== "ok") return;
+
+        const queries = filesOf(outcome.value).get(QUERIES);
+        const client = filesOf(outcome.value).get("client.ts");
+
+        if (queries === undefined || client === undefined) return;
+
+        expect(askedMethods(queries)).toEqual(
+          readingMethods(client).filter((method) => !NOT_KEPT.includes(method)),
+        );
+      });
+    });
+  });
+
+  it("with a cache, a write names what it makes stale: every answer the pages keep", async () => {
+    await holds(anySchema, async (schema) => {
+      const outcome = await made(schema, CACHED);
+      const queries = outcome.kind === "ok" ? filesOf(outcome.value).get(QUERIES) : undefined;
+
+      if (queries === undefined) return;
+
+      // Every answer is kept under the one name a write then says.
+      const keys = [...queries.matchAll(/^\s+(?:all|list|record): .*?(\[[^\]]*\])/gm)].map(
+        ([, key]) => key ?? "",
+      );
+
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys.filter((key) => !key.startsWith("[...EVERY,"))).toEqual([]);
+
+      // One key is named apart, by a read asked through the cache: what is
+      // held under the key it is about to ask is marked as no longer current,
+      // so that the routes are asked whatever the clock says. It asks nothing
+      // again, and is of that key alone.
+      const marked =
+        'void cache.invalidateQueries({ queryKey, exact: true, refetchType: "none" });';
+
+      expect(queries.split(marked)).toHaveLength(2);
+
+      if (toldMethods(queries).length === 0) {
+        // Nothing writes, and nothing is told.
+        expect(queries).not.toMatch(/cancelQueries/);
+        expect(queries.match(/invalidateQueries\(/g)).toHaveLength(1);
+
+        return;
+      }
+
+      // What is on its way is called off and what is held is asked for
+      // again, both by that name, after every write the routes may have made.
+      expect(queries).toContain("  await cache.cancelQueries({ queryKey: EVERY });");
+      expect(queries).toContain("  void cache.invalidateQueries({ queryKey: EVERY });");
+      expect(queries).toContain("    if (!UNSTORED.includes(reply.kind)) await told(cache);");
+      // And by no narrower one anywhere, but for that marking.
+      expect(queries.match(/(?:invalidate|cancel)Queries\(/g)).toHaveLength(3);
+      // What the write called off for no hook is taken out, under the same
+      // name: the library puts back the answer the write made stale.
+      expect(queries.replace(/\s+/g, " ")).toContain(
+        'cache.removeQueries({ queryKey: EVERY, fetchStatus: "idle", predicate: (query) => unread.includes(query) && query.getObserversCount() === 0, });',
+      );
+    });
+  });
+
+  it("with a cache, nothing written names anything a browser keeps, or anything the library stores a cache with", async () => {
+    // The app's module, which is one text for every project.
+    expect(emitDataProvider({ pages: "./pages" })).not.toMatch(STORES);
+    // And that the reading finds what it is for.
+    expect("window.sessionStorage.setItem(key, text)").toMatch(STORES);
+
+    await holds(anySchema, async (schema) => {
+      const outcome = await made(schema, CACHED);
+
+      if (outcome.kind !== "ok") return;
+
+      expect(
+        [...filesOf(outcome.value)]
+          .filter(([path]) => path === QUERIES || PAGE_HOOK.test(path))
+          .filter(([, content]) => STORES.test(content))
+          .map(([path]) => path),
+      ).toEqual([]);
     });
   });
 

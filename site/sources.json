@@ -1,6 +1,6 @@
 {
   "configures-itself.mdx": {
-    "packages/cli/src/config-schema.ts": "314070fd82efb800"
+    "packages/cli/src/config-schema.ts": "1990d71cbc6fc3ba"
   },
   "getting-started.mdx": {
     "README.md#Use it": "469cc05e4d292704",
@@ -19,7 +19,7 @@
     "docs/deploy-role.md#How much of this has been seen": "c6b06882256c3723"
   },
   "guides/existing-app.md": {
-    "site/src/content/docs/guides/forms.md": "d3916f0821645076",
+    "site/src/content/docs/guides/forms.md": "f97e5b3cb4ec9b29",
     "site/src/content/docs/guides/resources.md": "074c9e392a369ad6",
     "README.md#An app that is already there": "53af4e55caa52304"
   },
@@ -40,7 +40,7 @@
   },
   "guides/schemas.md": {
     "skills/formation/reference/schema.md#Shape the schema, not the output": "71729d35f3085dd6",
-    "skills/formation/reference/diagnostics.md#Diagnostics": "2218aa887d2ceccd",
+    "skills/formation/reference/diagnostics.md#Diagnostics": "33c4e17bf124f867",
     "README.md#What a schema's text may hold": "f3764938d2e8a0d9"
   },
   "guides/signing-in.md": {
@@ -57,7 +57,7 @@
   "index.mdx": {},
   "reference/commands.md": {},
   "reference/configuration.md": {
-    "skills/formation/reference/config.md#The config file": "3d06f9b1e9abd4df"
+    "skills/formation/reference/config.md#The config file": "2c197607b323c5f2"
   },
   "reference/stacks.md": {},
   "reference/templates.md": {

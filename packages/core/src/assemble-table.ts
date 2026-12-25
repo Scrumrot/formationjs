@@ -94,6 +94,15 @@ export type ListTableInput = Readonly<{
    * before it draws the button. Absent, it takes neither.
    */
   byRecord?: ByRecord;
+  /**
+   * Set where whatever draws the table may hand it rows the routes have not
+   * answered it with yet: a page of a project that keeps answers in a cache
+   * draws what the cache held while the routes are asked. The table then
+   * takes `held`, and while it holds every row's button is disabled, so
+   * that nothing is opened on a record the routes may be about to refuse.
+   * Absent, it takes no such prop, and is the file it is without.
+   */
+  held?: true;
 }>;
 
 export type AssembledListTable = Readonly<{
@@ -330,6 +339,19 @@ const mayProp = (name: string, button: string, record: string): PropDecl => ({
   doc: `Asked of each row's record where given: a row it answers false for has no ${button} button. Left out, every row has one.`,
 });
 
+/**
+ * The prop a table takes where the rows it is handed may be ones the routes
+ * have not answered with yet. `false` where it is left out: a table drawn
+ * by a screen that knows nothing of this is the table it always was.
+ */
+const HELD_PROP = {
+  name: "held",
+  type: "boolean",
+  optional: true,
+  defaultValue: lit(false),
+  doc: "Set while the rows are what a cache held and not yet what the routes answered with: every row's button is then disabled, so that nothing is opened on a record the routes may be about to refuse. Left out, none is.",
+} as const;
+
 /** Nobody asked, or the record is one it answers yes for. */
 const offeredBy = (name: string, row: Expr): Expr =>
   binary("||", binary("===", ref(name), undefinedExpr), call(ref(name), [row]));
@@ -414,6 +436,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
         doc: "Given, each row has a Remove button that calls this with the row's record. Leave it out for someone who may not remove.",
       },
       ...(input.byRecord?.remove === true ? [mayProp("mayRemove", "Remove", record)] : []),
+      ...(input.held === true ? [HELD_PROP] : []),
     ],
     setup: [
       ...dateFormatSetup(columns.map((column) => column.cell.format)),
@@ -439,6 +462,7 @@ export const assembleListTable = (input: ListTableInput, ui: UiAdapter): Assembl
           ...(input.byRecord?.remove === true ? { offered: offeredBy("mayRemove", row) } : {}),
         },
       ],
+      ...(input.held === true ? { withheld: ref(HELD_PROP.name) } : {}),
       empty: ref("emptyLabel"),
     }),
   };

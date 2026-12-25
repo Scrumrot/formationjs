@@ -106,8 +106,10 @@ export type DetailsPageStateInput = Readonly<{
    * its key. As for the list's page (`ListPageStateInput.data`): the names
    * are the module's own, and nothing here knows which library the cache is.
    *
-   * Given, the page asks through that hook and holds nothing itself. Absent,
-   * its file is the one written before there was a choice, to the letter.
+   * Given, the page asks through that hook. It holds the last answer the
+   * hook handed it and nothing else, for a cache that drops what it holds
+   * while the page is drawn. Absent, its file is the one written before
+   * there was a choice, to the letter.
    */
   data?: Readonly<{ from: string; record: string }>;
 }>;
@@ -230,8 +232,10 @@ ${
         : undefined;
 `;
   // The page reading through the app's cache, which holds what the page
-  // would otherwise have held: nothing of its own is kept. The cache keeps
-  // an answer by its key, so one about another ${noun} is never this one's.
+  // would otherwise have held. The cache keeps an answer by its key, so one
+  // about another ${noun} is never this one's. The page keeps one thing of
+  // its own: the last answer it drew from, for when the cache is told to
+  // drop what it holds while the page is on screen.
   const asksCache = `${numbered ? "  const key = keyOf(id);\n" : ""}  // What the cache holds for this ${noun}: what the routes last answered,
   // where they have, and whether they are being asked again.${when(
     numbered,
@@ -240,6 +244,24 @@ ${
   // is said of it is decided below.`,
   )}
   const held = ${data?.record ?? ""}(client, ${numbered ? "key" : "id"});
+  // The last answer the cache held while this page was drawn, with the key
+  // it is an answer about. Kept for one case. A reply that says the routes
+  // do not know who is asking, to any page, has the cache drop what it
+  // holds, and this page's can then be gone from under it with nothing asked.
+  // The page goes on showing what it showed, as a page that asks the client
+  // itself does when another page is refused, and a page opened after it
+  // finds nothing held.
+  const [last, setLast] = useState<Readonly<{ id: string; reply: Reply }> | undefined>(undefined);
+
+  // Noted as this render finds it, which is how React has a component
+  // remember what it was last handed.
+  if (held.reply !== undefined && (last?.id !== id || last.reply !== held.reply)) {
+    setLast({ id, reply: held.reply });
+  }
+
+  // What the page draws from: what the cache holds, and where it holds
+  // nothing and asks nothing, what it held last for this key.
+  const reply = held.reply ?? (held.asking || last?.id !== id ? undefined : last.reply);
 
   // The ${noun} stays drawn while it is asked for again. A refusal does not:
   // while the routes are being asked again, what they said before is not
@@ -251,21 +273,21 @@ ${
       ? { kind: "refused", problem: ${quoted(missing(noun))} }
       : `
     : "    "
-}held.reply === undefined
+}reply === undefined
         ? undefined
-        : held.reply.kind === ${quoted(read.done)}
-          ? { kind: "found", record: held.reply.record }
+        : reply.kind === ${quoted(read.done)}
+          ? { kind: "found", record: reply.record }
           : held.asking
             ? undefined
-            : { kind: "refused", problem: SAID[held.reply.kind] };
+            : { kind: "refused", problem: SAID[reply.kind] };
 `;
-  // React's own, where the hook still holds something: its own answer where
-  // it asks the client itself, and what it knows of the records its record
-  // points at either way.
-  const react = when(
-    data === undefined || relates,
-    'import { useEffect, useState } from "react";\n',
-  );
+  // React's own, by what the hook holds: its own answer where it asks the
+  // client itself, the last one it drew from where it reads through a cache,
+  // and what it knows of the records its record points at either way.
+  const react =
+    data === undefined || relates
+      ? 'import { useEffect, useState } from "react";\n'
+      : 'import { useState } from "react";\n';
 
   const content = `${react}${when(relates, 'import type { MouseEvent } from "react";\n')}import type { ${clientType}, ${record} } from ${quoted(input.client.from)};${
     data === undefined ? "" : `\nimport { ${data.record} } from ${quoted(data.from)};`
@@ -312,7 +334,14 @@ type Answer =
   | Readonly<{ kind: "found"; record: ${record} }>
   | Readonly<{ kind: "refused"; problem: string }>;
 
-${when(data === undefined, view)}export const ${hook} = ({ client, id${when(relates, ", related = {}")} }: ${optionsType}) => {
+${
+  data === undefined
+    ? view
+    : `/** What the client answers when it is asked for the ${noun}. */
+type Reply = Awaited<ReturnType<${clientType}[${quoted(read.name)}]>>;
+
+`
+}export const ${hook} = ({ client, id${when(relates, ", related = {}")} }: ${optionsType}) => {
 ${data === undefined ? asksItself : asksCache}${when(
     relates,
     `  const shown = answer?.kind === "found" ? answer.record : undefined;

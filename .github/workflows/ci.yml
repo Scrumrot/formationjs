@@ -156,7 +156,7 @@ jobs:
       # change altered real output without the diff being reviewed — fail, and
       # show the diff so the fix is "run pnpm golden and commit".
       - name: Goldens are up to date
-        run: git diff --exit-code -- examples/golden/src/generated examples/golden-api/src/generated examples/golden-api/src/express examples/golden-api/src/fastify examples/golden-api/followed
+        run: git diff --exit-code -- examples/golden/src/generated examples/golden-api/src/generated examples/golden-api/src/express examples/golden-api/src/fastify examples/golden-api/followed examples/golden-api/guarded
 
   # The third golden suite, in a job of its own: whole projects, each created
   # from a template, typechecked and tested, bundled, started and talked to

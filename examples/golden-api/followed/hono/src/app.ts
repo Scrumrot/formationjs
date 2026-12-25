@@ -34,6 +34,7 @@ import {
   alertInputSchema,
 } from "./alerts";
 import type { SqlClient } from "./threads";
+import { createGraphRoutes } from "./graphql/routes";
 
 /** One repository per resource: everything the app asks of storage. */
 export type Repositories = Readonly<{
@@ -723,6 +724,10 @@ const headerOf = (c: Context): ((name: string) => string | undefined) => {
  * process is about to stop, on which each of them is closed in order, and the
  * time, for a test. All of it may be left out.
  *
+ * It answers GraphQL at `POST /graphql` too: reads, over the same storage and
+ * through the same handlers as the routes, so what a caller may read there
+ * is what they may read here.
+ *
  * It also serves its own description at `/openapi.json`, under the name and
  * version it is given here.
  */
@@ -749,6 +754,7 @@ export const createApp = (
   app.route("/threads", createThreadRoutes(repositories.threads, identify, audit));
   app.route("/messages", createMessageRoutes(repositories.messages, identify, audit, attended));
   app.route("/alerts", createAlertRoutes(repositories.alerts, identify, audit, attended));
+  app.route("/graphql", createGraphRoutes(repositories, identify, audit));
 
   return app;
 };
